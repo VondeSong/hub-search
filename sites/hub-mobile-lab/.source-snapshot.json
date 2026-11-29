@@ -3,9 +3,9 @@
   "site": "mobile",
   "project_id": "appgprj_6af1d2dc12308191acc37e5566699c2d",
   "site_url": "https://hub-mobile-lab-von11.song02211368537057.chatgpt.site",
-  "source_commit": "766b87e41832c59894603291268ce2cbd2c712e7",
-  "published_version": 33,
-  "deployment_id": "appgdep_6b0b7ef6a0a8819193c592d3f67fa134",
+  "source_commit": "2c945cf8151678d9e0b694aee5ab870e73cd9fbd",
+  "published_version": 34,
+  "deployment_id": "appgdep_6b0b90da59d48191bad5fc528836c7a8",
   "files": {
     ".openai/hosting.json": {
       "sha256": "543a776095c0181cc870f784c075ab4f263fb739e3649cd8db74f493fb5b4ca3",
@@ -93,9 +93,9 @@
       "bytes": 38111
     },
     "dist/app.js": {
-      "sha256": "e452939770af2a036a7ea4f44a6f3e9b96ea5bfaec400e59aa86f207cf61c479",
+      "sha256": "a841c715b65483b4d3629221cf6359b2708694a67d21c6c4bf669b8f89773b2c",
       "mode": "100644",
-      "bytes": 66911
+      "bytes": 67022
     },
     "dist/hub.svg": {
       "sha256": "a7229c43b74d0dba3e1441f0d14c62320e441a8c16df9c1f2378f88ffbe172b1",
@@ -103,7 +103,7 @@
       "bytes": 254
     },
     "dist/index.html": {
-      "sha256": "cb05978d96b19e8dd282092513f0d699f9da35744f1138f3d6f2d1cacddd032e",
+      "sha256": "4932e4e3cdf8847a398ac6af6c60a9b3b2538e6de45a2967a4336fa9bcc396a2",
       "mode": "100644",
       "bytes": 1730
     },
@@ -123,19 +123,19 @@
       "bytes": 39873
     },
     "dist/mobile-features.js": {
-      "sha256": "3f01476aac9125484200eabbfd1568a6539b294946b03bc98379c34b8c3aaed8",
+      "sha256": "101af9e3bd3fa22b4ce4bc615bfab05270f0384014ea28e418479643c723baeb",
       "mode": "100644",
-      "bytes": 36466
+      "bytes": 36957
     },
     "dist/mobile-polish.css": {
-      "sha256": "a984623585fdd6dddccc93fd2776319bf7ddbe08633b21e4c587571a98a0c74e",
+      "sha256": "d080d7acafbeda41fc87ff98918e91843ef28849f977d37b4bcfc74fe6892bc4",
       "mode": "100644",
-      "bytes": 10738
+      "bytes": 14334
     },
     "dist/mobile.js": {
-      "sha256": "92129f883a05619824d1080875e260b351e94cd57962f720891d41cd40869772",
+      "sha256": "69af02152b2699f4ed537cd6cd04615dbf4b82fc2368c6a5858eff7fa187348c",
       "mode": "100644",
-      "bytes": 16362
+      "bytes": 16319
     },
     "dist/style.css": {
       "sha256": "fe8088963ae8aef2674cf5760c39e8b5aef9c41ddc5fe23fe41eac6317bb519c",
@@ -333,5 +333,5 @@
       "bytes": 3301
     }
   },
-  "imported_at": "2026-11-29T01:26:22.729456+00:00"
+  "imported_at": "2026-11-29T02:44:31.412973+00:00"
 }

@@ -214,12 +214,19 @@ function demoLibraryStatus(library) {
   return syncingDemoLibraries.has(library.id) ? '正在连接…' : DEMO_LIBRARY_STATES[library.state];
 }
 
+function libraryStatusBadge(library) {
+  const tone = syncingDemoLibraries.has(library.id) ? 'working' : library.state === 'connected' ? 'healthy' : 'failed';
+  return '<span class="settings-library-status" data-tone="' + tone + '">' + esc(demoLibraryStatus(library)) + '</span>';
+}
+
 function librarySettingsPage() {
   const list = demoLibraries().map(library => row(
     library.name,
-    [DEMO_LIBRARY_PROVIDERS[library.id], '本地 ' + library.documents + ' 条', demoLibraryStatus(library)].join(' · '),
+    DEMO_LIBRARY_PROVIDERS[library.id] + ' · 本地 ' + library.documents + ' 条',
     'folder',
-    'go:library-connection/' + library.id
+    'go:library-connection/' + library.id,
+    '',
+    '<span class="settings-library-tail">' + libraryStatusBadge(library) + ico('chev', 16) + '</span>'
   )).join('');
   return section('已连接资料库', group(list, '尚未添加资料库。')) +
     group(row('添加资料库', '选择来源', 'plus', 'go:library-add')) +
@@ -235,16 +242,18 @@ function libraryConnectionPage(id) {
     : '本地暂无缓存。';
   const hint = busy ? '' : library.state === 'stopped' ? '连续同步失败三次。'
     : library.state === 'reauthorize' ? '重新授权后可继续同步。' : '';
-  const status = '<div class="info' + (!busy && library.state !== 'connected' ? ' warning' : '') + '" role="status">' +
-    '<strong>' + esc(demoLibraryStatus(library)) + '</strong><br>' + esc(hint + cached) + '</div>';
+  const status = '<div class="settings-library-summary" role="status">' +
+    '<div class="settings-library-heading"><span class="settings-source-icon">' + ico('folder', 18) + '</span>' +
+    '<strong>' + esc(DEMO_LIBRARY_PROVIDERS[id]) + '</strong>' + libraryStatusBadge(library) + '</div>' +
+    '<p>' + esc(hint + cached) + '</p></div>';
   const action = library.state === 'reauthorize' ? '重新授权'
     : library.state === 'stopped' ? '重试同步' : '同步一次';
   const options = DEMO_LIBRARY_FREQUENCIES.map(([value, label]) =>
     '<option value="' + value + '"' + (library.frequency === value ? ' selected' : '') + '>' + esc(label) + '</option>'
   ).join('');
-  return section(DEMO_LIBRARY_PROVIDERS[id], status + '<div class="actions">' +
+  return section('连接状态', group(status + '<div class="settings-library-actions">' +
       (busy ? '<button type="button" class="btn" disabled>请稍候</button>' : btn(action, 'library-demo-sync:' + id, '', 'sync')) +
-    '</div>') +
+    '</div>')) +
     section('同步设置', group('<label class="setting-switch library-frequency"><strong>同步频率</strong>' +
       '<select data-library-frequency="' + id + '"' + (busy ? ' disabled' : '') + '>' + options + '</select></label>')) +
     (!busy && library.state === 'connected'

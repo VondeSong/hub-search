@@ -64,6 +64,93 @@ body:is([data-view="search"], [data-view="browse"], [data-view="tasks"], [data-v
 .browse-directory .section { margin-top: 28px; }
 .browse-directory .section-head { margin-bottom: 6px; }
 .browse-directory .section-head h2 { font-size: 15px; font-weight: 650; }
+
+/* Settings use the same compact chrome, rhythm and surfaces as browsing. */
+.settings-page .app { background: var(--surface); }
+.settings-page .top {
+  justify-content: flex-start;
+  gap: 2px;
+  min-height: calc(48px + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) 8px 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--bg);
+  backdrop-filter: none;
+}
+.settings-page .top .top-title {
+  min-width: 0;
+  color: var(--ink);
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: start;
+}
+.settings-page[data-view="settings"] .top .top-title { margin-inline: 8px auto; }
+.settings-page #content {
+  padding: 14px max(14px, env(safe-area-inset-right, 0px)) calc(20px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
+}
+.settings-page #content > .section { margin-top: 18px; }
+.settings-page #content > .section:first-child { margin-top: 0; }
+.settings-page .section-head { margin-bottom: 8px; padding-inline: 2px; }
+.settings-page .section-head h2 { color: var(--muted); font-size: .8125rem; font-weight: 650; letter-spacing: 0; }
+.settings-page .group {
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  background: var(--surface-raised);
+}
+.settings-page .section + .group { margin-top: 12px; }
+.settings-page .row { min-height: 56px; gap: 11px; padding: 10px 12px; }
+.settings-page .row strong { font-size: .9375rem; line-height: 1.4; }
+.settings-page .row small { margin-top: 2px; font-size: .8125rem; line-height: 1.4; }
+.settings-page .row .tile,
+.settings-source-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--selected);
+  color: var(--blue);
+}
+.settings-page .row[data-act="go:connections"] .tile,
+.settings-page .row[data-act="go:appearance"] .tile {
+  background: var(--surface);
+  color: var(--muted);
+}
+.settings-page .row[data-act="go:library-add"] strong { color: var(--blue); }
+.settings-page .row:focus-visible { outline-offset: -2px; }
+.settings-library-tail { display: flex; align-items: center; gap: 5px; flex: none; max-width: 45%; color: var(--muted); }
+.settings-library-status {
+  display: inline-block;
+  flex-shrink: 1;
+  min-width: 0;
+  padding: 4px 7px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: .75rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.settings-library-status[data-tone="failed"] { background: var(--warn-surface); color: var(--warn); }
+.settings-library-status[data-tone="healthy"] { background: var(--ok-surface); color: var(--ok); }
+.settings-library-status[data-tone="working"] { background: var(--selected); color: var(--blue); }
+.settings-library-summary { padding: 12px; }
+.settings-library-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.settings-library-heading strong { flex: 1; min-width: 0; font-size: .9375rem; line-height: 1.4; }
+.settings-library-summary p { margin-top: 10px; color: var(--muted); font-size: .8125rem; }
+.settings-library-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 12px; }
+.settings-page .setting-switch { min-height: 60px; padding: 10px 12px; background: transparent; }
+.settings-page .library-frequency select { min-height: 48px; background-color: var(--surface); }
+.settings-page .sync-counts {
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: var(--surface-raised);
+}
+.settings-page .sync-counts strong { font-size: 1.0625rem; }
 .review-sections { margin-top: 0; }
 body[data-view="tasks"] .task-summary { margin-top: 2px; }
 body[data-view="review"] .review-progress { margin-top: 16px; }

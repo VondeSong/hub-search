@@ -39,13 +39,13 @@ export function MobileSettingsLibraries({ spaces, indexStatus, libraryRuntime, r
       <div className="mobile-settings-group">
         {spaces.map(space => {
           const status = mobileLibraryStatus(space, indexStatus, libraryRuntime?.[space.id]);
-          return <button type="button" className="mobile-settings-row" key={space.id} onClick={() => onOpen(space.id)}>
+          return <button type="button" className="mobile-settings-row mobile-settings-library-row" key={space.id} onClick={() => onOpen(space.id)}>
             <span className="mobile-settings-row-icon">{renderLibraryIcon(space)}</span>
             <span className="mobile-settings-row-copy">
               <strong>{space.name}</strong>
               <small>{providerName(space.provider)} · 本地 {space.documentCount} {space.provider === "dida365" ? "项" : "篇"}</small>
-              <small className="mobile-library-status" data-tone={status.tone}>{status.label}</small>
             </span>
+            <small className="mobile-library-status mobile-status-chip" data-tone={status.tone}>{status.label}</small>
             <ChevronRight size={16} aria-hidden="true" />
           </button>;
         })}
@@ -53,7 +53,7 @@ export function MobileSettingsLibraries({ spaces, indexStatus, libraryRuntime, r
       </div>
     </section>
     <div className="mobile-settings-group">
-      <button type="button" className="mobile-settings-row" onClick={onAdd}>
+      <button type="button" className="mobile-settings-row mobile-settings-add" onClick={onAdd}>
         <span className="mobile-settings-row-icon"><Plus size={17} aria-hidden="true" /></span>
         <span className="mobile-settings-row-copy"><strong>添加资料库</strong><small>选择来源</small></span>
         <ChevronRight size={16} aria-hidden="true" />

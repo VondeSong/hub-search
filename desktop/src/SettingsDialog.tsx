@@ -41,8 +41,8 @@ type SettingsCategoryMeta = {
 };
 
 const MOBILE_SETTINGS_COPY: Record<string, [string, string]> = {
-  libraries: ["资料库", "管理来源连接、同步频率和授权"],
-  cloud: ["云同步", "速记、阅读、闪卡与异常重试"],
+  libraries: ["资料库", "来源连接与同步频率"],
+  cloud: ["云同步", "速记、阅读与闪卡"],
   general: ["通用与外观", "页面外观、阅读和操作偏好"],
   display: ["外观与阅读", "页面底色、字号与阅读偏好"],
   behavior: ["操作", "调整手机上的操作方式"],
@@ -402,7 +402,7 @@ export function SettingsDialog({
                   <div className="mobile-settings-group">
                     {group.map(({ value, label, desc, Icon }) => {
                       const [title, description] = MOBILE_SETTINGS_COPY[value] ?? [label, desc];
-                      return <button type="button" key={value} className="mobile-settings-row" onClick={() => onOpenMobilePage?.({ category: value })}>
+                      return <button type="button" key={value} className="mobile-settings-row" data-settings-category={value} onClick={() => onOpenMobilePage?.({ category: value })}>
                         <span className="mobile-settings-row-icon"><Icon size={17} aria-hidden="true" /></span>
                         <span className="mobile-settings-row-copy"><strong>{title}</strong><small>{description}</small></span>
                         <ChevronRight size={16} aria-hidden="true" />

@@ -228,7 +228,7 @@ export function ManagedSpacesSection({
           if (space && file) void Promise.resolve(updateLibraryIcon(space, file)).catch(reason => publishCodexNotice(String(reason), "error", 10000));
         }}
       />
-      {spaces.length > 0 && <div className="managed-spaces settings-category libraries">{spaces.map((space) => {
+      {spaces.length > 0 && <div className={`managed-spaces settings-category libraries${mobileDetail ? " mobile-library-details" : ""}`}>{spaces.map((space) => {
         const watchStatus = indexStatus?.obsidianWatchers.find((status) => status.libraryId === space.id);
         const exportPanelOpen = exportSpaceId === space.id;
         const runtime = libraryRuntime[space.id];
@@ -246,7 +246,28 @@ export function ManagedSpacesSection({
         const retryRemove = runtime?.state === "removing" && Boolean(runtime.lastError);
         const busy = Boolean(acceptingLibrary[space.id]) || removing;
         const moreOpen = moreSpaceId === space.id;
-        return <Fragment key={space.id}><div data-library-manager={space.id} className={`managed-space ${exportPanelOpen ? "export-active" : ""}`}>
+        const documentLabel = space.documentCount === 0 && !space.lastSync
+          ? "尚未同步"
+          : `本地 ${space.documentCount} ${space.provider === "dida365" ? "项" : "篇"}`;
+        const statusTone = acceptingLibrary[space.id] ? "working" : feishuAuthorizationRejected ? "failed" : mobileStatus?.tone;
+        const statusLabel = acceptingLibrary[space.id] ? "正在提交请求…"
+          : feishuAuthorizationRejected ? (mobileDetail ? "授权未通过" : "同步失败 · 本地内容仍可查看")
+          : mobileStatus?.tone === "offline" ? connectionLabel : mobileStatus?.label ?? libraryRuntimeLabel(runtime);
+        const schedule = <LibrarySyncSchedule libraryId={space.id} name={space.name} disabled={removing} />;
+        const pauseAction = controlLibrary && (
+          <button className="library-main-action" title={paused ? "继续资料库后台处理" : "暂停资料库后台处理"} disabled={busy || runtime?.state === "pausing"} onClick={() => void Promise.resolve(controlLibrary(space, paused ? "resume" : "pause")).catch(() => undefined)}>
+            {paused ? <Play size={14} /> : <Pause size={14} />}
+            <span>{paused ? "继续" : runtime?.state === "pausing" ? "暂停中" : "暂停"}</span>
+          </button>
+        );
+        const syncAction = controlLibrary && (
+          <button className={`library-main-action${mobileDetail && !feishuAuthorizationRejected ? " mobile-library-primary" : ""}`}
+            title={paused ? "此资料库已暂停，请先继续" : space.connected ? "提交一次后台同步" : "尝试恢复已保存的授权并更新资料"}
+            disabled={busy || paused || runtime?.state === "pausing"} onClick={() => void Promise.resolve(controlLibrary(space, "sync")).catch(() => undefined)}>
+            <RotateCcw size={14} /><span>{retrySync ? "重试同步" : "同步一次"}</span>
+          </button>
+        );
+        const card = <div data-library-manager={space.id} className={`managed-space ${exportPanelOpen ? "export-active" : ""}`}>
           {renderLibraryIcon(space)}
           <span>
             {renamingLibraryId === space.id
@@ -264,20 +285,25 @@ export function ManagedSpacesSection({
                   <button title="保存名称" disabled={!libraryNameDraft.trim()} onClick={() => void saveLibraryName()}><Check size={14} /></button>
                   <button title="取消" onClick={() => { setRenamingLibraryId(""); setLibraryNameDraft(""); }}><X size={14} /></button>
                 </span>
-              : !mobileDetail && <strong>{space.name}</strong>}
-            <small>{providerName(space.provider)} · {space.documentCount === 0 && !space.lastSync ? "尚未同步" : `本地 ${space.documentCount} ${space.provider === "dida365" ? "项" : "篇"}`}{cachedAvailable && "仍可查看"} · {connectionLabel}</small>
-            <small className={`library-runtime mobile-library-status ${runtime?.state || ""}`} data-tone={mobileStatus?.tone} title={runtime?.lastError}>{acceptingLibrary[space.id] ? "正在提交请求…" : feishuAuthorizationRejected ? "同步失败 · 本地内容仍可查看" : mobileStatus?.label ?? libraryRuntimeLabel(runtime)}</small>
+              : <strong>{mobileDetail ? providerName(space.provider) : space.name}</strong>}
+            <small>{mobileDetail ? <>{documentLabel}{cachedAvailable && "仍可查看"}</> : `${providerName(space.provider)} · ${documentLabel} · ${connectionLabel}`}</small>
+            <small className={`library-runtime mobile-library-status ${mobileDetail ? "mobile-status-chip " : ""}${runtime?.state || ""}`}
+              data-tone={statusTone} aria-live={mobileDetail ? "polite" : undefined} title={runtime?.lastError}>{statusLabel}</small>
             {space.provider === "obsidian" && <small className={`watch-status ${!paused && !removing && runtime?.state !== "pausing" && watchStatus && !watchStatus.watching ? "error" : ""}`} title={!paused && !removing ? watchStatus?.lastError : undefined}>{paused || runtime?.state === "pausing" ? "文件监控已暂停" : removing ? "正在关闭文件监控" : obsidianWatchLabel(watchStatus)}</small>}
             {space.provider === "obsidian" && space.location && <small className="library-location" title={space.location}>{space.location}</small>}
             {space.provider === "obsidian" && !space.connected && relocateObsidian && <button className="maintenance-button library-relocate-action" disabled={relocatingLibraryId === space.id || removing || runtime?.state === "pausing"} onClick={() => void relocateObsidian(space)}><FolderOpen size={14} /><span>{relocatingLibraryId === space.id ? "正在更新位置…" : "重新定位文件夹"}</span></button>}
           </span>
           <span className="managed-space-actions">
-            <LibrarySyncSchedule libraryId={space.id} name={space.name} disabled={removing} />
-            {reconnectAvailable && onReconnect && <button className="library-main-action" disabled={busy} type="button" onClick={() => onReconnect(space)}>重新连接</button>}
-            {controlLibrary && <><button className="library-main-action" title={paused ? "继续资料库后台处理" : "暂停资料库后台处理"} disabled={busy || runtime?.state === "pausing"} onClick={() => void Promise.resolve(controlLibrary(space, paused ? "resume" : "pause")).catch(() => undefined)}>{paused ? <Play size={14} /> : <Pause size={14} />}<span>{paused ? "继续" : runtime?.state === "pausing" ? "暂停中" : "暂停"}</span></button><button className="library-main-action" title={paused ? "此资料库已暂停，请先继续" : space.connected ? "提交一次后台同步" : "尝试恢复已保存的授权并更新资料"} disabled={busy || paused || runtime?.state === "pausing"} onClick={() => void Promise.resolve(controlLibrary(space, "sync")).catch(() => undefined)}><RotateCcw size={14} /><span>{retrySync ? "重试同步" : "同步一次"}</span></button></>}
+            {!mobileDetail && schedule}
+            {mobileDetail && !feishuAuthorizationRejected && syncAction}
+            {reconnectAvailable && onReconnect && <button className={`library-main-action${feishuAuthorizationRejected ? " mobile-library-primary" : ""}`} disabled={busy} type="button" onClick={() => onReconnect(space)}>重新连接</button>}
+            {pauseAction}
+            {(!mobileDetail || feishuAuthorizationRejected) && syncAction}
             <button className="library-main-action" title="更多资料库设置" aria-label={`更多资料库设置 · ${space.name}`} aria-expanded={moreOpen} disabled={removing && !retryRemove} onClick={() => setMoreSpaceId(moreOpen ? "" : space.id)}><MoreHorizontal size={18} /></button>
           </span>
-        </div>
+        </div>;
+        return <Fragment key={space.id}>
+        {mobileDetail ? <section className="mobile-settings-section"><h3>连接状态</h3>{card}</section> : card}
         {moreOpen && <section data-library-manager={space.id} className="library-management-panel" aria-label={`资料库管理 · ${space.name}`}>
           <div className="library-management-panel-actions">
             {renamingLibraryId !== space.id && <button className="maintenance-button" title="修改资料库显示名称" disabled={removing} onClick={() => beginRenameLibrary(space)}><Pencil size={15} /> 修改名称</button>}
@@ -298,6 +324,7 @@ export function ManagedSpacesSection({
           <div className="library-management-status"><strong>当前处理状态</strong><span>{libraryRuntimeLabel(runtime)}</span>{runtime?.phase && <small>阶段：{libraryPhaseLabel(runtime.phase)}</small>}{runtime && <small>已受理操作 {runtime.activeOperations} 项，其中排队 {runtime.pending} 项</small>}{runtime?.lastError && <small>最近错误：{runtime.lastError}</small>}{controlLibrary && runtime?.state === "running" && <button className="maintenance-button" onClick={() => void Promise.resolve(controlLibrary(space, "cancel")).catch(() => undefined)}>取消当前处理并保持暂停</button>}</div>
           <div className="library-management-panel-actions"><button className="maintenance-button" title="移除本地资料库索引" disabled={Boolean(acceptingLibrary[space.id]) || (removing && !retryRemove)} onClick={() => void Promise.resolve(removeSpace(space)).catch(() => undefined)}><Trash2 size={16} /> {retryRemove ? "重试移除" : "移除资料库…"}</button><small>确认后移除 Hub 中的资料库登记与本地索引；原文件和云端内容保留。</small></div>
         </section>}
+        {mobileDetail && <section className="mobile-settings-section"><h3>同步设置</h3><div className="mobile-settings-group">{schedule}</div></section>}
         {allowVaultExport && exportPanelOpen && <section data-library-manager={space.id} className="vault-export-panel" aria-labelledby={`vault-export-title-${space.id}`}>
           <header>
             <span><BookOpen size={18} /><span><strong id={`vault-export-title-${space.id}`}>备份与恢复 · {space.name}</strong><small>立即备份与自动备份使用同一位置。全部原始数据和附件核验通过后，更新同一个 Obsidian 库。历史版本和权限不包含。</small></span></span>

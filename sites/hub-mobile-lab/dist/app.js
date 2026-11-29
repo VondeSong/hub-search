@@ -322,6 +322,7 @@ function render(restore=false){
  const isStudy=p==='study'&&allReviewCards().some(c=>(st.studyDeck==='全部'||c.deck===st.studyDeck)&&!st.reviewed.includes(c.id));
  const settingsPageActive=['settings','library-settings','library-connection','library-add'].includes(p) ||
    (['sync','connections','appearance'].includes(p) && history.state?.from==='settings');
+ document.body.classList.toggle('settings-page',settingsPageActive);
  document.body.classList.toggle('focus-session',isStudy);$('#tabs').hidden=isStudy||settingsPageActive||p==='agent-chat'||p==='widgets'||['logs','journal-search','journal-select','journal-edit','journal-record'].includes(p);
  const brand='<span class="brand">Hub <span class="sample-label">示例资料</span></span>';
  if(isTab||p==='agent')$('#header').innerHTML=mobileRootHeader(p==='agent'?'agents':p);
@@ -333,7 +334,10 @@ function render(restore=false){
  else if(p==='journal-edit')$('#header').innerHTML=journalEditorHeader(id);
  else if(p==='journal-record')$('#header').innerHTML=iconBtn('返回日志','back','back')+'<span class="top-title">日志详情</span>'+iconBtn('记录操作','journal-menu:'+id,'more');
  else if(p==='widgets')$('#header').innerHTML=plain('返回 Hub','back','back')+brand+iconBtn('添加到手机的说明','widget-help','info');
- else if(settingsPageActive)$('#header').innerHTML=iconBtn('返回','back','back')+'<h1 class="top-title">'+esc(p==='library-connection'?(demoLibrary(id)?.name||routes[p]):routes[p])+'</h1><span class="icon-btn" aria-hidden="true"></span>';
+ else if(settingsPageActive) {
+   const title='<h1 class="top-title">'+esc(p==='library-connection'?(demoLibrary(id)?.name||routes[p]):routes[p])+'</h1>';
+   $('#header').innerHTML=p==='settings'?title+iconBtn('关闭设置','back','close'):iconBtn('返回','back','back')+title;
+ }
  else if(p==='doc'||p==='note')$('#header').innerHTML=iconBtn('返回','back','back')+'<span class="top-title">'+(p==='note'?'本地笔记':'资料')+'</span><div class="top-actions">'+iconBtn('资料出处','doc-source:'+id,'link')+iconBtn('更多操作','doc-tools:'+id,'more')+'</div>';
  else $('#header').innerHTML=iconBtn('返回','back','back')+'<h1 class="top-title">'+routes[p]+'</h1>'+iconBtn('快速速记','quick-capture:note','plus');
  const selected=['agent','agents','agent-chat','agent-connection'].includes(p)?'agents':isTab?p:history.state?.tab||tabFor(p);
