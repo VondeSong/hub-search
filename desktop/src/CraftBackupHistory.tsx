@@ -396,9 +396,9 @@ export function CraftBackupHistory({
                       }
                       onClick={() =>
                         void run("正在打开正常阅读库…", async () => {
-                          await invoke("open_craft_export_in_obsidian", {
+                          setMessage(await invoke<string>("open_craft_export_in_obsidian", {
                             path: history.reading!.vaultPath,
-                          });
+                          }));
                         })
                       }
                     >
@@ -523,9 +523,9 @@ export function CraftBackupHistory({
                       disabled={busy || disabled}
                       onClick={() =>
                         void run("正在 Obsidian 中打开阅读副本…", async () => {
-                          await invoke("open_craft_export_in_obsidian", {
+                          setMessage(await invoke<string>("open_craft_export_in_obsidian", {
                             path: copyPath,
-                          });
+                          }));
                         })
                       }
                     >
@@ -762,9 +762,9 @@ export function CraftBackupHistory({
                       disabled={busy || disabled}
                       onClick={() =>
                         void run("正在 Obsidian 中打开副本…", async () => {
-                          await invoke("open_craft_export_in_obsidian", {
+                          setMessage(await invoke<string>("open_craft_export_in_obsidian", {
                             path: restoreOutcome.destination,
-                          });
+                          }));
                         })
                       }
                     >

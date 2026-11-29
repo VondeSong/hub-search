@@ -35,7 +35,7 @@ it("keeps incomplete reading export separate from restore and automatic backup",
   mocks.invoke.mockImplementation(async (command:string) => {
     if(command==="craft_backup_history") return value;
     if(command==="export_craft_reading_copy") return {destination:"E:/reading/独立副本",backupComplete:false,exportedDocuments:2,skippedDocuments:0,failedAttachments:1,conflicts:0};
-    if(command==="open_craft_export_in_obsidian") return undefined;
+    if(command==="open_craft_export_in_obsidian") return "请在仓库管理器选择 E:/reading/独立副本";
     throw new Error(`unexpected command: ${command}`);
   });
   await act(async () => root.render(<CraftBackupHistory libraryId="space"/>));
@@ -47,6 +47,7 @@ it("keeps incomplete reading export separate from restore and automatic backup",
   expect(container.textContent).toContain("这不是完整恢复点");
   expect(container.textContent).toContain("1 件附件不可用");
   await click("打开阅读副本（有缺项）");
+  expect(container.textContent).toContain("请在仓库管理器选择 E:/reading/独立副本");
   expect(mocks.invoke).toHaveBeenCalledWith("open_craft_export_in_obsidian",{path:"E:/reading/独立副本"});
   expect(mocks.invoke.mock.calls.map(c=>c[0])).not.toContain("restore_craft_backup");
 });

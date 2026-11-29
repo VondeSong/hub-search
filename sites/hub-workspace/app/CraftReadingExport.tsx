@@ -310,7 +310,7 @@ export function CraftReadingExport({
               disabled={running || !normalVaultAvailable}
               onClick={() =>
                 setStatusMessage(
-                  `演示：已在 Obsidian 打开当前正常阅读库（${activeNormalVaultPath}）。桌面端打开前会再次校验 .obsidian 与清单 v7。`,
+                  `演示：已向 Obsidian 发送打开请求（${activeNormalVaultPath}）。首次打开需在仓库管理器中选择该目录。`,
                 )
               }
             >
@@ -637,7 +637,7 @@ export function CraftReadingExport({
                   className="ce-btn ce-primary"
                   onClick={() =>
                     setStatusMessage(
-                      `演示：已在 Obsidian 打开${outcome.backupComplete ? "完整阅读库" : "独立缺项阅读副本"}（${outcome.destination}）。`,
+                      `演示：已打开 Obsidian 仓库管理器。首次打开，请选「打开本地仓库」，再选择 ${outcome.destination}。`,
                     )
                   }
                 >

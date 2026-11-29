@@ -12132,41 +12132,23 @@ fn obsidian_registry_path_matches(stored: &str, requested: &Path) -> bool {
         || (cfg!(windows) && stored.eq_ignore_ascii_case(&requested))
 }
 
-fn register_obsidian_vault_in_config(
-    config: &mut Value,
-    vault_path: &Path,
-) -> Result<String, String> {
-    let root = config
-        .as_object_mut()
-        .ok_or_else(|| "Obsidian 配置格式无效".to_string())?;
-    let vaults = root
-        .entry("vaults".to_string())
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or_else(|| "Obsidian Vault 列表格式无效".to_string())?;
-    let path_text = sources::display_local_path(vault_path);
-    if let Some((id, _)) = vaults.iter().find(|(_, entry)| {
-        entry
-            .get("path")
-            .and_then(Value::as_str)
-            .is_some_and(|path| obsidian_registry_path_matches(path, vault_path))
-    }) {
-        return Ok(id.clone());
-    }
-    let normalized = if cfg!(windows) {
-        path_text.to_ascii_lowercase()
-    } else {
-        path_text.clone()
-    };
-    let id = format!("{:x}", Sha256::digest(normalized.as_bytes()))[..16].to_string();
-    vaults.insert(
-        id.clone(),
-        json!({
-            "path": path_text,
-            "ts": now_timestamp().saturating_mul(1000)
-        }),
-    );
-    Ok(id)
+fn known_obsidian_vault_id(config: &Value, vault_path: &Path) -> Option<String> {
+    let vaults = config.get("vaults")?.as_object()?;
+    vaults.iter().find_map(|(id, entry)| {
+        let stored = entry.get("path")?.as_str()?;
+        if !obsidian_registry_path_matches(stored, vault_path) {
+            return None;
+        }
+        // Older Hub versions inserted path-derived IDs that a running Obsidian may never have loaded.
+        let legacy_path = if cfg!(windows) {
+            stored.to_ascii_lowercase()
+        } else {
+            stored.to_owned()
+        };
+        let legacy_hash = format!("{:x}", Sha256::digest(legacy_path.as_bytes()));
+        (id != &legacy_hash[..16] || entry.get("open") == Some(&Value::Bool(true)))
+            .then(|| id.clone())
+    })
 }
 
 #[cfg(windows)]
@@ -12195,42 +12177,8 @@ fn obsidian_registry_path() -> Result<PathBuf, String> {
     Err("当前平台暂不支持自动登记 Obsidian Vault，请在 Obsidian 中选择“打开本地库”".to_string())
 }
 
-fn register_obsidian_vault(vault_path: &Path) -> Result<String, String> {
-    let registry_path = obsidian_registry_path()?;
-    let original = fs::read(&registry_path)
-        .map_err(|_| "未找到 Obsidian 配置，请先安装并启动一次 Obsidian".to_string())?;
-    let mut config = serde_json::from_slice::<Value>(&original)
-        .map_err(|error| format!("无法读取 Obsidian Vault 列表：{error}"))?;
-    let existing_id = config
-        .get("vaults")
-        .and_then(Value::as_object)
-        .and_then(|vaults| {
-            vaults.iter().find_map(|(id, entry)| {
-                entry
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .filter(|path| obsidian_registry_path_matches(path, vault_path))
-                    .map(|_| id.clone())
-            })
-        });
-    if let Some(id) = existing_id {
-        return Ok(id);
-    }
-    let id = register_obsidian_vault_in_config(&mut config, vault_path)?;
-    let updated = serde_json::to_vec(&config)
-        .map_err(|error| format!("无法生成 Obsidian Vault 配置：{error}"))?;
-    let backup_path = registry_path.with_extension("json.hub-backup");
-    if !backup_path.exists() {
-        fs::write(&backup_path, &original)
-            .map_err(|error| format!("无法备份 Obsidian 配置：{error}"))?;
-    }
-    data_portability::atomic_write(&registry_path, &updated)
-        .map_err(|error| format!("无法登记 Obsidian Vault：{error}"))?;
-    Ok(id)
-}
-
 #[tauri::command]
-fn open_craft_export_in_obsidian(app: AppHandle, path: String) -> Result<(), String> {
+fn open_craft_export_in_obsidian(app: AppHandle, path: String) -> Result<String, String> {
     let vault = PathBuf::from(path.trim())
         .canonicalize()
         .map_err(|error| format!("无法访问导出的 Vault：{error}"))?;
@@ -12239,10 +12187,28 @@ fn open_craft_export_in_obsidian(app: AppHandle, path: String) -> Result<(), Str
     {
         return Err("所选目录不是 Hub 生成的 Obsidian Vault".to_string());
     }
-    let vault_id = register_obsidian_vault(&vault)?;
-    let encoded =
-        percent_encoding::utf8_percent_encode(&vault_id, percent_encoding::NON_ALPHANUMERIC);
-    open_external(&app, &format!("obsidian://open?vault={encoded}"))
+    let known_id = obsidian_registry_path()
+        .ok()
+        .and_then(|path| fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .and_then(|config| known_obsidian_vault_id(&config, &vault));
+    let folder = sources::display_local_path(&vault);
+    let (uri, message) = match known_id {
+        Some(id) => {
+            let encoded =
+                percent_encoding::utf8_percent_encode(&id, percent_encoding::NON_ALPHANUMERIC);
+            (
+                format!("obsidian://open?vault={encoded}"),
+                format!("已发送打开请求。如果仓库未出现，请在 Obsidian 仓库管理器中选择“打开本地仓库”，然后选择 {folder}"),
+            )
+        }
+        None => (
+            "obsidian://choose-vault".to_string(),
+            format!("请在 Obsidian 仓库管理器中选择“打开本地仓库”，然后选择 {folder}"),
+        ),
+    };
+    open_external(&app, &uri).map_err(|error| format!("{error}。可手动打开本地仓库 {folder}"))?;
+    Ok(message)
 }
 
 struct ExistingCraftAttachment {
@@ -35405,31 +35371,17 @@ mod tests {
     }
 
     #[test]
-    fn obsidian_vault_registration_preserves_existing_vaults_and_is_stable() {
-        let mut config = json!({
-            "vaults": {
-                "existing-vault": { "path": "D:\\Notes", "open": true }
-            },
-            "frame": "hidden"
-        });
-        let path = Path::new(r"D:\Exports\Craft Vault");
-        let id = register_obsidian_vault_in_config(&mut config, path).unwrap();
-        let repeated = register_obsidian_vault_in_config(&mut config, path).unwrap();
-        #[cfg(windows)]
+    fn obsidian_vault_lookup_skips_unknown_and_legacy_entries() {
+        let path = Path::new("exports");
+        let legacy = format!("{:x}", Sha256::digest(b"exports"))[..16].to_owned();
+        let mut config = json!({"vaults": {legacy: {"path": "exports"}}});
+        assert_eq!(known_obsidian_vault_id(&config, path), None);
+        assert_eq!(known_obsidian_vault_id(&config, Path::new("other")), None);
+        config["vaults"]["existing-id"] = json!({"path": "exports"});
         assert_eq!(
-            register_obsidian_vault_in_config(&mut config, Path::new(r"\\?\D:\notes")).unwrap(),
-            "existing-vault"
+            known_obsidian_vault_id(&config, path).as_deref(),
+            Some("existing-id")
         );
-
-        assert_eq!(id, repeated);
-        assert_eq!(id.len(), 16);
-        assert_eq!(config["frame"], "hidden");
-        assert_eq!(config["vaults"]["existing-vault"]["open"], true);
-        assert_eq!(
-            config["vaults"][&id]["path"].as_str(),
-            Some(path.to_string_lossy().as_ref())
-        );
-        assert_eq!(config["vaults"].as_object().unwrap().len(), 2);
     }
 
     #[test]

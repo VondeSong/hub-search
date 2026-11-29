@@ -242,7 +242,7 @@ export function useStorageMaintenance({ statusSpaceId, refreshStatus, settingsOp
       if (summary.issues.length) setExportError(summary.issues.map(issue => issue.message).join("；"));
       if (request.openAfterExport && !summary.failedAttachments) {
         try {
-          await invoke("open_craft_export_in_obsidian", { path: summary.destination });
+          message += " " + await invoke<string>("open_craft_export_in_obsidian", { path: summary.destination });
         } catch (reason) {
           message += ` Vault 已创建，但未能自动打开 Obsidian：${String(reason)}`;
         }
@@ -262,11 +262,12 @@ export function useStorageMaintenance({ statusSpaceId, refreshStatus, settingsOp
     if (!lastExportPath) return;
     setExportError("");
     try {
-      await invoke("open_craft_export_in_obsidian", { path: lastExportPath });
+      const guidance = await invoke<string>("open_craft_export_in_obsidian", { path: lastExportPath });
+      setMaintenanceMessage(lastExportSummary ? formatCraftExportOutcomeMessage(lastExportSummary) + " " + guidance : guidance);
     } catch (reason) {
       setExportError(String(reason));
     }
-  }, [lastExportPath]);
+  }, [lastExportPath, lastExportSummary]);
 
   useEffect(() => {
     let disposed = false;
