@@ -32,11 +32,13 @@ function ParagraphInput({
   sourceBlockId,
   change,
   finish,
+  report,
 }: {
   row: Row;
   sourceBlockId: string;
   change: (text: string) => void;
   finish: () => void;
+  report: (message: string) => void;
 }) {
   const editor = useEditor({
     extensions: schema,
@@ -52,6 +54,16 @@ function ParagraphInput({
     },
     autofocus: "end",
     editorProps: {
+      handlePaste: (_view, event, slice) => {
+        const data = event.clipboardData;
+        const html = data?.getData("text/html") || "";
+        if (slice.content.childCount > 1 || /[\r\n]/.test(data?.getData("text/plain") || "") ||
+            (html.match(/<(?:p|div|li|h[1-6])\b/gi)?.length ?? 0) > 1 || /<(?:br|hr)\b/i.test(html)) {
+          report("每个块只支持一段文字，请分段粘贴。");
+          return true;
+        }
+        return false;
+      },
       attributes: {
         role: "textbox",
         "aria-label": "编辑段落",
@@ -92,6 +104,8 @@ export default function PreviewBlockEditor({
   const [confirmReload, setConfirmReload] = useState(false);
   const [active, setActive] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
+  const region = useRef<HTMLElement>(null);
+  const [receipt, setReceipt] = useState("");
   const drag = useRef<number | null>(null);
   const history = useRef<Row[][]>([]);
   const composing = useRef(false);
@@ -107,7 +121,7 @@ export default function PreviewBlockEditor({
         if (live) {
           current.current = next;
           setDraft(next);
-          if (stored) setMessage("已恢复草稿，提交时将核对原件");
+          if (stored) setMessage("已恢复本地草稿");
         }
       } catch (error) {
         if (live) setMessage(String(error));
@@ -122,6 +136,7 @@ export default function PreviewBlockEditor({
     const previous = current.current;
     if (!previous) return;
     if (!undo) history.current = [...history.current.slice(-49), previous.rows];
+    setReceipt("");
     const next = { ...previous, rows };
     current.current = next;
     setDraft(next);
@@ -145,37 +160,52 @@ export default function PreviewBlockEditor({
     const rows = current.current!.rows.slice();
     rows.splice(to, 0, rows.splice(from, 1)[0]);
     apply(rows);
+    region.current?.focus();
   }
   async function save() {
     if (!current.current || pending || composing.current) return;
     setActive(null);
     setPending(true);
     try {
+      if (provider === "craft") {
+        userProfileStorage.setItem(key, JSON.stringify(current.current));
+        await flushUserProfileStorage();
+        setReceipt("本地草稿已保存");
+        setMessage("");
+        await invoke("open_result", {libraryId, documentId, pageId, blockId: pageId});
+        return;
+      }
       await flushUserProfileStorage();
-      await invoke(
-        provider === "craft"
-          ? "commit_craft_preview_blocks"
-          : "commit_preview_blocks",
-        { libraryId, documentId, pageId, ...current.current },
-      );
-      window.dispatchEvent(new Event("hub:preview-blocks-committed"));
-      userProfileStorage.removeItem(key);
+      const saved = await invoke<string>("commit_preview_blocks", {libraryId, documentId, ...current.current});
+      setReceipt(saved || "原件已保存");
+      current.current = null;
+      setDraft(null);
       history.current = [];
-      const fresh = await invoke<Draft>(loadCommand, {
-        libraryId,
-        documentId,
-        pageId,
-      });
-      current.current = fresh;
-      setDraft(fresh);
-      setMessage("原件已回读，索引已刷新");
+      userProfileStorage.removeItem(key);
+      window.dispatchEvent(new Event("hub:preview-blocks-committed"));
+      await readSaved();
     } catch (error) {
       setMessage(String(error));
     } finally {
       setPending(false);
     }
   }
+  async function readSaved() {
+    try {
+      const fresh = await invoke<Draft>(loadCommand, { libraryId, documentId, pageId });
+      current.current = fresh;
+      setDraft(fresh);
+      setMessage("已读取最新原件");
+    } catch (error) {
+      setMessage("读取最新原件失败：" + String(error));
+    }
+  }
   async function reload() {
+    if (receipt && !draft) {
+      setPending(true);
+      try { await readSaved(); } finally { setPending(false); }
+      return;
+    }
     if (!confirmReload) {
       setConfirmReload(true);
       return;
@@ -209,6 +239,8 @@ export default function PreviewBlockEditor({
   }
   return (
     <section
+      ref={region}
+      tabIndex={-1}
       className="preview-block-editor"
       aria-label="原件块编辑"
       onKeyDownCapture={(event) => {
@@ -237,21 +269,22 @@ export default function PreviewBlockEditor({
       }}
     >
       <fieldset disabled={pending}>
-        <legend>编辑原件</legend>
+        <legend>{provider === "craft" ? "Craft 本地草稿" : "编辑原件"}</legend>
+        {provider === "craft" && <p>修改保存在 Hub。请在 Craft 原文核对并应用。</p>}
         <button onClick={onClose}>返回阅读</button>
         <button disabled={!history.current.length} onClick={undo}>
           撤销
         </button>
         <button disabled={!draft} onClick={() => void save()}>
-          提交修改
+          {provider === "craft" ? "保存草稿并打开 Craft 原文" : "提交修改"}
         </button>
         <button onClick={() => void reload()}>
-          {confirmReload ? "确认用原件替换草稿" : "重新读取原件"}
+          {receipt && !draft ? "重试读取原件" : confirmReload ? "确认用原件替换草稿" : "重新读取原件"}
         </button>
         {confirmReload && (
           <button onClick={() => setConfirmReload(false)}>保留草稿</button>
         )}
-        <div role="status">{message || (!draft ? "正在读取原件…" : "")}</div>
+        <div role="status">{receipt && receipt + "。"}{message || (!draft ? "正在读取原件…" : "")}</div>
         {draft?.rows.map((row, i) =>
           row.group === null ? (
             <pre
@@ -318,6 +351,7 @@ export default function PreviewBlockEditor({
                 <ParagraphInput
                   row={row}
                   sourceBlockId={draft.base?.[row.id]?.id ?? String(row.id)}
+                  report={setMessage}
                   finish={() => setActive(null)}
                   change={(text) =>
                     apply(

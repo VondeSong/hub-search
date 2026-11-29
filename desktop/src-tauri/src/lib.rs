@@ -2184,7 +2184,6 @@ fn craft_tool_call_is_retry_safe(tool_name: &str, arguments: &Value) -> bool {
         part.starts_with("tasks update ")
             || part.starts_with("tasks delete ")
             || part.starts_with("blocks delete ")
-            || part.starts_with("blocks move ")
     })
 }
 
@@ -36243,7 +36242,7 @@ mod tests {
 
     #[test]
     fn craft_write_retries_only_idempotent_task_updates() {
-        assert!(craft_tool_call_is_retry_safe(
+        assert!(!craft_tool_call_is_retry_safe(
             "craft_write",
             &json!({"command": "tasks update --task task-1 --state done; blocks move --id task-1 --targetId page-1 --position end"})
         ));

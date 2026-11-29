@@ -1,12 +1,13 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Section } from "./data";
 
 type Row = Section & { id: number };
 type Draft = { base: string; rows: Row[] };
 
-export function PreviewBlockDemo({ documentId, sections }: { documentId: string; sections: Section[] }) {
+export function PreviewBlockDemo({ documentId, provider, sections }: { provider: "craft" | "obsidian"; documentId: string; sections: Section[] }) {
   const key = "hub.preview-block-demo." + documentId;
+  const region = useRef<HTMLElement>(null);
   const initial = sections.map((section, id) => ({ ...section, id }));
   const [saved, setSaved] = useState<Row[]>(initial);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -49,10 +50,16 @@ export function PreviewBlockDemo({ documentId, sections }: { documentId: string;
     const rows = draft.rows.slice();
     rows.splice(to, 0, rows.splice(from, 1)[0]);
     persist(rows);
+    region.current?.focus();
   }
   function commit() {
     if (!draft) return;
     try {
+      if (provider === "craft") {
+        localStorage.setItem(key + ".draft", JSON.stringify(draft));
+        setMessage("草稿已保存在浏览器。桌面端会打开对应的 Craft 原文。");
+        return;
+      }
       if ((localStorage.getItem(key) ?? JSON.stringify(initial)) !== draft.base) {
         setConflict(true); setMessage("示例来源已变化，草稿已保留。"); return;
       }
@@ -71,8 +78,12 @@ export function PreviewBlockDemo({ documentId, sections }: { documentId: string;
     } catch { setMessage("无法读取最新示例，草稿已保留"); }
   }
   const rows = draft?.rows ?? saved;
-  return <section aria-label="正文块">
-    {draft ? <div><button onClick={commit}>提交示例</button>
+  return <section ref={region} tabIndex={-1} aria-label="正文块" onKeyDown={e => {
+    if (draft && history.length && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault(); persist(history[history.length - 1], true);
+    }
+  }}>
+    {draft ? <div><button onClick={commit}>{provider === "craft" ? "保存 Craft 本地草稿" : "提交示例"}</button>
       <button disabled={!history.length} onClick={() => persist(history[history.length - 1], true)}>撤销</button>
       <button onClick={() => setDraft(null)}>返回阅读</button></div> : <button onClick={open}>编辑正文块</button>}
     <div role="status">{message}</div>
@@ -87,7 +98,7 @@ export function PreviewBlockDemo({ documentId, sections }: { documentId: string;
       <button disabled={!movable(i, i-1)} onClick={() => move(i, i-1)}>上移</button>
       <button disabled={!movable(i, i+1)} onClick={() => move(i, i+1)}>下移</button>
       <textarea aria-label={`第 ${i+1} 块正文`} value={row.text ?? ""} style={{ width: "100%" }}
-        onChange={e => persist(rows.map(r => r.id === row.id ? { ...r, text: e.target.value } : r))}/>
+        onChange={e => { if (/[\r\n]/.test(e.target.value)) { setMessage("每个块只支持一段文字，请分段输入。"); return; } persist(rows.map(r => r.id === row.id ? { ...r, text: e.target.value } : r)); }}/>
     </div> : <div key={row.id}>{draft && <small>只读块</small>}
       {row.type === "h2" ? <h2>{row.text}</h2> : row.items ? <ul>{row.items.map((item,j) => <li key={j}>{item}</li>)}</ul> :
         row.type === "quote" ? <blockquote>{row.text}</blockquote> : row.type === "callout" ? <aside className="lb-callout">{row.text}</aside> : <p>{row.text}</p>}

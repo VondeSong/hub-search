@@ -58,6 +58,7 @@ fn ranges(body: &str) -> Vec<Range<usize>> {
 
 fn plain(s: &str) -> bool {
     !s.is_empty()
+        && !s.contains("==")
         && s.trim() == s
         && !s
             .chars()
@@ -119,7 +120,7 @@ pub(crate) async fn commit_preview_blocks(
     version: String,
     identity: String,
     rows: Vec<Block>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let db = database_path(&app)?;
     let c = open_database(&db)?;
     let base = files::snapshot(&c, &library_id, &document_id)?;
@@ -170,7 +171,7 @@ pub(crate) async fn commit_preview_blocks(
         }
         let after = format!("{prefix}{result}");
         if after == base.before {
-            return Ok(());
+            return Ok("原件无修改".into());
         }
         let mut locked = files::LockedNote::open(&c, &base)?;
         c.execute(
@@ -188,9 +189,14 @@ pub(crate) async fn commit_preview_blocks(
         .map_err(|e| e.to_string())?;
         locked.write(&after)?;
     }
-    sync_obsidian_changed_paths_database(&db, &library_id, &root, &HashSet::from([file]))
-        .map_err(|e| format!("原件已回读，索引待刷新：{e}"))?;
-    crate::flush_index_jobs(&app, &state).await
+    match sync_obsidian_changed_paths_database(&db, &library_id, &root, &HashSet::from([file])) {
+        Err(e) => Ok(format!("原件已保存，索引待刷新：{e}")),
+        Ok(summary) if summary.failed > 0 => Ok("原件已保存，索引刷新失败".into()),
+        Ok(_) => match crate::flush_index_jobs(&app, &state).await {
+            Ok(()) => Ok("原件已保存，目标索引状态尚未核实".into()),
+            Err(e) => Ok(format!("原件已保存，索引待刷新：{e}")),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -211,6 +217,13 @@ mod tests {
         for row in table {
             assert_eq!(&body[row.id..row.id + row.text.len()], row.text);
         }
+    }
+    #[test]
+    fn obsidian_highlights_remain_read_only() {
+        let rows = blocks("==高亮==\n\n可编辑段落");
+        assert!(rows[0].group.is_none());
+        assert!(rows[1].group.is_some());
+        assert!(!plain("段中==标记=="));
     }
     #[test]
     #[ignore = "read-only acceptance against an explicitly selected daily database"]

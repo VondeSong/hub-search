@@ -1,6 +1,5 @@
 use super::{plain, Block};
 use crate::*;
-use rusqlite::OptionalExtension;
 
 fn target(
     c: &Connection,
@@ -153,131 +152,8 @@ pub(crate) async fn load_craft_preview_blocks(
     let version = digest(&base)?;
     Ok(json!({"identity":page_id,"version":version,"rows":rows(&base),"base":base}))
 }
+// Craft exposes no atomic version/parent precondition for block updates or moves.
 #[tauri::command]
-pub(crate) async fn commit_craft_preview_blocks(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    library_id: String,
-    document_id: String,
-    page_id: String,
-    version: String,
-    base: Vec<Value>,
-    rows: Vec<Block>,
-) -> Result<(), String> {
-    let _guard = state.sync_guard.lock().await;
-    let db = database_path(&app)?;
-    let c = open_database(&db)?;
-    let candidate = target(&c, &library_id, &document_id, &page_id)?;
-    if version != digest(&base)? {
-        return Err("草稿基线损坏".into());
-    }
-    let original = self::rows(&base);
-    let mut seen = HashSet::new();
-    if original.len() != rows.len() {
-        return Err("段落数量已变化".into());
-    }
-    for (slot, r) in original.iter().zip(&rows) {
-        let old = original.get(r.id).ok_or("块身份无效")?;
-        if !seen.insert(r.id)
-            || old.group != r.group
-            || slot.group != r.group
-            || if r.group.is_none() {
-                r.id != slot.id || r.text != old.text
-            } else {
-                !craft_plain(&r.text)
-            }
-        {
-            return Err("草稿超出可编辑范围".into());
-        }
-    }
-    let session = session_for_space(&state, &library_id)?;
-    let client = reqwest::Client::new();
-    let mut expected = base.clone();
-    let mut operations = Vec::new();
-    for (pos, r) in rows.iter().enumerate() {
-        let id = base[r.id]["id"].as_str().ok_or("块身份无效")?;
-        let index = expected
-            .iter()
-            .position(|v| v["id"] == id)
-            .ok_or("来源块已移除")?;
-        if index != pos {
-            let anchor = expected[pos]["id"].as_str().ok_or("邻块身份无效")?;
-            let cmd = format!(
-                "blocks move --id {} --targetSiblingId {} --position before",
-                craft_cli_quote(id),
-                craft_cli_quote(anchor)
-            );
-            let before = digest(&expected)?;
-            let moved = expected.remove(index);
-            expected.insert(pos, moved);
-            operations.push((before, cmd, digest(&expected)?));
-        }
-        if r.group.is_some() && expected[pos]["markdown"] != r.text {
-            let cmd = format!(
-                "blocks update --json {}",
-                craft_cli_quote(&json!({"id":id,"markdown":r.text}).to_string())
-            );
-            let before = digest(&expected)?;
-            expected[pos]["markdown"] = json!(r.text);
-            operations.push((before, cmd, digest(&expected)?));
-        }
-    }
-    let proposal = digest(&(&library_id, &document_id, &page_id, &version, &rows))?;
-    c.execute_batch("CREATE TABLE IF NOT EXISTS preview_craft_receipts(proposal TEXT,step INTEGER,before_hash TEXT,after_hash TEXT,status TEXT,PRIMARY KEY(proposal,step))").map_err(|e|e.to_string())?;
-    for (step, (before, cmd, after)) in operations.iter().enumerate() {
-        let status: Option<String> = c
-            .query_row(
-                "SELECT status FROM preview_craft_receipts WHERE proposal=? AND step=?",
-                params![proposal, step],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        if status.as_deref() == Some("confirmed") {
-            continue;
-        }
-        target(&c, &library_id, &document_id, &page_id)?;
-        let current = digest(&read(&client, &session, &document_id, &page_id).await?)?;
-        if status.is_none() && current == *before {
-            c.execute(
-                "INSERT INTO preview_craft_receipts VALUES(?,?,?,?,'pending')",
-                params![proposal, step, before, after],
-            )
-            .map_err(|e| e.to_string())?;
-            let sent = call_craft_tool_raw(
-                &client,
-                &session,
-                "craft_write",
-                json!({"command":cmd}),
-                82000 + step as u64,
-            )
-            .await;
-            if digest(&read(&client, &session, &document_id, &page_id).await?)? != *after {
-                return Err(format!(
-                    "第 {} 项写入结果待核对，已保留草稿与回执。{}",
-                    step + 1,
-                    sent.err().unwrap_or_default()
-                ));
-            }
-        } else if status.is_none() || current != *after {
-            return Err(format!(
-                "第 {} 项存在冲突或待确认请求，草稿已保留",
-                step + 1
-            ));
-        }
-        c.execute(
-            "UPDATE preview_craft_receipts SET status='confirmed' WHERE proposal=? AND step=?",
-            params![proposal, step],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    if read(&client, &session, &document_id, &page_id).await? != expected {
-        return Err("最终回读不一致，草稿已保留".into());
-    }
-    let result = fetch_craft_document(&client, &session, library_id, candidate, true).await?;
-    let doc = match result {
-        CraftFetchedDocument::Content(d) | CraftFetchedDocument::AttachmentsOnly(d) => d,
-    };
-    persist_document_batch(&db, &blob_store_for(&app, &state)?, vec![doc])?;
-    flush_index_jobs(&app, &state).await
+pub(crate) async fn commit_craft_preview_blocks() -> Result<(), String> {
+    Err("请打开 Craft 原文核对并应用本地草稿".into())
 }
