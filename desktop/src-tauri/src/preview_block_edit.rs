@@ -1,0 +1,262 @@
+pub(crate) mod craft;
+use crate::{
+    database_path, obsidian_edit as files, open_database, sync_obsidian_changed_paths_database,
+};
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use std::{collections::HashSet, ops::Range};
+use tauri::AppHandle;
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Block {
+    id: usize,
+    text: String,
+    group: Option<usize>,
+}
+
+// Only standalone, single-line literal paragraphs are writable. Preserve every
+// other source range, including separators, exactly as read from the file.
+fn ranges(body: &str) -> Vec<Range<usize>> {
+    // Obsidian comments can span several Markdown paragraphs.
+    let mut comments = body.match_indices("%%");
+    let mut protected = Vec::new();
+    while let Some((start, _)) = comments.next() {
+        protected.push(start..comments.next().map_or(body.len(), |(end, _)| end + 2));
+    }
+    let mut depth = 0usize;
+    let mut candidate = None;
+    let mut result = Vec::new();
+    for (event, range) in Parser::new_ext(body, Options::all()).into_offset_iter() {
+        match event {
+            Event::Start(tag) => {
+                candidate = (depth == 0 && matches!(tag, Tag::Paragraph)).then_some(range);
+                depth += 1;
+            }
+            Event::End(tag) => {
+                depth -= 1;
+                if depth == 0 && tag == TagEnd::Paragraph {
+                    if let Some(span) = candidate.take() {
+                        let raw = body[span.clone()].trim_end_matches(['\r', '\n']);
+                        if plain(raw)
+                            && !protected
+                                .iter()
+                                .any(|r| r.start < span.end && span.start < r.end)
+                        {
+                            result.push(span.start..span.start + raw.len());
+                        }
+                    }
+                }
+            }
+            Event::Text(_) => {}
+            _ => candidate = None,
+        }
+    }
+    result
+}
+
+fn plain(s: &str) -> bool {
+    !s.is_empty()
+        && s.trim() == s
+        && !s
+            .chars()
+            .any(|c| c.is_control() || "[]{}<>#^*_`~|!\\$%&".contains(c))
+}
+
+fn blocks(body: &str) -> Vec<Block> {
+    let mut rows = Vec::new();
+    let mut end = 0;
+    let mut group = 0;
+    for span in ranges(body) {
+        let gap = &body[end..span.start];
+        if !gap.trim().is_empty() {
+            rows.push(Block {
+                id: end,
+                text: gap.into(),
+                group: None,
+            });
+            group += 1;
+        }
+        rows.push(Block {
+            id: span.start,
+            text: body[span.clone()].into(),
+            group: Some(group),
+        });
+        end = span.end;
+    }
+    if !body[end..].trim().is_empty() {
+        rows.push(Block {
+            id: end,
+            text: body[end..].into(),
+            group: None,
+        });
+    }
+    rows
+}
+
+#[tauri::command]
+pub(crate) async fn load_preview_blocks(
+    app: AppHandle,
+    library_id: String,
+    document_id: String,
+) -> Result<serde_json::Value, String> {
+    let c = open_database(&database_path(&app)?)?;
+    let base = files::snapshot(&c, &library_id, &document_id)?;
+    if !base.utf8 {
+        return Err("仅支持 UTF-8 笔记".into());
+    }
+    let (_, body) = files::split(&base.before)?;
+    Ok(serde_json::json!({"version":base.hash,"identity":base.file_identity,"rows":blocks(body)}))
+}
+
+#[tauri::command]
+pub(crate) async fn commit_preview_blocks(
+    app: AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    library_id: String,
+    document_id: String,
+    version: String,
+    identity: String,
+    rows: Vec<Block>,
+) -> Result<(), String> {
+    let db = database_path(&app)?;
+    let c = open_database(&db)?;
+    let base = files::snapshot(&c, &library_id, &document_id)?;
+    if base.file_identity != identity || !base.utf8 {
+        return Err("原件身份已变化，草稿已保留".into());
+    }
+    c.execute_batch("CREATE TABLE IF NOT EXISTS preview_note_edits(library TEXT,document TEXT,identity TEXT,version TEXT,proposal TEXT,before_bytes TEXT,after_hash TEXT, PRIMARY KEY(library,document,identity,version,proposal))").map_err(|e|e.to_string())?;
+    let proposal = files::hash(&serde_json::to_vec(&rows).map_err(|e| e.to_string())?);
+    let (root, file, _) = files::path(&c, &library_id, &document_id)?;
+    if base.hash != version {
+        let already: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM preview_note_edits WHERE library=? AND document=? AND identity=? AND version=? AND proposal=? AND after_hash=?)", params![library_id,document_id,identity,version,proposal,base.hash], |r|r.get(0)).map_err(|e|e.to_string())?;
+        if !already {
+            return Err("原件内容已变化，草稿已保留".into());
+        }
+    } else {
+        let (prefix, body) = files::split(&base.before)?;
+        let original = blocks(body);
+        if rows.len() != original.len() {
+            return Err("段落数量不匹配".into());
+        }
+        let by_id: std::collections::HashMap<_, _> =
+            original.iter().map(|row| (row.id, row)).collect();
+        let mut used = HashSet::new();
+        let mut result = body.to_owned();
+        for (slot, row) in original.iter().zip(&rows).rev() {
+            let source = by_id.get(&row.id).ok_or("段落身份无效")?;
+            if !used.insert(row.id) || slot.group != source.group || slot.group != row.group {
+                return Err("无法跨越只读块".into());
+            }
+            if slot.group.is_none() {
+                if row.id != slot.id || row.text != slot.text {
+                    return Err("只读块发生变化".into());
+                }
+            } else {
+                if !plain(&row.text) {
+                    return Err("仅支持单行纯文本段落".into());
+                }
+                result.replace_range(slot.id..slot.id + slot.text.len(), &row.text);
+            }
+        }
+        let parsed = blocks(&result);
+        if !parsed
+            .iter()
+            .map(|r| (&r.text, r.group))
+            .eq(rows.iter().map(|r| (&r.text, r.group)))
+        {
+            return Err("修改改变了 Markdown 结构".into());
+        }
+        let after = format!("{prefix}{result}");
+        if after == base.before {
+            return Ok(());
+        }
+        let mut locked = files::LockedNote::open(&c, &base)?;
+        c.execute(
+            "INSERT OR IGNORE INTO preview_note_edits VALUES(?,?,?,?,?,?,?)",
+            params![
+                library_id,
+                document_id,
+                identity,
+                version,
+                proposal,
+                base.raw_base64,
+                files::hash(after.as_bytes())
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        locked.write(&after)?;
+    }
+    sync_obsidian_changed_paths_database(&db, &library_id, &root, &HashSet::from([file]))
+        .map_err(|e| format!("原件已回读，索引待刷新：{e}"))?;
+    crate::flush_index_jobs(&app, &state).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preserves_readonly_markdown_and_byte_offsets() {
+        let body =
+            "甲\r\n\r\n乙\n\n# 标题\n\n%%\n\n隐藏段落\n\n%%\n\n```\n代码\n```\n\n[[链接]]\n\n尾段";
+        let table = blocks(body);
+        let editable: Vec<_> = table.iter().filter(|r| r.group.is_some()).collect();
+        assert_eq!(
+            editable.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+            ["甲", "乙", "尾段"]
+        );
+        assert_eq!(editable[0].group, editable[1].group);
+        assert_ne!(editable[0].group, editable[2].group);
+        for row in table {
+            assert_eq!(&body[row.id..row.id + row.text.len()], row.text);
+        }
+    }
+    #[test]
+    #[ignore = "read-only acceptance against an explicitly selected daily database"]
+    fn live_long_note_block_identity() {
+        let path = std::env::var("HUB_PREVIEW_READONLY_DB").unwrap();
+        let c =
+            rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
+        let mut q=c.prepare("SELECT l.id,d.id FROM libraries l JOIN documents d ON d.space_id=l.id WHERE l.enabled=1 AND l.provider='obsidian' AND d.provider='obsidian' ORDER BY length(d.markdown) DESC").unwrap();
+        let mut checked = 0;
+        for item in q
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .unwrap()
+        {
+            let (library, document) = item.unwrap();
+            let Ok(base) = files::snapshot(&c, &library, &document) else {
+                continue;
+            };
+            if !base.utf8 || base.before.len() < 10000 {
+                continue;
+            }
+            let Ok((_, body)) = files::split(&base.before) else {
+                continue;
+            };
+            let rows = blocks(body);
+            if !rows.iter().any(|r| r.group.is_some()) {
+                continue;
+            }
+            for r in &rows {
+                assert_eq!(&body[r.id..r.id + r.text.len()], r.text);
+            }
+            assert_eq!(
+                base.hash,
+                files::snapshot(&c, &library, &document).unwrap().hash
+            );
+            println!(
+                "{} bytes, {} rows, {} editable",
+                base.before.len(),
+                rows.len(),
+                rows.iter().filter(|r| r.group.is_some()).count()
+            );
+            checked += 1;
+            if checked == 2 {
+                break;
+            }
+        }
+        assert_eq!(checked, 2);
+    }
+}

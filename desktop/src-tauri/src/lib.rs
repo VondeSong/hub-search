@@ -28,6 +28,7 @@ mod index_job_metadata;
 mod model_runtime;
 mod model_skills;
 mod obsidian_edit;
+mod preview_block_edit;
 mod quick_journal;
 mod shared_memory;
 #[cfg(test)]
@@ -34893,6 +34894,10 @@ pub fn run() {
             let standard_handler: Box<
                 dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync,
             > = Box::new(tauri::generate_handler![
+                preview_block_edit::craft::load_craft_preview_blocks,
+                preview_block_edit::craft::commit_craft_preview_blocks,
+                preview_block_edit::load_preview_blocks,
+                preview_block_edit::commit_preview_blocks,
                 shared_memory::shared_memory,
                 user_profile::load_user_profile,
                 user_profile::import_legacy_user_profile,

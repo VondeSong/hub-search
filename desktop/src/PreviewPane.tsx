@@ -1,3 +1,4 @@
+import { PreviewEditableBody } from "./PreviewEditableBody";
 import { AgentCitationPreview, type CitationLocation } from "./AgentCitationPreview";
 import { PreviewFrame, PreviewHeading, PreviewTitle, PreviewToolbar } from "./PreviewFrame";
 import { canOpenResultSource } from "./ResultOpening";
@@ -310,7 +311,7 @@ export const PreviewPane = memo(function PreviewPane({
                   <h2>识别文字</h2>
                   <div className="ocr-text"><HighlightedText text={ocrImagePreview.ocrText} terms={selectedMatchTerms} navigable /></div>
                 </div>
-              ) : renderedPreviewMarkdown ?? (
+              ) : themedDocument && runtimeCapabilities.desktop ? <PreviewEditableBody key={JSON.stringify([selected.libraryId, selected.id])} result={selected}>{renderedPreviewMarkdown}</PreviewEditableBody> : renderedPreviewMarkdown ?? (
                 <div className="preview-unavailable"><strong>暂无本地预览</strong><p>可在来源应用中查看完整内容。</p><button disabled={!canOpenSource} onClick={() => openSelectedResult(selected, "preview")}>在 {providerName(selected.provider)} 中打开 <ArrowUpRight size={15} /></button></div>
               )}
               </div>

@@ -1,0 +1,54 @@
+.preview-block-editor fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.preview-block-editor legend {
+  margin-bottom: .6rem;
+  font-weight: 600;
+}
+.preview-block-editor button {
+  font: inherit;
+  color: inherit;
+}
+.preview-block-editor button:focus-visible,
+.preview-block-editor .tiptap:focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: 2px;
+}
+.preview-edit-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .25rem;
+  padding-block: .35rem;
+}
+.preview-edit-row > button:not(.preview-edit-text) {
+  font-size: .8em;
+}
+.preview-edit-row > .preview-edit-text,
+.preview-edit-row > div {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+.preview-edit-text {
+  border: 0;
+  background: transparent;
+  text-align: start;
+  overflow-wrap: anywhere;
+  line-height: inherit;
+  cursor: text;
+}
+.preview-edit-row .tiptap {
+  padding: .25rem;
+  min-height: 1.6em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.preview-edit-row .tiptap p { margin: 0; }
+.preview-block-editor pre {
+  font: inherit;
+  opacity: .8;
+  overflow-wrap: anywhere;
+}
