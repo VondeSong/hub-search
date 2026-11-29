@@ -13,7 +13,9 @@ export type Draft = {
   version: string;
   rows: Row[];
   base?: { id: string; markdown?: string }[];
+  originalRows?: Row[];
   conflicts?: Record<string, Conflict>;
+  desiredOrder?: string[];
   structureConflict?: string;
 };
 export type Target = {
@@ -26,8 +28,15 @@ type Job = {
   target: Target;
   draft: Draft;
   revision: number;
-  inFlight?: { draft: Draft; revision: number };
+  inFlight?: {
+    draft: Draft;
+    revision: number;
+    plan?: Draft;
+    step?: Draft;
+    returned?: boolean;
+  };
   confirmed?: Draft;
+  confirmedConflicts?: Record<string, Conflict>;
   confirmedRevision?: number;
   confirmedIntent?: Draft;
 };
@@ -44,6 +53,8 @@ export const readSource = (
       ? "load_craft_preview_blocks"
       : "load_preview_blocks",
     { ...t, refreshCache, knownVersion },
+  ).then((d) =>
+    t.provider === "obsidian" ? { ...d, originalRows: d.rows } : d,
   );
 type Slot = {
   job: Job;
@@ -154,6 +165,84 @@ export function resolveFromSource(t: Target) {
   slots.delete(key);
   userProfileStorage.removeItem(prefix + key);
 }
+function sameLayout(a: Draft, b: Draft) {
+  return (
+    a.identity === b.identity &&
+    a.rows.length === b.rows.length &&
+    a.rows.every(
+      (r, i) => r.text === b.rows[i].text && r.group === b.rows[i].group,
+    )
+  );
+}
+function sameCraftOrder(a: Draft, b: Draft) {
+  return (
+    a.identity === b.identity &&
+    a.rows.length === b.rows.length &&
+    a.rows.every((r, i) => a.base![r.id].id === b.base![b.rows[i].id].id)
+  );
+}
+function verifyCraftStep(step: Draft, fresh: Draft) {
+  if (step.identity !== fresh.identity) throw Error("冲突：来源身份已变化");
+  const textEdit = step.rows.find(
+    (r) => r.group !== null && step.base![r.id].markdown !== r.text,
+  );
+  if (textEdit) {
+    const id = step.base![textEdit.id].id;
+    if (
+      fresh.rows.find((r) => fresh.base![r.id].id === id)?.text !==
+      textEdit.text
+    )
+      throw Error("冲突：提交后来源段落已变化，本机目标已保留");
+  } else if (!sameCraftOrder(step, fresh))
+    throw Error("冲突：提交后来源顺序已变化，本机目标已保留");
+}
+// Reindex the outstanding plan only after observing this specific move's result.
+function alignOrder(plan: Draft, order: string[]): Draft {
+  const ids = new Map(order.map((id, i) => [id, i]));
+  if (
+    plan.base!.length !== order.length ||
+    !plan.base!.every((b) => ids.has(b.id))
+  )
+    return plan;
+  const base = plan
+    .base!.slice()
+    .sort((a, b) => ids.get(a.id)! - ids.get(b.id)!);
+  return {
+    ...plan,
+    base,
+    rows: plan.rows.map((r) => ({ ...r, id: ids.get(plan.base![r.id].id)! })),
+  };
+}
+function mergeNote(local: Draft, remote: Draft): Draft {
+  const base = local.originalRows!;
+  if (
+    base.length !== remote.rows.length ||
+    base.some((r, i) => r.group !== remote.rows[i].group)
+  )
+    throw Error("冲突：原件结构已变化");
+  if (
+    local.rows.some((r, i) => r.id !== base[i].id) &&
+    base.some((r, i) => r.text !== remote.rows[i].text)
+  )
+    throw Error("冲突：排序期间原件发生变化，本机目标已保留");
+  const positions = new Map(base.map((r, i) => [r.id, i]));
+  const rows = local.rows.map((r) => {
+    const i = positions.get(r.id)!;
+    const current = remote.rows[i];
+    if (
+      !current ||
+      (r.text !== base[i].text &&
+        current.text !== base[i].text &&
+        current.text !== r.text)
+    )
+      throw Error("冲突：同一段落已修改");
+    return {
+      ...current,
+      text: r.text === base[i].text ? current.text : r.text,
+    };
+  });
+  return { ...remote, rows };
+}
 async function deliver(key: string, s: Slot) {
   if (s.busy || s.paused || slots.get(key) !== s) return;
   s.busy = true;
@@ -171,81 +260,126 @@ async function deliver(key: string, s: Slot) {
     };
     let ack = sent.confirmed ?? batch.draft;
     let conflictDraft: Draft | undefined;
+    let verified: Draft | undefined;
     let needsWrite = true;
     if (!sent.confirmed) {
+      let remote: Draft | undefined;
       if (t.provider === "craft") {
-        const remote = await readSource(t);
-        const merged = mergeCraft(ack, remote);
-        ack = merged.proposal;
-        needsWrite = ack.rows.some(
-          (r, i) =>
-            remote.rows[i]?.id !== r.id || remote.rows[i]?.text !== r.text,
-        );
-        if (merged.conflicted) conflictDraft = merged.draft;
-      }
-      if (!sent.inFlight) {
-        s.job = { ...s.job, inFlight: batch };
+        remote = await readSource(t, !!sent.inFlight);
+        let plan = sent.inFlight?.plan ?? batch.draft;
+        let step = sent.inFlight?.step;
+        if (step && sent.inFlight?.returned) verifyCraftStep(step, remote);
+        while (true) {
+          // A move may have succeeded even when its response was lost.
+          if (step && sameCraftOrder(step, remote))
+            plan = alignOrder(
+              plan,
+              remote.base!.map((b) => b.id),
+            );
+          const merged = mergeCraft(plan, remote);
+          ack = merged.proposal;
+          conflictDraft = merged.conflicted ? merged.draft : undefined;
+          const change = ack.rows.find(
+            (r) => remote!.rows[r.id].text !== r.text,
+          );
+          const order = remote.rows.slice();
+          const i = ack.rows.findIndex((r, index) => r.id !== index);
+          if (change) order[change.id] = change;
+          else if (i >= 0)
+            order.splice(i, 0, ...order.splice(ack.rows[i].id, 1));
+          else break;
+          step = { ...remote, rows: order };
+          plan = merged.draft;
+          s.job = {
+            ...s.job,
+            inFlight: {
+              draft: batch.draft,
+              revision: batch.revision,
+              plan,
+              step,
+            },
+          };
+          s.dirty = true;
+          persist(key, s);
+          await flushUserProfileStorage();
+          await invoke("commit_craft_preview_blocks", {
+            ...t,
+            ...step,
+            proposal: order,
+          });
+          s.job = {
+            ...s.job,
+            inFlight: { ...s.job.inFlight!, returned: true },
+          };
+          s.dirty = true;
+          persist(key, s);
+          await flushUserProfileStorage();
+          const fresh = await readSource(t, true);
+          verifyCraftStep(step, fresh);
+          remote = fresh;
+        }
+      } else {
+        ack = sent.inFlight?.step ?? batch.draft;
+        if (ack.originalRows) {
+          remote = await readSource(t);
+          if (ack.identity !== remote.identity)
+            throw Error("冲突：文件身份已变化，提交状态待核对");
+          if (sent.inFlight && sameLayout(ack, remote)) needsWrite = false;
+          else if (sent.inFlight && remote.version !== ack.version)
+            throw Error("冲突：写入结果未知，原件已有其他版本");
+          else if (remote.version !== ack.version) ack = mergeNote(ack, remote);
+        }
+        s.job = { ...s.job, inFlight: { ...batch, step: ack } };
         s.dirty = true;
         persist(key, s);
         await flushUserProfileStorage();
+        if (needsWrite)
+          await invoke("commit_preview_blocks", {
+            ...t,
+            ...ack,
+            proposal: ack.rows,
+          });
       }
-      if (needsWrite)
-        await invoke(
-          t.provider === "craft"
-            ? "commit_craft_preview_blocks"
-            : "commit_preview_blocks",
-          { ...t, ...ack, proposal: ack.rows },
-        );
-      if (conflictDraft) {
-        s.job = { ...s.job, inFlight: undefined };
+      if (conflictDraft && s.job.revision === batch.revision) {
+        s.job = { ...s.job, draft: conflictDraft, inFlight: undefined };
+        s.paused = true;
         s.dirty = true;
-        if (s.job.revision === batch.revision) {
-          s.job = { ...s.job, draft: conflictDraft };
-          s.dirty = true;
-          persist(key, s);
-          changed(key, "冲突 · 其他段落已同步", conflictDraft);
-          s.paused = true;
-          return;
-        }
-        later(key, s, 100);
+        persist(key, s);
+        await flushUserProfileStorage();
+        if (s.job.revision === batch.revision)
+          changed(key, "冲突 · 请核对来源", conflictDraft);
+        else later(key, s, 100);
         return;
       }
       s.job = {
         ...s.job,
         confirmed: ack,
         inFlight: undefined,
+        confirmedConflicts: conflictDraft?.conflicts,
         confirmedRevision: batch.revision,
         confirmedIntent: batch.draft,
       };
       s.dirty = true;
       persist(key, s);
       await flushUserProfileStorage();
+      if (remote && t.provider === "craft") verified = remote;
     }
-    const fresh = await readSource(t, true);
+    const fresh = verified ?? (await readSource(t, true));
     const newer = s.job.revision !== (s.job.confirmedRevision ?? sent.revision);
-    if (!newer && t.provider === "craft") {
-      const desired = mergeCraft(s.job.confirmedIntent ?? batch.draft, fresh);
+    if (t.provider === "obsidian" && !sameLayout(ack, fresh))
+      throw Error(
+        ack.identity !== fresh.identity
+          ? "冲突：提交返回成功，回读文件身份已变化"
+          : "冲突：提交返回成功，回读正文已有后续修改",
+      );
+    if (t.provider === "craft" && !newer && !verified) {
+      const check = mergeCraft(ack, fresh);
       if (
-        desired.conflicted ||
-        desired.proposal.rows.some(
-          (r, i) =>
-            r.id !== fresh.rows[i]?.id || r.text !== fresh.rows[i]?.text,
-        )
-      ) {
-        const next = desired.draft;
-        s.job = {
-          ...s.job,
-          draft: next,
-          confirmed: undefined,
-          confirmedIntent: undefined,
-        };
-        s.dirty = true;
-        persist(key, s);
-        changed(key, desired.conflicted ? "冲突 · 请核对来源" : "待同步", next);
-        if (desired.conflicted) s.paused = true;
-        else later(key, s, 3000);
-        return;
-      }
+        check.conflicted ||
+        !sameCraftOrder(check.proposal, fresh) ||
+        !sameLayout(check.proposal, fresh)
+      )
+        throw Error("冲突：来源与已提交的合并目标不符");
     }
     if (newer) {
       if (t.provider === "craft") {
@@ -257,12 +391,17 @@ async function deliver(key: string, s: Slot) {
           ]),
         );
         const acknowledgedBase = local.base!.map((b) =>
-          prior.has(b.id) ? { ...b, markdown: prior.get(b.id) } : b,
+          prior.has(b.id) && !s.job.confirmedConflicts?.[b.id]
+            ? { ...b, markdown: prior.get(b.id) }
+            : b,
         );
-        const draft = mergeCraft(
-          { ...local, base: acknowledgedBase },
-          fresh,
-        ).draft;
+        const previousIntent = s.job.confirmedIntent ?? sent.draft;
+        const latest = { ...local, base: acknowledgedBase };
+        const aligned = alignOrder(
+          latest,
+          previousIntent.rows.map((r) => previousIntent.base![r.id].id),
+        );
+        const draft = mergeCraft(aligned, fresh).draft;
         s.job = { ...s.job, draft, confirmed: undefined };
         s.dirty = true;
         persist(key, s);
@@ -271,24 +410,20 @@ async function deliver(key: string, s: Slot) {
         return;
       }
       // Obsidian offsets change after writing. Rebind only to the verified written layout.
-      const mapping = new Map<number, Row>();
-      for (const [i, row] of ack.rows.entries()) {
-        const aligned = fresh.rows[i];
-        if (
-          !aligned ||
-          aligned.text !== row.text ||
-          aligned.group !== row.group
-        )
-          throw Error("冲突：来源在确认期间变化");
-        mapping.set(row.id, aligned);
-      }
-      if (fresh.rows.length !== mapping.size) throw Error("冲突：来源结构变化");
+      const intent = s.job.confirmedIntent ?? ack;
+      const mapping = new Map(
+        intent.rows.map((row, i) => [row.id, { row, fresh: fresh.rows[i] }]),
+      );
       const draft = {
         ...fresh,
-        rows: s.job.draft.rows.map((r) => ({
-          ...mapping.get(r.id)!,
-          text: r.text,
-        })),
+        rows: s.job.draft.rows.map((r) => {
+          const aligned = mapping.get(r.id);
+          if (!aligned) throw Error("冲突：待提交段落身份变化");
+          return {
+            ...aligned.fresh,
+            text: r.text === aligned.row.text ? aligned.fresh.text : r.text,
+          };
+        }),
       };
       s.job = { ...s.job, draft, confirmed: undefined };
       s.dirty = true;
@@ -310,15 +445,34 @@ async function deliver(key: string, s: Slot) {
         message,
       );
     const conflict = /冲突|身份已变化|原件内容已变化/.test(message);
+    const rejectedVersion =
+      t.provider === "obsidian" &&
+      !sent.inFlight &&
+      !!s.job.inFlight?.draft.originalRows &&
+      /原件内容已变化/.test(message);
     const rejectedRevision = s.job.inFlight?.revision ?? sent.revision;
-    s.paused = invalid || conflict;
-    if (s.paused && s.job.inFlight) {
+    const craftRecheck =
+      t.provider === "craft" &&
+      s.job.inFlight?.step &&
+      /来源段落已变化|来源顺序或同父锚点已变化|移动结果与预期不同/.test(
+        message,
+      ) &&
+      !message.includes("提交后");
+    s.paused = invalid || (conflict && !rejectedVersion && !craftRecheck);
+    if ((invalid || rejectedVersion) && s.job.inFlight) {
       s.job = { ...s.job, inFlight: undefined };
       s.dirty = true;
       persist(key, s);
     }
     if (invalid && s.job.revision > rejectedRevision) s.paused = false;
-    changed(key, conflict ? "冲突 · " + message : "待同步 · " + message);
+    changed(
+      key,
+      conflict
+        ? message
+        : (t.provider === "obsidian" && s.job.inFlight
+            ? "提交结果待核对 · "
+            : "待同步 · ") + message,
+    );
     if (!s.paused)
       later(key, s, Math.min(120000, 3000 * 2 ** Math.min(6, s.failure++)));
   } finally {

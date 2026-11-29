@@ -141,6 +141,7 @@ export default function PreviewBlockEditor({
   const composing = useRef(false);
   const current = useRef<Draft | null>(null);
   const target = { provider, libraryId, documentId, pageId };
+  const viewKeys = useRef(new Map<number, string>());
   const edited = useRef(false);
   useEffect(() => {
     let live = true,
@@ -151,9 +152,24 @@ export default function PreviewBlockEditor({
     function show(next: Draft) {
       const old = current.current;
       if (old && provider === "obsidian" && old.version !== next.version) {
+        const oldKeys = viewKeys.current;
+        const sameShape =
+          old.identity === next.identity &&
+          old.rows.length === next.rows.length &&
+          old.rows.every((r, i) => r.group === next.rows[i].group);
+        viewKeys.current = new Map(
+          next.rows.map((r, i) => [
+            r.id,
+            sameShape
+              ? (oldKeys.get(old.rows[i].id) ?? String(old.rows[i].id))
+              : next.version + "/" + r.id,
+          ]),
+        );
         setActive((id) => {
           const index = old.rows.findIndex((r) => String(r.id) === id);
-          return index >= 0 && next.rows[index]?.text === old.rows[index].text
+          return sameShape &&
+            index >= 0 &&
+            next.rows[index]?.text === old.rows[index].text
             ? String(next.rows[index].id)
             : null;
         });
@@ -190,7 +206,8 @@ export default function PreviewBlockEditor({
             !composing.current &&
             current.current === before &&
             !pendingDraft(t) &&
-            fresh.version !== before?.version
+            (fresh.version !== before?.version ||
+              fresh.identity !== before?.identity)
           )
             show(fresh);
           failures = 0;
@@ -340,9 +357,25 @@ export default function PreviewBlockEditor({
         {draft?.structureConflict && (
           <aside>
             <p>{draft.structureConflict}</p>
+            {draft.desiredOrder && (
+              <p>
+                本机目标顺序：
+                {draft.desiredOrder
+                  .map(
+                    (id) =>
+                      draft.rows.find((r) => draft.base?.[r.id]?.id === id)
+                        ?.text ?? id,
+                  )
+                  .join(" → ")}
+              </p>
+            )}
             <button
               onClick={() => {
-                const next = { ...draft, structureConflict: undefined };
+                const next = {
+                  ...draft,
+                  structureConflict: undefined,
+                  desiredOrder: undefined,
+                };
                 current.current = next;
                 setDraft(next);
                 queueEdit(target, next);
@@ -355,7 +388,11 @@ export default function PreviewBlockEditor({
         {draft?.rows.map((row, i) =>
           row.group === null ? (
             <pre
-              key={draft.base?.[row.id]?.id ?? row.id}
+              key={
+                draft.base?.[row.id]?.id ??
+                viewKeys.current.get(row.id) ??
+                String(row.id)
+              }
               aria-label="只读块"
               style={{ whiteSpace: "pre-wrap" }}
             >
@@ -364,7 +401,11 @@ export default function PreviewBlockEditor({
           ) : (
             <div
               className="preview-edit-row"
-              key={draft.base?.[row.id]?.id ?? row.id}
+              key={
+                draft.base?.[row.id]?.id ??
+                viewKeys.current.get(row.id) ??
+                String(row.id)
+              }
               style={{
                 borderTop:
                   over === i && drag.current! > i

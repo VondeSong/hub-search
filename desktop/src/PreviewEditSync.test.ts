@@ -154,3 +154,99 @@ describe("双端编辑", () => {
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 });
+
+it("rebinds note byte offsets and preserves external edits in another paragraph", async () => {
+  vi.useFakeTimers();
+  const sync = await import("./PreviewEditSync");
+  const originalRows = [
+    { id: 0, group: 0, text: "one" },
+    { id: 5, group: 0, text: "two" },
+  ];
+  let remote = {
+    identity: "file",
+    version: "v2",
+    rows: [
+      { id: 0, group: 0, text: "longer one" },
+      { id: 12, group: 0, text: "two" },
+    ],
+  };
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "load_preview_blocks") return remote;
+    const sent = args as typeof remote;
+    expect(sent.version).toBe("v2");
+    expect(sent.rows.map((r) => r.id)).toEqual([0, 12]);
+    remote = { ...remote, rows: sent.rows, version: "v3" };
+  });
+  sync.queueEdit(target, {
+    identity: "file",
+    version: "v1",
+    originalRows,
+    rows: [originalRows[0], { ...originalRows[1], text: "updated two" }],
+  });
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(remote.rows.map((r) => r.text)).toEqual(["longer one", "updated two"]);
+  expect(sync.pendingDraft(target)).toBeUndefined();
+});
+
+it("recovers the remaining Craft move after a lost reply and process restart", async () => {
+  vi.useFakeTimers();
+  let sync = await import("./PreviewEditSync");
+  const t = { ...target, provider: "craft" as const };
+  let ids = ["A", "B", "C"];
+  const snapshot = () => ({
+    identity: "page",
+    version: ids.join(""),
+    base: ids.map((id) => ({ id, markdown: id })),
+    rows: ids.map((text, id) => ({ id, text, group: 0 })),
+  });
+  let count = 0;
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "load_craft_preview_blocks") return snapshot();
+    const { rows } = args as ReturnType<typeof snapshot>;
+    ids = rows.map((r) => ids[r.id]);
+    if (++count === 1) throw Error("connection lost");
+  });
+  const base = snapshot();
+  sync.queueEdit(t, { ...base, rows: base.rows.slice().reverse() });
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(ids).toEqual(["C", "A", "B"]);
+  vi.clearAllTimers();
+  vi.resetModules();
+  sync = await import("./PreviewEditSync");
+  sync.startPreviewSync();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(ids).toEqual(["C", "B", "A"]);
+  expect(count).toBe(2);
+  expect(sync.pendingDraft(t)).toBeUndefined();
+});
+
+it.each(["file", "replacement"])(
+  "keeps a legacy successful write receipt when readback differs (%s)",
+  async (identity) => {
+    vi.useFakeTimers();
+    const sync = await import("./PreviewEditSync");
+    const wanted = draft("local");
+    const key = "hub.preview-outbox." + sync.editKey(target);
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        target,
+        revision: 8,
+        draft: wanted,
+        confirmed: wanted,
+        confirmedRevision: 8,
+      }),
+    );
+    vi.mocked(invoke).mockResolvedValue({
+      ...draft("external", "v2"),
+      identity,
+    });
+    sync.startPreviewSync();
+    await vi.advanceTimersByTimeAsync(501);
+    expect(vi.mocked(invoke).mock.calls.map((c) => c[0])).toEqual([
+      "load_preview_blocks",
+    ]);
+    expect(sync.pendingDraft(target)).toEqual(wanted);
+    expect(JSON.parse(localStorage.getItem(key)!).confirmed).toEqual(wanted);
+  },
+);

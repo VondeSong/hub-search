@@ -121,3 +121,37 @@ it("keeps unconfirmed composition text out of the durable outbox", async () => {
   vi.clearAllTimers();
   vi.useRealTimers();
 });
+
+it("retains the live editor and its selection when a preceding note paragraph grows", async () => {
+  vi.useFakeTimers();
+  vi.mocked(invoke).mockResolvedValue(draft);
+  const view = await render("obsidian");
+  await view.click("second");
+  const input = view.container.querySelector<HTMLElement>(
+    "[contenteditable=true]",
+  )!;
+  const node = input.querySelector("p")!.firstChild!;
+  const range = document.createRange();
+  range.setStart(node, 1);
+  range.setEnd(node, 4);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  vi.mocked(invoke).mockResolvedValue({
+    ...draft,
+    version: "external",
+    rows: draft.rows.map((r, i) =>
+      i === 0
+        ? { ...r, text: "first with external changes" }
+        : { ...r, id: r.id + 20 },
+    ),
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(view.container.querySelector("[contenteditable=true]")).toBe(input);
+  expect([selection.anchorOffset, selection.focusOffset]).toEqual([1, 4]);
+  await view.close();
+  vi.clearAllTimers();
+  vi.useRealTimers();
+});

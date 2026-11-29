@@ -52,6 +52,7 @@ export function mergeCraft(local: Draft, remote: Draft) {
     return row;
   });
   const remoteIds = new Map(remote.base.map((r, i) => [r.id, i]));
+  let desiredOrder = local.desiredOrder;
   const issues = new Set(
     local.structureConflict ? [local.structureConflict] : [],
   );
@@ -79,6 +80,7 @@ export function mergeCraft(local: Draft, remote: Draft) {
             (r.group === null && r.id !== remote.rows[i]?.id),
         )
       ) {
+        desiredOrder = local.rows.map((r) => local.base![r.id].id);
         issues.add("同父顺序或锚点已变化，请核对来源顺序。");
       } else {
         proposal.splice(0, proposal.length, ...reordered);
@@ -91,6 +93,7 @@ export function mergeCraft(local: Draft, remote: Draft) {
       ...r,
       text: conflicts[remote.base![r.id].id]?.local ?? r.text,
     })),
+    desiredOrder,
     conflicts,
     structureConflict: [...issues].join("\n") || undefined,
   };
