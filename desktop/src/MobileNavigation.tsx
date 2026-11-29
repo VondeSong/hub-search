@@ -11,18 +11,7 @@ import type { DesktopSidebarView } from "./DesktopSidebar";
 import type { MobileLinkStatus } from "./MobileHeader";
 import { getLatestMobileConnectionSnapshot, subscribeMobileConnectionSnapshot, type QuickJournalReceiptSummary } from "./MobileConnectionSheet";
 import { MobileTabBar } from "./MobileTabBar";
-
-const providerBadge = (provider: string, name: string): { glyph: string; tone: string } => {
-  switch (provider) {
-    case "craft": return { glyph: "C", tone: "craft" };
-    case "obsidian": return { glyph: "O", tone: "obsidian" };
-    case "feishu": return { glyph: "飞", tone: "feishu" };
-    case "dida365": return { glyph: "✓", tone: "dida" };
-    case "x": return { glyph: "X", tone: "x" };
-    case "telegram": return { glyph: "TG", tone: "telegram" };
-    default: return { glyph: (name.trim()[0] || "库").toUpperCase(), tone: "default" };
-  }
-};
+import { MobileLibraryBadge } from "./MobileLibraryBadge";
 
 export type MobileDestination = "search" | "browse" | "tasks" | "review" | "agents";
 export type MobileBrowseView = Extract<DesktopSidebarView, "favorites" | "history" | "journals" | "tags" | "collections">;
@@ -329,14 +318,13 @@ export function MobileBrowse({
     <div className="bw-card">{!libraries.length&&<p>暂无已接入的资料库</p>}{libraries.map(lib=>{
       const isExpanded = expandedLibraryIds.has(lib.id);
       const isInScope = selectedLibraryIds !== null && selectedLibraryIds.includes(lib.id);
-      const badge = providerBadge(lib.provider, lib.name);
       const inlineEntry = trees[lib.id];
       const rootFolders = inlineEntry?.tree?.children.get("") ?? [];
       const treeId = `mobile-library-tree-${encodeURIComponent(lib.id)}`;
       return <div key={lib.id}>
         <div className="bw-lib-row-wrap">
           <button type="button" className="bw-row bw-lib-main" onClick={()=>drill(lib.id,"")}>
-            <span className={`bw-lib-badge is-${badge.tone}`} aria-hidden="true">{badge.glyph}</span>
+            <MobileLibraryBadge library={lib} />
             <span>
               <b className="bw-row-title-line">
                 <span>{lib.name}</span>

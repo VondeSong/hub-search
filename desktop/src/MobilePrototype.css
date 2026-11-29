@@ -181,12 +181,13 @@ html[data-runtime-platform="android"] .mobile-browse-group button > svg:first-ch
 .mobile-applied-scope { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-height:32px; color:var(--mobile-secondary); font-size:12px; }
 .mobile-applied-scope button { border:0; padding:6px; background:transparent; color:var(--mobile-accent); font:inherit; }
 .mobile-search-facets .workspace-filter-summary { padding:0; margin:4px 0 0; }
-html[data-runtime-platform="android"] .app-shell.mobile-app-shell .mobile-draft-sheet { display:flex; flex-direction:column; max-height:min(85%,760px); overflow:hidden; background:var(--mobile-control-material); border-color:var(--mobile-separator); color:var(--mobile-ink); }
-.mobile-draft-sheet .mobile-filter-heading { flex:none; padding:4px 20px 12px; }
-.mobile-draft-sheet .mobile-filter-heading button { color:var(--mobile-secondary); min-height:44px; }
+html[data-runtime-platform="android"] .app-shell.mobile-app-shell .mobile-draft-sheet { display:flex; flex-direction:column; max-height:min(84%,760px); padding:0; overflow:hidden; border-radius:24px 24px 0 0; background:var(--mobile-surface); border-color:var(--mobile-separator); color:var(--mobile-ink); }
+.mobile-draft-sheet .mobile-filter-heading { flex:none; padding:0 16px; }
+html[data-runtime-platform="android"] .app-shell.mobile-app-shell .mobile-draft-sheet .mobile-filter-heading h2 { font-size:15.5px; font-weight:700; }
+html[data-runtime-platform="android"] .app-shell.mobile-app-shell .mobile-draft-sheet .mobile-filter-heading button { padding:0; min-width:44px; min-height:38px; color:var(--mobile-secondary); font-size:13px; }
 .mobile-search-filter-form { display:flex; flex:1; flex-direction:column; min-height:0; }
-.mobile-filter-body { padding:0 20px 16px; overflow:auto; overscroll-behavior:contain; }
-.mobile-filter-body > p { margin:0 0 18px; font-size:12px; line-height:1.65; color:var(--mobile-secondary); }
+.mobile-filter-body { overflow:auto; overscroll-behavior:contain; }
+.mobile-filter-body > p { margin:0; padding:0 16px 10px; font-size:11.5px; line-height:1.5; color:var(--mobile-secondary); }
 .mobile-filter-body label { display:grid; gap:8px; font-size:13px; font-weight:600; margin-bottom:16px; }
 .mobile-filter-body select { width:100%; min-width:0; min-height:48px; padding:8px 10px; color:var(--mobile-ink); background:var(--mobile-surface); border:1px solid var(--mobile-separator); border-radius:14px; font:inherit; font-size:14px; }
 .mobile-filter-pair { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
@@ -199,10 +200,10 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .mobile-draft-
 .mobile-filter-libraries input { width:20px; height:20px; flex:none; accent-color:var(--mobile-accent); }
 .mobile-filter-library-actions { display:flex; gap:12px; }
 .mobile-filter-library-actions button { min-height:44px; border:0; background:transparent; color:var(--mobile-accent); font:inherit; }
-.mobile-search-filter-form > footer { flex:none; padding:12px 20px calc(16px + env(safe-area-inset-bottom,0px)); border-top:1px solid var(--mobile-separator); }
+.mobile-search-filter-form > footer { flex:none; padding:10px 16px calc(18px + env(safe-area-inset-bottom,0px)); border-top:1px solid var(--mobile-separator); }
 .mobile-search-filter-form > footer > span { display:block; margin-bottom:10px; font-size:12px; color:var(--mobile-secondary); }
-.mobile-search-filter-form > footer > div { display:grid; grid-template-columns:1fr 1.6fr; gap:10px; }
-.mobile-search-filter-form > footer button { min-height:48px; border:1px solid var(--mobile-separator); background:var(--mobile-surface); color:var(--mobile-ink); border-radius:14px; font:inherit; }
+.mobile-search-filter-form > footer > div { display:grid; grid-template-columns:1fr 2fr; gap:10px; }
+.mobile-search-filter-form > footer button { min-height:44px; border:1px solid var(--mobile-separator); background:var(--mobile-fill); color:var(--mobile-ink); border-radius:11px; font:inherit; font-size:13.5px; font-weight:600; }
 .mobile-search-filter-form > footer button[type="submit"] { background:var(--mobile-accent); color:var(--mobile-surface); border:0; font-weight:600; }
 .quick-journal-mobile-filters > .quick-journal-search-row { display:flex; flex-wrap:nowrap; gap:8px; }
 .quick-journal-search-row > label:first-child { flex:1; min-width:0; }

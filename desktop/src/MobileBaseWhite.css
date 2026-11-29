@@ -1789,7 +1789,7 @@ html[data-runtime-platform="android"] .app-shell .mobile-search-compact-filters 
   border-color: rgba(37, 99, 235, 0.28);
 }
 .bw-scope-doc-count {
-  margin-left: auto;
+  flex: none;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11.5px;
   color: var(--mobile-secondary, #64748b);
@@ -1944,16 +1944,44 @@ html[data-runtime-platform="android"] .mobile-quick-capture .mobile-capture-head
   background: var(--mobile-surface); color: var(--mobile-ink); padding: 6px 10px;
 }
 .bw-capture-tags button[aria-pressed="true"] { background: var(--mobile-ink); color: var(--mobile-surface); }
-.bw-scope-libraries header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.bw-scope-libraries header div { display: flex; flex-wrap: wrap; }
-.bw-scope-libraries header strong { font-size: 12px; }
-.bw-scope-libraries header button { border: 0; background: transparent; color: var(--mobile-accent); min-height: 36px; padding-inline: 7px; }
+.bw-scope-libraries > header {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 4px 16px; border-block: 1px solid var(--mobile-separator);
+  background: var(--mobile-fill); color: var(--mobile-secondary);
+}
+.bw-scope-libraries > header div { flex: none; display: flex; }
+.bw-scope-libraries > header strong { min-width: 0; font-size: 12px; }
+.bw-scope-libraries > header small { display: block; font-size: 11px; overflow-wrap: anywhere; }
+.bw-scope-libraries > header button { border: 0; background: transparent; color: inherit; min-height: 36px; padding-inline: 5px; font: inherit; font-size: 12px; font-weight: 600; }
+.bw-scope-libraries > header button:first-child { color: var(--mobile-accent); }
+.bw-scope-libraries > p { margin: 12px 16px; font-size: 13px; color: var(--mobile-secondary); }
 .bw-scope-libraries > label { display: flex; align-items: center; gap: 10px; min-height: 44px; border-bottom: 1px solid var(--mobile-separator); }
-.bw-scope-libraries input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--mobile-accent); }
-.bw-scope-more summary { padding: 10px 0; font-size: 13px; color: var(--mobile-secondary); }
-.mobile-search-filter-form footer > div { width: 100%; }
-.mobile-search-filter-form footer button { flex: 1; }
-.mobile-search-filter-form footer button[type="submit"] { flex: 2; }
+.bw-scope-library-row { margin: 0 14px; padding: 2px 6px; border-bottom: 1px solid var(--mobile-separator); }
+.bw-scope-library-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mobile-filter-body .bw-scope-library-head label {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
+  min-height: 44px; margin: 0; font-size: 13.5px; cursor: pointer;
+}
+.bw-scope-library-head input[type="checkbox"] { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--mobile-accent); }
+.bw-scope-library-head .bw-lib-badge { width: 26px; height: 26px; font-size: 12px; }
+.bw-scope-library-name { min-width: 0; overflow-wrap: anywhere; }
+.bw-scope-only {
+  flex: none; min-height: 32px; padding: 2px 8px; border: 1px solid var(--mobile-separator);
+  border-radius: 6px; background: var(--mobile-fill); color: var(--mobile-secondary); font: inherit; font-size: 11.5px; font-weight: 600;
+}
+.bw-scope-folder-chips { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 0 8px 27px; }
+.bw-scope-folder-chips button {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-height: 32px;
+  padding: 2px 8px; border-radius: 6px; border: 1px solid var(--mobile-separator);
+  background: var(--mobile-surface); color: var(--mobile-secondary); font: inherit; font-size: 11.5px;
+  text-align: left; overflow-wrap: anywhere;
+}
+.bw-scope-folder-chips svg { flex: none; }
+.bw-scope-folder-chips button[aria-pressed="true"] {
+  background: var(--mobile-selected); color: var(--mobile-accent); border-color: var(--mobile-accent);
+}
+.bw-scope-more { margin: 0 16px; }
+.bw-scope-more summary { padding: 10px 0; font-size: 13px; color: var(--mobile-secondary); cursor: pointer; }
 html[data-runtime-platform="android"] .bw-compose h3 { margin: 0; font-size: 21px; }
 html[data-runtime-platform="android"] .bw-compose :is(input:not([type="checkbox"]), button) { min-height: 44px; }
 html[data-runtime-platform="android"] .bw-compose button:last-child { background: var(--mobile-ink); color: var(--mobile-surface); }
@@ -2105,17 +2133,19 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .mobile-search
 html[data-runtime-platform="android"] .app-shell.mobile-app-shell .mobile-search-facets .bw-search-types {
   gap: 6px;
   padding: 9px 1px 4px;
+  scrollbar-width: none;
 }
+html[data-runtime-platform="android"] .app-shell.mobile-app-shell .mobile-search-facets .bw-search-types::-webkit-scrollbar { display: none; }
 html[data-runtime-platform="android"] .app-shell.mobile-app-shell .mobile-search-facets .bw-search-types button {
   display: inline-flex;
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   align-items: center;
   justify-content: center;
   gap: 4px;
   min-width: 0;
   height: 29px;
   min-height: 29px;
-  padding: 0 clamp(4px, 2.65vw, 11px);
+  padding: 0 clamp(4px, 2vw, 11px);
   font-size: 12px;
   font-weight: 500;
   border-radius: 999px;
@@ -2127,12 +2157,11 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .mobile-search
   }
 }
 html[data-runtime-platform="android"] .app-shell .bw-search-types small {
-  min-width: 0;
+  flex: none;
   margin-left: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 html[data-runtime-platform="android"] .app-shell .mobile-search-page .workspace-filter-summary {
   margin: 6px 0 0;
@@ -2226,6 +2255,7 @@ html[data-runtime-platform="android"] .bw-scope-libraries > label {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 5px;
+  margin: 0 16px;
   padding: 10px 0;
   font-size: 12.5px;
   font-weight: 600;

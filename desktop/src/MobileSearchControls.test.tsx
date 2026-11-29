@@ -21,13 +21,14 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); de
 async function click(text: string) { await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === text)!.click()); }
 async function select(label: string, value: string) { await act(async () => { const input = host.querySelector<HTMLSelectElement>(`select[aria-label='${label}']`)!; input.value = value; input.dispatchEvent(new Event("change", { bubbles: true })); }); }
 
-it("keeps filter changes and reset as drafts, discards them on cancel, then applies once", async () => {
+it("keeps advanced and library changes as drafts, discards them on cancel, then applies once", async () => {
   const props = filters(), scope = vi.fn(), applied = vi.fn();
   function Harness() { const [open, setOpen] = useState(true); return <><button onClick={() => setOpen(!open)}>切换</button>{open && <MobileSearchFilterForm filters={props} onSelectLibraries={scope} onApply={applied}/>}</>; }
   await act(async () => root.render(<Harness/>));
-  await select("日期范围", "30"); await click("重置全库");
+  await select("日期范围", "30"); await click("全不选");
   expect(props.setDateFilter).not.toHaveBeenCalled(); expect(scope).not.toHaveBeenCalled();
   await click("切换"); await click("切换");
+  expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true);
   expect(host.querySelector<HTMLSelectElement>("select[aria-label='日期范围']")!.value).toBe("7");
   expect(host.querySelector<HTMLSelectElement>("select[aria-label='内容类型']")!.value).toBe("custom");
   await select("日期范围", "90");
@@ -39,7 +40,7 @@ it("keeps filter changes and reset as drafts, discards them on cancel, then appl
 it("retains an explicitly empty library range instead of broadening to all", async () => {
   const props = filters(), scope = vi.fn();
   await act(async () => root.render(<MobileSearchFilterForm filters={props} onSelectLibraries={scope} onApply={vi.fn()}/>));
-  await click("清空");
+  await click("全不选");
   await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
   expect(scope).toHaveBeenCalledWith([]); expect(props.setFolderId).toHaveBeenCalledWith("");
 });
@@ -99,13 +100,28 @@ it("keeps content synchronization and Agents as distinct connection actions", as
   expect(scope).not.toHaveBeenCalled();expect(props.setDateFilter).not.toHaveBeenCalled();
  });
 
-it("inverts only the selected libraries and keeps advanced filters when restoring the full scope", async () => {
+it("inverts only the selected libraries and preserves advanced filters on apply", async () => {
   const props=filters(), scope=vi.fn(); props.spaces=[...libraries,{...libraries[0],id:"second",name:"第二库"}];props.selectedLibraryIds=["os"];
   await act(async()=>root.render(<MobileSearchFilterForm filters={props} onSelectLibraries={scope} onApply={vi.fn()}/>));
   const apply=()=>act(async()=>{host.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));});
   await click("反选");await apply();expect(scope).toHaveBeenLastCalledWith(["second"]);
-  await click("重置全库");await apply();expect(scope).toHaveBeenLastCalledWith(null);
   expect(props.setDateFilter).toHaveBeenLastCalledWith("7");expect(props.setSearchScope).toHaveBeenLastCalledWith("title");
+});
+
+it("restores the full search range and closes without applying advanced drafts", async () => {
+  const props = filters(), scope = vi.fn(), close = vi.fn();
+  props.selectedLibraryIds = ["os"];
+  props.folderId = "os\u0000f1";
+  await act(async () => root.render(<MobileSearchFilterForm filters={props} onSelectLibraries={scope} onApply={close} />));
+  await select("日期范围", "90");
+  await click("全不选");
+  await click("重置全库");
+  expect(scope).toHaveBeenCalledExactlyOnceWith(null);
+  expect(props.setFolderId).toHaveBeenCalledExactlyOnceWith("");
+  expect(props.setDateFilter).not.toHaveBeenCalled();
+  expect(props.setSearchScope).not.toHaveBeenCalled();
+  expect(props.setSourceFilters).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledOnce();
 });
 
 it("supports one-tap library-only selection and folder chips in scope filter form", async () => {
@@ -113,10 +129,22 @@ it("supports one-tap library-only selection and folder chips in scope filter for
   props.spaces = [...libraries, { ...libraries[0], id: "craft-1", name: "Craft" }];
   props.folders = [{ id: "f1", spaceId: "craft-1", libraryName: "Craft", name: "架构", path: "工作/架构" }];
   await act(async () => root.render(<MobileSearchFilterForm filters={props} onSelectLibraries={scope} onApply={vi.fn()} />));
+  expect(host.querySelector('select[aria-label="文件夹范围"]')).toBeNull();
   await click("工作/架构");
   await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
   expect(scope).toHaveBeenLastCalledWith(["craft-1"]);
   expect(props.setFolderId).toHaveBeenLastCalledWith("craft-1\u0000f1");
+});
+
+it("offers a single folder selector when the available folders exceed the inline space", async () => {
+  const props = filters();
+  props.folders = Array.from({ length: 13 }, (_, index) => ({ id: `f${index}`, spaceId: "os", libraryName: "OS", name: `目录 ${index}`, path: `目录 ${index}` }));
+  await act(async () => root.render(<MobileSearchFilterForm filters={props} onApply={vi.fn()} />));
+  expect(host.querySelector(".bw-scope-folder-chips")).toBeNull();
+  expect(host.querySelectorAll('select[aria-label="文件夹范围"] option')).toHaveLength(14);
+  await select("文件夹范围", "os\u0000f12");
+  await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(props.setFolderId).toHaveBeenLastCalledWith("os\u0000f12");
 });
 
 it("normalizes manually checking all libraries to null and preserves unrelated folder on library toggle", async () => {

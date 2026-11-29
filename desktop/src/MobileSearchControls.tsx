@@ -1,11 +1,12 @@
 import { useEffect, useState, type ComponentProps } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronDown, ListFilter, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, Folder, ListFilter, SlidersHorizontal } from "lucide-react";
 import type { FilterBar } from "./FilterBar";
 import { WorkspaceFilterSummary } from "./WorkspaceFilterSummary";
 import type { FolderSummary, LibrarySummary, SearchResult } from "./SearchTypes";
 import type { SourceFilters } from "./useLocalSearch";
 import { normalizeSourceFilters } from "./SearchSourceFilters";
+import { MobileLibraryBadge } from "./MobileLibraryBadge";
 
 type Filters = ComponentProps<typeof FilterBar>;
 const types = [["craft", "资料"], ["task", "任务"], ["pdf", "PDF"], ["media", "媒体"], ["attachment", "附件"], ["reading", "阅读"], ["flashcard", "闪卡"]] as const;
@@ -144,7 +145,18 @@ export function MobileSearchFilterForm({ filters, onSelectLibraries, onApply, li
     if (removing && folder.startsWith(`${library.id}\u0000`)) setFolder("");
   }
   const effectiveFolders = draftFolders.filter(item => availableIds.has(item.spaceId) && (validDraftLibraries === null || validDraftLibraries.includes(item.spaceId)));
+  const showFolderSelect = !libraryOnly && effectiveFolders.length > 12;
+  const selectedDraftFolder = effectiveFolders.find(item => `${item.spaceId}\u0000${item.id}` === folder);
   const selectedCount = validDraftLibraries === null ? filters.spaces.length : validDraftLibraries.length;
+  function restoreAllLibraries() {
+    if (libraryOnly) {
+      setLibraries(null);
+      return;
+    }
+    onSelectLibraries?.(null);
+    filters.setFolderId("");
+    onApply();
+  }
   return <form className="mobile-search-filter-form" onSubmit={event => {
     event.preventDefault();
     const normalizedLibraries = validDraftLibraries !== null && filters.spaces.length > 0 && validDraftLibraries.length === filters.spaces.length && filters.spaces.every(item => validDraftLibraries.includes(item.id))
@@ -169,32 +181,39 @@ export function MobileSearchFilterForm({ filters, onSelectLibraries, onApply, li
         ? "仅筛选云端助手自动关联的资料库范围（按库生效，不按单文件夹裁剪；全部资料库时也会检索速记）。"
         : "仅筛选本机已建立索引的内容，不会向 Agents 授权资料。"}</p>
       <section className="bw-scope-libraries" aria-label="资料范围">
-        <header><strong>已选 {selectedCount} / {filters.spaces.length} 个资料库</strong>
+        <header><strong>已选 {selectedCount} / {filters.spaces.length} 个资料库
+          {!libraryOnly && selectedDraftFolder && <small>文件夹：{selectedDraftFolder.name}</small>}
+        </strong>
           <div><button type="button" onClick={() => {setLibraries(null); setFolder("");}}>全选</button>
           <button type="button" onClick={() => {setLibraries(filters.spaces.filter(lib => validDraftLibraries !== null && !validDraftLibraries.includes(lib.id)).map(lib => lib.id)); setFolder("");}}>反选</button>
-          <button type="button" onClick={() => {setLibraries([]); setFolder("");}}>清空</button></div>
+          <button type="button" onClick={() => {setLibraries([]); setFolder("");}}>全不选</button></div>
         </header>
         {!filters.spaces.length && <p>暂无已接入的资料库</p>}
         {filters.spaces.map(library => {
           const checked = validDraftLibraries === null || validDraftLibraries.includes(library.id);
-          const libFolders = libraryOnly ? [] : effectiveFolders.filter(item => item.spaceId === library.id);
+          const libFolders = checked && !libraryOnly && !showFolderSelect ? effectiveFolders.filter(item => item.spaceId === library.id) : [];
           return <div key={library.id} className="bw-scope-library-row">
             <div className="bw-scope-library-head">
-              <label><input type="checkbox" checked={checked} onChange={() => toggleLibrary(library)}/><span>{library.name}</span><small className="bw-scope-doc-count">{library.documentCount}</small></label>
+              <label>
+                <input type="checkbox" aria-label={library.name} checked={checked} onChange={() => toggleLibrary(library)} />
+                <MobileLibraryBadge library={library} />
+                <span className="bw-scope-library-name">{library.name}</span>
+                <small className="bw-scope-doc-count">{library.documentCount}</small>
+              </label>
               <button type="button" className="bw-scope-only" aria-label={`仅选 ${library.name}`} onClick={() => { setLibraries([library.id]); setFolder(""); }}>仅选</button>
             </div>
-            {!libraryOnly && checked && libFolders.length > 0 && libFolders.length <= 12 && (
+            {libFolders.length > 0 && (
               <div className="bw-scope-folder-chips" role="group" aria-label={`${library.name} 文件夹`}>
                 {libFolders.map(item => {
                   const value = `${item.spaceId}\u0000${item.id}`;
                   const active = folder === value;
-                  return <button key={value} type="button" aria-pressed={active} onClick={() => selectDraftFolder(active ? "" : value)}>{item.path}</button>;
+                  return <button key={value} type="button" aria-pressed={active} onClick={() => selectDraftFolder(active ? "" : value)}><Folder size={12} aria-hidden="true" />{item.path}</button>;
                 })}
               </div>
             )}
           </div>;
         })}
-        {!libraryOnly && !!effectiveFolders.length && <label>文件夹<select aria-label="文件夹范围" value={folder} onChange={event => selectDraftFolder(event.target.value)}><option value="">全部文件夹</option>{effectiveFolders.map(item => <option key={`${item.spaceId}\u0000${item.id}`} value={`${item.spaceId}\u0000${item.id}`}>{item.libraryName} / {item.path}</option>)}</select></label>}
+        {showFolderSelect && <label>文件夹<select aria-label="文件夹范围" value={folder} onChange={event => selectDraftFolder(event.target.value)}><option value="">全部文件夹</option>{effectiveFolders.map(item => <option key={`${item.spaceId}\u0000${item.id}`} value={`${item.spaceId}\u0000${item.id}`}>{item.libraryName} / {item.path}</option>)}</select></label>}
       </section>
       {!libraryOnly && <details className="bw-scope-more"><summary>更多搜索筛选</summary>
       <label>内容类型<select aria-label="内容类型" value={selectedType} onChange={event => setSources(event.target.value === "all" ? { ...allTypes } : Object.fromEntries(types.map(([key]) => [key, key === event.target.value])) as SourceFilters)}>
@@ -206,6 +225,6 @@ export function MobileSearchFilterForm({ filters, onSelectLibraries, onApply, li
       </div>
       </details>}
     </div>
-    <footer><div><button type="button" onClick={() => { setLibraries(null); setFolder(""); }}>重置全库</button><button type="submit">应用范围 ({selectedCount}/{filters.spaces.length} 库)</button></div></footer>
+    <footer><div><button type="button" onClick={restoreAllLibraries}>重置全库</button><button type="submit">应用范围 ({selectedCount}/{filters.spaces.length} 库)</button></div></footer>
   </form>;
 }
