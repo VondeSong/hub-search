@@ -66,7 +66,7 @@ it.each(["removed", "reordered"])(
   },
 );
 
-it.each(["retained", "rollback", "same paragraph", "replacement", "changed after review"])(
+it.each(["retained", "rollback", "same paragraph", "replacement", "swapped", "duplicate", "changed after review"])(
   "reconciles late full-note saves against the write receipt (%s)", async kind => {
     vi.useFakeTimers();
     let sync = await import("./PreviewEditSync");
@@ -86,6 +86,8 @@ it.each(["retained", "rollback", "same paragraph", "replacement", "changed after
         sync.queueEdit(target, { ...local, rows: [{ ...local.rows[0], text: "axis typing" }, local.rows[1]] });
         remote = snapshot(kind === "retained" ? "axis" : kind === "same paragraph" ? "external A" : "A", "external B", "late");
         if (kind === "replacement") remote.identity = "replacement";
+        if (kind === "swapped") remote = snapshot("B", "A", "moved");
+        if (kind === "duplicate") remote = snapshot("A", "A", "ambiguous");
       } else remote = snapshot(texts[0], texts[1], "merged");
     });
     sync.queueEdit(target, local);
@@ -98,8 +100,9 @@ it.each(["retained", "rollback", "same paragraph", "replacement", "changed after
       await vi.advanceTimersByTimeAsync(120000);
       const review = await sync.reviewNoteRecovery(target);
       expect(writes).toHaveLength(1);
-      if (kind === "replacement") {
+      if (["replacement", "swapped", "duplicate", "same paragraph"].includes(kind)) {
         expect(review.merged).toBeUndefined();
+        expect(review.differences.length).toBeGreaterThan(0);
         return;
       }
       expect(review.merged?.rows.map(r => r.text)).toEqual(["axis typing", "external B"]);

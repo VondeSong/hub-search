@@ -286,6 +286,13 @@ export async function reviewNoteRecovery(t: Target) {
       sameNoteShape(local, intent) && intent.rows.every((r, i) => r.id === local.rows[i].id)));
   const differences = [];
   const rows = fresh.rows.slice();
+  const baseline = (ack ?? local).originalRows ?? [];
+  // Markdown offsets change after an external save. Match a unique known
+  // paragraph at the destination before offering to replace its text.
+  const uniqueAt = (list: Draft["rows"], text: string, i: number) =>
+    list[i]?.text === text && list.findIndex(r => r.text === text) === i &&
+    !list.slice(i + 1).some(r => r.text === text);
+  let canApply = aligned;
   for (let i = 0; i < Math.max(local.rows.length, fresh.rows.length); i++) {
     const base = (ack ?? local).originalRows?.[i]?.text;
     const remote = fresh.rows[i]?.text;
@@ -294,9 +301,13 @@ export async function reviewNoteRecovery(t: Target) {
     const restore = wanted !== base || (!!ack && typed !== intent.rows[i]?.text);
     if (wanted !== remote || remote !== base)
       differences.push({ paragraph: i + 1, base, remote, local: wanted });
-    if (aligned && restore) rows[i] = { ...rows[i], text: wanted! };
+    if (canApply && restore && wanted !== remote) {
+      canApply = remote !== undefined && uniqueAt(fresh.rows, remote, i) &&
+        (uniqueAt(baseline, remote, i) || (!!ack && uniqueAt(ack.rows, remote, i)));
+      if (canApply) rows[i] = { ...rows[i], text: wanted! };
+    }
   }
-  return { differences, merged: aligned ? { ...fresh, rows } : undefined, job };
+  return { differences, merged: canApply ? { ...fresh, rows } : undefined, job };
 }
 export function applyNoteRecovery(t: Target, review: Awaited<ReturnType<typeof reviewNoteRecovery>>) {
   const slot = slots.get(editKey(t));
