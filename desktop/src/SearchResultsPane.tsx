@@ -90,6 +90,7 @@ type SearchResultsPaneProps = {
   onClearJournalDate?: () => void;
   scopeLabel?: string;
   onClearScope?: () => void;
+  mobileSearchIntro?: ReactNode;
   mobileEmptyAction?: { label: string; onClick: () => void };
   onTagTabChange?: (management: boolean) => void;
   onPreviewEvidence?: (result: SearchResult) => void;
@@ -111,10 +112,14 @@ export function SearchResultsPane({
   selectedTagLibraryCount = 0, selectedTagLastUpdated = "暂无", selectedTagRelated = [],
   selectedTagFavorite = false, onChangeSelectedTagColor, onChangeSelectedTagDescription,
   onToggleSelectedTagFavorite, onSelectedTagTaxonomyChanged, onCreateJournal,
-  scopeLabel, onClearScope, mobileEmptyAction, onTagTabChange, onPreviewEvidence,
+  scopeLabel, onClearScope, mobileSearchIntro, mobileEmptyAction, onTagTabChange, onPreviewEvidence,
 }: SearchResultsPaneProps) {
   const journalViews = useJournalViews();
-  const resultMemory = useResultContextMemory(navigationContext, results, selectedIndex, contextReady && !searching, onRestoreSelection, selectionManagedByData);
+  const resultMemory = useResultContextMemory(
+    navigationContext, results, selectedIndex, contextReady && !searching,
+    onRestoreSelection, selectionManagedByData, Boolean(mobileSearchIntro),
+  );
+
   const [tagView, setTagView] = useState<{ tag: string; tab: "content" | "assignment" | "relations" }>({ tag: "", tab: "content" });
   const assistantPanel=useContext(AgentPanelContext),tagAssistant=useContext(AgentTagRequestContext);
   const tab = isMobileLayout ? "content" : tagView.tag === selectedCollectionTag?.normalizedName ? tagView.tab : "content";
@@ -172,6 +177,7 @@ export function SearchResultsPane({
 
   return (
     <div ref={resultMemory.ref} onScroll={resultMemory.onScroll} className={`results-pane ${compact ? "compact-results" : ""} ${collectionView === "journals" ? "journal-results" : ""} ${searchLanding ? "search-home-results" : ""} ${collectionList ? "collection-list-results" : ""} ${emptyResults ? "empty-results" : ""} ${scopeLabel && scopeLabel !== "全部资料库" ? "scoped-results" : ""} ${mobileSearchPage ? "mobile-search-results" : ""}`}>
+      {mobileSearchIntro}
       {collectionView === "favorites" && !query.trim() && <div className="favorite-kind-filter" role="group" aria-label="收藏类型">
         {([['all', '全部'], ['page', '页面'], ['snippet', '片段']] as const).map(([value, label]) => <button key={value} className="result-density" aria-pressed={favoriteFilter === value} onClick={() => onFavoriteFilterChange?.(value)}>{label}</button>)}
       </div>}

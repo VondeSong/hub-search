@@ -29,7 +29,7 @@ import { useJournalPage } from "./useJournalPage";
 import { useSidebarTags } from "./useSidebarTags";
 import { canOpenResultSource } from "./ResultOpening";
 import IsolatedRuntimeProbe from "./IsolatedRuntimeProbe";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import "./App.css";
 import { shortcutFromKeyboardEvent } from "./KeyboardShortcut";
@@ -173,9 +173,12 @@ function AppContent() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [mobileJournalFilter, setMobileJournalFilter] = useState(false);
   const [desktopSidebarView, setDesktopSidebarView] = useState<DesktopSidebarView>("home");
+  const mobileSearchRoute = isMobileLayout && desktopSidebarView === "home";
   const { position: libraryPosition, setPosition: setLibraryPosition, preview: libraryPreview, setPreview: setLibraryPreview } = useLibraryBrowseNavigation();
   const [mobileBrowseOpen, setMobileBrowseOpen] = useState(false);
-  const [mobileBrowseExpanded, setMobileBrowseExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [browseExpansion, setMobileBrowseExpanded] = useState<ReadonlySet<string> | null>(null);
+  const firstBrowseLibrary = spaces[0]?.id;
+  const mobileBrowseExpanded = useMemo(() => browseExpansion ?? new Set(firstBrowseLibrary ? [firstBrowseLibrary] : []), [browseExpansion, firstBrowseLibrary]);
   const [mobileAgentsOpen, setMobileAgentsOpen] = useState(false);
   const [showConnectionSheet,setShowConnectionSheet]=useState(false);
   const [linkStatus,setLinkStatus]=useState<MobileLinkStatus>({oss:false,vps:false});
@@ -195,6 +198,7 @@ function AppContent() {
   const [indexDetailsOpen, setIndexDetailsOpen] = useState(false);
   const [isComposing, setIsComposing] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
+  const restoreMobileSearchFocus = useRef(false);
   const { resultsPanePercent, setResultsPanePercent, savePreviewSplit, resetPreviewSplit, startWindowDrag, hideWindow } = useWindowLifecycleControls({ appSettings, loadAppSettings, searchInput });
 
   const mobileSearch = useMobileSearch({ enabled: isMobileLayout, query, setQuery, input: searchInput });
@@ -637,10 +641,17 @@ useEffect(() => {
 
   useEffect(() => {
     if (query.trim() && desktopSidebarView !== "home") {
+      restoreMobileSearchFocus.current = isMobileLayout && document.activeElement === searchInput.current;
       setDesktopSidebarView("home");
       setSelectedIndex(0);
     }
-  }, [desktopSidebarView, query]);
+  }, [desktopSidebarView, isMobileLayout, query]);
+
+  useLayoutEffect(() => {
+    if (!mobileSearchRoute || !restoreMobileSearchFocus.current) return;
+    restoreMobileSearchFocus.current = false;
+    searchInput.current?.focus();
+  }, [mobileSearchRoute]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -781,9 +792,10 @@ useEffect(() => {
       if (selectedIndex === restoredResultIndex.current) restoredResultIndex.current = null;
       return;
     }
+    if (mobileSearchRoute && document.activeElement === searchInput.current) return;
     document.querySelector<HTMLElement>(".quick-craft-result-block.selected, .result-group.selected .result-row, .recent-item.selected .recent-row")
       ?.scrollIntoView({ block: "nearest" });
-  }, [selectedIndex]);
+  }, [mobileSearchRoute, selectedIndex]);
   const resultLabel = useMemo(() => {
     if (!query.trim() && (desktopSidebarEnabled || isMobileLayout) && desktopSidebarView === "tags" && !selectedSidebarTagSummary) {
       return tagOverviewMode === "cleanup"
@@ -1556,7 +1568,8 @@ useEffect(() => {
       value: mobileCollectionQueries[desktopSidebarView as "favorites" | "tags"],
       onChange: (value: string) => setMobileCollectionQueries(current => ({ ...current, [desktopSidebarView]: value })),
     } : undefined,
-    mobileOverview: isMobileLayout && desktopSidebarView==="home" && !query.trim() && !searchFocused ? <MobileSearchOverview due={flashcardDueCount} tasks={taskOpenCount} topics={sidebarTags.filter(tag => tag.count > 0).sort((a,b) => b.count - a.count).slice(0,6).map(t=>t.name)} onSearch={setQuery} onGo={dest=>dest==="insights"?pushMobileRoute(dest):navigateMobile(dest)}/> : undefined,
+    mobileSearchRoute,
+    mobileOverview: mobileSearchRoute && !query.trim() && !searchFocused ? <MobileSearchOverview due={flashcardDueCount} tasks={taskOpenCount} topics={sidebarTags.filter(tag => tag.count > 0).sort((a,b) => b.count - a.count).slice(0,6).map(t=>t.name)} onSearch={setQuery} onGo={dest=>dest==="insights"?pushMobileRoute(dest):navigateMobile(dest)}/> : undefined,
     mobileHeader: showMobileHeader ? <MobileHeader connection={linkStatus} title={flashcardsActive?"复习":mobileConnectionsOpen?"连接总览":mobileBrowseOpen?"浏览":({home:"搜索",tasks:"任务",collections:"阅读",favorites:"收藏",history:"最近浏览",tags:"标签",insights:"洞察"} as {[key:string]:string})[desktopSidebarView]} onBack={!flashcardsActive && ((!["home", "tasks"].includes(desktopSidebarView) && !mobileBrowseOpen) || mobileConnectionsOpen) ? () => window.history.state?.hubMobileRoute ? window.history.back() : navigateMobile("browse") : undefined} onSettings={() => setShowConnection(true)} spaceActions={mobileSpaceActions} /> : undefined,
     style: shellStyle,
     startWindowDrag,
@@ -1568,7 +1581,7 @@ useEffect(() => {
       onOpen={openMobileCollection}
       expandedLibraryIds={mobileBrowseExpanded}
       onToggleLibrary={id => setMobileBrowseExpanded(current => {
-        const next = new Set(current);
+        const next = new Set(current ?? mobileBrowseExpanded);
         if (next.has(id)) next.delete(id); else next.add(id);
         return next;
       })}

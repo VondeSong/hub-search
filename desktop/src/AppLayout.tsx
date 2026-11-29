@@ -30,6 +30,7 @@ export type AppLayoutProps = {
   settingsDialog: ReactNode;
   mainContent?: ReactNode;
   mobileHeader?: ReactNode;
+  mobileSearchRoute?: boolean;
   mobileOverview?: ReactNode;
   mobileJournalFilter?: boolean;
   onMobileJournalFilter?: (enabled: boolean) => void;
@@ -57,6 +58,7 @@ function AppLayoutContent({
   settingsDialog,
   mainContent,
   mobileHeader,
+  mobileSearchRoute = false,
   mobileOverview, mobileJournalFilter, onMobileJournalFilter,
   mobileCollectionSearch,
   mobileFilterLibraryOnly = false,
@@ -67,6 +69,7 @@ function AppLayoutContent({
 }: AppLayoutContentProps) {
   const resultsPane = workspaceProps.resultsPaneProps;
   const mobileSearchPage = mobile && !mobileCollectionSearch && !resultsPane.collectionView;
+  const scrollMobileSearch = mobileSearchPage && mobileSearchRoute;
   const openMobileFilters = () => headerProps.setFiltersOpen(true);
   const mobileFiltersActive = mobileJournalFilter || filterBarProps.selectedLibraryIds !== null ||
     Boolean(filterBarProps.folderId) || filterBarProps.dateFilter !== "any" ||
@@ -83,28 +86,36 @@ function AppLayoutContent({
     ? resultsPane.results
     : undefined;
 
+  const mobileTopArea = mobile && (
+    <div className={`mobile-top-area${mobileSearchPage ? " mobile-search-page" : ""}`}>
+      {!scrollMobileSearch && mobileHeader}
+      {mobileCollectionSearch ? <MobileCollectionSearch {...mobileCollectionSearch} /> : (
+        <SearchHeader {...headerProps} mobileScopeControl={mobileSearchPage && <MobileScopeButton filters={filterBarProps} onOpen={openMobileFilters} />} />
+      )}
+      {!resultsPane.collectionView && <MobileSearchControls
+        journalFilter={mobileJournalFilter}
+        onJournalFilter={onMobileJournalFilter}
+        inlineScope={!mobileCollectionSearch}
+        results={mobileCounts}
+        filters={filterBarProps}
+        onSelectLibraries={onSelectMobileLibraries}
+        onOpenFilters={openMobileFilters}
+      />}
+      {mobileOverview}
+    </div>
+  );
+
   return (
     <AppEntry filtersOpen={filtersOpen} previewOpen={mobilePreviewOpen} style={style}>
       <div className="drag-strip" onMouseDown={startWindowDrag} />
       {mainContent ? <>{mobile && mobileHeader}<div className="main-content-override">{mainContent}</div><FooterStatus {...footerStatusProps} /></> : <>
-        {mobile ? <div className={`mobile-top-area${mobileSearchPage ? " mobile-search-page" : ""}`}>
-          {mobileHeader}
-          {mobileCollectionSearch ? <MobileCollectionSearch {...mobileCollectionSearch} /> : (
-            <SearchHeader {...headerProps} mobileScopeControl={mobileSearchPage && <MobileScopeButton filters={filterBarProps} onOpen={openMobileFilters} />} />
-          )}
-          {!resultsPane.collectionView && <MobileSearchControls
-            journalFilter={mobileJournalFilter}
-            onJournalFilter={onMobileJournalFilter}
-            inlineScope={!mobileCollectionSearch}
-            results={mobileCounts}
-            filters={filterBarProps}
-            onSelectLibraries={onSelectMobileLibraries}
-            onOpenFilters={openMobileFilters}
-          />}
-          {mobileOverview}
-        </div> : <SearchHeader {...headerProps} />}
+        {mobile ? (scrollMobileSearch ? mobileHeader : mobileTopArea) : <SearchHeader {...headerProps} />}
         {!mobile && filtersOpen && <FilterBar {...filterBarProps} />}
-        <Workspace {...workspaceProps} resultsPaneProps={mobileSearchPage ? { ...resultsPane, mobileEmptyAction } : resultsPane} />
+        <Workspace {...workspaceProps} resultsPaneProps={mobileSearchPage ? {
+          ...resultsPane,
+          mobileSearchIntro: scrollMobileSearch ? mobileTopArea : undefined,
+          mobileEmptyAction,
+        } : resultsPane} />
         <FooterStatus {...footerStatusProps} />
       </>}
       {mobile && <MobileFilterSheet open={filtersOpen} onClose={() => headerProps.setFiltersOpen(false)} draft title={mobileFilterLibraryOnly ? "选择助手自动关联资料库" : undefined}>{filtersOpen && <MobileSearchFilterForm filters={filterBarProps} libraryOnly={mobileFilterLibraryOnly} onSelectLibraries={onSelectMobileLibraries} onApply={() => headerProps.setFiltersOpen(false)} />}</MobileFilterSheet>}

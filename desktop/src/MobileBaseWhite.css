@@ -2518,6 +2518,20 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .flashcards-re
 html[data-runtime-platform="android"] .app-shell.mobile-app-shell .results-pane.mobile-search-results {
   padding: 12px 14px calc(92px + env(safe-area-inset-bottom, 0px));
 }
+html[data-runtime-platform="android"] .app-shell.mobile-app-shell .mobile-search-results:has(> .mobile-search-page) {
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  padding-top: 0;
+}
+html[data-runtime-platform="android"] .app-shell.mobile-app-shell .mobile-search-results > .mobile-search-page {
+  margin-bottom: 12px;
+}
+html[data-runtime-platform="android"] .app-shell.mobile-app-shell .mobile-search-results > .mobile-search-page :is(.search-header, .mobile-search-facets, .bw-overview) {
+  padding-inline: 0;
+}
+html[data-runtime-platform="android"] .app-shell.mobile-app-shell.mobile-keyboard-open .mobile-search-results:has(> .mobile-search-page) {
+  padding-bottom: 16px;
+}
 html[data-runtime-platform="android"] .app-shell .mobile-search-results > .recent-list {
   margin: 0;
   padding: 0;

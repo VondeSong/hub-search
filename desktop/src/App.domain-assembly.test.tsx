@@ -78,6 +78,7 @@ it.each(["standalone", "sidebar"].flatMap(origin => ["助手", "搜索", "浏览
     }
     expect(host.querySelector('[data-testid="paused-review"]')).not.toBeNull();
     await navigate(destination);
+    await act(async () => { await vi.dynamicImportSettled(); });
     expect(host.querySelector('[data-testid="paused-review"]')).toBeNull();
     expect(window.history.state.hubFlashcards).not.toBe(true);
     if (destination === "助手") expect(host.querySelector('[data-testid="cloud-agents"]')).not.toBeNull();
@@ -167,6 +168,107 @@ it("passes an actual search input through the same restored scope and renders th
   expect(invokeMock).toHaveBeenCalledWith("local_search", expect.objectContaining({ query: "needle", spaceIds: ["1"] }));
   expect(host.textContent).toContain("Local page");
   expect(invokeMock.mock.calls.filter(call => call[0] === "get_settings")).toHaveLength(1);
+});
+
+it("keeps mobile search controls, overview, and results in one pane through search and preview", async () => {
+  const original = { ...runtimeCapabilities };
+  Object.assign(runtimeCapabilities, { mobile: true, desktop: false });
+  window.history.replaceState({ hubMobileRoute: "search" }, "");
+  const native = invokeMock.getMockImplementation()!;
+  const hits = Array.from({ length: 4 }, (_, index) => ({
+    ...result,
+    id: `mobile-hit-${index}`,
+    entityKey: `mobile-hit-${index}`,
+    blockId: `mobile-hit-${index}`,
+    snippet: `rolling search ${index}`,
+    matchTerms: ["rolling search"],
+    matchField: "body",
+  }));
+  invokeMock.mockImplementation(async (command, args) => {
+    if (command === "local_search") return hits;
+    if (command === "list_tags") return [{ name: "主题", normalizedName: "主题", count: 1 }];
+    return native(command, args);
+  });
+
+  try {
+    await act(async () => root.render(<App />)); await advance(400);
+    const shell = host.querySelector(".mobile-app-shell")!;
+    const pane = shell.querySelector<HTMLDivElement>(".mobile-search-results")!;
+    const input = pane.querySelector<HTMLInputElement>(".search-box input")!;
+    const searchFor = async (value: string) => {
+      await act(async () => {
+        input.focus();
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await advance(300);
+    };
+    expect(shell.querySelector(":scope > .mobile-hub-header")?.textContent).toContain("搜索");
+    expect(shell.querySelector(":scope > .mobile-navigation-footer")).not.toBeNull();
+    expect(input).not.toBeNull();
+    expect(pane.querySelector(".mobile-search-facets")).not.toBeNull();
+    expect(pane.querySelector(".bw-pulse")?.textContent).toContain("今日待复习");
+    expect(pane.querySelector(".bw-search-topics button")?.textContent).toBe("主题");
+    expect(pane.querySelector(".recent-row")).not.toBeNull();
+
+    await searchFor("rolling search");
+    expect(document.activeElement).toBe(input);
+    await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(document.activeElement).not.toBe(input);
+    expect(pane.querySelector(".bw-overview")).toBeNull();
+    expect(pane.querySelector(".bw-search-section-title")?.textContent).toBe("检索结果 (4)");
+    const expand = pane.querySelector<HTMLButtonElement>(".grouped-excerpt-toggle")!;
+    await act(async () => expand.click());
+    expect(pane.querySelectorAll(".quick-craft-result-block")).toHaveLength(4);
+
+    pane.scrollTop = 310;
+    await act(async () => pane.dispatchEvent(new Event("scroll")));
+    await act(async () => pane.querySelectorAll<HTMLButtonElement>(".quick-craft-result-block")[3].click());
+    expect(shell.classList.contains("mobile-preview-open")).toBe(true);
+    await act(async () => shell.querySelector<HTMLButtonElement>(".mobile-preview-back")!.click());
+    await advance(100);
+    expect(shell.classList.contains("mobile-preview-open")).toBe(false);
+    expect(shell.querySelector(".mobile-search-results")).toBe(pane);
+    expect(pane.scrollTop).toBe(310);
+    expect(input.value).toBe("rolling search");
+    expect(pane.querySelector(".grouped-excerpt-toggle")?.getAttribute("aria-expanded")).toBe("true");
+
+    const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
+    scrollIntoView.mockClear();
+    await searchFor("rolling search again");
+    expect(document.activeElement).toBe(input);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    await searchFor("rolling search");
+    expect(pane.scrollTop).toBe(0);
+  } finally {
+    Object.assign(runtimeCapabilities, original);
+  }
+});
+
+it("keeps search focused when starting a query from mobile history", async () => {
+  const original = { ...runtimeCapabilities };
+  Object.assign(runtimeCapabilities, { mobile: true, desktop: false });
+  window.history.replaceState({ hubMobileRoute: "search" }, "");
+  try {
+    await act(async () => root.render(<App />)); await advance(400);
+    const browse = host.querySelector<HTMLButtonElement>('.mobile-tab-bar button[aria-label="浏览"]')!;
+    await act(async () => browse.click());
+    const history = [...host.querySelectorAll<HTMLButtonElement>(".bw-three button")].find(button => button.textContent?.includes("最近"))!;
+    await act(async () => history.click()); await advance(400);
+    const input = host.querySelector<HTMLInputElement>(".mobile-top-area .search-box input")!;
+    await act(async () => {
+      input.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "history search");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await advance(300);
+    const searchInput = host.querySelector<HTMLInputElement>(".mobile-search-results .search-box input");
+    expect(searchInput?.value).toBe("history search");
+    expect(document.activeElement).toBe(searchInput);
+    expect(searchInput?.closest(".search-box")?.getAttribute("data-keyboard-open")).toBe("true");
+  } finally {
+    Object.assign(runtimeCapabilities, original);
+  }
 });
 
 it("lets an open assistant handle Escape before clearing search or hiding Hub", async () => {

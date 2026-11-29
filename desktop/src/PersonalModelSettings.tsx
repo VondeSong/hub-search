@@ -37,7 +37,7 @@ export function PersonalModelSettings({ connection, onSaved, onLegacy, onCancel 
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
-  return <form className="cloud-agents-connect" onSubmit={save}>
+  return <form className="cloud-agents-connect personal-model-form" onSubmit={save}>
     <h2>个人模型 API</h2>
     <label>提供商<select disabled={busy} value={provider} onChange={e => {
       const next = e.target.value as PersonalProvider;
@@ -48,7 +48,7 @@ export function PersonalModelSettings({ connection, onSaved, onLegacy, onCancel 
     <small>发送时，手机会将当前对话和所附材料直接交给 {providerLabel(provider)}。会话按提供商保存在本机。</small>
     {error && <p role="alert">{error}</p>}
     <button className="cloud-agents-primary" disabled={busy}>{busy ? "正在保存…" : "保存模型配置"}</button>
-    {connection && <button type="button" disabled={busy} onClick={onCancel}>返回会话</button>}
+    <button type="button" disabled={busy} onClick={onCancel}>取消</button>
     {onLegacy && <button type="button" disabled={busy} onClick={onLegacy}>查看旧网关会话与草稿</button>}
   </form>;
 }

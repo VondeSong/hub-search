@@ -34,9 +34,13 @@ const type = async (element: HTMLInputElement | HTMLTextAreaElement, value: stri
 };
 const waitSearch = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 280)); }); };
 const settleHistory = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); }); };
+const historyBack = () => new Promise<void>(resolve => {
+  window.addEventListener("popstate", () => resolve(), { once: true });
+  window.history.back();
+});
 const androidBack = async () => {
   await act(async () => {
-    if (window.dispatchEvent(new Event("hub:native-back", { cancelable: true }))) window.history.back();
+    if (window.dispatchEvent(new Event("hub:native-back", { cancelable: true }))) await historyBack();
   });
   await settleHistory();
 };
@@ -93,6 +97,18 @@ it("opens personal settings without probing the gateway and sends only on explic
     return { thread: null };
   });
   await act(async () => root.render(<MobilePersonalAgents />));
+  expect(node.textContent).toContain("欢迎使用手机助手");
+  expect(node.querySelector('input[type="password"]')).toBeNull();
+  await click("配置模型 API");
+  await androidBack();
+  expect(node.textContent).toContain("欢迎使用手机助手");
+  await click("配置模型 API");
+  await type(node.querySelector('input[type="password"]')!, "discarded");
+  await click("取消");
+  await settleHistory();
+  expect(requests).not.toContain("connect");
+  await click("配置模型 API");
+  expect(node.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("");
   await type(node.querySelector('input[type="password"]')!, "unit-test-key");
   await click("保存模型配置");
   expect(node.querySelector('input[type="password"]')).toBeNull();
@@ -246,7 +262,7 @@ it("returns to the list on Android back without leaving the Agents route", async
   runtimeCapabilities.mobile = true;
   await render(); await click("新对话");
   expect(window.history.state.hubCloudAgentChat).toBe(true);
-  await act(async () => { window.history.back(); await new Promise(resolve => setTimeout(resolve, 30)); });
+  await act(historyBack);
   expect(node.querySelector(".cloud-agents-home")).not.toBeNull();
   expect(window.history.state.hubMobileRoute).toBe("agents");
 });
@@ -374,8 +390,9 @@ it("shows inline collapsible process, single model trigger, and secondary materi
   await click("会话选项");
   await click("查看会话成果");
   expect(node.querySelector('[aria-label="会话成果"]')?.textContent).toContain("从照片得出的回答");
+  const returned = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
   await click("返回对话");
-  await settleHistory();
+  await act(async () => { await returned; });
   expect(node.querySelector(".cloud-agents-compose")).not.toBeNull();
   expect(invoke.mock.calls.some(([, args]) => args.action.op === "send")).toBe(false);
 });

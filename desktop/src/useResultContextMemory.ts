@@ -3,7 +3,10 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 type Entry = { entityKey: string; top: number };
 const memory = new Map<string, Entry>();
 // Store identities, not row numbers: refreshed results may be reordered.
-export function useResultContextMemory(context: string, items: { entityKey: string }[], index: number, ready: boolean, restore?: (index: number) => void, selectionManagedByData = false) {
+export function useResultContextMemory(
+  context: string, items: { entityKey: string }[], index: number, ready: boolean,
+  restore?: (index: number) => void, selectionManagedByData = false, keepFocusedInputVisible = false,
+) {
   const ref = useRef<HTMLDivElement>(null);
   const active = useRef("");
   const pendingIndex = useRef<number | null>(null);
@@ -31,8 +34,12 @@ export function useResultContextMemory(context: string, items: { entityKey: stri
     active.current = context;
     previousItems.current = items;
     if (index !== nextIndex) restore(nextIndex);
-    if (entering) ref.current.scrollTop = saved?.top ?? 0;
-  }, [context, items, index, ready, restore, selectionManagedByData]);
+    if (entering) {
+      const focused = document.activeElement;
+      const editing = keepFocusedInputVisible && focused instanceof HTMLInputElement && ref.current.contains(focused);
+      ref.current.scrollTop = editing ? 0 : saved?.top ?? 0;
+    }
+  }, [context, items, index, ready, restore, selectionManagedByData, keepFocusedInputVisible]);
   useEffect(() => {
     if (!ready || active.current !== context || !restore) return;
     if (pendingIndex.current !== null && index !== pendingIndex.current) return;

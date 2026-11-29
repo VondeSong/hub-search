@@ -710,8 +710,11 @@ export default function CloudAgents({
 
   function closeSettings() {
     if (initialSettings) { onClose?.(); return; }
-    setSettings(false);
-    if (mobile && window.history.state?.hubCloudAgentOwner === historyOwner.current && window.history.state?.hubCloudAgentSettings) window.history.back();
+    const ownsEntry = mobile && window.history.state?.hubCloudAgentOwner === historyOwner.current && window.history.state?.hubCloudAgentSettings;
+    if (!personal || !ownsEntry) setSettings(false);
+    if (ownsEntry) {
+      window.history.back();
+    }
     refresh(value => value + 1);
   }
 
@@ -1325,7 +1328,12 @@ export default function CloudAgents({
         <SlidersHorizontal size={12}/>
       </button>
     </div>}
-    {connection === undefined ? <p className="cloud-agents-empty" role="status">正在读取连接…</p> : !connection || settings ? legacyReader ? <p className="cloud-agents-empty">此设备尚未配置旧网关。</p> : personal ? <PersonalModelSettings connection={connection as PersonalConnection | null} onSaved={() => onPersonalSaved?.()} onLegacy={() => onSwitchHistory?.()} onCancel={closeSettings}/> : <form className="cloud-agents-connect" onSubmit={event => void connect(event)}>
+    {connection === undefined ? <p className="cloud-agents-empty" role="status">正在读取连接…</p> : personal && !connection && !settings ? <section className="cloud-agents-connect personal-model-welcome">
+      <h2>欢迎使用手机助手</h2>
+      <p>添加 DeepSeek 或 OpenAI 的 API Key，即可开始提问，也可以带上选中的笔记一起聊。</p>
+      <button type="button" className="cloud-agents-primary" onClick={showSettings}>配置模型 API</button>
+      <button type="button" onClick={onSwitchHistory}>查看旧网关会话与草稿</button>
+    </section> : !connection || settings ? legacyReader ? <p className="cloud-agents-empty">此设备尚未配置旧网关。</p> : personal ? <PersonalModelSettings connection={connection as PersonalConnection | null} onSaved={() => onPersonalSaved?.()} onLegacy={() => onSwitchHistory?.()} onCancel={closeSettings}/> : <form className="cloud-agents-connect" onSubmit={event => void connect(event)}>
       <h2><Cloud size={22} /> 连接与设备</h2>
       {connection && <><p role="status">{connectionLabel}</p><p>{connection.endpoint}</p>{network && <p role="alert">{network}</p>}<small>{checkedAt ? `最近成功读取 ${new Date(checkedAt).toLocaleString()}` : "尚未取得本次连接状态"}</small>
         <button type="button" onClick={() => setSheet("usage")}>订阅用量</button>{pending && <p>有一条消息待核对。恢复连接后会查询原请求。</p>}<button type="button" onClick={closeSettings}>{initialSettings ? "返回语音速记" : "返回并重新读取"}</button>
@@ -1342,10 +1350,10 @@ export default function CloudAgents({
       <div className="cloud-agents-scopes" aria-label="会话范围">{([ ["active", "当前", catalog.length - count], ["archived", "已归档", count], ["all", "全部", catalog.length] ] as const).map(([id,label,total]) => <button type="button" key={id} aria-pressed={scope === id} onClick={() => { setScope(id); listScroll.current = 0; }}>{label} {total}</button>)}</div>
       {(network || notice) && <p role="status" className="cloud-agents-notice">{notice || network} <button type="button" onClick={() => refresh(v => v + 1)}>重新读取</button></p>}
       {pending && <button type="button" className="cloud-agents-resume" onClick={() => select(pending.thread)}>{deliveryPhase === "prepared" ? "有一条未发送消息 · 取回草稿" : "有一条待确认消息 · 返回原会话"}</button>}
-      <div className="cloud-agents-list-heading"><h3>会话</h3><button type="button" onClick={() => select()} disabled={busy || preparing}><Plus size={18}/>新对话</button></div>
+      <div className="cloud-agents-list-heading"><h3>会话</h3>{!legacyReader && <button type="button" onClick={() => select()} disabled={busy || preparing}><Plus size={18}/>新对话</button>}</div>
       {catalogQuery !== query || search.trim() !== query ? <p role="status">{network ? "恢复连接后继续查找。" : "正在读取会话…"}</p> : rows.length ? <div className="cloud-agents-rows">{rows.map(item => <button type="button" key={item.id} className="cloud-agents-thread" onClick={() => select(item.id)}>
         <span className="cloud-agents-thread-icon">{item.archived ? <Archive size={20}/> : <MessageSquare size={20}/>}</span><span className="cloud-agents-thread-copy"><strong>{item.title}</strong><small>{item.status && active({ status: item.status }) ? statusText[item.status] : item.preview || "打开查看对话"}</small></span><span className="cloud-agents-thread-meta"><time dateTime={new Date(item.updated).toISOString()}>{stamp(item.updated)}</time><ChevronRight size={17}/></span>
-      </button>)}</div> : <div className="cloud-agents-home-empty"><MessageSquare size={28}/><h3>{query ? "没有找到这段对话" : scope === "archived" ? "还没有归档会话" : "从一个问题开始"}</h3><p>{query ? "换一个词，或切换会话范围再试。" : scope === "archived" ? "归档只收起会话，消息和附件都会保留。" : "点击新对话，写下你的问题。"}</p></div>}
+      </button>)}</div> : <div className="cloud-agents-home-empty"><MessageSquare size={28}/><h3>{query ? "没有找到这段对话" : scope === "archived" ? "还没有归档会话" : legacyReader ? "暂无旧网关会话" : "从一个问题开始"}</h3><p>{query ? "换一个词，或切换会话范围再试。" : scope === "archived" ? "归档只收起会话，消息和附件都会保留。" : legacyReader ? "这里显示此网关已有的会话记录。" : "点击新对话，写下你的问题。"}</p></div>}
     </div> : <div className="cloud-agents-body">
       <div className="cloud-agents-chat">
         {mobile && view !== "chat" && <div className="bw-subview-bar">

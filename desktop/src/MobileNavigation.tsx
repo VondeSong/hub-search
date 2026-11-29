@@ -1,7 +1,9 @@
-import { Layers, Bookmark, BookOpen, ChevronDown, Compass, SquareCheck, ChevronRight, Clock3, Cloud, FolderOpen, MessageSquare, Search, Sparkles, Star, Tags } from "lucide-react";
+import { Layers, Bookmark, BookOpen, ChevronDown, Compass, SquareCheck, ChevronRight, ArrowLeft, ArrowUpRight, Cloud, FolderOpen, MessageSquare, Search, Sparkles } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { formatDate } from "./SearchResultPresentation";
+import { cleanSearchSnippet } from "./ResultExcerpt";
 import { todayKey } from "./ActionEvidence";
 import type { QuickJournalItem } from "./JournalRecords";
 import { browseTrail, rootResult, groupBrowseContents } from "./LibraryBrowse";
@@ -11,6 +13,7 @@ import type { DesktopSidebarView } from "./DesktopSidebar";
 import type { MobileLinkStatus } from "./MobileHeader";
 import { getLatestMobileConnectionSnapshot, subscribeMobileConnectionSnapshot, type QuickJournalReceiptSummary } from "./MobileConnectionSheet";
 import { MobileTabBar } from "./MobileTabBar";
+import { providerName } from "./ProviderLabels";
 import { MobileLibraryBadge } from "./MobileLibraryBadge";
 
 export type MobileDestination = "search" | "browse" | "tasks" | "review" | "agents";
@@ -96,9 +99,13 @@ export function MobileBrowse({
   const [limit, setLimit] = useState(location.limit ?? 40);
   const [journalSummary,setJournalSummary]=useState<QuickJournalReceiptSummary | null>(() => getLatestMobileConnectionSnapshot().journalSummary);
   const [attentionInsights,setAttentionInsights]=useState<string | null>(null);
+  const [readingCount, setReadingCount] = useState<number>();
   const journalEpoch = useRef(0);
   useEffect(() => {
     let live=true;
+    void invoke<{ navigationCounts?: { all: number } }>("reading_collection_overview", { source: "all" })
+      .then(result => { if (live) setReadingCount(result?.navigationCounts?.all); })
+      .catch(() => {});
     const unsub = subscribeMobileConnectionSnapshot(snap => {
       if (live && snap.journalSummary !== null) {
         journalEpoch.current++;
@@ -222,6 +229,20 @@ export function MobileBrowse({
     const container = detail.current?.parentElement;
     if (container && activeEntry) container.scrollTop = location.scrollTop ?? 0;
   }, [location, activeEntry]);
+  const [directoryExcerpts, setDirectoryExcerpts] = useState<ReadonlyMap<string, string>>(new Map());
+  const librarySync = libraries.find(library => library.id === location.id)?.lastSync;
+  useEffect(() => {
+    let active = true;
+    setDirectoryExcerpts(new Map());
+    if (!location.id) return;
+    const count = Math.min(500, Math.max(40, limit));
+    void invoke<SearchResult[]>("recent_documents", {
+      spaceId: location.id, folderId: location.folder || null, pageLimit: count, taskLimit: count,
+    }).then(results => {
+      if (active) setDirectoryExcerpts(new Map(results.map(result => [result.documentId, cleanSearchSnippet(result.snippet || "")])));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [location.id, location.folder, librarySync, limit]);
   const libraryDocuments = useMemo(() => activeTree
     ? Array.from(activeTree.pages.values()).flat().sort((a, b) => (b.modifiedAt ?? 0) - (a.modifiedAt ?? 0))
     : [], [activeTree]);
@@ -234,17 +255,19 @@ export function MobileBrowse({
     const rawFolders = activeTree?.children.get(location.folder) || [];
     const rawDocs = location.folder ? activeTree?.pages.get(location.folder) || [] : libraryDocuments;
     const folders = q ? rawFolders.filter(folder => folder.name.toLowerCase().includes(q)) : rawFolders;
-    const docs = q ? rawDocs.filter(doc => `${doc.title} ${doc.path}`.toLowerCase().includes(q)) : rawDocs;
+    const docs = q ? rawDocs.filter(doc => `${doc.title} ${doc.path} ${directoryExcerpts.get(doc.id) ?? ""}`.toLowerCase().includes(q)) : rawDocs;
     const header = document.querySelector(".mobile-hub-header");
     const subhead = (
-      <div className="bw-task-subhead">
-        <button type="button" aria-label={insideDirectory ? "返回上一级" : "返回浏览"} onClick={() => window.history.state?.hubBrowseLocation?.id ? window.history.back() : setLocation({ id: "", folder: "" })}>‹ 返回</button>
-        <strong>{lib?.name || "资料库"}</strong>
+      <div className="bw-task-subhead bw-library-subhead">
+        <button type="button" aria-label={insideDirectory ? "返回上一级" : "返回浏览"} onClick={() => window.history.state?.hubBrowseLocation?.id ? window.history.back() : setLocation({ id: "", folder: "" })}><ArrowLeft size={18} /></button>
+        <span className="bw-library-heading"><strong>{lib?.name || "资料库"}</strong>
+          {lib && <small>{location.folder ? breadcrumbs[breadcrumbs.length - 1]?.name : activeTree ? `全部 ${rawFolders.length} 个一级文件夹 · ${lib.documentCount} 篇文档` : providerName(lib.provider)}</small>}
+        </span>
         <span className="bw-subhead-actions">
           {lib && !missingFolder && <button type="button" className="bw-subhead-action" onClick={() => {
             rememberDirectory();
             onScope?.(location.id, location.folder);
-          }}>{location.folder ? "仅搜此夹" : "仅搜此库"}</button>}
+          }}><Search size={12} />{location.folder ? "仅搜此夹" : "仅搜此库"}</button>}
         </span>
       </div>
     );
@@ -270,21 +293,23 @@ export function MobileBrowse({
             </button>
           ))}
         </nav>
-        <div className="bw-card bw-lib-list">
+        <div className="bw-lib-list">
           {!lib || missingFolder ? <p role="status">{lib ? "此文件夹已不可用，可返回资料库目录。" : "此资料库已不可用。"}</p> : activeEntry?.error ? <p role="alert">{activeEntry.error}</p> : !activeTree ? <p>正在读取目录…</p> : <>
             {!!folders.length && <h2>文件夹层级 ({folders.length})</h2>}
-            {folders.map(folder => (
+            {!!folders.length && <div className="bw-card">{folders.map(folder => (
               <button key={folder.id} type="button" className="bw-row" onClick={() => drill(location.id, folder.id)}>
                 <FolderOpen /><span><b>{folder.name}</b><small>文件夹</small></span><ChevronRight />
               </button>
-            ))}
+            ))}</div>}
             {!!docs.length && <h2>{location.folder ? "文档" : "最新同步文档"} ({docs.length})</h2>}
             {docs.slice(0, limit).map(doc => (
-              <button key={doc.nodeId || doc.id} type="button" className="bw-row bw-doc-row" onClick={() => {
+              <button key={doc.nodeId || doc.id} type="button" className="bw-directory-document" onClick={() => {
                 rememberDirectory();
                 if (lib) onDocument?.(rootResult(lib, doc));
               }}>
-                <span><b>{doc.title}</b></span><ChevronRight />
+                <span className="bw-directory-meta"><span><FolderOpen size={12} />{doc.path || lib?.name}</span>{doc.modifiedAt && <time>{formatDate(doc.modifiedAt)}</time>}</span>
+                <strong>{doc.title}</strong>
+                {directoryExcerpts.get(doc.id) && <span className="bw-directory-excerpt">{directoryExcerpts.get(doc.id)}</span>}
               </button>
             ))}
             {docs.length > limit && <button type="button" className="bw-row" onClick={() => setLimit(n => n + 40)}>显示更多文档（还有 {docs.length - limit} 篇）</button>}
@@ -311,9 +336,9 @@ export function MobileBrowse({
       : "内容同步与云端助手";
   return <section className="bw-browse" aria-label="浏览">
     <header><h2>创作与个人收集</h2><button onClick={openQuickJournalCapture}>＋ 记一条</button></header>
-    <div className="bw-card"><button className="bw-row" onClick={()=>onOpen("journals")}><BookOpen className="bw-row-icon is-journal"/><span><b className="bw-row-title-line"><span>日志 · 按天</span>{receiptBadge && <em className={`bw-receipt-pill ${receiptBadge.tone}`}>{receiptBadge.text}</em>}</b><small>{journalSummary !== null ? `今日已记 ${journalSummary.today} 条 · 支持多段语音补录与 OS 回执` : journalCount ? `${journalCount} 个记录日期` : "按日期查看记录"}</small></span><ChevronRight/></button>
-    <button className="bw-row" onClick={()=>onOpen("collections")}><Bookmark className="bw-row-icon is-reading"/><span><b>阅读 · 稍后读</b><small>阅读资料与上次阅读位置</small></span><ChevronRight/></button>
-    <div className="bw-three">{([[Star,"收藏",favoriteCount,"favorites"],[Clock3,"最近",historyCount,"history"],[Tags,"标签",tagCount,"tags"]] as const).map(([Icon,label,count,key])=><button key={key} onClick={()=>onOpen(key)}><Icon size={14}/> {label}<small>{count} 项</small></button>)}</div></div>
+    <div className="bw-card"><button className="bw-row" onClick={()=>onOpen("journals")}><BookOpen className="bw-row-icon is-journal"/><span><b className="bw-row-title-line"><span>日志 · 按天</span>{receiptBadge && <em className={`bw-receipt-pill ${receiptBadge.tone}`}>{receiptBadge.text}</em>}</b><small>{journalSummary !== null ? `今日已记 ${journalSummary.today} 条 · 支持多段语音补录与 OS 归档回执` : journalCount ? `${journalCount} 个记录日期` : "按日期查看记录"}</small></span><ChevronRight/></button>
+    <button className="bw-row" onClick={()=>onOpen("collections")}><Bookmark className="bw-row-icon is-reading"/><span><b>阅读 · 稍后读</b><small>{readingCount === undefined ? "阅读资料与上次阅读位置" : `${readingCount} 篇阅读资料`}</small></span><ChevronRight/></button>
+    <div className="bw-three">{([["⭐","收藏",favoriteCount,"favorites"],["🕘","最近",historyCount,"history"],["🏷️","标签",tagCount,"tags"]] as const).map(([icon,label,count,key])=><button key={key} onClick={()=>onOpen(key)}><b><span aria-hidden="true">{icon}</span> {label}</b><small>{count} {key === "tags" ? "个" : "项"}</small></button>)}</div></div>
     <header><h2>我的资料库 · 结构浏览与范围 ({libraries.length})</h2><button onClick={onOpenLibraries}>{scopeFiltered && scopeLabel ? `已筛：${scopeLabel}` : "筛选搜索范围"}</button></header>
     <div className="bw-card">{!libraries.length&&<p>暂无已接入的资料库</p>}{libraries.map(lib=>{
       const isExpanded = expandedLibraryIds.has(lib.id);
@@ -330,7 +355,7 @@ export function MobileBrowse({
                 <span>{lib.name}</span>
                 {isInScope && <em className="bw-scope-tag">已选范围</em>}
               </b>
-              <small>{lib.lastSync ? "已同步" : "本地索引"}{inlineEntry?.tree ? ` · ${rootFolders.length} 个一级文件夹` : ""}</small>
+              <small>{providerName(lib.provider)} · {lib.lastSync ? "已同步" : "本地索引"}{inlineEntry?.tree ? ` · ${rootFolders.length} 个一级文件夹` : ""}</small>
             </span>
           </button>
           <span className="bw-lib-count">{lib.documentCount}</span>
@@ -344,7 +369,7 @@ export function MobileBrowse({
             <button type="button" onClick={() => onScope?.(lib.id, "")}>仅搜此库 →</button>
           </div>
           {inlineEntry?.error ? <p role="alert">{inlineEntry.error}</p> : !inlineEntry?.tree ? <p>正在读取目录…</p> : <>
-            {rootFolders.map(folder => <button className="bw-tree-folder" type="button" key={folder.id} onClick={() => drill(lib.id, folder.id)}><FolderOpen size={15} aria-hidden="true"/><span>{folder.name}</span><ChevronRight size={15} aria-hidden="true"/></button>)}
+            {rootFolders.map(folder => <button className="bw-tree-folder" type="button" key={folder.id} onClick={() => drill(lib.id, folder.id)}><FolderOpen size={15} aria-hidden="true"/><span>{folder.name}</span><small title="此目录直属文档数">{inlineEntry.tree?.pages.get(folder.id)?.length ?? 0}</small><ArrowUpRight size={13} aria-hidden="true"/></button>)}
             {!rootFolders.length && <small>此库暂无文件夹，点库名可查看文档。</small>}
           </>}
         </div>}
