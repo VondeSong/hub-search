@@ -3,9 +3,9 @@
   "site": "workspace",
   "project_id": "appgprj_6aeffedbff408191858a4bbb6643e4f6",
   "site_url": "https://hub-workspace-von11.song02211368537057.chatgpt.site",
-  "source_commit": "bc6d7d1f677c0f645d21242f8b7707628659e698",
-  "published_version": 162,
-  "deployment_id": "appgdep_6b0bd82af62c8191bd280fa68bc53ff5",
+  "source_commit": "e723da994a49303b9e082e207425aaccfeb1418e",
+  "published_version": 163,
+  "deployment_id": "appgdep_6b0be3ed180081919d4a38bf75aee763",
   "files": {
     ".gitignore": {
       "sha256": "ca0e1575efb181d784f15bf6c86e3c012fd5c7ede4daa34b924d0d8b590d4e77",
@@ -198,9 +198,9 @@
       "bytes": 24776
     },
     "app/LibraryBrowser.tsx": {
-      "sha256": "381d3705c423d2d30f8a2d1df86e88a54dd5e06efb21def7a279f783e7b6e470",
+      "sha256": "5dd87704b25e6fec7cd9931e51c889590cf653476594d3db855dfff3bb562806",
       "mode": "100644",
-      "bytes": 43118
+      "bytes": 43407
     },
     "app/LocalFolderSource.tsx": {
       "sha256": "1ae0bdf427803aa7f572b9e550ea7c00f48527d370371172e3c663602818e972",
@@ -211,6 +211,11 @@
       "sha256": "44fc9e80c23290bd1303faf5f73ca3d56f8769c784f66291d05a3d6670870f98",
       "mode": "100644",
       "bytes": 5909
+    },
+    "app/PreviewBlockDemo.tsx": {
+      "sha256": "4775eb98c753cae033de8d2efb68c49a1d98823a98cff4cba79438ce51862aaf",
+      "mode": "100644",
+      "bytes": 4391
     },
     "app/PreviewTheme.tsx": {
       "sha256": "bac617a8f1f00ad0f41e3405d4944f958967bd3e3aef4bd9f2d52cef8deab3af",
@@ -568,9 +573,9 @@
       "bytes": 28321
     },
     "app/library-data.ts": {
-      "sha256": "f004d8af2157d7be7482822522c65a6530a0263b484d11651ebbe338b2c16a9a",
+      "sha256": "172f34cf0920a0486a0eeac691a08c76b23ff1aff316cd49aec3c01eac9a31e3",
       "mode": "100644",
-      "bytes": 22874
+      "bytes": 22931
     },
     "app/local-folder-source.css": {
       "sha256": "7d4650a13dc1fd219bc34e8f792e40a761e75bb46608dc43b691465f39e748c9",
@@ -1538,5 +1543,5 @@
       "bytes": 1303
     }
   },
-  "imported_at": "2026-11-29T07:46:48.868227+00:00"
+  "imported_at": "2026-11-29T08:36:55.926579+00:00"
 }
