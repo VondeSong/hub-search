@@ -77,7 +77,7 @@ it("keeps the five prototype destinations reachable with Agents in the center", 
 
 it("opens the real insights workspace from browse without duplicating Agents", async () => {
   const insights = vi.fn();
-  await act(async () => root.render(<MobileBrowse favoriteCount={0} historyCount={0} journalCount={0} tagCount={0} onOpen={vi.fn()} onOpenInsights={insights} onOpenLibraries={vi.fn()} onOpenSettings={vi.fn()} onOpenSyncHealth={vi.fn()} syncNeedsAttention={false}/>));
+  await act(async () => root.render(<MobileBrowse favoriteCount={0} historyCount={0} journalCount={0} tagCount={0} onOpen={vi.fn()} onOpenInsights={insights} onOpenLibraries={vi.fn()} onOpenSettings={vi.fn()} onOpenSyncHealth={vi.fn()} syncNeedsAttention={false} expandedLibraryIds={new Set()} onToggleLibrary={vi.fn()}/>));
   await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent?.startsWith("洞察"))!.click());
   expect(insights).toHaveBeenCalledOnce(); expect(host.textContent).toContain("发现与连接");
 });

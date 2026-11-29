@@ -1,6 +1,6 @@
 import { Layers, Bookmark, BookOpen, ChevronDown, Compass, SquareCheck, ChevronRight, Clock3, Cloud, FolderOpen, MessageSquare, Search, Sparkles, Star, Tags } from "lucide-react";
 import { createPortal } from "react-dom";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { todayKey } from "./ActionEvidence";
 import type { QuickJournalItem } from "./JournalRecords";
@@ -51,6 +51,8 @@ type MobileBrowseProps = {
   tagCount: number;
   onOpen: (view: MobileBrowseView) => void;
   libraries?: LibrarySummary[];
+  expandedLibraryIds: ReadonlySet<string>;
+  onToggleLibrary: (id: string) => void;
   selectedLibraryIds?: string[] | null;
   hasActiveFolder?: boolean;
   scopeLabel?: string;
@@ -64,6 +66,15 @@ type MobileBrowseProps = {
   syncNeedsAttention: boolean;
 };
 
+type BrowseLocation = { id: string; folder: string; filter?: string; limit?: number; scrollTop?: number };
+type BrowseTree = { tree?: ReturnType<typeof groupBrowseContents>; error?: string; sync?: string };
+
+function readBrowseLocation(): BrowseLocation {
+  const state = window.history.state;
+  const saved = state?.hubMobileRoute === "browse" && state.hubBrowseLocation;
+  return saved && typeof saved.id === "string" && typeof saved.folder === "string" ? saved : { id: "", folder: "" };
+}
+
 export function MobileBrowse({
   favoriteCount,
   historyCount,
@@ -75,6 +86,8 @@ export function MobileBrowse({
   onOpenSyncHealth,
   syncNeedsAttention,
   libraries = [],
+  expandedLibraryIds,
+  onToggleLibrary,
   selectedLibraryIds = null,
   hasActiveFolder = false,
   scopeLabel,
@@ -82,18 +95,15 @@ export function MobileBrowse({
   onScope,
   onDocument,
 }: MobileBrowseProps) {
-  const readLocation = () => {
-    const state=window.history.state;
-    const saved=state?.hubMobileRoute==="browse" && state.hubBrowseLocation;
-    return saved && typeof saved.id==="string" && typeof saved.folder==="string" ? {id:saved.id as string,folder:saved.folder as string} : {id:"",folder:""};
-  };
-  const [location,setLocation]=useState(readLocation);
+  const [location, setLocation] = useState(readBrowseLocation);
   const locationRef = useRef(location);
   locationRef.current = location;
-  const [expandedId,setExpandedId]=useState("");
-  const [libFilter,setLibFilter]=useState("");
-  const [trees,setTrees]=useState<Record<string,{tree?:ReturnType<typeof groupBrowseContents>;error?:string;sync?:string|null}>>({});
-  const [limit,setLimit]=useState(40);
+  const detail = useRef<HTMLElement>(null);
+  const [libFilter, setLibFilter] = useState(location.filter ?? "");
+  const [trees, setTrees] = useState<Record<string, BrowseTree>>({});
+  const treeCache = useRef(trees);
+  treeCache.current = trees;
+  const [limit, setLimit] = useState(location.limit ?? 40);
   const [journalSummary,setJournalSummary]=useState<QuickJournalReceiptSummary | null>(() => getLatestMobileConnectionSnapshot().journalSummary);
   const [attentionInsights,setAttentionInsights]=useState<string | null>(null);
   const journalEpoch = useRef(0);
@@ -136,38 +146,63 @@ export function MobileBrowse({
       window.removeEventListener(QUICK_JOURNAL_UPDATED, loadJournal);
     };
   }, []);
-  const activeLibId = location.id || expandedId;
-  const activeLibrary = libraries.find(lib=>lib.id===activeLibId);
-  useEffect(()=>{
-    if(!activeLibId)return;
-    let live=true;
-    invoke<Parameters<typeof groupBrowseContents>[0]>("library_contents",{libraryId:activeLibId}).then(contents=>{
-      if(live)setTrees(current=>({...current,[activeLibId]:{tree:groupBrowseContents(contents),sync:activeLibrary?.lastSync ?? null}}));
-    },e=>{if(live)setTrees(current=>({...current,[activeLibId]:{error:String(e),sync:activeLibrary?.lastSync ?? null}}));});
-    return ()=>{live=false;};
-  },[activeLibId,activeLibrary?.lastSync]);
-  useEffect(()=>{
-    const restore=()=>{
-      const next = readLocation();
+  useEffect(() => {
+    const visible = libraries.filter(lib => location.id ? lib.id === location.id : expandedLibraryIds.has(lib.id));
+    let live = true;
+    for (const { id, lastSync } of visible) {
+      const cached = treeCache.current[id];
+      if (cached?.tree && cached.sync === lastSync) continue;
+      const save = (entry: BrowseTree) => {
+        if (live) setTrees(current => ({ ...current, [id]: entry }));
+      };
+      void invoke<Parameters<typeof groupBrowseContents>[0]>("library_contents", { libraryId: id }).then(
+        contents => save({ tree: groupBrowseContents(contents), sync: lastSync }),
+        error => save({ error: String(error), sync: lastSync }),
+      );
+    }
+    return () => { live = false; };
+  }, [libraries, location.id, expandedLibraryIds]);
+
+  useEffect(() => {
+    const restore = () => {
+      const next = readBrowseLocation();
       const prev = locationRef.current;
       if (next.id !== prev.id || next.folder !== prev.folder) {
         setLocation(next);
-        setLibFilter("");
-        setLimit(40);
+        setLibFilter(next.filter ?? "");
+        setLimit(next.limit ?? 40);
       }
     };
-    window.addEventListener("popstate",restore);return ()=>window.removeEventListener("popstate",restore);
-  },[]);
-  function drill(id:string,folder="") {
-    const next={id,folder};
-    if(window.history.state?.hubMobileRoute==="browse"){
-      if(id) window.history.pushState({...window.history.state,hubBrowseLocation:next},"");
-      else if(window.history.state?.hubBrowseLocation?.id) { window.history.back(); return; }
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+
+  function rememberDirectory() {
+    if (window.history.state?.hubBrowseLocation?.id === location.id && location.id) {
+      window.history.replaceState({ ...window.history.state, hubBrowseLocation: {
+        ...location, filter: libFilter, limit, scrollTop: detail.current?.parentElement?.scrollTop ?? 0,
+      } }, "");
     }
-    setLocation(next);setLibFilter("");setLimit(40);
   }
+
+  function drill(id: string, folder = "") {
+    if (location.id === id && location.folder === folder) return;
+    const next = { id, folder };
+    if (window.history.state?.hubMobileRoute === "browse") {
+      rememberDirectory();
+      window.history.pushState({ ...window.history.state, hubBrowseLocation: next }, "");
+    }
+    setLocation(next);
+    setLibFilter("");
+    setLimit(40);
+  }
+
   const activeEntry = location.id ? trees[location.id] : undefined;
   const activeTree = activeEntry?.tree;
+  useLayoutEffect(() => {
+    const container = detail.current?.parentElement;
+    if (container && activeEntry) container.scrollTop = location.scrollTop ?? 0;
+  }, [location, activeEntry]);
   const libraryDocuments = useMemo(() => activeTree
     ? Array.from(activeTree.pages.values()).flat().sort((a, b) => (b.modifiedAt ?? 0) - (a.modifiedAt ?? 0))
     : [], [activeTree]);
@@ -183,7 +218,7 @@ export function MobileBrowse({
     const rawFolders = activeTree?.children.get(location.folder) || [];
     const rawDocs = location.folder ? activeTree?.pages.get(location.folder) || [] : libraryDocuments;
     const folders = q ? rawFolders.filter(folder => folder.name.toLowerCase().includes(q)) : rawFolders;
-    const docs = q ? rawDocs.filter(doc => doc.title.toLowerCase().includes(q)) : rawDocs;
+    const docs = q ? rawDocs.filter(doc => `${doc.title} ${doc.path}`.toLowerCase().includes(q)) : rawDocs;
     const header = document.querySelector(".mobile-hub-header");
     const subhead = (
       <div className="bw-task-subhead">
@@ -195,7 +230,7 @@ export function MobileBrowse({
       </div>
     );
     return (
-      <section className="bw-browse bw-library-screen" aria-label={lib ? `${lib.name} 目录浏览` : "资料库浏览"}>
+      <section ref={detail} className="bw-browse bw-library-screen" aria-label={lib ? `${lib.name} 目录浏览` : "资料库浏览"}>
         {header ? createPortal(subhead, header) : subhead}
         <label className="bw-lib-search">
           <Search size={15} aria-hidden="true" />
@@ -226,7 +261,10 @@ export function MobileBrowse({
             ))}
             {!!docs.length && <h2>{location.folder ? "文档" : "最新同步文档"} ({docs.length})</h2>}
             {docs.slice(0, limit).map(doc => (
-              <button key={doc.nodeId || doc.id} type="button" className="bw-row bw-doc-row" onClick={() => lib && onDocument?.(rootResult(lib, doc))}>
+              <button key={doc.nodeId || doc.id} type="button" className="bw-row bw-doc-row" onClick={() => {
+                rememberDirectory();
+                if (lib) onDocument?.(rootResult(lib, doc));
+              }}>
                 <span><b>{doc.title}</b></span><ChevronRight />
               </button>
             ))}
@@ -237,8 +275,6 @@ export function MobileBrowse({
       </section>
     );
   }
-  const inlineEntry = expandedId ? trees[expandedId] : undefined;
-  const inlineTree = inlineEntry?.tree;
   const scopeFiltered = selectedLibraryIds !== null || hasActiveFolder;
   const receiptBadge = journalSummary
     ? journalSummary.localOnly > 0
@@ -261,11 +297,12 @@ export function MobileBrowse({
     <div className="bw-three">{([[Star,"收藏",favoriteCount,"favorites"],[Clock3,"最近",historyCount,"history"],[Tags,"标签",tagCount,"tags"]] as const).map(([Icon,label,count,key])=><button key={key} onClick={()=>onOpen(key)}><Icon size={14}/> {label}<small>{count} 项</small></button>)}</div></div>
     <header><h2>我的资料库 · 结构浏览与范围 ({libraries.length})</h2><button onClick={onOpenLibraries}>{scopeFiltered && scopeLabel ? `已筛：${scopeLabel}` : "筛选搜索范围"}</button></header>
     <div className="bw-card">{!libraries.length&&<p>暂无已接入的资料库</p>}{libraries.map(lib=>{
-      const isExpanded = lib.id === expandedId;
+      const isExpanded = expandedLibraryIds.has(lib.id);
       const isInScope = selectedLibraryIds !== null && selectedLibraryIds.includes(lib.id);
       const badge = providerBadge(lib.provider, lib.name);
-      const rootFolders = isExpanded ? (inlineTree?.children.get("") || []) : [];
-      const rootDocs = isExpanded ? (inlineTree?.pages.get("") || []) : [];
+      const inlineEntry = trees[lib.id];
+      const rootFolders = inlineEntry?.tree?.children.get("") ?? [];
+      const treeId = `mobile-library-tree-${encodeURIComponent(lib.id)}`;
       return <div key={lib.id}>
         <div className="bw-lib-row-wrap">
           <button type="button" className="bw-row bw-lib-main" onClick={()=>drill(lib.id,"")}>
@@ -275,24 +312,22 @@ export function MobileBrowse({
                 <span>{lib.name}</span>
                 {isInScope && <em className="bw-scope-tag">已选范围</em>}
               </b>
-              <small>{lib.lastSync ? `已同步 · ${lib.documentCount} 篇文档` : `${lib.documentCount} 篇本地索引文档`}</small>
+              <small>{lib.lastSync ? "已同步" : "本地索引"}{inlineEntry?.tree ? ` · ${rootFolders.length} 个一级文件夹` : ""}</small>
             </span>
           </button>
           <span className="bw-lib-count">{lib.documentCount}</span>
-          <button type="button" className={`bw-lib-expand${isExpanded ? " is-open" : ""}`} aria-expanded={isExpanded} aria-label={`${isExpanded ? "收起" : "展开"} ${lib.name} 文件夹树`} onClick={() => setExpandedId(isExpanded ? "" : lib.id)}>
+          <button type="button" className={`bw-lib-expand${isExpanded ? " is-open" : ""}`} aria-expanded={isExpanded} aria-controls={isExpanded ? treeId : undefined} aria-label={`${isExpanded ? "收起" : "展开"} ${lib.name} 文件夹树`} onClick={() => onToggleLibrary(lib.id)}>
             {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
           </button>
         </div>
-        {isExpanded && <div className="bw-tree">
+        {isExpanded && <div id={treeId} className="bw-tree">
           <div className="bw-tree-bar">
-            <button type="button" onClick={() => drill(lib.id, "")}>进入目录页 ›</button>
+            <small>点按文件夹直接进入浏览</small>
             <button type="button" onClick={() => onScope?.(lib.id, "")}>仅搜此库 →</button>
           </div>
-          {inlineEntry?.error ? <p role="alert">{inlineEntry.error}</p> : !inlineTree ? <p>正在读取目录…</p> : <>
-            {rootFolders.map(folder => <button type="button" key={folder.id} onClick={() => drill(lib.id, folder.id)}>📁 {folder.name} ›</button>)}
-            {rootDocs.slice(0, 8).map(doc => <button type="button" key={doc.nodeId || doc.id} onClick={() => onDocument?.(rootResult(lib, doc))}>{doc.title}</button>)}
-            {rootDocs.length > 8 && <button type="button" onClick={() => drill(lib.id, "")}>查看全部 {rootDocs.length} 篇文档 ›</button>}
-            {!rootFolders.length && !rootDocs.length && <small>此层暂无内容</small>}
+          {inlineEntry?.error ? <p role="alert">{inlineEntry.error}</p> : !inlineEntry?.tree ? <p>正在读取目录…</p> : <>
+            {rootFolders.map(folder => <button className="bw-tree-folder" type="button" key={folder.id} onClick={() => drill(lib.id, folder.id)}><FolderOpen size={15} aria-hidden="true"/><span>{folder.name}</span><ChevronRight size={15} aria-hidden="true"/></button>)}
+            {!rootFolders.length && <small>此库暂无文件夹，点库名可查看文档。</small>}
           </>}
         </div>}
       </div>;

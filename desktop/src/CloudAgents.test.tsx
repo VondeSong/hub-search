@@ -297,6 +297,23 @@ it("shows inline collapsible process, single model trigger, and secondary materi
 });
 
 
+it("shows the material of an older pending turn without an empty message bubble", async () => {
+  runtimeCapabilities.mobile = true;
+  vi.mocked(outbox).mockResolvedValueOnce({
+    thread: "one",
+    turn: "legacy-pending",
+    text: "",
+    contextMode: "manual",
+    attachments: [],
+    material: { id: "legacy-material", title: "待发送资料", source: "本机资料库", text: "正文快照", sha256: "hash" },
+  });
+  await render();
+  const pending = node.querySelector(".is-pending");
+  expect(pending?.textContent).toContain("待发送资料");
+  expect(pending?.querySelector(".bw-chat-bubble-user")).toBeNull();
+  expect(node.querySelector("textarea")?.disabled).toBe(false);
+});
+
 it("persists the chosen model in the outbox and reuses it with the original turn on retry", async () => {
   runtimeCapabilities.mobile = true;
   const previous = invoke.getMockImplementation()!;
@@ -311,15 +328,26 @@ it("persists the chosen model in the outbox and reuses it with the original turn
   await render(); await click("新对话");
   await type(node.querySelector("textarea")!,"Retain this pending message");
   await click("选择模型"); await click("GPT-other");
+  expect(node.querySelector('[role="dialog"][aria-label="选择模型"]')).not.toBeNull();
+  await click("完成");
   expect(node.querySelector("textarea")?.value).toBe("Retain this pending message");
   expect(invoke.mock.calls.some(([,args])=>args.action.op==="send")).toBe(false);
   await click("发送");
   const first=invoke.mock.calls.find(([,args])=>args.action.op==="send")![1].action;
   expect(first.message.selection).toEqual({model:"gpt-other",effort:"high"});
   expect(vi.mocked(outbox).mock.calls.some(([,draft])=>draft && draft.turn===first.turn && draft.selection?.model==="gpt-other")).toBe(true);
+  await type(node.querySelector("textarea")!, "还在写下一条草稿");
+  expect(node.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.disabled).toBe(true);
+  await click("选择模型");
+  await act(async () => node.querySelector<HTMLButtonElement>('.cloud-preferences-options button:first-child')!.click());
+  await click("完成");
+  await act(async () => { node.querySelector(".cloud-agents-compose")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  expect(invoke.mock.calls.filter(([,args])=>args.action.op==="send")).toHaveLength(1);
   await click("用原编号重试");
   const sent=invoke.mock.calls.filter(([,args])=>args.action.op==="send").map(([,args])=>args.action);
   expect(sent).toHaveLength(2); expect(sent[1]).toEqual(sent[0]);
+  expect(node.querySelector("textarea")?.value).toBe("还在写下一条草稿");
+  expect(saveComposerDraft).toHaveBeenCalledWith("device", first.thread, expect.objectContaining({ text: "还在写下一条草稿", selection: {model:"gpt-test",effort:"low"} }));
 });
 
 it("keeps a draft unsent if the gateway no longer accepts model selections", async () => {
@@ -475,6 +503,11 @@ it("supports manual multi-material selection with hash verification, cloud-only 
   expect(sentManual.message.sourceMaterials).toBeUndefined();
 
   // Rejected multi-material turn restores individual editable materials with keys.
+  await type(node.querySelector("textarea")!, "正在写的新草稿");
+  await click("放回输入框");
+  expect(node.querySelector("textarea")?.value).toBe("正在写的新草稿");
+  expect(node.querySelector(".is-pending")).not.toBeNull();
+  await type(node.querySelector("textarea")!, "");
   await click("放回输入框");
   expect(node.querySelector("textarea")?.value).toBe("对比这两篇");
   expect(node.querySelectorAll(".bw-draft-chip")).toHaveLength(2);

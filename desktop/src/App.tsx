@@ -175,6 +175,7 @@ function AppContent() {
   const [desktopSidebarView, setDesktopSidebarView] = useState<DesktopSidebarView>("home");
   const { position: libraryPosition, setPosition: setLibraryPosition, preview: libraryPreview, setPreview: setLibraryPreview } = useLibraryBrowseNavigation();
   const [mobileBrowseOpen, setMobileBrowseOpen] = useState(false);
+  const [mobileBrowseExpanded, setMobileBrowseExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [mobileAgentsOpen, setMobileAgentsOpen] = useState(false);
   const [showConnectionSheet,setShowConnectionSheet]=useState(false);
   const [linkStatus,setLinkStatus]=useState<MobileLinkStatus>({oss:false,vps:false});
@@ -1564,6 +1565,12 @@ useEffect(() => {
       journalCount={journalDates.length}
       tagCount={sidebarTags.length}
       onOpen={openMobileCollection}
+      expandedLibraryIds={mobileBrowseExpanded}
+      onToggleLibrary={id => setMobileBrowseExpanded(current => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+      })}
       libraries={spaces} selectedLibraryIds={effectiveMobileLibraryIds} hasActiveFolder={Boolean(selectedFolder)} scopeLabel={mobileScopeLabel} linkStatus={linkStatus} onDocument={result=>{applyMobileRoute("search");previewInlinePage(result);openMobilePreview();}} onScope={(id,folder)=>{pushMobileRoute("search");selectLibraries([id]);setFolderId(folder ? id+"\u0000"+folder : "");}}
       onOpenInsights={() => pushMobileRoute("insights")}
       onOpenLibraries={() => setFiltersOpen(true)}

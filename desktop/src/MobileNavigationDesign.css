@@ -94,6 +94,67 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .recent-group-
 }
 html[data-runtime-platform="android"] .app-shell.mobile-app-shell .section-label { min-height: 28px; padding-block: 6px; }
 html[data-runtime-platform="android"] .app-shell.mobile-app-shell .result-favorite-toggle.recent { width: 44px; height: 44px; top: 50%; transform: translateY(-50%); }
+
+.bw-browse .bw-lib-row-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 44px;
+  align-items: center;
+  padding-inline-end: 8px;
+  border-bottom: 1px solid var(--bw-line);
+}
+.bw-browse .bw-lib-row-wrap > .bw-lib-main { min-width: 0; border-bottom: 0; overflow-wrap: anywhere; }
+.bw-browse .bw-lib-row-wrap > .bw-lib-expand {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  margin: 0;
+  border: 1px solid var(--mobile-separator);
+  border-radius: 8px;
+  background: var(--mobile-fill);
+  color: var(--bw-ink);
+}
+.bw-browse .bw-lib-row-wrap > .bw-lib-expand.is-open {
+  background: var(--mobile-selected);
+  color: var(--bw-accent);
+}
+.bw-browse .bw-tree-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bw-browse .bw-tree-bar > small { color: var(--mobile-secondary); }
+.bw-browse .bw-tree-bar > button { width: auto; flex: none; min-height: 44px; color: var(--bw-accent); }
+.bw-browse .bw-tree > .bw-tree-folder {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.bw-library-screen .bw-lib-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--bw-line);
+  border-radius: 12px;
+  background: var(--bw-card);
+}
+.bw-library-screen .bw-lib-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  border: 0;
+  background: transparent;
+  color: var(--bw-ink);
+  font: inherit;
+}
+.bw-library-screen .bw-breadcrumbs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+.bw-library-screen .bw-breadcrumbs button { min-height: 36px; white-space: nowrap; }
+
 @media (prefers-reduced-motion: reduce) {
   html[data-runtime-platform="android"] .mobile-tab-bar button { transition: none !important; }
   html[data-runtime-platform="android"] .mobile-tab-bar button:active svg { transform: none !important; }

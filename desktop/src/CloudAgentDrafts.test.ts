@@ -44,6 +44,20 @@ it("keeps both drafts and the original pending turn when a second send conflicts
   expect((await loadComposerDrafts("device")).get("thread")?.text).toBe("不覆盖旧请求");
 });
 
+it("restores a rejected turn to an empty composer without overwriting a newer draft", async () => {
+  const original = turn("old");
+  const restored = draft(original.text);
+  await outbox("device", original);
+  await saveComposerDraft("device", original.thread, draft("New draft"));
+  await expect(outbox("device", null, original.turn, original.thread, restored)).rejects.toThrow("当前输入框");
+  expect(await outbox("device")).toEqual(original);
+  expect((await loadComposerDrafts("device")).get(original.thread)).toEqual(draft("New draft"));
+  await saveComposerDraft("device", original.thread, draft(""));
+  await outbox("device", null, original.turn, original.thread, restored);
+  expect(await outbox("device")).toBeUndefined();
+  expect((await loadComposerDrafts("device")).get(original.thread)).toEqual(restored);
+});
+
 it("reports an unreadable draft without deleting it or a historical outbox", async () => {
   const db = await openCloudAgentLocalStorage();
   await new Promise<void>((resolve, reject) => {

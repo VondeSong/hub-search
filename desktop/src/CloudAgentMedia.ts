@@ -1,5 +1,5 @@
 import { openCloudAgentLocalStorage } from "./CloudAgentLocalStorage";
-import { composerDraftKey, flushComposerDrafts } from "./CloudAgentDrafts";
+import { composerDraftKey, flushComposerDrafts, type ComposerDraft } from "./CloudAgentDrafts";
 
 export type Upload = { name: string; mime: string; data: string; seconds?: number };
 export type CloudSkillPayload = { name: string; version: string; manifestSha256: string; files: Record<string, { text: string; sha256: string }> };
@@ -256,7 +256,7 @@ export async function videoUploads(file: File, limit: number): Promise<Upload[]>
   }
 }
 
-export async function outbox(binding: string, draft?: DraftTurn | null, expectedTurn?: string, composerThread?: string): Promise<DraftTurn | undefined> {
+export async function outbox(binding: string, draft?: DraftTurn | null, expectedTurn?: string, composerThread?: string, restoreDraft?: ComposerDraft): Promise<DraftTurn | undefined> {
   await flushComposerDrafts();
   const db = await openCloudAgentLocalStorage();
   try {
@@ -264,13 +264,33 @@ export async function outbox(binding: string, draft?: DraftTurn | null, expected
       const transaction = db.transaction("pending", draft === undefined ? "readonly" : "readwrite");
       const store = transaction.objectStore("pending");
       const existing = store.get(binding);
-      let conflict = false;
+      let conflict: string | undefined;
+      const abort = (message: string) => { conflict = message; transaction.abort(); };
       existing.onsuccess = () => {
-        if (draft === null && (!expectedTurn || existing.result?.turn === expectedTurn)) store.delete(binding);
+        if (draft === null) {
+          if (expectedTurn && existing.result?.turn !== expectedTurn) {
+            if (restoreDraft) abort("待确认消息的状态已更新，请重新读取后再操作。");
+            return;
+          }
+          if (restoreDraft && composerThread !== undefined) {
+            const key = composerDraftKey(binding, composerThread);
+            const request = store.get(key);
+            request.onsuccess = () => {
+              const current = request.result as ComposerDraft | undefined;
+              if (current && (current.text || current.attachments?.length || current.material || current.materials?.length || current.skillVersion)) {
+                abort("请先处理当前输入框里的草稿，再放回原消息。");
+                return;
+              }
+              store.put(restoreDraft, key);
+              store.delete(binding);
+            };
+          } else {
+            store.delete(binding);
+          }
+        }
         if (draft) {
           if (existing.result && existing.result.turn !== draft.turn) {
-            conflict = true;
-            transaction.abort();
+            abort("另有一条消息待确认，请先核对它。");
           } else {
             store.put(draft, binding);
             if (composerThread !== undefined) store.delete(composerDraftKey(binding, composerThread));
@@ -278,7 +298,7 @@ export async function outbox(binding: string, draft?: DraftTurn | null, expected
         }
       };
       transaction.oncomplete = () => resolve(draft === undefined ? existing.result : undefined);
-      transaction.onabort = transaction.onerror = () => reject(conflict ? new Error("另有一条消息待确认，请先核对它。") : transaction.error);
+      transaction.onabort = transaction.onerror = () => reject(conflict ? new Error(conflict) : transaction.error);
     });
   } finally {
     db.close();
