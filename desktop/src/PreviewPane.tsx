@@ -1,4 +1,4 @@
-import { PreviewEditableBody } from "./PreviewEditableBody";
+import { editableTarget, PreviewEditableBody } from "./PreviewEditableBody";
 import { AgentCitationPreview, type CitationLocation } from "./AgentCitationPreview";
 import { PreviewFrame, PreviewHeading, PreviewTitle, PreviewToolbar } from "./PreviewFrame";
 import { canOpenResultSource } from "./ResultOpening";
@@ -26,7 +26,8 @@ import { PreviewSelectionActions, type SelectionNotifyTone, type SelectionSnippe
 import { PreviewTocPopover } from "./PreviewTocPopover";
 import { userProfileStorage } from "./UserProfileStorage";
 import { SharedTaskPreviewStatus } from "./SharedTaskPreviewStatus";
-import { isTaskPreviewResult } from "./TaskResultIdentity";
+import { useUnifiedTasks } from "./UnifiedTaskData";
+import { findTaskForResult, isTaskPreviewResult } from "./TaskResultIdentity";
 import type { SearchProvider } from "./ProviderLabels";
 import { MobileReaderFontButton } from "./MobileAppearance";
 import { runtimeCapabilities } from "./RuntimePlatform";
@@ -188,7 +189,11 @@ export const PreviewPane = memo(function PreviewPane({
       ?? (selected.taskStatus === 2 ? "已完成" : selected.taskStatus === -1 ? "已放弃" : "未完成")
     : undefined;
   const didaTitle = selected?.documentTitle?.trim() || selected?.title || "";
-  const taskPreview = isTaskPreviewResult(selected);
+  const possibleTask = isTaskPreviewResult(selected);
+  const indexedSection = selected?.provider === "craft" && selected.contentType === "markdown_section" && selected.sourceType === "craft_page";
+  const sharedTasks = useUnifiedTasks({ enabled: possibleTask && indexedSection });
+  const taskPreview = possibleTask && (!indexedSection || !!findTaskForResult(sharedTasks.dashboard.tasks, selected));
+  const editTarget = selected && runtimeCapabilities.desktop && !taskPreview && !ocrImagePreview && !pdfPreview ? editableTarget(selected) : undefined;
   const themedDocument = runtimeCapabilities.platform !== "android" && !isPdfContent(selected?.contentType) && !pdfPreview && !ocrImagePreview && !taskPreview && !!renderedPreviewMarkdown;
   const canOpenSource = canOpenResultSource(selected, spaces, runtimeCapabilities.platform);
   const supportsFavorites = Boolean(selected && selected.provider !== "hub");
@@ -302,7 +307,9 @@ export const PreviewPane = memo(function PreviewPane({
               {citation && <AgentCitationPreview value={{...citation,onReturn:()=>{showCitation(null);citation.onReturn();}}}/> }
               <div hidden={!!citation}>
               {contentBefore}
-              {isPdfContent(selected.contentType) ? <PdfPreviewPanel key={selected.sourceItemId ?? selected.id} selected={selected} query={pdfQuery} page={pdfPreviewPage ?? pdfPreview?.pageNumber ?? selected.pageNumber ?? 1} preview={pdfPreview} loading={previewLoading} error={previewMarkdown} terms={selectedMatchTerms} onPageChange={setPdfPreviewPage}/> : previewLoading ? (
+              {editTarget ? <PreviewEditableBody key={JSON.stringify(editTarget)} target={editTarget} result={selected} onOpenOriginal={result => openSelectedResult(result, "preview")}>
+                {previewLoading ? <div className="preview-loading"><LoaderCircle className="spin" />正在加载预览…</div> : renderedPreviewMarkdown}
+              </PreviewEditableBody> : isPdfContent(selected.contentType) ? <PdfPreviewPanel key={selected.sourceItemId ?? selected.id} selected={selected} query={pdfQuery} page={pdfPreviewPage ?? pdfPreview?.pageNumber ?? selected.pageNumber ?? 1} preview={pdfPreview} loading={previewLoading} error={previewMarkdown} terms={selectedMatchTerms} onPageChange={setPdfPreviewPage}/> : previewLoading ? (
                 <div className="preview-loading"><LoaderCircle className="spin" />正在加载预览…</div>
               ) : ocrImagePreview ? (
                 <div className="ocr-image-preview">
@@ -311,7 +318,7 @@ export const PreviewPane = memo(function PreviewPane({
                   <h2>识别文字</h2>
                   <div className="ocr-text"><HighlightedText text={ocrImagePreview.ocrText} terms={selectedMatchTerms} navigable /></div>
                 </div>
-              ) : themedDocument && runtimeCapabilities.desktop ? <PreviewEditableBody key={JSON.stringify([selected.libraryId, selected.id])} result={selected} onOpenOriginal={result => openSelectedResult(result, "preview")}>{renderedPreviewMarkdown}</PreviewEditableBody> : renderedPreviewMarkdown ?? (
+              ) : renderedPreviewMarkdown ?? (
                 <div className="preview-unavailable"><strong>暂无本地预览</strong><p>可在来源应用中查看完整内容。</p><button disabled={!canOpenSource} onClick={() => openSelectedResult(selected, "preview")}>在 {providerName(selected.provider)} 中打开 <ArrowUpRight size={15} /></button></div>
               )}
               </div>

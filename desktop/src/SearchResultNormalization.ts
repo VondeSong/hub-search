@@ -62,12 +62,17 @@ export function normalizeResults(result: unknown): SearchResult[] {
           }];
         })
       : [];
+    const documentId = typeof value.documentId === "string" ? value.documentId : id;
+    const pagePrefix = `page:${spaceId}:${documentId}:`;
+    const indexedPage = value.provider === "craft" && typeof value.entityKey === "string" && value.entityKey.startsWith(pagePrefix)
+      ? value.entityKey.slice(pagePrefix.length) : undefined;
     return [{
       id,
       journalDate: typeof value.journalDate === "string" ? value.journalDate : undefined,
       entityKey: typeof value.entityKey === "string" ? value.entityKey : id,
       blockId: typeof value.blockId === "string" ? value.blockId : id,
-      documentId: typeof value.documentId === "string" ? value.documentId : id,
+      pageId: typeof value.pageId === "string" && value.pageId ? value.pageId : indexedPage,
+      documentId,
       contentType: typeof value.contentType === "string" ? value.contentType : "document",
       sourceItemId: typeof value.sourceItemId === "string" ? value.sourceItemId : undefined,
       sourceType: typeof value.sourceType === "string" ? value.sourceType : "craft_page",

@@ -9,6 +9,7 @@ import {
   editKey,
   queueEdit,
   pendingDraft,
+  pendingMessage,
   flushDocument,
   readSource,
   resolveFromSource,
@@ -136,6 +137,7 @@ export default function PreviewBlockEditor({
   const [active, setActive] = useState<string | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const region = useRef<HTMLElement>(null);
+  const dragDraft = useRef<Draft | null>(null);
   const drag = useRef<number | null>(null);
   const history = useRef<Row[][]>([]);
   const composing = useRef(false);
@@ -228,7 +230,7 @@ export default function PreviewBlockEditor({
     const old = userProfileStorage.getItem(key);
     if (restored) {
       show(restored);
-      setMessage("本机已保存 · 待同步");
+      setMessage(pendingMessage(t));
     } else if (old) {
       try {
         show(JSON.parse(old));
@@ -259,6 +261,10 @@ export default function PreviewBlockEditor({
     setDraft(next);
     edited.current = true;
     if (!composing.current) queueEdit(target, next);
+  }
+  function rowAt(x: number, y: number) {
+    const row = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-row-index]");
+    return row && region.current?.contains(row) ? Number(row.dataset.rowIndex) : null;
   }
   function allowed(from: number, to: number) {
     const rows = current.current?.rows;
@@ -416,28 +422,31 @@ export default function PreviewBlockEditor({
                     ? "2px solid currentColor"
                     : "2px solid transparent",
               }}
-              onDragOver={(e) => {
-                if (drag.current !== null && allowed(drag.current, i)) {
-                  e.preventDefault();
-                  setOver(i);
-                }
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (drag.current !== null) move(drag.current, i);
-                drag.current = null;
-                setOver(null);
-              }}
+              data-row-index={i}
             >
               <button
-                draggable
+                style={{ touchAction: "none" }}
                 aria-label="拖动段落"
-                onDragStart={(e) => {
+                onPointerDown={(event) => {
+                  if (!event.isPrimary || event.button !== 0) return;
+                  event.currentTarget.setPointerCapture(event.pointerId);
                   drag.current = i;
-                  e.dataTransfer.setData("text/plain", String(row.id));
+                  dragDraft.current = current.current;
                 }}
-                onDragEnd={() => {
+                onPointerMove={(event) => {
+                  if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                  const to = rowAt(event.clientX, event.clientY);
+                  setOver(to !== null && allowed(i, to) ? to : null);
+                }}
+                onPointerUp={(event) => {
+                  if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                  const to = rowAt(event.clientX, event.clientY);
+                  if (to !== null && drag.current === i && dragDraft.current === current.current) move(i, to);
+                  event.currentTarget.releasePointerCapture(event.pointerId);
+                }}
+                onLostPointerCapture={() => {
                   drag.current = null;
+                  dragDraft.current = null;
                   setOver(null);
                 }}
               >

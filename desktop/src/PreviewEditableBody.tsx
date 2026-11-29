@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useEffect, type ReactNode } from "react";
-import { readSource, pendingDraft } from "./PreviewEditSync";
+import { readSource, pendingDraft, type Target } from "./PreviewEditSync";
 import type { SearchResult } from "./SearchTypes";
 
 const Editor = lazy(() => import("./PreviewBlockEditor"));
@@ -14,35 +14,36 @@ const sourceText = new Set([
   "note",
 ]);
 
+export function editableTarget(result: SearchResult) {
+  const { provider, documentId, contentType } = result;
+  const libraryId = result.libraryId || result.spaceId;
+  if ((provider !== "obsidian" && provider !== "craft") || !documentId || !libraryId) return;
+  if (result.sourceItemId || /attachment|ocr|pdf|_task$/.test(result.sourceType) || !(sourceText.has(contentType) ||
+      (provider === "craft" && contentType === "craft_page"))) return;
+  const prefix = `page:${libraryId}:${documentId}:`;
+  const indexedPage = result.entityKey?.startsWith(prefix) ? result.entityKey.slice(prefix.length) : undefined;
+  const pageId = provider === "obsidian" ? documentId : result.pageId || indexedPage ||
+    (contentType === "craft_subpage" ? undefined : documentId);
+  if (!pageId) return;
+  return { provider, libraryId, documentId, pageId } as const;
+}
+
 export function PreviewEditableBody({
   result,
+  target,
   onOpenOriginal,
   children,
 }: {
   result: SearchResult;
+  target: Target;
   onOpenOriginal: (result: SearchResult) => void;
   children: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
-  const provider = result.provider;
-  const eligible =
-    !result.sourceItemId &&
-    sourceText.has(result.contentType) &&
-    (provider === "craft" || provider === "obsidian");
-  const libraryId = result.libraryId || result.spaceId,
-    documentId = result.documentId;
-  const pageId =
-    result.pageId ||
-    (result.contentType === "craft_subpage" ? result.blockId : undefined) ||
-    documentId;
+  const { provider, libraryId, documentId, pageId } = target;
   useEffect(() => {
-    if (
-      !eligible ||
-      editing ||
-      (provider !== "craft" && provider !== "obsidian")
-    )
-      return;
-    const target = { provider, libraryId, documentId, pageId } as const;
+    if (editing) return;
+    const target = { provider, libraryId, documentId, pageId };
     const key = JSON.stringify(target);
     let live = true,
       busy = false,
@@ -86,8 +87,7 @@ export function PreviewEditableBody({
       window.removeEventListener("focus", poll);
       document.removeEventListener("visibilitychange", poll);
     };
-  }, [provider, eligible, editing, libraryId, documentId, pageId]);
-  if (!eligible) return <>{children}</>;
+  }, [provider, editing, libraryId, documentId, pageId]);
   if (!editing)
     return (
       <>
@@ -98,11 +98,7 @@ export function PreviewEditableBody({
   return (
     <Suspense fallback={<p>正在打开编辑器…</p>}>
       <Editor
-        key={JSON.stringify([provider, libraryId, documentId, pageId])}
-        provider={provider}
-        pageId={pageId}
-        documentId={result.documentId}
-        libraryId={result.libraryId || result.spaceId}
+        {...target}
         onOpenOriginal={() =>
           onOpenOriginal({
             ...result,

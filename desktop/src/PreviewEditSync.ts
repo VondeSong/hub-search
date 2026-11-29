@@ -25,6 +25,7 @@ export type Target = {
   pageId: string;
 };
 type Job = {
+  pausedMessage?: string;
   target: Target;
   draft: Draft;
   revision: number;
@@ -119,7 +120,7 @@ export function queueEdit(target: Target, draft: Draft) {
     slots.set(key, s);
   }
   if (s.job.draft.identity !== draft.identity) throw Error("文件身份已变更");
-  s.job = { ...s.job, draft, revision: s.job.revision + 1 };
+  s.job = { ...s.job, pausedMessage: undefined, draft, revision: s.job.revision + 1 };
   s.dirty = true;
   s.paused = false;
   const now = Date.now();
@@ -134,6 +135,9 @@ export function queueEdit(target: Target, draft: Draft) {
   if (!s.busy && !s.paused)
     later(key, s, Math.max(0, Math.min(3000, s.remoteAt + 15000 - now)));
   changed(key, "待同步");
+}
+export function pendingMessage(t: Target) {
+  return slots.get(editKey(t))?.job.pausedMessage ?? "本机已保存 · 待同步";
 }
 export function pendingDraft(t: Target) {
   return slots.get(editKey(t))?.job.draft;
@@ -341,7 +345,7 @@ async function deliver(key: string, s: Slot) {
           });
       }
       if (conflictDraft && s.job.revision === batch.revision) {
-        s.job = { ...s.job, draft: conflictDraft, inFlight: undefined };
+        s.job = { ...s.job, draft: conflictDraft, pausedMessage: "冲突 · 请核对来源", inFlight: undefined };
         s.paused = true;
         s.dirty = true;
         persist(key, s);
@@ -465,14 +469,14 @@ async function deliver(key: string, s: Slot) {
       persist(key, s);
     }
     if (invalid && s.job.revision > rejectedRevision) s.paused = false;
-    changed(
-      key,
-      conflict
-        ? message
-        : (t.provider === "obsidian" && s.job.inFlight
-            ? "提交结果待核对 · "
-            : "待同步 · ") + message,
-    );
+    const status = conflict ? message : (t.provider === "obsidian" && s.job.inFlight
+      ? "提交结果待核对 · " : "待同步 · ") + message;
+    if (s.paused) {
+      s.job = { ...s.job, pausedMessage: status };
+      s.dirty = true;
+      persist(key, s);
+    }
+    changed(key, status);
     if (!s.paused)
       later(key, s, Math.min(120000, 3000 * 2 ** Math.min(6, s.failure++)));
   } finally {
@@ -494,13 +498,13 @@ export function startPreviewSync() {
         job,
         busy: false,
         dirty: false,
-        paused: false,
+        paused: !!job.pausedMessage,
         failure: 0,
         localAt: 0,
         remoteAt: 0,
       };
       slots.set(editKey(job.target), s);
-      later(editKey(job.target), s, 500);
+      if (!s.paused) later(editKey(job.target), s, 500);
     } catch {
       /* Keep unreadable records for recovery. */
     }

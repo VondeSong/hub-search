@@ -155,3 +155,29 @@ it("retains the live editor and its selection when a preceding note paragraph gr
   vi.clearAllTimers();
   vi.useRealTimers();
 });
+
+
+it("uses the row under the released pointer even while the handle owns capture", async () => {
+  vi.mocked(invoke).mockResolvedValue(draft);
+  const view = await render("obsidian");
+  const rows = view.container.querySelectorAll<HTMLElement>("[data-row-index]");
+  const handle = rows[1].querySelector<HTMLElement>('[aria-label="拖动段落"]')!;
+  let captured = false;
+  handle.setPointerCapture = () => { captured = true; };
+  handle.hasPointerCapture = () => captured;
+  handle.releasePointerCapture = () => { captured = false; };
+  const original = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => rows[0].lastElementChild });
+  try {
+    const before = rows[1].lastElementChild!.textContent;
+    for (const type of ["pointerdown", "pointermove", "pointerup"]) {
+      const event = Object.assign(new MouseEvent(type, { button: 0, bubbles: true }), { pointerId: 5, isPrimary: true });
+      await act(async () => { handle.dispatchEvent(event); });
+    }
+    expect(view.container.querySelector("[data-row-index]")!.lastElementChild!.textContent).toBe(before);
+  } finally {
+    if (original) Object.defineProperty(document, "elementFromPoint", original);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+    await view.close();
+  }
+});

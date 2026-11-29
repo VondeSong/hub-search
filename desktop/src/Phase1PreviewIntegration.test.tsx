@@ -401,3 +401,32 @@ describe("Phase 1 preview & split integration", () => {
     expect(baseWhiteCss).toContain(".desktop-app-shell .library-browser-reader .preview-actions .preview-more-menu > div button");
   });
 });
+
+
+it("keeps an indexed Craft page editor mounted while a sibling hit reloads the same page", async () => {
+  await import("./PreviewBlockEditor");
+  vi.mocked(invoke).mockResolvedValue({ identity: "doc-1", version: "one", rows: [] });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  containers.push(host);
+  const root = createRoot(host);
+  const selected = baseResult({ contentType: "markdown_section", blockId: "paragraph" });
+  const render = (loading: boolean) => act(async () => root.render(<PreviewPane {...basePreviewProps({
+    selected: { ...selected, id: loading ? "next-chunk" : "first-chunk" },
+    previewLoading: loading, renderedPreviewMarkdown: loading ? null : <p>正文</p>,
+  })}/>));
+  try {
+    await render(false);
+    const button = Array.from(host.querySelectorAll("button")).find(b => b.textContent === "编辑正文块");
+    expect(button).toBeDefined();
+    await act(async () => button!.click());
+    const editor = host.querySelector(".preview-block-editor");
+    expect(editor).not.toBeNull();
+    await render(true);
+    expect(host.querySelector(".preview-block-editor")).toBe(editor);
+    await render(false);
+    expect(host.querySelector(".preview-block-editor")).toBe(editor);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
