@@ -16,30 +16,85 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
   const [over, setOver] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const [conflict, setConflict] = useState(false);
-  useEffect(() => {
+  const active = useRef<Draft | null>(null);
+  const dirty = useRef(false);
+  const composing = useRef(false);
+  const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  function cancel() {
+    Object.values(timers.current).forEach(clearTimeout);
+    timers.current = {};
+  }
+  function checkpoint() {
+    if (active.current && dirty.current) localStorage.setItem(key + ".draft", JSON.stringify(active.current));
+  }
+  function refresh() {
+    if (composing.current) return;
     try {
-      const stored = localStorage.getItem(key);
-      if (stored) setSaved(JSON.parse(stored));
-    } catch { setMessage("无法读取浏览器示例"); }
+      const source = localStorage.getItem(key) ?? JSON.stringify(initial);
+      const remote: Row[] = JSON.parse(source);
+      const local = active.current;
+      if (!local || !dirty.current) {
+        setSaved(remote);
+        if (local) { active.current = {base: source, rows: remote}; setDraft(active.current); }
+        return;
+      }
+      checkpoint();
+      if (!navigator.onLine) { setMessage("离线 · 本机已保存"); return; }
+      const base: Row[] = JSON.parse(local.base);
+      const order = (list: Row[]) => list.map(r => r.id).join(",");
+      const localMoved = order(base) !== order(local.rows);
+      if (localMoved && order(base) !== order(remote) && order(remote) !== order(local.rows)) {
+        setConflict(true); setMessage("示例两端调整了顺序"); return;
+      }
+      const layout = localMoved ? local.rows : remote;
+      let blocked = false;
+      const merged = layout.map(r => {
+        const old = base.find(b => b.id === r.id);
+        const own = local.rows.find(b => b.id === r.id);
+        const other = remote.find(b => b.id === r.id);
+        if (!old || !own || !other) { blocked = true; return r; }
+        if (own.text === old.text || own.text === other.text) return other;
+        if (other.text === old.text) return own;
+        blocked = true; return own;
+      });
+      if (blocked) { setConflict(true); setMessage("两端修改了同一段"); return; }
+      const next = JSON.stringify(merged);
+      if (next !== source) localStorage.setItem(key, next);
+      active.current = {base:next,rows:merged}; dirty.current = false;
+      localStorage.removeItem(key + ".draft"); cancel(); setDraft(active.current); setSaved(merged);
+      setConflict(false); setMessage("已同步到浏览器示例");
+    } catch { setMessage("浏览器存储不可用，修改保留在内存中"); }
+  }
+  function schedule() {
+    if (composing.current) return;
+    function after(name: string, ms: number, fn: () => void, reset: boolean) {
+      if (reset) clearTimeout(timers.current[name]);
+      else if (timers.current[name]) return;
+      timers.current[name] = setTimeout(() => { delete timers.current[name]; fn(); }, ms);
+    }
+    const save = () => { try { checkpoint(); setMessage("本机已保存 · 待同步"); } catch { setMessage("仅保存在内存中"); } };
+    after("local",1000,save,true); after("localMax",5000,save,false);
+    after("remote",3000,refresh,true); after("remoteMax",15000,refresh,false);
+  }
+  useEffect(() => {
+    const stored = localStorage.getItem(key + ".draft");
+    if (stored) { try { active.current = JSON.parse(stored); dirty.current = true; } catch { setMessage("无法恢复浏览器草稿"); } }
+    refresh();
+    const pull = (e: StorageEvent) => { if (e.key === key && !dirty.current) refresh(); };
+    window.addEventListener("storage",pull); window.addEventListener("online",refresh);
+    window.addEventListener("pagehide",checkpoint);
+    return () => { checkpoint(); cancel(); window.removeEventListener("storage",pull); window.removeEventListener("online",refresh); window.removeEventListener("pagehide",checkpoint); };
   }, [key]);
   function open() {
-    try {
-      const current = localStorage.getItem(key) ?? JSON.stringify(initial);
-      const old = localStorage.getItem(key + ".draft");
-      setSaved(JSON.parse(current));
-      setDraft(old ? JSON.parse(old) : { base: current, rows: JSON.parse(current) });
-      setHistory([]);
-      setConflict(false);
-      setMessage(old ? "已恢复本地草稿" : "");
-    } catch { setMessage("无法读取浏览器草稿"); }
+    const current = localStorage.getItem(key) ?? JSON.stringify(initial);
+    active.current ??= {base:current,rows:JSON.parse(current)};
+    setDraft(active.current); setHistory([]); setMessage("浏览器示例 · 可在两个标签页编辑同一页");
   }
   function persist(rows: Row[], undo = false) {
     if (!draft) return;
-    const next = { ...draft, rows };
-    setHistory(undo ? history.slice(0, -1) : [...history, draft.rows]);
-    setDraft(next);
-    try { localStorage.setItem(key + ".draft", JSON.stringify(next)); }
-    catch { setMessage("草稿仅在本页内存中"); }
+    active.current = {...draft, rows}; dirty.current = true;
+    setHistory(undo ? history.slice(0,-1) : [...history.slice(-49),draft.rows]);
+    setDraft(active.current); setMessage("待同步"); schedule();
   }
   function movable(from: number, to: number) {
     return !!draft && from >= 0 && to >= 0 && to < draft.rows.length && from !== to &&
@@ -52,28 +107,12 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
     persist(rows);
     region.current?.focus();
   }
-  function commit() {
-    if (!draft) return;
-    try {
-      if (provider === "craft") {
-        localStorage.setItem(key + ".draft", JSON.stringify(draft));
-        setMessage("草稿已保存在浏览器。桌面端会打开对应的 Craft 原文。");
-        return;
-      }
-      if ((localStorage.getItem(key) ?? JSON.stringify(initial)) !== draft.base) {
-        setConflict(true); setMessage("示例来源已变化，草稿已保留。"); return;
-      }
-      localStorage.setItem(key, JSON.stringify(draft.rows));
-      localStorage.removeItem(key + ".draft");
-      setSaved(draft.rows); setDraft(null); setMessage("已提交到浏览器示例");
-    } catch { setMessage("保存失败，草稿仍可编辑"); }
-  }
   function useLatest() {
     try {
       const latest = localStorage.getItem(key) ?? JSON.stringify(initial);
       const rows: Row[] = JSON.parse(latest);
       localStorage.removeItem(key + ".draft");
-      setDraft({base: latest, rows}); setSaved(rows); setHistory([]);
+      cancel(); dirty.current = false; active.current = {base:latest,rows}; setDraft(active.current); setSaved(rows); setHistory([]);
       setConflict(false); setMessage("已读取最新示例");
     } catch { setMessage("无法读取最新示例，草稿已保留"); }
   }
@@ -83,9 +122,9 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
       e.preventDefault(); persist(history[history.length - 1], true);
     }
   }}>
-    {draft ? <div><button onClick={commit}>{provider === "craft" ? "保存 Craft 本地草稿" : "提交示例"}</button>
+    {draft ? <div>
       <button disabled={!history.length} onClick={() => persist(history[history.length - 1], true)}>撤销</button>
-      <button onClick={() => setDraft(null)}>返回阅读</button></div> : <button onClick={open}>编辑正文块</button>}
+      <button onClick={() => { refresh(); if (!dirty.current) {active.current=null; setDraft(null);} }}>返回阅读</button></div> : <button onClick={open}>编辑正文块</button>}
     <div role="status">{message}</div>
     {draft && conflict && <button onClick={useLatest}>放弃当前草稿并读取最新示例</button>}
     {rows.map((row, i) => row.type === "p" && draft ? <div key={row.id}
@@ -97,7 +136,7 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
         onDragEnd={() => { setDrag(null); setOver(null); }}>⠿</button>
       <button disabled={!movable(i, i-1)} onClick={() => move(i, i-1)}>上移</button>
       <button disabled={!movable(i, i+1)} onClick={() => move(i, i+1)}>下移</button>
-      <textarea aria-label={`第 ${i+1} 块正文`} value={row.text ?? ""} style={{ width: "100%" }}
+      <textarea onCompositionStart={() => {composing.current=true; cancel();}} onCompositionEnd={() => {composing.current=false; schedule();}} aria-label={`第 ${i+1} 块正文`} value={row.text ?? ""} style={{ width: "100%" }}
         onChange={e => { if (/[\r\n]/.test(e.target.value)) { setMessage("每个块只支持一段文字，请分段输入。"); return; } persist(rows.map(r => r.id === row.id ? { ...r, text: e.target.value } : r)); }}/>
     </div> : <div key={row.id}>{draft && <small>只读块</small>}
       {row.type === "h2" ? <h2>{row.text}</h2> : row.items ? <ul>{row.items.map((item,j) => <li key={j}>{item}</li>)}</ul> :
