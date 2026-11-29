@@ -44,6 +44,7 @@ import {
   MAX_MATERIAL_BYTES,
   outbox,
   parseMaterialBundle,
+  setOutboxDelivery,
   stripMaterialKey,
   uploadSize,
   videoUploads,
@@ -77,6 +78,7 @@ type CacheState = {cached?:boolean;cachedAt?:number;cacheWarning?:string;accessD
 type Snapshot = CacheState & { thread: Thread | null; account?: Account };
 type Delivery = { turn: string; phase: "sending" | "checking" | "accepted" | "rejected"; error?: string };
 type ChatView = "chat" | "materials" | "results";
+const chatView = (value: unknown): ChatView => value === "materials" || value === "results" ? value : "chat";
 const active = (turn?: Pick<Turn, "status">) => turn && ["queued", "running", "stopping"].includes(turn.status);
 const statusText = { queued: "云端已接收，等待执行", running: "正在回复", stopping: "等待停止确认", completed: "已完成", failed: "未完成", stopped: "已停止" };
 const call = <T,>(op: string, fields: Record<string, unknown> = {}) => invoke<T>("cloud_agents", { action: { op, ...fields } });
@@ -294,7 +296,7 @@ export default function CloudAgents({
   const [settings, setSettings] = useState(initialSettings || request?.mode === "settings");
   const [chatOpen, setChatOpen] = useState(!initialSettings && (request?.mode === "thread" || request?.mode === "new"));
   const [view, setView] = useState<ChatView>("chat");
-  const [sheet, setSheet] = useState<"attachments" | "model" | "effort" | "usage" | "skills" | "sessions">();
+  const [sheet, setSheet] = useState<"attachments" | "attachment-skills" | "model" | "effort" | "usage" | "skills" | "sessions">();
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [catalogQuery, setCatalogQuery] = useState<string>();
@@ -346,6 +348,7 @@ export default function CloudAgents({
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const focusComposerOnReturn = useRef(false);
   const listScroll = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const historyOwner = useRef(
@@ -353,7 +356,7 @@ export default function CloudAgents({
       ? window.history.state.hubCloudAgentOwner as string
       : crypto.randomUUID(),
   );
-  const afterSessionSheet = useRef<(() => void) | undefined>(undefined);
+  const afterInnerBack = useRef<(() => void) | undefined>(undefined);
   const bindingRef = useRef<string | undefined>(undefined);
   const selectedLibraryIdsRef = useRef<string[] | null>(selectedLibraryIds);
   selectedLibraryIdsRef.current = selectedLibraryIds;
@@ -375,7 +378,9 @@ export default function CloudAgents({
   const known = Boolean(current || selected && catalog.some(item => item.id === selected));
   const localPending = pending?.thread === selected ? pending : undefined;
   const displayedPending = localPending && !current?.turns.some(turn => turn.id === localPending.turn) ? localPending : undefined;
-  const deliveryPhase = delivery?.turn === pending?.turn ? delivery?.phase : "checking";
+  const currentDelivery = delivery?.turn === pending?.turn ? delivery ?? pending?.delivery : pending?.delivery;
+  const deliveryPhase = currentDelivery?.phase ?? "checking";
+  const canPutBack = deliveryPhase === "rejected" || deliveryPhase === "prepared";
   const chosenSkill = skills?.find(skill => skill.methodVersion === skillVersion);
   const boundSkill = current?.skill;
   const archived = Boolean(current?.archived ?? catalog.find(item => item.id === selected)?.archived);
@@ -389,18 +394,28 @@ export default function CloudAgents({
     if (!chatOpen && list.current) list.current.scrollTop = listScroll.current;
   }, [chatOpen, settings]);
   useEffect(() => {
+    if (chatOpen && view === "chat" && focusComposerOnReturn.current && textarea.current) {
+      focusComposerOnReturn.current = false;
+      textarea.current.focus();
+    }
+  }, [chatOpen, view]);
+  useEffect(() => {
     if (!mobile) return;
     const pop = () => {
-      const own = window.history.state?.hubCloudAgentOwner === historyOwner.current;
-      const action = afterSessionSheet.current;
-      afterSessionSheet.current = undefined;
-      if (action && own && window.history.state?.hubCloudAgentChat && !window.history.state?.hubCloudDialog) {
+      const state = window.history.state;
+      const own = state?.hubCloudAgentOwner === historyOwner.current;
+      const action = afterInnerBack.current;
+      afterInnerBack.current = undefined;
+      const open = own && Boolean(state?.hubCloudAgentChat);
+      if (action && open && !state.hubCloudDialog) {
         action();
         return;
       }
-      setChatOpen(own && Boolean(window.history.state?.hubCloudAgentChat));
-      if (!own || !window.history.state?.hubCloudAgentChat) setView("chat");
-      setSettings(own && Boolean(window.history.state?.hubCloudAgentSettings));
+      setChatOpen(open);
+      const next = open ? chatView(state?.hubCloudAgentView) : "chat";
+      setView(next);
+      if (open) remember(selectedRef.current, next);
+      setSettings(own && Boolean(state?.hubCloudAgentSettings));
       setRename(undefined);
     };
     window.addEventListener("popstate", pop);
@@ -452,9 +467,15 @@ export default function CloudAgents({
       if (id === undefined) return;
       const threadId = id === "new" ? undefined : id;
       select(threadId, false, true);
-      if (entry?.view === "results") setHandoffExpanded(true);
-      else if (entry?.view === "materials") setView("materials");
-      if (entry?.view === "results" || entry?.view === "materials") remember(threadId, entry.view);
+      if (ownedChat && state.hubCloudAgentPane) {
+        setView(chatView(entry?.view));
+        remember(threadId, chatView(entry?.view));
+      } else if (entry?.view === "materials") {
+        changeView("materials", threadId);
+      } else if (entry?.view === "results") {
+        setHandoffExpanded(true);
+        remember(threadId, "results");
+      }
     }).catch(() => { if (live) setNotice("无法读取本机草稿或待重试的消息。原数据已保留，请重新打开后重试。"); });
     return () => { live = false; };
   }, [binding]);
@@ -505,7 +526,8 @@ export default function CloudAgents({
     let missed = 0;
     async function sync() {
       const selectedThread = chatOpen && selected && (known || desktopEmbedded) ? selected : undefined;
-      const threads = [...new Set([selectedThread, pending?.thread].filter((id): id is string => Boolean(id)))];
+      const pendingThread = pending?.delivery?.phase === "prepared" ? undefined : pending?.thread;
+      const threads = [...new Set([selectedThread, pendingThread].filter((id): id is string => Boolean(id)))];
       let running = false;
       let cachedAt:number|undefined;
       let cacheWarning:string|undefined;
@@ -578,6 +600,13 @@ export default function CloudAgents({
 
   function select(id?: string, sent = false, restoring = false) {
     if (mobile && !restoring && draftOwner.current !== binding) return;
+    const state = window.history.state;
+    const ownPane = mobile && state?.hubCloudAgentOwner === historyOwner.current && state.hubCloudAgentPane;
+    if (ownPane && !restoring) {
+      afterInnerBack.current = () => select(id, sent);
+      window.history.back();
+      return;
+    }
     if (!restoring) {
       drafts.current.set(
         selected ?? "new",
@@ -606,12 +635,13 @@ export default function CloudAgents({
     setSheet(undefined); setPreview(undefined);
     if (mobile) {
       const nextHistoryState = {
-        ...(window.history.state ?? {}),
+        ...(state ?? {}),
         hubCloudAgentOwner: historyOwner.current,
         hubCloudAgentChat: true,
         hubCloudAgentSettings: false,
         hubCloudAgentThread: id ?? "new",
-        hubCloudAgentView: "chat",
+        hubCloudAgentView: ownPane && restoring ? chatView(state.hubCloudAgentView) : "chat",
+        hubCloudAgentPane: Boolean(ownPane && restoring),
       };
       if (window.history.state?.hubCloudAgentOwner !== historyOwner.current || !window.history.state?.hubCloudAgentChat) {
         window.history.pushState(nextHistoryState, "");
@@ -637,22 +667,28 @@ export default function CloudAgents({
   function showList() {
     remember(undefined, "list");
     setSettings(false); setRename(undefined); setChatOpen(false); setView("chat");
-    if (mobile && window.history.state?.hubCloudAgentOwner === historyOwner.current && window.history.state?.hubCloudAgentChat) window.history.back();
+    const state = window.history.state;
+    if (mobile && state?.hubCloudAgentOwner === historyOwner.current && state.hubCloudAgentChat) window.history.go(state.hubCloudAgentPane ? -2 : -1);
   }
 
   function remember(id: string | undefined, next: ChatView | "list") {
+    const binding = bindingRef.current;
     if (!mobile || !binding) return;
     try {
       const entry = next === "list" ? { view: next } : { thread: id ?? "new", view: next };
       localStorage.setItem("hub-cloud-last:" + binding, JSON.stringify(entry));
     } catch { /* A missing preference does not affect the active conversation. */ }
   }
-  function changeView(next:ChatView){
-    setView(next);
-    remember(selected,next);
-    if(mobile&&window.history.state?.hubCloudAgentOwner===historyOwner.current&&window.history.state?.hubCloudAgentChat){
-      window.history.replaceState({...window.history.state,hubCloudAgentView:next},"");
+  function changeView(next: ChatView, id = selectedRef.current) {
+    const state = window.history.state;
+    if (mobile && state?.hubCloudAgentOwner === historyOwner.current && state.hubCloudAgentChat) {
+      if (state.hubCloudAgentPane && next === "chat") { window.history.back(); return; }
+      const entry = { ...state, hubCloudAgentView: next, hubCloudAgentPane: next !== "chat" };
+      if (next !== "chat" && !state.hubCloudAgentPane) window.history.pushState(entry, "");
+      else window.history.replaceState(entry, "");
     }
+    setView(next);
+    remember(id, next);
   }
 
   function showSettings() {
@@ -696,7 +732,7 @@ export default function CloudAgents({
         setText(""); setAttachments([]); setMaterial(undefined); setMaterials([]); setContextMode("auto-rag"); setSelected(undefined); drafts.current.clear();
         setModelCatalog(undefined); setModelSelection(undefined); setSkills(undefined); setSkillVersion(""); setSkillPaths([]);
         if (mobile && window.history.state?.hubCloudAgentOwner === historyOwner.current && window.history.state?.hubCloudAgentSettings && window.history.state?.hubCloudAgentChat) {
-          setChatOpen(false); setView("chat"); setSettings(false); window.history.go(-2);
+          setChatOpen(false); setView("chat"); setSettings(false); window.history.go(window.history.state.hubCloudAgentPane ? -3 : -2);
         } else closeSettings();
       } else {
         closeSettings();
@@ -711,7 +747,7 @@ export default function CloudAgents({
   async function send(event?: FormEvent, retry = false) {
     event?.preventDefault();
     if (!binding || mobile && !draftsReady || sending.current || preparing || archived || handoffWithdrawn) return;
-    if (retry ? !pending || pending.thread !== selected || deliveryPhase === "accepted"
+    if (retry ? !pending || pending.thread !== selected || deliveryPhase === "accepted" || deliveryPhase === "prepared"
       : pending || (!text.trim() && !attachments.length) || active(last)) return;
     const originThread = selected;
     const originBinding = binding;
@@ -721,6 +757,13 @@ export default function CloudAgents({
     const sendAttachments = attachments;
     const sendMaterials = materials;
     const sendMode = contextMode;
+    const originalComposer: ComposerDraft = {
+      text, attachments, material: mobile ? materials[0] : material,
+      materials: mobile ? materials : undefined, contextMode, skillVersion, skillPaths, selection: modelSelection,
+    };
+    const sameComposer = () => mounted.current && bindingRef.current === originBinding && selectedRef.current === originThread;
+    const rangeChanged = () => mobile && sendMode === "auto-rag" && scopeSignatureRef.current !== originScopeSignature;
+    const rangeNotice = "资料库范围已变更，已取消本轮自动检索发送；请确认新范围后再发送。草稿已保留。";
     sending.current = true;
     setBusy(true);
     setNotice("");
@@ -803,8 +846,8 @@ export default function CloudAgents({
         }
       }
       if (!mounted.current || selectedRef.current !== originThread || bindingRef.current !== originBinding) return;
-      if (!pending && mobile && sendMode === "auto-rag" && scopeSignatureRef.current !== originScopeSignature) {
-        setNotice("资料库范围已变更，已取消本轮自动检索发送；请确认新范围后再发送。草稿已保留。");
+      if (!pending && rangeChanged()) {
+        setNotice(rangeNotice);
         return;
       }
       const draft: DraftTurn = pending ?? {
@@ -818,31 +861,60 @@ export default function CloudAgents({
         ...(selection && { selection }),
         ...(mobile && { contextMode: sendMode }),
         created: Date.now(),
+        delivery: { phase: "prepared", composerThread: originDraftKey },
+      };
+      const restoreUnsent = async (message = rangeNotice) => {
+        try {
+          await outbox(originBinding, null, draft.turn, originDraftKey, originalComposer);
+          if (sameComposer()) setNotice(message);
+        } catch {
+          if (draft.delivery?.phase === "prepared") {
+            await setOutboxDelivery(originBinding, draft.turn, draft.delivery).catch(() => {});
+          }
+          if (mounted.current && bindingRef.current === originBinding) {
+            setPending(draft);
+            setNotice("消息尚未发送，原内容保留在发件箱。请处理当前草稿后，再取回原消息。");
+          }
+        }
       };
       if (!pending) {
         await outbox(originBinding, draft, undefined, originDraftKey);
-        if (!mounted.current || bindingRef.current !== originBinding) return;
-        setPending(draft);
+        if (!sameComposer() || rangeChanged()) { await restoreUnsent(); return; }
+      }
+      try {
+        await setOutboxDelivery(originBinding, draft.turn, { phase: "checking" }, pending ? undefined : "prepared");
+      } catch (error) {
+        if (!pending) await restoreUnsent(errorText(error));
+        else if (sameComposer()) setNotice(errorText(error));
+        return;
+      }
+      if (!sameComposer() || !pending && rangeChanged()) {
+        if (!pending) await restoreUnsent();
+        return;
+      }
+      setPending({ ...draft, delivery: { phase: "checking" } });
+      if (!pending) {
         drafts.current.delete(originDraftKey);
         drafts.current.delete(draft.thread);
-        if (selectedRef.current === originThread) {
-          setText(""); setAttachments([]); setMaterial(undefined); setMaterials([]);
-          if (originThread !== draft.thread) select(draft.thread, true);
-          setModelSelection(draft.selection);
-          follow.current = true;
-        }
-      } else {
-        follow.current = true;
+        setText(""); setAttachments([]); setMaterial(undefined); setMaterials([]);
+        if (originThread !== draft.thread) select(draft.thread, true);
+        setModelSelection(draft.selection);
       }
+      follow.current = true;
       sendingTurn = draft.turn;
       setDelivery({ turn: draft.turn, phase: "sending" });
       const receipt = await call<{ id?: string; delivery?: "accepted" | "rejected" | "unknown"; error?: string }>("send", {
         thread: draft.thread, turn: draft.turn,
         message: { text: draft.text, attachments: draft.attachments, ...(draft.skill && { skill: draft.skill }), ...(draft.material && { material: stripMaterialKey(draft.material) }), ...(draft.selection && { selection: draft.selection }) },
       });
-      setDelivery(receipt?.delivery === "rejected" ?
-        { turn: draft.turn, phase: "rejected", error: receipt.error } :
-        { turn: draft.turn, phase: receipt?.id === draft.turn ? "accepted" : "checking" });
+      if (receipt?.delivery === "rejected") {
+        const rejected = { phase: "rejected", error: receipt.error } as const;
+        if (mounted.current && bindingRef.current === originBinding) setDelivery({ turn: draft.turn, ...rejected });
+        try { await setOutboxDelivery(originBinding, draft.turn, rejected); }
+        catch { if (mounted.current && bindingRef.current === originBinding) setNotice("拒收状态未能写入本机，原消息已保留。"); }
+      } else if (mounted.current && bindingRef.current === originBinding) {
+        setDelivery({ turn: draft.turn, phase: receipt?.id === draft.turn ? "accepted" : "checking" });
+      }
     } catch (error) {
       if (sendingTurn) setDelivery({ turn: sendingTurn, phase: "checking" });
       else setNotice(errorText(error));
@@ -868,9 +940,10 @@ export default function CloudAgents({
   async function releasePending() {
     if (!binding || !displayedPending || sending.current) return;
     const original = displayedPending;
+    const composerThread = original.delivery?.phase === "prepared" ? original.delivery.composerThread : original.thread;
     let restore: ComposerDraft | undefined;
-    if (deliveryPhase === "rejected") {
-      if (mobile && (text || attachments.length || materials.length || skillVersion)) {
+    if (canPutBack) {
+      if (mobile && composerThread === original.thread && (text || attachments.length || materials.length || skillVersion)) {
         setNotice("请先处理当前输入框里的草稿，再放回原消息。");
         return;
       }
@@ -892,11 +965,15 @@ export default function CloudAgents({
     setBusy(true);
     setNotice("");
     try {
-      await outbox(binding, null, original.turn, restore && mobile ? original.thread : undefined, mobile ? restore : undefined);
+      await outbox(binding, null, original.turn, restore && mobile ? composerThread : undefined, mobile ? restore : undefined);
       if (bindingRef.current !== binding) return;
-      if (restore && mobile) drafts.current.set(original.thread, restore);
+      if (restore && mobile) drafts.current.set(composerThread, restore);
       setPending(value => value?.turn === original.turn ? undefined : value);
       if (!restore || selectedRef.current !== original.thread) return;
+      if (mobile && composerThread !== original.thread) {
+        select(composerThread === "new" ? undefined : composerThread, false, true);
+        return;
+      }
       setText(restore.text);
       setAttachments(restore.attachments);
       setMaterials(restore.materials ?? []);
@@ -958,13 +1035,16 @@ export default function CloudAgents({
   const activeTurn = active(last) ? last?.id : deliveryPhase === "accepted" ? displayedPending?.turn : undefined;
   const stopPending = Boolean(activeTurn && (activeTurn === waitingToStop || last?.status === "stopping"));
   const warning = account?.state === "login" ? "ChatGPT 登录已失效" : account?.state === "quota" ? "订阅额度不足" : network || "";
-  const attachDisabled = busy || preparing || archived || handoffWithdrawn || (mobile ? !draftsReady : Boolean(pending));
+  const unsentNewThread = localPending?.delivery?.phase === "prepared" && localPending.delivery.composerThread !== selected;
+  const attachDisabled = busy || preparing || archived || handoffWithdrawn || (mobile ? !draftsReady || unsentNewThread : Boolean(pending));
   const defaultModel = modelCatalog?.models.find(item => item.isDefault) ?? modelCatalog?.models[0];
   const effectiveSelection = modelSelection ?? localPending?.selection ?? current?.selection ?? (defaultModel ? { model: defaultModel.model, effort: defaultModel.defaultReasoningEffort } : undefined);
   const selectedModel = modelCatalog?.models.find(item => item.model === effectiveSelection?.model);
   const model = modelLabel(effectiveSelection?.model || account?.model || "Codex");
   const selectedSkill = boundSkill?.name || (!mobile ? localPending?.skill?.name : undefined) || chosenSkill?.title;
   function openSkills() { setSheet("skills"); void showSkills(); }
+  const skillsOverMaterials = sheet === "attachment-skills";
+  const closeSkills = () => setSheet(skillsOverMaterials ? "attachments" : undefined);
 
   const materialButton = (file: MaterialSnapshot) => <button type="button" className="cloud-agents-material-open" onClick={() => setPreview(file)}>
     <FileText size={17}/><span><strong>{file.title}</strong><small>{file.source}</small></span>
@@ -988,9 +1068,11 @@ export default function CloudAgents({
   }}>{answer}</ReactMarkdown>;
 
   const followUp = () => {
-    setView("chat");
-    if (textarea.current) textarea.current.focus();
-    else requestAnimationFrame(() => textarea.current?.focus());
+    if (view === "chat") textarea.current?.focus();
+    else {
+      focusComposerOnReturn.current = true;
+      changeView("chat");
+    }
   };
 
   async function convertTurnToTask(turn: Turn) {
@@ -1070,14 +1152,14 @@ export default function CloudAgents({
     <label title="选择短视频"><Video size={14}/><span>短视频</span>
       <input type="file" aria-label="选择短视频" accept="video/*" disabled={attachDisabled} onChange={event => { void add(event.currentTarget.files, true); event.currentTarget.value = ""; }}/>
     </label>
-    <button type="button" onClick={openSkills}><Sparkles size={14}/><span>{selectedSkill ? `/${selectedSkill}` : "挂载 /技能"}</span></button>
+    <button type="button" onClick={() => { setSheet("attachment-skills"); void showSkills(); }}><Sparkles size={14}/><span>{selectedSkill ? `/${selectedSkill}` : "挂载 /技能"}</span></button>
   </>;
 
   const manualKb = mobile ? formatMaterialKb(exactPackedMaterialBytes(materials, "manual")) : "0.0";
   const canSendNow = Boolean(text.trim() || attachments.length > 0);
   const closeSessionSheet = (action: () => void) => {
     if (mobile && window.history.state?.hubCloudDialog) {
-      afterSessionSheet.current = action;
+      afterInnerBack.current = action;
       setSheet(undefined);
     } else {
       setSheet(undefined);
@@ -1125,9 +1207,9 @@ export default function CloudAgents({
         {onBackToLocal && <button type="button" className="cloud-agents-context-btn" onClick={onBackToLocal}>返回本机对话</button>}
       </div>
     </div>}
-    {mobile && (sheet === "attachments" || materialPicker) && <CloudAgentSheet
+    {mobile && (sheet === "attachments" || skillsOverMaterials || materialPicker) && <CloudAgentSheet
       title="添加本机资料、照片或技能"
-      compact expanded onClose={() => { setSheet(undefined); setMaterialPicker(false); }}>
+      compact expanded covered={skillsOverMaterials} onClose={() => { setSheet(undefined); setMaterialPicker(false); }}>
       <CloudMaterialPicker
         embedded
         multiSelect
@@ -1173,8 +1255,8 @@ export default function CloudAgents({
       <CloudModelPanel page={sheet} catalog={modelCatalog} account={account} selection={effectiveSelection} disabled={attachDisabled}
         onSelect={value => { setModelSelection(value); if (!mobile) setSheet(undefined); }} onPage={setSheet} onRefresh={() => refresh(value => value + 1)}/>
     </CloudAgentSheet>}
-    {sheet === "skills" && <CloudSkillSheet skills={skills} chosen={chosenSkill} paths={skillPaths} bound={boundSkill || (!mobile && localPending?.skill ? { name: localPending.skill.name, version: localPending.skill.version, paths: Object.keys(localPending.skill.files) } : undefined)} loadingError={skillError} onRetry={() => void showSkills()}
-      onClose={() => setSheet(undefined)} onChoose={async (skill, paths = []) => { if (skill) await call("prepareSkill", {version:skill.methodVersion,paths}); setSkillVersion(skill?.methodVersion || ""); setSkillPaths(paths); setNotice(""); setSheet(undefined); }}/>}
+    {(sheet === "skills" || skillsOverMaterials) && <CloudSkillSheet skills={skills} chosen={chosenSkill} paths={skillPaths} bound={boundSkill || (!mobile && localPending?.skill ? { name: localPending.skill.name, version: localPending.skill.version, paths: Object.keys(localPending.skill.files) } : undefined)} loadingError={skillError} onRetry={() => void showSkills()}
+      onClose={closeSkills} onChoose={async (skill, paths = []) => { if (skill) await call("prepareSkill", {version:skill.methodVersion,paths}); setSkillVersion(skill?.methodVersion || ""); setSkillPaths(paths); setNotice(""); closeSkills(); }}/>}
     {preview && <CloudAgentSheet title={"data" in preview ? attachmentLabel(preview) : preview.title} compact onClose={() => setPreview(undefined)}>
       {"data" in preview ? <img className="cloud-agent-preview" src={asImage(preview)} alt={attachmentLabel(preview)}/> : <><small>{preview.source}</small><pre>{preview.text}</pre></>}
     </CloudAgentSheet>}
@@ -1235,7 +1317,7 @@ export default function CloudAgents({
       <label className="cloud-agents-search"><Search size={20}/><input type="search" aria-label="搜索会话标题或消息" placeholder={management ? "搜索标题或消息" : "搜索会话标题"} maxLength={200} value={search} onChange={event => setSearch(event.target.value)}/></label>
       <div className="cloud-agents-scopes" aria-label="会话范围">{([ ["active", "当前", catalog.length - count], ["archived", "已归档", count], ["all", "全部", catalog.length] ] as const).map(([id,label,total]) => <button type="button" key={id} aria-pressed={scope === id} onClick={() => { setScope(id); listScroll.current = 0; }}>{label} {total}</button>)}</div>
       {(network || notice) && <p role="status" className="cloud-agents-notice">{notice || network} <button type="button" onClick={() => refresh(v => v + 1)}>重新读取</button></p>}
-      {pending && <button type="button" className="cloud-agents-resume" onClick={() => select(pending.thread)}>有一条待确认消息 · 返回原会话</button>}
+      {pending && <button type="button" className="cloud-agents-resume" onClick={() => select(pending.thread)}>{deliveryPhase === "prepared" ? "有一条未发送消息 · 取回草稿" : "有一条待确认消息 · 返回原会话"}</button>}
       <div className="cloud-agents-list-heading"><h3>会话</h3><button type="button" onClick={() => select()} disabled={busy || preparing}><Plus size={18}/>新对话</button></div>
       {catalogQuery !== query || search.trim() !== query ? <p role="status">{network ? "恢复连接后继续查找。" : "正在读取会话…"}</p> : rows.length ? <div className="cloud-agents-rows">{rows.map(item => <button type="button" key={item.id} className="cloud-agents-thread" onClick={() => select(item.id)}>
         <span className="cloud-agents-thread-icon">{item.archived ? <Archive size={20}/> : <MessageSquare size={20}/>}</span><span className="cloud-agents-thread-copy"><strong>{item.title}</strong><small>{item.status && active({ status: item.status }) ? statusText[item.status] : item.preview || "打开查看对话"}</small></span><span className="cloud-agents-thread-meta"><time dateTime={new Date(item.updated).toISOString()}>{stamp(item.updated)}</time><ChevronRight size={17}/></span>
@@ -1356,15 +1438,16 @@ export default function CloudAgents({
                 {(deliveryPhase === "sending" || deliveryPhase === "accepted") && <LoaderCircle size={14} className="cloud-agents-spinner"/>}
                 {deliveryPhase === "sending" ? displayedPending.attachments.length ? "正在上传附件…" : "正在发送…" :
                   deliveryPhase === "accepted" ? statusText.queued :
-                  deliveryPhase === "rejected" ? delivery?.error || "个人云端未接收这条消息。" :
+                  currentDelivery?.phase === "rejected" ? currentDelivery.error || "个人云端未接收这条消息。" :
+                  deliveryPhase === "prepared" ? "已保存本机，尚未发送" :
                   network ? "暂存本机发件箱 · 联网后将自动核对" : "正在确认是否送达 · 消息已保存在此设备"}
               </p>
-              {(deliveryPhase === "rejected" || deliveryPhase === "checking") && !busy && <div className={mobile ? "bw-outbox-actions" : "cloud-agents-pending"}>
+              {(canPutBack || deliveryPhase === "checking") && !busy && <div className={mobile ? "bw-outbox-actions" : "cloud-agents-pending"}>
                 {deliveryPhase === "checking" && <button type="button" onClick={() => refresh(value => value + 1)}>查询原结果</button>}
-                <button type="button" onClick={() => void send(undefined, true)}>用原编号重试</button>
-                <button type="button" className={mobile && deliveryPhase !== "rejected" ? "is-danger" : undefined} onClick={() => {
-                  if (deliveryPhase === "rejected" || window.confirm("移除本机的重试记录？云端可能已接收这条消息。")) void releasePending();
-                }}>{deliveryPhase === "rejected" ? "放回输入框" : "移除本机重试"}</button>
+                {deliveryPhase !== "prepared" && <button type="button" onClick={() => void send(undefined, true)}>用原编号重试</button>}
+                <button type="button" className={mobile && !canPutBack ? "is-danger" : undefined} onClick={() => {
+                  if (canPutBack || window.confirm("移除本机的重试记录？云端可能已接收这条消息。")) void releasePending();
+                }}>{canPutBack ? "放回输入框" : "移除本机重试"}</button>
               </div>}
             </div>
           </article>}
@@ -1440,7 +1523,7 @@ export default function CloudAgents({
             </>}
           </div>}
           {selectedSkill && <div className="cloud-agents-skill-chip"><button type="button" onClick={openSkills}><Sparkles size={15}/><span>{selectedSkill}</span><small>{boundSkill ? "本对话" : skillPaths.length ? `${skillPaths.length} 份参考` : ""}</small></button>{!boundSkill && (mobile || !localPending) && <button type="button" aria-label="移除待发送技能" onClick={() => { setSkillVersion(""); setSkillPaths([]); }}><X size={15}/></button>}</div>}
-          {pending && pending.thread !== selected && <button type="button" className="cloud-agents-resume" onClick={() => select(pending.thread)}>返回待确认消息</button>}
+          {pending && pending.thread !== selected && <button type="button" className="cloud-agents-resume" onClick={() => select(pending.thread)}>{deliveryPhase === "prepared" ? "取回未发送消息" : "返回待确认消息"}</button>}
           {!mobile && material && <div className="cloud-agents-draft-material">{materialButton(material)}<button type="button" className="cloud-agents-remove" aria-label="移除本次资料" onClick={() => setMaterial(undefined)}><X size={14}/></button></div>}
           {draftFiles(attachments, true)}
           {attachments.some(file => file.seconds != null) && <small>将发送带时间戳的关键帧，短暂变化可能漏掉。</small>}

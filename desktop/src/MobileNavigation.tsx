@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { todayKey } from "./ActionEvidence";
 import type { QuickJournalItem } from "./JournalRecords";
-import { rootResult, groupBrowseContents } from "./LibraryBrowse";
+import { browseTrail, rootResult, groupBrowseContents } from "./LibraryBrowse";
 import type { LibrarySummary, SearchResult } from "./SearchTypes";
 import { QUICK_JOURNAL_UPDATED, openQuickJournalCapture } from "./QuickJournalEvents";
 import type { DesktopSidebarView } from "./DesktopSidebar";
@@ -66,7 +66,7 @@ type MobileBrowseProps = {
   syncNeedsAttention: boolean;
 };
 
-type BrowseLocation = { id: string; folder: string; filter?: string; limit?: number; scrollTop?: number };
+type BrowseLocation = { id: string; folder: string; trail?: string[]; filter?: string; limit?: number; scrollTop?: number };
 type BrowseTree = { tree?: ReturnType<typeof groupBrowseContents>; error?: string; sync?: string };
 
 function readBrowseLocation(): BrowseLocation {
@@ -98,6 +98,7 @@ export function MobileBrowse({
   const [location, setLocation] = useState(readBrowseLocation);
   const locationRef = useRef(location);
   locationRef.current = location;
+  const nextBranch = useRef<{ anchor: BrowseLocation; target?: BrowseLocation } | null>(null);
   const detail = useRef<HTMLElement>(null);
   const [libFilter, setLibFilter] = useState(location.filter ?? "");
   const [trees, setTrees] = useState<Record<string, BrowseTree>>({});
@@ -165,7 +166,13 @@ export function MobileBrowse({
 
   useEffect(() => {
     const restore = () => {
-      const next = readBrowseLocation();
+      let next = readBrowseLocation();
+      const branch = nextBranch.current;
+      nextBranch.current = null;
+      if (branch?.target && window.history.state?.hubMobileRoute === "browse" && next.id === branch.anchor.id && next.folder === branch.anchor.folder) {
+        next = branch.target;
+        window.history.pushState({ ...window.history.state, hubBrowseLocation: next }, "");
+      }
       const prev = locationRef.current;
       if (next.id !== prev.id || next.folder !== prev.folder) {
         setLocation(next);
@@ -186,13 +193,36 @@ export function MobileBrowse({
   }
 
   function drill(id: string, folder = "") {
-    if (location.id === id && location.folder === folder) return;
-    const next = { id, folder };
+    if (nextBranch.current || location.id === id && location.folder === folder) return;
+    let trail = [folder];
     if (window.history.state?.hubMobileRoute === "browse") {
       rememberDirectory();
-      window.history.pushState({ ...window.history.state, hubBrowseLocation: next }, "");
+      if (location.id === id) {
+        const visited = location.trail ?? [location.folder];
+        const existing = visited.lastIndexOf(folder);
+        if (existing >= 0) {
+          nextBranch.current = { anchor: { id, folder } };
+          window.history.go(existing + 1 - visited.length);
+          return;
+        }
+
+        // Reuse the common parent on a branch change, so Back never points into a child or a sibling.
+        const parents = new Set(activeTree && folder ? ["", ...browseTrail(activeTree, folder).slice(0, -1).map(item => item.id)] : []);
+        let base = visited.length - 1;
+        while (base >= 0 && !parents.has(visited[base])) base--;
+        trail = [...visited.slice(0, base + 1), folder];
+        if (base < visited.length - 1) {
+          nextBranch.current = {
+            anchor: base >= 0 ? { id, folder: visited[base] } : { id: "", folder: "" },
+            target: { id, folder, trail },
+          };
+          window.history.go(base + 1 - visited.length);
+          return;
+        }
+      }
+      window.history.pushState({ ...window.history.state, hubBrowseLocation: { id, folder, trail } }, "");
     }
-    setLocation(next);
+    setLocation({ id, folder, trail });
     setLibFilter("");
     setLimit(40);
   }
@@ -208,12 +238,9 @@ export function MobileBrowse({
     : [], [activeTree]);
   if (location.id) {
     const lib = libraries.find(item => item.id === location.id);
-    const breadcrumbs: { id: string; name: string }[] = [];
-    let cursor = location.folder;
-    while (cursor && activeTree?.nodes.get(cursor)) {
-      breadcrumbs.unshift({ id: cursor, name: activeTree.nodes.get(cursor)!.name });
-      cursor = activeTree.parents.get(cursor) || "";
-    }
+    const insideDirectory = (location.trail?.length ?? (location.folder ? 2 : 1)) > 1;
+    const missingFolder = Boolean(location.folder && activeTree && !activeTree.nodes.has(location.folder));
+    const breadcrumbs = activeTree ? browseTrail(activeTree, location.folder) : [];
     const q = libFilter.trim().toLowerCase();
     const rawFolders = activeTree?.children.get(location.folder) || [];
     const rawDocs = location.folder ? activeTree?.pages.get(location.folder) || [] : libraryDocuments;
@@ -222,10 +249,13 @@ export function MobileBrowse({
     const header = document.querySelector(".mobile-hub-header");
     const subhead = (
       <div className="bw-task-subhead">
-        <button type="button" aria-label={location.folder ? "返回上一级" : "返回浏览"} onClick={() => window.history.state?.hubBrowseLocation?.id ? window.history.back() : setLocation({ id: "", folder: "" })}>‹ 返回</button>
+        <button type="button" aria-label={insideDirectory ? "返回上一级" : "返回浏览"} onClick={() => window.history.state?.hubBrowseLocation?.id ? window.history.back() : setLocation({ id: "", folder: "" })}>‹ 返回</button>
         <strong>{lib?.name || "资料库"}</strong>
         <span className="bw-subhead-actions">
-          <button type="button" className="bw-subhead-action" onClick={() => onScope?.(location.id, location.folder)}>{location.folder ? "仅搜此夹" : "仅搜此库"}</button>
+          {lib && !missingFolder && <button type="button" className="bw-subhead-action" onClick={() => {
+            rememberDirectory();
+            onScope?.(location.id, location.folder);
+          }}>{location.folder ? "仅搜此夹" : "仅搜此库"}</button>}
         </span>
       </div>
     );
@@ -252,7 +282,7 @@ export function MobileBrowse({
           ))}
         </nav>
         <div className="bw-card bw-lib-list">
-          {activeEntry?.error ? <p role="alert">{activeEntry.error}</p> : !activeTree ? <p>正在读取目录…</p> : <>
+          {!lib || missingFolder ? <p role="status">{lib ? "此文件夹已不可用，可返回资料库目录。" : "此资料库已不可用。"}</p> : activeEntry?.error ? <p role="alert">{activeEntry.error}</p> : !activeTree ? <p>正在读取目录…</p> : <>
             {!!folders.length && <h2>文件夹层级 ({folders.length})</h2>}
             {folders.map(folder => (
               <button key={folder.id} type="button" className="bw-row" onClick={() => drill(location.id, folder.id)}>

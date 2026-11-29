@@ -8,6 +8,10 @@ export type MaterialSnapshot = { id: string; title: string; source: string; text
 export type AgentContextMode = "auto-rag" | "manual" | "cloud-only";
 export type RecallMaterialsResult = { items: MaterialSnapshot[]; bundle: MaterialSnapshot | null; totalBytes: number; elapsedMs: number };
 export type PrepareMaterialsResult = { bundle: MaterialSnapshot; items: MaterialSnapshot[]; totalBytes: number };
+export type OutboxDelivery =
+  | { phase: "prepared"; composerThread: string }
+  | { phase: "checking" }
+  | { phase: "rejected"; error?: string };
 export type DraftTurn = {
   thread: string;
   turn: string;
@@ -19,7 +23,11 @@ export type DraftTurn = {
   sourceMaterials?: MaterialSnapshot[];
   selection?: import("./CloudAgentPreferences").ModelSelection;
   contextMode?: AgentContextMode;
+  delivery?: OutboxDelivery;
 };
+
+type OutboxReceipt = { turn: string; delivery: OutboxDelivery };
+const outboxReceiptKey = (binding: string) => `outbox-delivery-v1:${binding}`;
 
 export const MAX_MATERIAL_BYTES = 48_000;
 
@@ -264,6 +272,9 @@ export async function outbox(binding: string, draft?: DraftTurn | null, expected
       const transaction = db.transaction("pending", draft === undefined ? "readonly" : "readwrite");
       const store = transaction.objectStore("pending");
       const existing = store.get(binding);
+      const receiptKey = outboxReceiptKey(binding);
+      const receipt = draft === undefined ? store.get(receiptKey) : undefined;
+      const remove = () => { store.delete(binding); store.delete(receiptKey); };
       let conflict: string | undefined;
       const abort = (message: string) => { conflict = message; transaction.abort(); };
       existing.onsuccess = () => {
@@ -282,23 +293,63 @@ export async function outbox(binding: string, draft?: DraftTurn | null, expected
                 return;
               }
               store.put(restoreDraft, key);
-              store.delete(binding);
+              remove();
             };
           } else {
-            store.delete(binding);
+            remove();
           }
         }
         if (draft) {
           if (existing.result && existing.result.turn !== draft.turn) {
             abort("另有一条消息待确认，请先核对它。");
           } else {
-            store.put(draft, binding);
+            const { delivery, ...message } = draft;
+            store.put(message, binding);
+            store.put({ turn: draft.turn, delivery: delivery ?? { phase: "checking" } } satisfies OutboxReceipt, receiptKey);
             if (composerThread !== undefined) store.delete(composerDraftKey(binding, composerThread));
           }
         }
       };
-      transaction.oncomplete = () => resolve(draft === undefined ? existing.result : undefined);
+      transaction.oncomplete = () => {
+        const saved = draft === undefined ? existing.result as DraftTurn | undefined : undefined;
+        const status = receipt?.result as OutboxReceipt | undefined;
+        resolve(saved && status?.turn === saved.turn && status.delivery.phase !== "checking" ? { ...saved, delivery: status.delivery } : saved);
+      };
       transaction.onabort = transaction.onerror = () => reject(conflict ? new Error(conflict) : transaction.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/** Update a receipt without rewriting attachments or recreating an acknowledged message. */
+export async function setOutboxDelivery(binding: string, turn: string, delivery: OutboxDelivery, expectedPhase?: OutboxDelivery["phase"]): Promise<void> {
+  const db = await openCloudAgentLocalStorage();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("pending", "readwrite");
+      const store = tx.objectStore("pending");
+      const key = outboxReceiptKey(binding);
+      const request = store.get(key);
+      let changed = false;
+      const save = (currentTurn: string | undefined, currentPhase: OutboxDelivery["phase"]) => {
+        if (currentTurn !== turn || expectedPhase && currentPhase !== expectedPhase) {
+          changed = true;
+          tx.abort();
+          return;
+        }
+        store.put({ turn, delivery } satisfies OutboxReceipt, key);
+      };
+      request.onsuccess = () => {
+        const current = request.result as OutboxReceipt | undefined;
+        if (current) save(current.turn, current.delivery.phase);
+        else {
+          const original = store.get(binding);
+          original.onsuccess = () => save(original.result?.turn, "checking");
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = tx.onerror = () => reject(changed ? new Error("本机发件箱状态已更新，请重新读取。") : tx.error ?? new Error("无法保存发件箱状态。"));
     });
   } finally {
     db.close();

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import CloudAgents from "./CloudAgents";
-import { imageUpload, outbox } from "./CloudAgentMedia";
+import { imageUpload, outbox, setOutboxDelivery, type DraftTurn } from "./CloudAgentMedia";
 import { runtimeCapabilities } from "./RuntimePlatform";
 import { loadComposerDrafts, saveComposerDraft } from "./CloudAgentDrafts";
 
@@ -12,7 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("./CloudAgentMedia", async importOriginal => {
   const actual = await importOriginal<typeof import("./CloudAgentMedia")>();
-  return { ...actual, outbox: vi.fn(async () => undefined), uploadSize: () => 0, imageUpload: vi.fn(), videoUploads: vi.fn() };
+  return { ...actual, outbox: vi.fn(async () => undefined), setOutboxDelivery: vi.fn(async () => undefined), uploadSize: () => 0, imageUpload: vi.fn(), videoUploads: vi.fn() };
 });
 vi.mock("./RuntimePlatform", () => ({ runtimeCapabilities: { mobile: false } }));
 vi.mock("./CloudAgentDrafts", () => ({ loadComposerDrafts: vi.fn(async () => new Map()), saveComposerDraft: vi.fn(async () => {}) }));
@@ -32,6 +32,13 @@ const type = async (element: HTMLInputElement | HTMLTextAreaElement, value: stri
   });
 };
 const waitSearch = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 280)); }); };
+const settleHistory = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); }); };
+const androidBack = async () => {
+  await act(async () => {
+    if (window.dispatchEvent(new Event("hub:native-back", { cancelable: true }))) window.history.back();
+  });
+  await settleHistory();
+};
 const render = async () => { await act(async () => root.render(<CloudAgents onClose={vi.fn()}/>)); };
 beforeEach(() => {
   localStorage.clear();
@@ -39,7 +46,8 @@ beforeEach(() => {
   node = document.createElement("div"); document.body.append(node); root = createRoot(node);
   runtimeCapabilities.mobile = false; running = false;
   vi.mocked(imageUpload).mockReset();
-  vi.mocked(outbox).mockClear();
+  vi.mocked(outbox).mockReset().mockResolvedValue(undefined);
+  vi.mocked(setOutboxDelivery).mockReset().mockResolvedValue(undefined);
   vi.mocked(loadComposerDrafts).mockReset().mockResolvedValue(new Map());
   vi.mocked(saveComposerDraft).mockReset().mockResolvedValue();
   window.history.replaceState({ hubMobileRoute: "agents" }, "");
@@ -288,10 +296,14 @@ it("shows inline collapsible process, single model trigger, and secondary materi
   await click("查看会话材料");
   expect(node.querySelector('[aria-label="会话材料"]')?.textContent).toContain("截图.jpg");
   expect(node.querySelector(".cloud-agents-compose")).toBeNull();
+  await androidBack();
+  expect(node.querySelector(".cloud-agents-compose")).not.toBeNull();
+  expect(window.history.state?.hubCloudAgentPane).toBe(false);
   await click("会话选项");
   await click("查看会话成果");
   expect(node.querySelector('[aria-label="会话成果"]')?.textContent).toContain("从照片得出的回答");
   await click("返回对话");
+  await settleHistory();
   expect(node.querySelector(".cloud-agents-compose")).not.toBeNull();
   expect(invoke.mock.calls.some(([, args]) => args.action.op === "send")).toBe(false);
 });
@@ -312,6 +324,104 @@ it("shows the material of an older pending turn without an empty message bubble"
   expect(pending?.textContent).toContain("待发送资料");
   expect(pending?.querySelector(".bw-chat-bubble-user")).toBeNull();
   expect(node.querySelector("textarea")?.disabled).toBe(false);
+});
+
+it.each(["message", "receipt"])("keeps the original draft when scope changes during the %s write", async (write) => {
+  runtimeCapabilities.mobile = true;
+  const handler = invoke.getMockImplementation()!;
+  const material = { id: "m", title: "Original range", source: "old-lib", text: "fixture", sha256: "hash" };
+  let finishWrite: (() => void) | undefined;
+  const pause = () => new Promise<void>(resolve => { finishWrite = resolve; });
+  if (write === "message") vi.mocked(outbox).mockImplementation(async (_, queued) => {
+    if (queued) await pause();
+    return undefined;
+  });
+  else vi.mocked(setOutboxDelivery).mockImplementation(async (_, __, delivery) => {
+    if (delivery.phase === "checking") await pause();
+  });
+  invoke.mockImplementation(async (command, args) => {
+    if (args.action.op === "recallMaterials") return { items: [material], bundle: material, totalBytes: 7, elapsedMs: 1 };
+    if (args.action.op === "send") return { delivery: "unknown" };
+    return handler(command, args);
+  });
+  await act(async () => root.render(<CloudAgents selectedLibraryIds={["old-lib"]}/>));
+  await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
+  await type(node.querySelector("textarea")!, " Original draft ");
+  await click("发送");
+  expect(finishWrite).toBeTypeOf("function");
+  await act(async () => root.render(<CloudAgents selectedLibraryIds={["new-lib"]}/>));
+  await act(async () => finishWrite!());
+  expect(invoke.mock.calls.some(([, args]) => args.action.op === "send")).toBe(false);
+  expect(node.querySelector("textarea")?.value).toBe(" Original draft ");
+  expect(node.textContent).toContain("资料库范围已变更");
+  expect(outbox).toHaveBeenCalledWith("device", null, expect.any(String), "one", expect.objectContaining({ text: " Original draft " }));
+});
+
+it("keeps a rejected message recoverable after reopening the chat", async () => {
+  runtimeCapabilities.mobile = true;
+  let stored: DraftTurn | undefined;
+  vi.mocked(outbox).mockImplementation(async (_, queued) => {
+    if (queued === undefined) return stored;
+    stored = queued ?? undefined;
+    return undefined;
+  });
+  vi.mocked(setOutboxDelivery).mockImplementation(async (_, turn, delivery) => {
+    if (stored?.turn === turn) stored = { ...stored, delivery };
+  });
+  const handler = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (command, args) => args.action.op === "send"
+    ? { delivery: "rejected", error: "明确拒收" } : handler(command, args));
+  await render();
+  await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
+  await type(node.querySelector("textarea")!, "未被接收的原内容");
+  await click("发送");
+  await act(async () => root.unmount());
+  root = createRoot(node);
+  await render();
+  expect(node.textContent).toContain("明确拒收");
+  await click("放回输入框");
+  expect(node.querySelector("textarea")?.value).toBe("未被接收的原内容");
+  expect(stored).toBeUndefined();
+  expect(invoke.mock.calls.filter(([, args]) => args.action.op === "send")).toHaveLength(1);
+});
+
+it("restores an interrupted first send to the new composer, without resending the saved scope", async () => {
+  runtimeCapabilities.mobile = true;
+  vi.mocked(outbox).mockResolvedValueOnce({
+    thread: "not-created-on-server", turn: "prepared", text: "还没发出的首条消息", attachments: [],
+    contextMode: "auto-rag", delivery: { phase: "prepared", composerThread: "new" },
+  });
+  await render();
+  expect(node.textContent).toContain("尚未发送");
+  expect(node.textContent).not.toContain("用原编号重试");
+  expect(node.querySelector("textarea")?.disabled).toBe(true);
+  await click("放回输入框");
+  expect(node.querySelector("textarea")?.value).toBe("还没发出的首条消息");
+  expect(node.querySelector("textarea")?.disabled).toBe(false);
+  expect(window.history.state?.hubCloudAgentThread).toBe("new");
+  expect(invoke.mock.calls.some(([, args]) => args.action.op === "send")).toBe(false);
+});
+
+it("returns from skills to the same material picker before going back to chat", async () => {
+  runtimeCapabilities.mobile = true;
+  const handler = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (cmd, args) => args.action.op === "skillVersions" ? [] : handler(cmd, args));
+  await render();
+  await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
+  await click("添加照片或资料");
+  const picker = node.querySelector('[aria-label="添加本机资料、照片或技能"]')!;
+  const owner = window.history.state.hubCloudDialog;
+  await type(picker.querySelector<HTMLInputElement>('input[aria-label="搜索已下载资料"]')!, "本机资料筛选");
+  await click("挂载 /技能");
+  expect(picker.closest("[hidden]")).not.toBeNull();
+  await androidBack();
+  expect(picker.closest("[hidden]")).toBeNull();
+  expect(picker.querySelector<HTMLInputElement>('input[aria-label="搜索已下载资料"]')?.value).toBe("本机资料筛选");
+  expect(window.history.state.hubCloudDialog).toBe(owner);
+  await androidBack();
+  expect(node.querySelector('[role="dialog"]')).toBeNull();
+  expect(window.history.state.hubCloudDialog).toBeUndefined();
+  expect(node.querySelector(".cloud-agents-compose")).not.toBeNull();
 });
 
 it("persists the chosen model in the outbox and reuses it with the original turn on retry", async () => {

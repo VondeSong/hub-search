@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, expect, it } from "vitest";
 import { composerDraftKey, flushComposerDrafts, loadComposerDrafts, saveComposerDraft, type ComposerDraft } from "./CloudAgentDrafts";
-import { outbox, type DraftTurn } from "./CloudAgentMedia";
+import { outbox, setOutboxDelivery, type DraftTurn } from "./CloudAgentMedia";
 import { openCloudAgentLocalStorage } from "./CloudAgentLocalStorage";
 
 const draft = (text: string): ComposerDraft => ({ text, attachments: [], skillVersion: "", skillPaths: [] });
@@ -56,6 +56,36 @@ it("restores a rejected turn to an empty composer without overwriting a newer dr
   await outbox("device", null, original.turn, original.thread, restored);
   expect(await outbox("device")).toBeUndefined();
   expect((await loadComposerDrafts("device")).get(original.thread)).toEqual(restored);
+});
+
+it("persists delivery receipts without changing the frozen message or reviving a removed turn", async () => {
+  const original = { ...turn("first"), attachments: [{ name: "file.png", mime: "image/png", data: "YQ==" }] };
+  const prepared = { phase: "prepared", composerThread: "new" } as const;
+  await outbox("device", { ...original, delivery: prepared });
+  expect(await outbox("device")).toEqual({ ...original, delivery: prepared });
+  await setOutboxDelivery("device", original.turn, { phase: "checking" }, "prepared");
+  await expect(setOutboxDelivery("device", original.turn, { phase: "checking" }, "prepared")).rejects.toThrow("状态已更新");
+  const rejected = { phase: "rejected", error: "明确拒收" } as const;
+  await setOutboxDelivery("device", original.turn, rejected);
+  expect(await outbox("device")).toEqual({ ...original, delivery: rejected });
+  await outbox("device", null, original.turn);
+  await expect(setOutboxDelivery("device", original.turn, rejected)).rejects.toThrow("状态已更新");
+  expect(await outbox("device")).toBeUndefined();
+});
+
+it("can retry an older outbox record that has no persisted receipt", async () => {
+  const legacy = turn("legacy");
+  const db = await openCloudAgentLocalStorage();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("pending", "readwrite");
+    tx.objectStore("pending").put(legacy, "device");
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+  expect(await outbox("device")).toEqual(legacy);
+  await setOutboxDelivery("device", legacy.turn, { phase: "checking" });
+  expect(await outbox("device")).toEqual(legacy);
 });
 
 it("reports an unreadable draft without deleting it or a historical outbox", async () => {
