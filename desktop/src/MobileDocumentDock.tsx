@@ -4,6 +4,7 @@ import { Layers, PenLine, Sparkles, SquareCheck } from "lucide-react";
 import type { SearchResult } from "./SearchTypes";
 import { loadComposerDrafts, saveComposerDraft, updateComposerDraft, type ComposerDraft } from "./CloudAgentDrafts";
 import { exactPackedMaterialBytes, MAX_MATERIAL_BYTES, outbox, type MaterialSelectionKey, type MaterialSnapshot } from "./CloudAgentMedia";
+import { PersonalModelSettings, personalCall, type PersonalConnection } from "./PersonalModelSettings";
 import { mobileTasks, MobileTaskForm } from "./MobileInsightTasks";
 
 const MAX_DOCK_MATERIALS = 8;
@@ -58,6 +59,7 @@ type Props = {
 };
 
 export function MobileDocumentDock({document: doc, body, onAgents, onCapture, onTask}: Props) {
+  const [configureModel, setConfigureModel] = useState(false);
   const [compose, setCompose] = useState(false);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -79,10 +81,11 @@ export function MobileDocumentDock({document: doc, body, onAgents, onCapture, on
     try { await action(); } catch (error) { if (activeRef.current) setNotice(String(error)); }
     finally { lock.current = false; if (activeRef.current) setBusy(false); }
   }
-  async function ask() {
-    const config = await invoke<{binding:string} | null>("cloud_agents", {action:{op:"config"}});
+  async function ask(saved?: PersonalConnection) {
+    const config = saved ?? await personalCall<PersonalConnection | null>("config");
     if (!activeRef.current) return;
-    if (!config?.binding) throw new Error("请先在连接总览配置云端助手");
+    if (!config?.binding) { setConfigureModel(true); return; }
+    setConfigureModel(false);
     const selection: MaterialSelectionKey = { kind: "document", id: doc.documentId, libraryId };
     const fetched = await invoke<MaterialSnapshot>("cloud_agents", {action:{op:"material", selection}});
     if (!activeRef.current) return;
@@ -99,7 +102,7 @@ export function MobileDocumentDock({document: doc, body, onAgents, onCapture, on
       await saveComposerDraft(config.binding, "new", next);
     }
     if (!activeRef.current) return;
-    localStorage.setItem("hub-cloud-last:" + config.binding, JSON.stringify({view:"new"}));
+    localStorage.setItem("hub-cloud-last:" + config.binding, JSON.stringify({thread:"new",view:"chat"}));
     onAgents();
   }
   async function makeCard() {
@@ -109,6 +112,11 @@ export function MobileDocumentDock({document: doc, body, onAgents, onCapture, on
     setNotice("已加入闪卡收件箱");
   }
   return <div className="bw-doc-actions">
+    {configureModel && <section aria-label="为当前文档配置模型">
+      <p>保存个人模型后，会将《{title}》带入新对话草稿。</p>
+      <PersonalModelSettings onSaved={value => void perform(() => ask(value))} onCancel={() => setConfigureModel(false)} />
+      <button type="button" onClick={() => setConfigureModel(false)}>返回文档</button>
+    </section>}
     {notice && <p role="status">{notice}</p>}
     <nav aria-label="文档操作">
       <button disabled={busy} onClick={() => void perform(ask)}><Sparkles/>问助手</button>

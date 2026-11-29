@@ -132,6 +132,13 @@ internal object BackupCopyControl {
 
 @TauriPlugin(permissions = [Permission(strings = [android.Manifest.permission.RECORD_AUDIO], alias = "microphone")])
 class SourceOpenerPlugin(initialActivity: Activity) : Plugin(initialActivity) {
+    private val appContext = initialActivity.applicationContext
+
+    @Command
+    fun personalModelStorage(invoke: Invoke) {
+        invoke.resolve(JSObject().put("directory", appContext.noBackupFilesDir.absolutePath))
+    }
+
     // Plugin instances survive Activity replacement. Launch from the current window.
     private val activity: Activity
         get() = app.tauri.plugin.PluginManager.activity

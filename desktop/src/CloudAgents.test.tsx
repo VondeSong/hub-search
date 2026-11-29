@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import CloudAgents from "./CloudAgents";
+import MobilePersonalAgents from "./MobilePersonalAgents";
 import { imageUpload, outbox, setOutboxDelivery, type DraftTurn } from "./CloudAgentMedia";
 import { runtimeCapabilities } from "./RuntimePlatform";
 import { loadComposerDrafts, saveComposerDraft } from "./CloudAgentDrafts";
@@ -73,6 +74,36 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); node.remove(); window.history.replaceState(null, ""); });
 
+it("opens personal settings without probing the gateway and sends only on explicit submit", async () => {
+  runtimeCapabilities.mobile = true;
+  const profile = { binding: "personal-api-v1-deepseek", provider: "deepseek", model: "deepseek-flash", endpoint: "https://api.deepseek.com/chat/completions" };
+  let saved = false;
+  const requests: string[] = [];
+  invoke.mockImplementation(async (_cmd, { action }) => {
+    if (action.op === "recallMaterials") return { items: [], bundle: null };
+    expect(action.op).toBe("personal");
+    const request = action.request;
+    requests.push(request.op);
+    if (request.op === "config") return saved ? profile : null;
+    if (request.op === "profiles") return {};
+    if (request.op === "connect") { saved = true; expect(request.key).toBe("unit-test-key"); return profile; }
+    expect(request.binding).toBe(profile.binding);
+    if (request.op === "list") return { threads: [], threadManagement: true, account: { state: "ready" } };
+    if (request.op === "send") { expect(request.message.text).toBe("个人会话"); return { delivery: "accepted", id: request.turn }; }
+    return { thread: null };
+  });
+  await act(async () => root.render(<MobilePersonalAgents />));
+  await type(node.querySelector('input[type="password"]')!, "unit-test-key");
+  await click("保存模型配置");
+  expect(node.querySelector('input[type="password"]')).toBeNull();
+  expect(loadComposerDrafts).toHaveBeenCalledWith(profile.binding);
+  await click("新对话");
+  await type(node.querySelector("textarea")!, "个人会话");
+  expect(requests).not.toContain("send");
+  await click("发送");
+  expect(requests.filter(op => op === "send")).toHaveLength(1);
+});
+
 it("restores an unsent mobile question after remount without sending it", async () => {
   runtimeCapabilities.mobile = true;
   const saved = new Map();
@@ -84,6 +115,47 @@ it("restores an unsent mobile question after remount without sending it", async 
   await render();
   expect(node.querySelector("textarea")?.value).toBe("前门线束待核对项有哪些？");
   expect(invoke.mock.calls.some(([, args]) => args.action.op === "send")).toBe(false);
+});
+
+it("keeps gateway drafts and receipts read-only in the legacy viewer", async () => {
+  runtimeCapabilities.mobile = true;
+  vi.mocked(loadComposerDrafts).mockResolvedValue(new Map([["one", {
+    text: "保留旧草稿", attachments: [], skillPaths: [], skillVersion: "",
+  }]]));
+  vi.mocked(outbox).mockResolvedValue({
+    thread: "one", turn: "turn", text: "已记录", attachments: [],
+    delivery: { phase: "checking" },
+  });
+  await act(async () => root.render(<CloudAgents legacyReader />));
+  expect(node.querySelector("textarea")?.readOnly).toBe(true);
+  expect(node.querySelector("textarea")?.value).toBe("保留旧草稿");
+  expect(saveComposerDraft).not.toHaveBeenCalled();
+  expect(setOutboxDelivery).not.toHaveBeenCalled();
+  expect(vi.mocked(outbox).mock.calls.every(([, value]) => value === undefined)).toBe(true);
+  for (const [, args] of invoke.mock.calls) {
+    expect(["config", "list", "read", "attachment"]).toContain(args.action.op);
+    expect(args.action.readOnly).toBe(true);
+  }
+});
+
+it("stops each retry using the attempt displayed for the latest turn", async () => {
+  runtimeCapabilities.mobile = true;
+  let status = "running", attempt = "first";
+  const stops: string[] = [];
+  invoke.mockImplementation(async (_cmd, { action: { request } }) => {
+    if (request.op === "config") return {binding:"personal-api-v1-openai", provider:"openai", model:"gpt-test"};
+    if (request.op === "list") return {threads:[{id:"one", title:"原会话", matches:true, updated:1}], threadManagement:true, account:{state:"ready"}};
+    if (request.op === "read") return {thread:{id:"one",title:"原会话",before:null,turns:[{id:"turn",seq:1,text:"问题",answer:"",attachments:[],status,attempt}]}};
+    if (request.op === "stop") { stops.push(request.attempt); status = "stopped"; return {}; }
+    if (request.op === "retry") { expect(request.attempt).toBe("first"); attempt = "second"; status = "running"; return {}; }
+    throw Error(request.op);
+  });
+  await act(async () => root.render(<CloudAgents personal />));
+  await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
+  await click("停止生成");
+  await click("重新请求本轮模型");
+  await click("停止生成");
+  expect(stops).toEqual(["first", "second"]);
 });
 
 it("does not replace a saved new-chat draft with the initial empty composer", async () => {

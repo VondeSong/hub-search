@@ -99,7 +99,7 @@ const LazyMobileInsights = lazy(() => import("./MobileInsightTasks").then(m=>({d
 const LazyInsightsWorkspace = lazy(() => import("./InsightsWorkspace").then((module) => ({ default: module.InsightsWorkspace })));
 const LazyTaskWorkspace = lazy(() => import("./ActionWorkspace").then((module) => ({ default: module.TaskWorkspace })));
 const LazyCollectionsWorkspace = lazy(() => import("./CollectionsWorkspace").then((module) => ({ default: module.CollectionsWorkspace })));
-const LazyCloudAgents = lazy(() => import("./CloudAgents"));
+const LazyCloudAgents = lazy(() => import("./MobilePersonalAgents"));
 const LazyFlashcardsWorkspace = lazy(() => import("./FlashcardsWorkspace").then((module) => ({ default: module.FlashcardsWorkspace })));
 
 function indexJobTypeLabel(jobType: string): string {

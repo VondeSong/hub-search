@@ -180,7 +180,7 @@ function writeCachedAnswerNote(thread:string,turn:string,record:JournalRecord){
 function clearCachedAnswerNote(thread:string,turn:string){
  try{localStorage.removeItem(answerNoteCacheKey(thread,turn));}catch{}
 }
-export function CloudAnswerNote({thread,turn,compact=false,onOpenJournal}:{thread:string;turn:string;compact?:boolean;onOpenJournal?:(recordId:string)=>void}){
+export function CloudAnswerNote({thread,turn,compact=false,onOpenJournal,request=call}:{request?:typeof call;thread:string;turn:string;compact?:boolean;onOpenJournal?:(recordId:string)=>void}){
  const [open,setOpen]=useState(false),[date,setDate]=useState(localJournalDate),[record,setRecord]=useState<JournalRecord>(),[receipt,setReceipt]=useState<Receipt>(),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const epoch=useRef(0);useEffect(()=>()=>{epoch.current++;},[]);
  async function readReceiptById(recordId:string){
@@ -204,7 +204,7 @@ export function CloudAnswerNote({thread,turn,compact=false,onOpenJournal}:{threa
   }).catch(()=>{});
   return()=>{live=false;};
  },[compact,thread,turn]);
- async function preview(){const ticket=++epoch.current;setBusy(true);setError('');try{const value=await call<{record:JournalRecord}>('answerNote',{thread,turn,date});const saved=await readReceipt(value.record);if(epoch.current===ticket){setRecord(value.record);setReceipt(saved);if(saved)writeCachedAnswerNote(thread,turn,saved.record);}}catch(e){if(epoch.current===ticket)setError(String(e));}finally{if(epoch.current===ticket)setBusy(false);}}
+ async function preview(){const ticket=++epoch.current;setBusy(true);setError('');try{const value=await request<{record:JournalRecord}>('answerNote',{thread,turn,date});const saved=await readReceipt(value.record);if(epoch.current===ticket){setRecord(value.record);setReceipt(saved);if(saved)writeCachedAnswerNote(thread,turn,saved.record);}}catch(e){if(epoch.current===ticket)setError(String(e));}finally{if(epoch.current===ticket)setBusy(false);}}
  async function save(targetRecord?:JournalRecord){const currentRecord=targetRecord??record;if(!currentRecord)return;setBusy(true);setError('');try{const result=await invoke<{warning:string|null}>('capture_quick_journal',{record:currentRecord});window.dispatchEvent(new CustomEvent(QUICK_JOURNAL_UPDATED));writeCachedAnswerNote(thread,turn,currentRecord);setReceipt({uploaded:false,applied:false});if(result.warning)setError(result.warning);const saved=await readReceipt(currentRecord);if(saved)setReceipt(saved);}catch(e){setError(String(e));}finally{setBusy(false);}}
  async function quickSaveOrInspect(){
   if(receipt){
@@ -228,7 +228,7 @@ export function CloudAnswerNote({thread,turn,compact=false,onOpenJournal}:{threa
      return;
     }
    }
-   const value=await call<{record:JournalRecord}>('answerNote',{thread,turn,date:today});
+   const value=await request<{record:JournalRecord}>('answerNote',{thread,turn,date:today});
    if(epoch.current!==ticket)return;
    setRecord(value.record);
    const existing=await readReceipt(value.record);

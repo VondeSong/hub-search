@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
+import { personalCall, providerLabel, type PersonalConnection } from "./PersonalModelSettings";
 import { useModalFocus } from "./useModalFocus";
 import { todayKey } from "./ActionEvidence";
 import type { QuickJournalItem } from "./JournalRecords";
@@ -87,17 +88,10 @@ export function probeMobileConnections(force = false): Promise<MobileConnectionS
   });
 
   const agentProbe = (async () => {
-    const config = await invoke<{ binding?: string } | null>("cloud_agents", { action: { op: "config" } });
+    const config = await personalCall<PersonalConnection | null>("config");
     if (activeProbeEpoch !== ticket) return;
-    if (!config?.binding) {
-      publishSnapshot({ vpsText: "未配置", statusPatch: { vps: false, vpsLabel: "未配置" } });
-      return;
-    }
-    const result = await invoke<{ cached?: boolean; error?: string; accessDenied?: boolean }>("cloud_agents", { action: { op: "list", query: "" } });
-    if (activeProbeEpoch !== ticket) return;
-    const ok = !result.cached && !result.error && !result.accessDenied;
-    const vpsText = result.accessDenied ? "访问受限" : result.cached ? "离线缓存" : ok ? "在线" : "连接异常";
-    publishSnapshot({ vpsText, statusPatch: { vps: ok, vpsLabel: vpsText } });
+    const label = config ? providerLabel(config.provider) + " 已配置" : "未配置";
+    publishSnapshot({ vpsText: label, statusPatch: { vps: Boolean(config), vpsLabel: label } });
   })().catch(() => {
     if (activeProbeEpoch === ticket) {
       publishSnapshot({ vpsText: "连接不可用", statusPatch: { vps: false, vpsLabel: "连接不可用" } });
@@ -120,9 +114,11 @@ export function useMobileConnectionStatus(enabled: boolean, onStatus: (value: Mo
     const refresh = () => { void probeMobileConnections(true); };
     void probeMobileConnections(false);
     window.addEventListener(QUICK_JOURNAL_UPDATED, refresh);
+    window.addEventListener("hub:personal-model-changed", refresh);
     return () => {
       unsub();
       window.removeEventListener(QUICK_JOURNAL_UPDATED, refresh);
+      window.removeEventListener("hub:personal-model-changed", refresh);
     };
   }, [enabled]);
 }
@@ -146,7 +142,7 @@ export function MobileConnectionSheet({onClose,onAgents,onContent,onStatus}: Pro
   },[onStatus]);
   return createPortal(<dialog ref={dialog} className="mobile-space-layer" aria-label="连接总览" onCancel={e=>{e.preventDefault();onClose();}} onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
     <section ref={panel} tabIndex={-1} className="mobile-space-menu bw-connections-sheet">
-      <header><div><h2>连接总览 · 双链路独立状态</h2><small>内容同步（OSS）与云端助手（VPS）互不阻塞</small></div><button onClick={onClose}>完成</button></header>
+      <header><div><h2>连接总览 · 双链路独立状态</h2><small>内容同步（OSS）与个人模型 API互不阻塞</small></div><button onClick={onClose}>完成</button></header>
       <div className="bw-connection-cards">
         <button onClick={onContent}>
           <strong>1. 内容同步（阿里云 OSS ↔ 桌面 OS）</strong>
@@ -154,9 +150,9 @@ export function MobileConnectionSheet({onClose,onAgents,onContent,onStatus}: Pro
           <small>{snap.receiptsText || "查看同步设置与上传队列；桌面关机时速记仍安全保存在本机与 OSS。"}</small>
         </button>
         <button onClick={onAgents}>
-          <strong>2. 云端助手（个人 Linux VPS · Codex）</strong>
-          <b className={`bw-receipt-pill ${snap.vpsText === "在线" ? "is-cloud" : "is-local"}`}>{snap.vpsText}</b>
-          <small>手机直连个人 VPS 执行端，Windows 电脑关机不影响发起新会话 · 点击打开助手</small>
+          <strong>2. 助手（DeepSeek / OpenAI API）</strong>
+          <b className={`bw-receipt-pill ${snap.status.vps ? "is-cloud" : "is-local"}`}>{snap.vpsText}</b>
+          <small>手机使用自己的 API Key 直接请求模型 · 点击打开助手</small>
         </button>
       </div>
     </section></dialog>,document.body);

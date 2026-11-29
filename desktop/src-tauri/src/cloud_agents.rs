@@ -11,6 +11,7 @@ const MAX_RESPONSE: usize = 28 * 1024 * 1024;
 mod cache;
 mod handoffs;
 mod materials;
+mod personal;
 mod transcription;
 
 #[derive(Deserialize, Serialize)]
@@ -22,6 +23,9 @@ struct Config {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub(crate) enum Action {
+    Personal {
+        request: Value,
+    },
     Handoff {
         request: Value,
     },
@@ -70,6 +74,8 @@ pub(crate) enum Action {
     List {
         #[serde(default)]
         query: String,
+        #[serde(default, rename = "readOnly")]
+        read_only: bool,
     },
     Update {
         thread: String,
@@ -79,6 +85,8 @@ pub(crate) enum Action {
     Read {
         thread: String,
         before: Option<u64>,
+        #[serde(default, rename = "readOnly")]
+        read_only: bool,
         #[serde(default)]
         missing: bool,
     },
@@ -262,6 +270,7 @@ pub(crate) async fn cloud_agents(app: AppHandle, action: Action) -> Result<Value
             .transpose()
     };
     match action {
+        Action::Personal { request } => personal::run(&app, request),
         Action::Handoff { request: action } => {
             let config = current()?.ok_or("请先在云端助手中连接你的个人 VPS")?;
             handoffs::run(&app, &config, action).await
@@ -338,6 +347,16 @@ pub(crate) async fn cloud_agents(app: AppHandle, action: Action) -> Result<Value
         }
         action => {
             let config = current()?.ok_or("请先连接 VPS。")?;
+            let read_only = matches!(
+                &action,
+                Action::List {
+                    read_only: true,
+                    ..
+                } | Action::Read {
+                    read_only: true,
+                    ..
+                }
+            );
             let missing = matches!(&action, Action::Read { missing: true, .. });
             let (method, path, body, image) = match action {
                 Action::AnswerNote { thread, turn, date } => (
@@ -346,7 +365,7 @@ pub(crate) async fn cloud_agents(app: AppHandle, action: Action) -> Result<Value
                     Some(json!({"date":date})),
                     false,
                 ),
-                Action::List { query } => {
+                Action::List { query, .. } => {
                     if query.chars().count() > 200 {
                         return Err("搜索内容最多 200 个字符。".into());
                     }
@@ -429,6 +448,19 @@ pub(crate) async fn cloud_agents(app: AppHandle, action: Action) -> Result<Value
                 ),
                 _ => unreachable!(),
             };
+            if read_only {
+                return match request(&config, method, &path, None, false).await {
+                    Ok(data) => Ok(data),
+                    Err(RequestFailure::Transport(_)) | Err(RequestFailure::Http(500..=599, _)) => {
+                        cache::get(&crate::active_data_root(&app)?, &config, &path)
+                    }
+                    Err(RequestFailure::Http(404, _)) if missing => Ok(json!({"thread":null})),
+                    Err(RequestFailure::Http(401 | 403, error)) => {
+                        Ok(json!({"accessDenied":true,"error":error,"threads":[],"thread":null}))
+                    }
+                    Err(error) => Err(error.into()),
+                };
+            }
             if method == Method::GET && !image && !missing {
                 return cache::read(&crate::active_data_root(&app)?, &config, &path).await;
             }

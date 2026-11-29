@@ -305,7 +305,7 @@ export function MobileBrowse({
           : null
     : null;
   const connectionSummary = linkStatus
-    ? `OSS（${linkStatus.pendingUpload ? `待上传 ${linkStatus.pendingUpload} 条` : linkStatus.oss ? "已配置" : "未开启"}）· VPS（${linkStatus.vpsLabel || (linkStatus.vps ? "在线" : "未连接")}）`
+    ? `OSS（${linkStatus.pendingUpload ? `待上传 ${linkStatus.pendingUpload} 条` : linkStatus.oss ? "已配置" : "未开启"}）· 模型 API（${linkStatus.vpsLabel || (linkStatus.vps ? "在线" : "未连接")}）`
     : syncNeedsAttention
       ? "有事项需要查看"
       : "内容同步与云端助手";
@@ -358,7 +358,7 @@ export function MobileConnections({ onContent, onAgents }: { onContent: () => vo
   return <section className="mobile-browse-screen" aria-label="连接总览"><div className="mobile-browse-scroll">
     <h1>连接总览</h1><p className="mobile-browse-intro">内容同步和云端对话各自连接、分别查看状态。</p>
     <h2>内容同步</h2><div className="mobile-browse-group"><button onClick={onContent}><Cloud size={20} aria-hidden="true"/><span><strong>阿里云内容同步</strong><small>速记、阅读、闪卡与上传队列</small></span><ChevronRight size={18} aria-hidden="true"/></button></div>
-    <h2>云端助手</h2><div className="mobile-browse-group"><button onClick={onAgents}><MessageSquare size={20} aria-hidden="true"/><span><strong>助手会话</strong><small>服务连接、设备与对话状态</small></span><ChevronRight size={18} aria-hidden="true"/></button></div>
+    <h2>云端助手</h2><div className="mobile-browse-group"><button onClick={onAgents}><MessageSquare size={20} aria-hidden="true"/><span><strong>助手会话</strong><small>个人模型 API、密钥设置与本机会话</small></span><ChevronRight size={18} aria-hidden="true"/></button></div>
     <p className="mobile-connection-help">内容已上传不代表电脑已写入日记；助手连接正常也不代表内容同步已经开启。</p>
   </div></section>;
 }

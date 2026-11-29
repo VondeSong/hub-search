@@ -191,7 +191,7 @@ function HandoffFile({handoff,file}:{handoff:CloudHandoff;file:FileMeta}){
  </li>;
 }
 
-export function CloudHandoffPanel({handoff,compact=false,onOpen,onWithdraw}:{handoff:CloudHandoff;compact?:boolean;onOpen?:()=>void;onWithdraw?:()=>void}){
+export function CloudHandoffPanel({handoff,compact=false,onOpen,onWithdraw,readOnly=false}:{readOnly?:boolean;handoff:CloudHandoff;compact?:boolean;onOpen?:()=>void;onWithdraw?:()=>void}){
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
  if(handoff.state==="withdrawn")return <section className="hub-cloud-handoff" aria-label="桌面交接"><h2>云端交接已撤回</h2><p>已移除 Hub 云端交接副本，不再提供报告下载或继续提问。此前已发给模型的内容、历史回答及已保存的副本保留。</p></section>;
  const {manifest}=handoff;
@@ -201,7 +201,7 @@ export function CloudHandoffPanel({handoff,compact=false,onOpen,onWithdraw}:{han
    <div className="cloud-agents-markdown hub-handoff-report"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{table:CloudMarkdownTable,img:()=> <span>图片请取回对应文件查看。</span>,a:({children})=><span>{children}</span>}}>{manifest.report?.text||"报告正文不可用。"}</ReactMarkdown></div>
    <details><summary>来源版本与交接范围</summary><p>桌面生成于 {date(manifest.origin.generatedAt)}</p><ul>{manifest.origin.inputs.map((source,index)=><li key={index}>{source.title}<small>SHA-256 {source.sha256}</small></li>)}</ul><p>只交接下列成果副本；原始数据文件未上传。云端模型只收到报告正文和文件清单。后续来源变化不自动更新此快照。</p><p>离线内容截至上次成功读取，恢复连接后会重新核对云端状态。</p></details>
    <h3>取回文件</h3><ul className="hub-handoff-files">{manifest.files.map(file=><HandoffFile key={handoff.id+file.name} handoff={handoff} file={file}/>)}</ul>
-   <details><summary>管理这份云端交接</summary><p>撤回会移除 Hub 云端交接副本，停止下载和续聊。此前已发给模型的内容、历史回答和已保存的副本保留。本地授权变化不会自动撤回已导出的云端副本。</p><button type="button" disabled={busy} onClick={()=>void withdraw()}>撤回云端交接</button></details>
+   {!readOnly && <details><summary>管理这份云端交接</summary><p>撤回会移除 Hub 云端交接副本，停止下载和续聊。此前已发给模型的内容、历史回答和已保存的副本保留。本地授权变化不会自动撤回已导出的云端副本。</p><button type="button" disabled={busy} onClick={()=>void withdraw()}>撤回云端交接</button></details>}
   </>}{error&&<p role="alert">{error}</p>}
  </section>;
 }
