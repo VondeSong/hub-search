@@ -4,14 +4,20 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CraftBackupHistory } from "./CraftBackupHistory";
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), open: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), open: vi.fn(), openPath: vi.fn(), listeners: new Map<string, (event: { payload: unknown }) => void>() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => undefined) }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openPath: mocks.openPath }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => {
+    mocks.listeners.set(name, handler);
+    return () => { mocks.listeners.delete(name); };
+  }),
+}));
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
-  mocks.invoke.mockReset(); mocks.open.mockReset();
+  mocks.invoke.mockReset(); mocks.open.mockReset(); mocks.openPath.mockReset(); mocks.listeners.clear();
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
@@ -87,4 +93,56 @@ it("shows corrupted archive verification as failure instead of successful backup
   await click("选择已有备份…"); await click("核验原始备份");
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("附件原件损坏");
   expect(container.textContent).not.toContain("核验通过");
+});
+it("distinguishes raw backup from normal reading vault and opens folder/Obsidian when present", async () => {
+  const present = {
+    ...history,
+    reading: { vaultPath: "D:/normal/Main", vaultExists: true, generatedAt: 1700000000, attempts: [] },
+    config: { destination: "D:/normal", vaultName: "Main", replicaDestination: null, intervalMinutes: 1440, lastError: null, lastSuccessAt: 1700000000 },
+  };
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === "craft_backup_history") return present;
+    if (command === "open_craft_export_in_obsidian") return undefined;
+    throw new Error(`unexpected command: ${command}`);
+  });
+  await act(async () => root.render(<CraftBackupHistory libraryId="space" />));
+  expect(container.textContent).toContain("Craft 原始备份（核验归档）");
+  expect(container.textContent).toContain("Obsidian Markdown 副本（正常阅读库）");
+  expect(container.textContent).toContain("已生成 · 可打开");
+  await click("打开正常阅读库");
+  expect(mocks.invoke).toHaveBeenCalledWith("open_craft_export_in_obsidian", { path: "D:/normal/Main" });
+  await click("显示文件夹");
+  expect(mocks.openPath).toHaveBeenCalledWith("D:/normal/Main");
+});
+it("scopes restore progress events to the active restore libraryId in attachments-then-documents order", async () => {
+  let finishRestore!: (value: { destination: string; issues: { message: string }[] }) => void;
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === "craft_backup_history") {
+      return {
+        ...history,
+        config: { destination: "D:/saved", vaultName: "My Vault", intervalMinutes: 360, replicaDestination: null, lastError: null, lastSuccessAt: 1 },
+      };
+    }
+    if (command === "restore_craft_backup") {
+      return await new Promise((resolve) => { finishRestore = resolve; });
+    }
+    throw new Error(`unexpected command: ${command}`);
+  });
+  await act(async () => root.render(<CraftBackupHistory libraryId="space" />));
+  const button = [...container.querySelectorAll("button")].find(b => b.textContent === "生成 Obsidian 库（原位置）")!;
+  await act(async () => { button.click(); });
+  const emitProgress = mocks.listeners.get("craft-vault-export-progress")!;
+  // Event for an unrelated space must be ignored
+  await act(async () => emitProgress({ payload: { libraryId: "other-space", phase: "documents", completed: 1, total: 1, current: "unrelated.md" } }));
+  expect(container.textContent).not.toContain("unrelated.md");
+  // Matching space events progress monotonically from attachments -> documents
+  await act(async () => emitProgress({ payload: { libraryId: "space", phase: "attachments", completed: 2, total: 4, current: "photo.png" } }));
+  expect(container.textContent).toContain("photo.png");
+  const attachmentsVal = Number(container.querySelector("progress")?.getAttribute("value"));
+  await act(async () => emitProgress({ payload: { libraryId: "space", phase: "documents", completed: 2, total: 4, current: "note.md" } }));
+  expect(container.textContent).toContain("note.md");
+  const documentsVal = Number(container.querySelector("progress")?.getAttribute("value"));
+  expect(documentsVal).toBeGreaterThan(attachmentsVal);
+  await act(async () => finishRestore({ destination: "D:/saved/My Vault", issues: [] }));
+  expect(container.textContent).toContain("正常阅读库已从本地恢复点更新");
 });

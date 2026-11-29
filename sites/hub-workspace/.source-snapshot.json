@@ -3,9 +3,9 @@
   "site": "workspace",
   "project_id": "appgprj_6aeffedbff408191858a4bbb6643e4f6",
   "site_url": "https://hub-workspace-von11.song02211368537057.chatgpt.site",
-  "source_commit": "a7ebd18faf28dfce32e1ca6f62b6c4597b244602",
-  "published_version": 159,
-  "deployment_id": "appgdep_6b0a2ade72b48191ad4b7af4c2c8981c",
+  "source_commit": "95b6e68896559af678dca12b613279a4f3c20dc8",
+  "published_version": 161,
+  "deployment_id": "appgdep_6b0bd29108f48191bbcc0f52943dffb8",
   "files": {
     ".gitignore": {
       "sha256": "ca0e1575efb181d784f15bf6c86e3c012fd5c7ede4daa34b924d0d8b590d4e77",
@@ -133,9 +133,9 @@
       "bytes": 1942
     },
     "app/CloudDetailPanels.tsx": {
-      "sha256": "65f026bc2f08c3c02a63688ba8f9c85994ee7057551bdf8d8382d1722a5da50e",
+      "sha256": "121af53a6554cbeae815f69e391120aec3f6bd4e4649f304cb14425a5d45f0ef",
       "mode": "100644",
-      "bytes": 11680
+      "bytes": 11860
     },
     "app/CloudSyncCenter.tsx": {
       "sha256": "f60f2bacbb16ca4cb57d69d813df62d14590ac8c8aac94627c352aba000a48d4",
@@ -143,9 +143,9 @@
       "bytes": 31212
     },
     "app/CraftReadingExport.tsx": {
-      "sha256": "22b6fefc5e462e01c58e3b7280b4ea0fcd50565af6de7ff714483f3a3846e334",
+      "sha256": "2176d5cd2aedc1e811b1907a507c82acce501dd10816151a94fb6767b10fb42d",
       "mode": "100644",
-      "bytes": 2920
+      "bytes": 26210
     },
     "app/DiscoveryHistoryDemo.tsx": {
       "sha256": "dcfedf6e4f357fab9f557807beff09ef5c8434eb57c01f89fc8f4d7812ac60cf",
@@ -391,6 +391,16 @@
       "sha256": "b4078097157275dbaa1c13a395cfee60795c73d57b7b2eb92e0a7473d7705736",
       "mode": "100644",
       "bytes": 21654
+    },
+    "app/craft-reading-export-model.ts": {
+      "sha256": "33060410ff9c159c226d8e1281363b9c59e709f73af74c21ce1b9460a7c288e4",
+      "mode": "100644",
+      "bytes": 21055
+    },
+    "app/craft-reading-export.css": {
+      "sha256": "85116853f8dd1b6553bcdd34b17658ff8f97fc20046e6314385c182140d01ae0",
+      "mode": "100644",
+      "bytes": 13367
     },
     "app/data.ts": {
       "sha256": "5fe7ae56dd11253eaa73e04c9019a8570d658513be85e8e6853f452c4d6e2fc5",
@@ -1367,6 +1377,11 @@
       "mode": "100644",
       "bytes": 618
     },
+    "scripts/craft-reading-export-check.mjs": {
+      "sha256": "09af53ca2fecb93d244768b761dbf3d56723cc1b72b7333581b1800a249c57d6",
+      "mode": "100644",
+      "bytes": 5651
+    },
     "scripts/execution-profile.mjs": {
       "sha256": "2e71116f4d2b70cff8bb70436f8dd5c709ec7ff62893424530f404e0193d3630",
       "mode": "100644",
@@ -1523,5 +1538,5 @@
       "bytes": 1303
     }
   },
-  "imported_at": "2026-11-28T01:16:33.345739+00:00"
+  "imported_at": "2026-11-29T07:23:07.993208+00:00"
 }

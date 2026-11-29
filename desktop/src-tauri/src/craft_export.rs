@@ -646,6 +646,36 @@ fn mark_unavailable_attachments(
     body
 }
 
+fn clean_document_markdown(markdown: &str) -> String {
+    // Craft's structured document starts with root metadata before its content.
+    // Only this prefix is eligible; nested pages and block excerpts retain titles.
+    let mut lines = markdown.splitn(3, '\n');
+    let root = lines.next().unwrap_or_default().trim_end();
+    let title = lines.next().unwrap_or_default().trim();
+    let remainder = lines.next().unwrap_or_default();
+    let is_root = root == "<page>"
+        || root
+            .strip_prefix("<page id=\"")
+            .and_then(|id| id.strip_suffix("\">"))
+            .is_some_and(|id| {
+                !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            });
+    let is_title = title
+        .strip_prefix("<pageTitle>")
+        .and_then(|text| text.strip_suffix("</pageTitle>"))
+        .is_some_and(|text| !text.contains(['<', '>']));
+    if is_root
+        && is_title
+        && remainder
+            .lines()
+            .next()
+            .is_some_and(|line| line.trim() == "<content>")
+    {
+        return clean_craft_markdown(remainder);
+    }
+    clean_craft_markdown(markdown)
+}
+
 fn clean_craft_markdown(markdown: &str) -> String {
     let markdown = markdown
         .replace("\\r\\n", "\n")
@@ -986,17 +1016,40 @@ fn write_text_with_conflict_protection(
         fs::create_dir_all(parent)
             .map_err(|error| format!("无法创建导出页面目录 {}：{error}", parent.display()))?;
     }
-    fs::write(&actual_target, content)
+    crate::craft_backup::reject_links(&actual_target)?;
+    crate::data_portability::atomic_write(&actual_target, content.as_bytes())
         .map_err(|error| format!("无法写入导出页面 {}：{error}", actual_target.display()))?;
     let hash = format!("{:x}", Sha256::digest(content.as_bytes()));
     Ok((actual_target, hash, conflict))
 }
 
-fn load_manifest(root: &Path) -> ExportManifest {
-    fs::read(root.join(".hub-export").join("manifest.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+fn load_manifest(root: &Path) -> Result<ExportManifest, String> {
+    let path = root.join(".hub-export").join("manifest.json");
+    crate::craft_backup::reject_links(&path)?;
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ExportManifest::default());
+        }
+        Err(error) => {
+            return Err(format!(
+                "无法读取 Vault 导出清单 {}：{error}",
+                path.display()
+            ))
+        }
+    };
+    let manifest: ExportManifest = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("Vault 导出清单 {} 无法解析：{error}", path.display()))?;
+    if manifest.source_library_id.trim().is_empty() {
+        return Err(format!("Vault 导出清单缺少来源资料库：{}", path.display()));
+    }
+    if manifest.version > MANIFEST_VERSION {
+        return Err(format!(
+            "Vault 导出清单版本 {} 高于当前支持的版本 {MANIFEST_VERSION}",
+            manifest.version
+        ));
+    }
+    Ok(manifest)
 }
 
 fn write_json_file(path: &Path, value: &impl Serialize) -> Result<(), String> {
@@ -1007,7 +1060,8 @@ fn write_json_file(path: &Path, value: &impl Serialize) -> Result<(), String> {
     }
     let bytes =
         serde_json::to_vec_pretty(value).map_err(|error| format!("无法生成导出配置：{error}"))?;
-    fs::write(path, bytes).map_err(|error| format!("无法写入导出配置 {}：{error}", path.display()))
+    crate::data_portability::atomic_write(path, &bytes)
+        .map_err(|error| format!("无法写入导出配置 {}：{error}", path.display()))
 }
 
 fn merge_json_object_file(path: &Path, defaults: Value) -> Result<(), String> {
@@ -1121,7 +1175,7 @@ pub async fn export_craft_vault(
         },
     );
 
-    let previous_manifest = load_manifest(&destination);
+    let previous_manifest = load_manifest(&destination)?;
     let manifest_needs_rewrite = previous_manifest.version != MANIFEST_VERSION;
     if !previous_manifest.source_library_id.is_empty()
         && previous_manifest.source_library_id != options.library_id
@@ -1397,7 +1451,7 @@ pub async fn export_craft_vault(
             .unwrap_or_default();
         let body = rewrite_attachment_urls(
             &anchor_blocks(
-                &clean_craft_markdown(&document.markdown),
+                &clean_document_markdown(&document.markdown),
                 &document.block_markdown,
                 &referenced_blocks,
             ),
@@ -1630,7 +1684,7 @@ mod tests {
         };
         assert_eq!(export().exported_attachments, 1);
         let vault = root.join("Vault");
-        let mut manifest = load_manifest(&vault);
+        let mut manifest = load_manifest(&vault).unwrap();
         assert_eq!(manifest.attachments["asset"].path, "attachments/image.png");
         // Replay a real prior exporter state with the same saved bytes and hashes.
         fs::rename(
@@ -1660,17 +1714,36 @@ mod tests {
             .unwrap()
             .contains("attachments/image.png"));
         assert_eq!(
-            load_manifest(&vault).attachments["asset"].path,
+            load_manifest(&vault).unwrap().attachments["asset"].path,
             "attachments/image.png"
         );
         fs::write(&note, "my local note").unwrap();
         let conflict = export();
         assert_eq!(conflict.conflicts, 1);
         assert_eq!(fs::read_to_string(&note).unwrap(), "my local note");
-        let updated = load_manifest(&vault).documents["doc"].path.clone();
+        let updated = load_manifest(&vault).unwrap().documents["doc"].path.clone();
         assert!(fs::read_to_string(vault.join(updated))
             .unwrap()
             .contains("attachments/image.png"));
+        let metadata = vault.join(".hub-export/manifest.json");
+        let future = format!(
+            r#"{{"version":{},"sourceLibraryId":"space"}}"#,
+            MANIFEST_VERSION + 1
+        );
+        for invalid in ["{", "{}", future.as_str()] {
+            fs::write(&metadata, invalid).unwrap();
+            let result = tauri::async_runtime::block_on(export_craft_vault(
+                None,
+                "Space".into(),
+                vec![document.clone()],
+                vec![attachment.clone()],
+                &store,
+                options.clone(),
+            ));
+            assert!(result.is_err());
+            assert_eq!(fs::read_to_string(&metadata).unwrap(), invalid);
+            assert_eq!(fs::read_to_string(&note).unwrap(), "my local note");
+        }
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1756,6 +1829,21 @@ mod tests {
     fn craft_structured_wrappers_and_cursor_lines_are_removed() {
         let source = "<page id=\"a\">\n  <pageTitle>标题</pageTitle>\n  <content>\n    正文\n    <highlight color=\"yellow\">重点</highlight>\n  </content>\n</page>\nNext page: blocks get --id a --depth -1";
         assert_eq!(clean_craft_markdown(source), "标题\n\n正文\n重点");
+        assert_eq!(clean_document_markdown(source), "正文\n重点");
+    }
+
+    #[test]
+    fn document_title_removal_preserves_body_headings_and_nested_pages() {
+        let body = "<content>\n标题\n# 标题\n<page id=\"nested\">\n<pageTitle>嵌套页</pageTitle>\n<content>\n子页正文\n</content>\n</page>\n</content>\n</page>";
+        let source = format!("<page id=\"a\">\r\n  <pageTitle>标题</pageTitle>\r\n  {body}");
+        assert_eq!(clean_document_markdown(&source), clean_craft_markdown(body));
+        for plain in [
+            "标题\n# 标题",
+            "<pageTitle>独立片段</pageTitle>",
+            "<page>\n<pageTitle>保留</pageTitle>\n正文",
+        ] {
+            assert_eq!(clean_document_markdown(plain), clean_craft_markdown(plain));
+        }
     }
 
     #[test]

@@ -12125,6 +12125,13 @@ async fn migrate_craft_backup(
     Ok(root.to_string_lossy().into())
 }
 
+fn obsidian_registry_path_matches(stored: &str, requested: &Path) -> bool {
+    let stored = sources::display_local_path(Path::new(stored));
+    let requested = sources::display_local_path(requested);
+    Path::new(&stored) == Path::new(&requested)
+        || (cfg!(windows) && stored.eq_ignore_ascii_case(&requested))
+}
+
 fn register_obsidian_vault_in_config(
     config: &mut Value,
     vault_path: &Path,
@@ -12137,12 +12144,12 @@ fn register_obsidian_vault_in_config(
         .or_insert_with(|| json!({}))
         .as_object_mut()
         .ok_or_else(|| "Obsidian Vault 列表格式无效".to_string())?;
-    let path_text = vault_path.to_string_lossy().to_string();
+    let path_text = sources::display_local_path(vault_path);
     if let Some((id, _)) = vaults.iter().find(|(_, entry)| {
         entry
             .get("path")
             .and_then(Value::as_str)
-            .is_some_and(|path| Path::new(path) == vault_path)
+            .is_some_and(|path| obsidian_registry_path_matches(path, vault_path))
     }) {
         return Ok(id.clone());
     }
@@ -12202,7 +12209,7 @@ fn register_obsidian_vault(vault_path: &Path) -> Result<String, String> {
                 entry
                     .get("path")
                     .and_then(Value::as_str)
-                    .filter(|path| Path::new(path) == vault_path)
+                    .filter(|path| obsidian_registry_path_matches(path, vault_path))
                     .map(|_| id.clone())
             })
         });
@@ -12217,7 +12224,7 @@ fn register_obsidian_vault(vault_path: &Path) -> Result<String, String> {
         fs::write(&backup_path, &original)
             .map_err(|error| format!("无法备份 Obsidian 配置：{error}"))?;
     }
-    fs::write(&registry_path, updated)
+    data_portability::atomic_write(&registry_path, &updated)
         .map_err(|error| format!("无法登记 Obsidian Vault：{error}"))?;
     Ok(id)
 }
@@ -35408,6 +35415,11 @@ mod tests {
         let path = Path::new(r"D:\Exports\Craft Vault");
         let id = register_obsidian_vault_in_config(&mut config, path).unwrap();
         let repeated = register_obsidian_vault_in_config(&mut config, path).unwrap();
+        #[cfg(windows)]
+        assert_eq!(
+            register_obsidian_vault_in_config(&mut config, Path::new(r"\\?\D:\notes")).unwrap(),
+            "existing-vault"
+        );
 
         assert_eq!(id, repeated);
         assert_eq!(id.len(), 16);

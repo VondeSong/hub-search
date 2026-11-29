@@ -18,6 +18,13 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { CraftBackupHistory } from "./CraftBackupHistory";
+import {
+  CRAFT_EXPORT_PHASES,
+  craftExportPhaseIndex,
+  craftExportPhaseLabel,
+  craftExportProgressPercent,
+} from "./CraftExportPresentation";
+import type { CraftVaultExportSummary } from "./useStorageMaintenance";
 import type { ReactNode } from "react";
 import type { IndexStatus, ObsidianWatchStatus } from "./IndexStatusTypes";
 import type { Provider } from "./ProviderLabels";
@@ -64,6 +71,7 @@ type ManagedSpacesSectionProps = {
   exportingLibraryId: string;
   exportProgress: CraftVaultExportProgress | null;
   lastExportPath: string;
+  lastExportSummary?: CraftVaultExportSummary | null;
   exportError: string;
   maintenanceMessage: string;
   editingExclusions: string;
@@ -108,6 +116,7 @@ export function ManagedSpacesSection({
   exportingLibraryId,
   exportProgress,
   lastExportPath,
+  lastExportSummary,
   exportError,
   maintenanceMessage,
   editingExclusions,
@@ -206,11 +215,8 @@ export function ManagedSpacesSection({
     setExportSpaceId("");
   };
 
-  const progressLabel = exportProgress?.phase === "attachments"
-    ? "正在整理附件"
-    : exportProgress?.phase === "documents"
-      ? "正在生成 Markdown"
-      : exportProgress?.phase === "capture" ? "正在采集并核验原始备份" : "正在准备 Vault";
+  const progressLabel = craftExportPhaseLabel(exportProgress?.phase);
+  const progressStepIndex = craftExportPhaseIndex(exportProgress?.phase);
 
   return (
     <>
@@ -358,10 +364,20 @@ export function ManagedSpacesSection({
               <label><input type="checkbox" checked={openAfterExport} disabled={Boolean(exportingLibraryId)} onChange={(event) => setOpenAfterExport(event.target.checked)} /><span>完成后在 Obsidian 中打开</span></label>
             </div>
           </details>}
-          {exportingLibraryId === space.id && exportProgress && <div className="vault-export-progress" role="status">
-            <LoaderCircle className="spin" size={16} />
-            <span><strong>{progressLabel}</strong><small>{exportProgress.current}</small></span>
-            <progress max={Math.max(exportProgress.total, 1)} value={exportProgress.completed} />
+          {exportingLibraryId === space.id && exportProgress && <div className="craft-progress-box vault-export-progress" role="status" aria-live="polite">
+            <div className="craft-progress-head">
+              <span><LoaderCircle className="spin" size={16} aria-hidden="true" /><strong>{progressLabel}</strong></span>
+              <span className="craft-progress-count">{exportProgress.completed} / {Math.max(exportProgress.total, 1)}</span>
+            </div>
+            <progress max={100} value={craftExportProgressPercent(exportProgress)} />
+            {exportProgress.current && <p className="craft-progress-current">{exportProgress.current}</p>}
+            <ol className="craft-progress-steps">
+              {CRAFT_EXPORT_PHASES.map((step, index) => (
+                <li key={step.id} data-state={index < progressStepIndex ? "done" : index === progressStepIndex ? "active" : "pending"}>
+                  <span>{step.label}</span>
+                </li>
+              ))}
+            </ol>
           </div>}
           <footer>
             <span>原始备份与 Vault 分别保存。自动备份需 Hub 运行且 Craft 连接可用；旧恢复点永久保留，云端删除不会删除它们。</span>
@@ -375,7 +391,27 @@ export function ManagedSpacesSection({
         </Fragment>;
       })}</div>}
       {allowVaultExport && <CraftBackupHistory />}
-      {lastExportPath && maintenanceMessage && <div className="vault-export-result settings-category libraries"><Check size={16} /><span>{maintenanceMessage}</span><div><button className="maintenance-button primary" onClick={() => void openExportInObsidian()}>在 Obsidian 中打开</button><button className="maintenance-button" onClick={() => void openExportPath()}>显示文件夹</button></div></div>}
+      {lastExportPath && maintenanceMessage && <div className="craft-outcome-banner vault-export-result settings-category libraries" data-kind={lastExportSummary && (!lastExportSummary.backupComplete || lastExportSummary.failedAttachments > 0) ? "partial" : "complete"} role="status">
+        <div className="craft-outcome-head">
+          <div className="craft-outcome-copy">
+            <Check size={16} aria-hidden="true" />
+            <div>
+              <strong>{lastExportSummary ? (lastExportSummary.backupComplete ? `Obsidian 阅读库已更新 · ${lastExportSummary.vaultName}` : `独立阅读副本已生成（有缺项）· ${lastExportSummary.vaultName}`) : "Obsidian 导出已完成"}</strong>
+              <span>{maintenanceMessage}</span>
+            </div>
+          </div>
+          <div className="craft-backup-actions">
+            <button type="button" className="maintenance-button primary craft-btn-primary" onClick={() => void openExportInObsidian()}>在 Obsidian 中打开</button>
+            <button type="button" className="maintenance-button" onClick={() => void openExportPath()}>显示文件夹</button>
+          </div>
+        </div>
+        {lastExportSummary && <dl className="craft-outcome-metrics">
+          <div><dt>写出 / 跳过页面</dt><dd>{lastExportSummary.exportedDocuments} / {lastExportSummary.skippedDocuments} 篇</dd></div>
+          <div><dt>可用 / 失败附件</dt><dd>{lastExportSummary.exportedAttachments} / {lastExportSummary.failedAttachments} 件</dd></div>
+          <div><dt>本地修改保护</dt><dd>{lastExportSummary.conflicts} 处</dd></div>
+          <div><dt>完整性口径</dt><dd>{lastExportSummary.backupComplete ? "完整恢复点" : "非完整备份"}</dd></div>
+        </dl>}
+      </div>}
       {editingExclusions && <div data-library-manager={editingExclusions} className="exclusion-editor settings-category libraries">
         <strong>排除路径 · {spaces.find((space) => space.id === editingExclusions)?.name}</strong>
         <small>每行一条相对路径或通配符，例如 <code>Archive</code>、<code>Templates/**</code>、<code>*.canvas</code>。保存后会移除对应的本地搜索记录，不修改 Vault 原文件。</small>

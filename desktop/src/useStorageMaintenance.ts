@@ -8,6 +8,7 @@ import type { ObsidianWatchStatus } from "./IndexStatusTypes";
 import type { CraftVaultExportRequest } from "./ManagedSpacesSection";
 import { runtimeCapabilities } from "./RuntimePlatform";
 import { flushUserProfileStorage } from "./UserProfileStorage";
+import { formatCraftExportOutcomeMessage } from "./CraftExportPresentation";
 export type CraftVaultExportProgress = {
   libraryId: string;
   phase: "capture" | "preparing" | "documents" | "attachments" | "completed";
@@ -15,7 +16,7 @@ export type CraftVaultExportProgress = {
   total: number;
   current: string;
 };
-type CraftVaultExportSummary = {
+export type CraftVaultExportSummary = {
   destination: string;
   vaultName: string;
   exportedDocuments: number;
@@ -60,6 +61,7 @@ export function useStorageMaintenance({ statusSpaceId, refreshStatus, settingsOp
   const [exportingLibraryId, setExportingLibraryId] = useState("");
   const [exportProgress, setExportProgress] = useState<CraftVaultExportProgress | null>(null);
   const [lastExportPath, setLastExportPath] = useState("");
+  const [lastExportSummary, setLastExportSummary] = useState<CraftVaultExportSummary | null>(null);
   const [exportError, setExportError] = useState("");
   const [maintenanceMessage, setMaintenanceMessage] = useState("");
   const refreshStorageInfo = useCallback(async () => {
@@ -216,8 +218,9 @@ export function useStorageMaintenance({ statusSpaceId, refreshStatus, settingsOp
     setMaintenanceMessage("");
     setExportError("");
     setLastExportPath("");
+    setLastExportSummary(null);
     setExportingLibraryId(space.id);
-    setExportProgress({ libraryId: space.id, phase: "preparing", completed: 0, total: 0, current: "正在获取最新 Craft 内容…" });
+    setExportProgress({ libraryId: space.id, phase: "capture", completed: 0, total: 0, current: "正在获取最新 Craft 内容…" });
     try {
       const summary = await invoke<CraftVaultExportSummary>("export_craft_vault", {
         options: {
@@ -234,12 +237,9 @@ export function useStorageMaintenance({ statusSpaceId, refreshStatus, settingsOp
         },
       });
       setLastExportPath(summary.destination);
-      const conflictText = summary.conflicts ? `；保留 ${summary.conflicts} 个本地修改并生成 Craft 更新副本` : "";
-      const failedText = summary.failedAttachments ? `；${summary.failedAttachments} 个附件下载失败` : "";
-      let message = `原始备份已核验（${summary.snapshotId}）。“${summary.vaultName}”：${summary.exportedDocuments} 篇页面、${summary.exportedAttachments} 个附件；${summary.skippedDocuments + summary.skippedAttachments} 个项目未变化${conflictText}${failedText}。`;
+      setLastExportSummary(summary);
+      let message = formatCraftExportOutcomeMessage(summary);
       if (summary.issues.length) setExportError(summary.issues.map(issue => issue.message).join("；"));
-      if (summary.replicaPath) message += " 第二份备份已核验。";
-      if (summary.externalReferences) message += ` ${summary.externalReferences} 项外部服务引用仅保留地址，不含对应服务资料。`;
       if (request.openAfterExport && !summary.failedAttachments) {
         try {
           await invoke("open_craft_export_in_obsidian", { path: summary.destination });
@@ -272,7 +272,9 @@ export function useStorageMaintenance({ statusSpaceId, refreshStatus, settingsOp
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen<CraftVaultExportProgress>("craft-vault-export-progress", (event) => {
-      if (!disposed) setExportProgress(event.payload);
+      if (!disposed) {
+        setExportProgress((current) => current?.libraryId === event.payload.libraryId ? event.payload : current);
+      }
     }).then((dispose) => {
       if (disposed) dispose();
       else unlisten = dispose;
@@ -293,7 +295,7 @@ export function useStorageMaintenance({ statusSpaceId, refreshStatus, settingsOp
     revealStorageLocation, cleaning, cleanupLocalData, retryingOcr, retryFailedOcr,
     retryingFailedJobs, retryFailedJobs, dismissingFailedJobs, dismissFailedJobs,
     restartingWatcher, restartWatcher, exportingLibraryId, exportProgress,
-    lastExportPath, exportError, exportCraftVault, chooseExportDirectory, openExportInObsidian, openExportPath,
+    lastExportPath, lastExportSummary, exportError, exportCraftVault, chooseExportDirectory, openExportInObsidian, openExportPath,
     maintenanceMessage, setMaintenanceMessage,
   };
 }
