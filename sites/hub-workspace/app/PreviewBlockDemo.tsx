@@ -14,6 +14,7 @@ export function PreviewBlockDemo({ documentId, sections }: { documentId: string;
   const [drag, setDrag] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const [message, setMessage] = useState("");
+  const [conflict, setConflict] = useState(false);
   useEffect(() => {
     try {
       const stored = localStorage.getItem(key);
@@ -27,6 +28,7 @@ export function PreviewBlockDemo({ documentId, sections }: { documentId: string;
       setSaved(JSON.parse(current));
       setDraft(old ? JSON.parse(old) : { base: current, rows: JSON.parse(current) });
       setHistory([]);
+      setConflict(false);
       setMessage(old ? "已恢复本地草稿" : "");
     } catch { setMessage("无法读取浏览器草稿"); }
   }
@@ -52,12 +54,21 @@ export function PreviewBlockDemo({ documentId, sections }: { documentId: string;
     if (!draft) return;
     try {
       if ((localStorage.getItem(key) ?? JSON.stringify(initial)) !== draft.base) {
-        setMessage("示例来源已变化，草稿已保留。"); return;
+        setConflict(true); setMessage("示例来源已变化，草稿已保留。"); return;
       }
       localStorage.setItem(key, JSON.stringify(draft.rows));
       localStorage.removeItem(key + ".draft");
       setSaved(draft.rows); setDraft(null); setMessage("已提交到浏览器示例");
     } catch { setMessage("保存失败，草稿仍可编辑"); }
+  }
+  function useLatest() {
+    try {
+      const latest = localStorage.getItem(key) ?? JSON.stringify(initial);
+      const rows: Row[] = JSON.parse(latest);
+      localStorage.removeItem(key + ".draft");
+      setDraft({base: latest, rows}); setSaved(rows); setHistory([]);
+      setConflict(false); setMessage("已读取最新示例");
+    } catch { setMessage("无法读取最新示例，草稿已保留"); }
   }
   const rows = draft?.rows ?? saved;
   return <section aria-label="正文块">
@@ -65,8 +76,10 @@ export function PreviewBlockDemo({ documentId, sections }: { documentId: string;
       <button disabled={!history.length} onClick={() => persist(history[history.length - 1], true)}>撤销</button>
       <button onClick={() => setDraft(null)}>返回阅读</button></div> : <button onClick={open}>编辑正文块</button>}
     <div role="status">{message}</div>
+    {draft && conflict && <button onClick={useLatest}>放弃当前草稿并读取最新示例</button>}
     {rows.map((row, i) => row.type === "p" && draft ? <div key={row.id}
-      style={{ borderTop: over === i ? "2px solid currentColor" : "2px solid transparent" }}
+      style={{ borderTop: over === i && drag !== null && drag > i ? "2px solid currentColor" : "2px solid transparent",
+        borderBottom: over === i && drag !== null && drag < i ? "2px solid currentColor" : "2px solid transparent" }}
       onDragOver={e => { if (drag !== null && movable(drag, i)) { e.preventDefault(); setOver(i); } }}
       onDrop={e => { e.preventDefault(); if (drag !== null) move(drag, i); setDrag(null); setOver(null); }}>
       <button draggable aria-label="拖动段落" onDragStart={e => { e.dataTransfer.setData("text/plain", String(row.id)); setDrag(i); }}
