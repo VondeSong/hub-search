@@ -1,22 +1,21 @@
-import { invoke } from "@tauri-apps/api/core";
 import Document from "@tiptap/extension-document";
 import Paragraph from "@tiptap/extension-paragraph";
 import Text from "@tiptap/extension-text";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
 import "./PreviewBlockEditor.css";
+import { userProfileStorage } from "./UserProfileStorage";
 import {
-  flushUserProfileStorage,
-  userProfileStorage,
-} from "./UserProfileStorage";
-
-type Row = { id: number; text: string; group: number | null };
-type Draft = {
-  identity: string;
-  version: string;
-  rows: Row[];
-  base?: { id: string }[];
-};
+  editKey,
+  queueEdit,
+  pendingDraft,
+  flushDocument,
+  readSource,
+  resolveFromSource,
+  refreshPausedCraft,
+  type Draft,
+  type Row,
+} from "./PreviewEditSync";
 const schema = [
   Document.extend({ content: "paragraph" }),
   Paragraph.extend({
@@ -57,8 +56,12 @@ function ParagraphInput({
       handlePaste: (_view, event, slice) => {
         const data = event.clipboardData;
         const html = data?.getData("text/html") || "";
-        if (slice.content.childCount > 1 || /[\r\n]/.test(data?.getData("text/plain") || "") ||
-            (html.match(/<(?:p|div|li|h[1-6])\b/gi)?.length ?? 0) > 1 || /<(?:br|hr)\b/i.test(html)) {
+        if (
+          slice.content.childCount > 1 ||
+          /[\r\n]/.test(data?.getData("text/plain") || "") ||
+          (html.match(/<(?:p|div|li|h[1-6])\b/gi)?.length ?? 0) > 1 ||
+          /<(?:br|hr)\b/i.test(html)
+        ) {
           report("每个块只支持一段文字，请分段粘贴。");
           return true;
         }
@@ -72,6 +75,35 @@ function ParagraphInput({
     },
     onUpdate: ({ editor }) => change(editor.getText()),
   });
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || editor.view.composing) return;
+    const previous = editor.getText();
+    if (previous === row.text) return;
+    let start = 0,
+      end = 0;
+    while (
+      start < previous.length &&
+      start < row.text.length &&
+      previous[start] === row.text[start]
+    )
+      start++;
+    while (
+      end < previous.length - start &&
+      end < row.text.length - start &&
+      previous[previous.length - 1 - end] ===
+        row.text[row.text.length - 1 - end]
+    )
+      end++;
+    editor.view.dispatch(
+      editor.state.tr
+        .insertText(
+          row.text.slice(start, row.text.length - end),
+          start + 1,
+          previous.length - end + 1,
+        )
+        .setMeta("preventUpdate", true),
+    );
+  }, [editor, row.text]);
   return (
     <>
       <EditorContent editor={editor} />
@@ -85,7 +117,6 @@ export default function PreviewBlockEditor({
   documentId,
   pageId,
   provider,
-  onOpenOriginal,
   onClose,
 }: {
   libraryId: string;
@@ -98,55 +129,119 @@ export default function PreviewBlockEditor({
   const key =
     "hub.preview-edit." +
     JSON.stringify([provider, libraryId, documentId, pageId]);
-  const loadCommand =
-    provider === "craft" ? "load_craft_preview_blocks" : "load_preview_blocks";
   const [draft, setDraft] = useState<Draft | null>(null);
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
   const [confirmReload, setConfirmReload] = useState(false);
-  const [active, setActive] = useState<number | null>(null);
+  const [active, setActive] = useState<string | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const region = useRef<HTMLElement>(null);
-  const [receipt, setReceipt] = useState("");
   const drag = useRef<number | null>(null);
   const history = useRef<Row[][]>([]);
   const composing = useRef(false);
   const current = useRef<Draft | null>(null);
+  const target = { provider, libraryId, documentId, pageId };
+  const edited = useRef(false);
   useEffect(() => {
-    let live = true;
-    async function load() {
+    let live = true,
+      reading = false,
+      failures = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const t = { provider, libraryId, documentId, pageId };
+    function show(next: Draft) {
+      const old = current.current;
+      if (old && provider === "obsidian" && old.version !== next.version) {
+        setActive((id) => {
+          const index = old.rows.findIndex((r) => String(r.id) === id);
+          return index >= 0 && next.rows[index]?.text === old.rows[index].text
+            ? String(next.rows[index].id)
+            : null;
+        });
+      }
+      current.current = next;
+      setDraft(next);
+    }
+    function update(e: Event) {
+      const d = (e as CustomEvent).detail;
+      if (d.key !== editKey(t)) return;
+      if (d.draft && !composing.current) {
+        show(d.draft);
+        history.current = [];
+        userProfileStorage.removeItem(key);
+      }
+      setMessage(d.message);
+    }
+    async function pull() {
+      clearTimeout(timer);
+      if (reading) return;
+      reading = true;
+      if (!document.hidden && !composing.current) refreshPausedCraft(t);
       try {
-        const stored = userProfileStorage.getItem(key);
-        const next: Draft = stored
-          ? JSON.parse(stored)
-          : await invoke(loadCommand, { libraryId, documentId, pageId });
-        if (live) {
-          current.current = next;
-          setDraft(next);
-          if (stored) setMessage("已恢复本地草稿");
+        if (
+          !pendingDraft(t) &&
+          !composing.current &&
+          (!document.hidden || !current.current) &&
+          (!userProfileStorage.getItem(key) || edited.current)
+        ) {
+          const before = current.current;
+          const fresh = await readSource(t);
+          if (
+            live &&
+            !composing.current &&
+            current.current === before &&
+            !pendingDraft(t) &&
+            fresh.version !== before?.version
+          )
+            show(fresh);
+          failures = 0;
         }
-      } catch (error) {
-        if (live) setMessage(String(error));
+      } catch (e) {
+        if (live) setMessage(String(e));
+        failures++;
+      } finally {
+        reading = false;
+        if (live)
+          timer = setTimeout(
+            pull,
+            Math.min(120000, 10000 * 2 ** Math.min(failures, 4)),
+          );
       }
     }
-    void load();
+    const restored = pendingDraft(t);
+    const old = userProfileStorage.getItem(key);
+    if (restored) {
+      show(restored);
+      setMessage("本机已保存 · 待同步");
+    } else if (old) {
+      try {
+        show(JSON.parse(old));
+        setMessage("已恢复旧版草稿，继续编辑后自动同步");
+      } catch (e) {
+        setMessage(String(e));
+      }
+    }
+    if (!old || restored) void pull();
+    window.addEventListener("hub:preview-sync", update);
+    window.addEventListener("focus", pull);
+    document.addEventListener("visibilitychange", pull);
     return () => {
       live = false;
+      clearTimeout(timer);
+      flushDocument(t);
+      window.removeEventListener("hub:preview-sync", update);
+      window.removeEventListener("focus", pull);
+      document.removeEventListener("visibilitychange", pull);
     };
-  }, [key, libraryId, documentId, pageId, loadCommand]);
+  }, [key, libraryId, documentId, pageId, provider]);
   function apply(rows: Row[], undo = false) {
     const previous = current.current;
     if (!previous) return;
     if (!undo) history.current = [...history.current.slice(-49), previous.rows];
-    setReceipt("");
     const next = { ...previous, rows };
     current.current = next;
     setDraft(next);
-    try {
-      userProfileStorage.setItem(key, JSON.stringify(next));
-    } catch (error) {
-      setMessage("草稿仅保存在内存中：" + String(error));
-    }
+    edited.current = true;
+    if (!composing.current) queueEdit(target, next);
   }
   function allowed(from: number, to: number) {
     const rows = current.current?.rows;
@@ -164,61 +259,15 @@ export default function PreviewBlockEditor({
     apply(rows);
     region.current?.focus();
   }
-  async function save() {
-    if (!current.current || pending || composing.current) return;
-    setActive(null);
-    setPending(true);
-    try {
-      if (provider === "craft") {
-        userProfileStorage.setItem(key, JSON.stringify(current.current));
-        await flushUserProfileStorage();
-        setReceipt("本地草稿已保存");
-        setMessage("");
-        await onOpenOriginal();
-        return;
-      }
-      await flushUserProfileStorage();
-      const saved = await invoke<string>("commit_preview_blocks", {libraryId, documentId, ...current.current});
-      setReceipt(saved || "原件已保存");
-      current.current = null;
-      setDraft(null);
-      history.current = [];
-      userProfileStorage.removeItem(key);
-      window.dispatchEvent(new Event("hub:preview-blocks-committed"));
-      await readSaved();
-    } catch (error) {
-      setMessage(String(error));
-    } finally {
-      setPending(false);
-    }
-  }
-  async function readSaved() {
-    try {
-      const fresh = await invoke<Draft>(loadCommand, { libraryId, documentId, pageId });
-      current.current = fresh;
-      setDraft(fresh);
-      setMessage("已读取最新原件");
-    } catch (error) {
-      setMessage("读取最新原件失败：" + String(error));
-    }
-  }
   async function reload() {
-    if (receipt && !draft) {
-      setPending(true);
-      try { await readSaved(); } finally { setPending(false); }
-      return;
-    }
     if (!confirmReload) {
       setConfirmReload(true);
       return;
     }
     setPending(true);
     try {
-      const fresh = await invoke<Draft>(loadCommand, {
-        libraryId,
-        documentId,
-        pageId,
-      });
+      const fresh = await readSource(target);
+      resolveFromSource(target);
       userProfileStorage.removeItem(key);
       current.current = fresh;
       setDraft(fresh);
@@ -233,6 +282,7 @@ export default function PreviewBlockEditor({
     }
   }
   function undo() {
+    if (composing.current) return;
     const previous = history.current.pop();
     if (previous) {
       setActive(null);
@@ -268,29 +318,44 @@ export default function PreviewBlockEditor({
       }}
       onCompositionEnd={() => {
         composing.current = false;
+        if (edited.current && current.current)
+          queueEdit(target, current.current);
       }}
     >
       <fieldset disabled={pending}>
-        <legend>{provider === "craft" ? "Craft 本地草稿" : "编辑原件"}</legend>
-        {provider === "craft" && <p>修改保存在 Hub。请在 Craft 原文核对并应用。</p>}
+        <legend>
+          {provider === "craft" ? "编辑 Craft 原文" : "编辑 Obsidian 原件"}
+        </legend>
         <button onClick={onClose}>返回阅读</button>
         <button disabled={!history.current.length} onClick={undo}>
           撤销
         </button>
-        <button disabled={!draft} onClick={() => void save()}>
-          {provider === "craft" ? "保存草稿并打开 Craft 原文" : "提交修改"}
-        </button>
         <button onClick={() => void reload()}>
-          {receipt && !draft ? "重试读取原件" : confirmReload ? "确认用原件替换草稿" : "重新读取原件"}
+          {confirmReload ? "确认用原件替换草稿" : "重新读取原件"}
         </button>
         {confirmReload && (
           <button onClick={() => setConfirmReload(false)}>保留草稿</button>
         )}
-        <div role="status">{receipt && receipt + "。"}{message || (!draft ? "正在读取原件…" : "")}</div>
+        <div role="status">{message || (!draft ? "正在读取原件…" : "")}</div>
+        {draft?.structureConflict && (
+          <aside>
+            <p>{draft.structureConflict}</p>
+            <button
+              onClick={() => {
+                const next = { ...draft, structureConflict: undefined };
+                current.current = next;
+                setDraft(next);
+                queueEdit(target, next);
+              }}
+            >
+              已核对，采用来源位置
+            </button>
+          </aside>
+        )}
         {draft?.rows.map((row, i) =>
           row.group === null ? (
             <pre
-              key={row.id}
+              key={draft.base?.[row.id]?.id ?? row.id}
               aria-label="只读块"
               style={{ whiteSpace: "pre-wrap" }}
             >
@@ -299,7 +364,7 @@ export default function PreviewBlockEditor({
           ) : (
             <div
               className="preview-edit-row"
-              key={row.id}
+              key={draft.base?.[row.id]?.id ?? row.id}
               style={{
                 borderTop:
                   over === i && drag.current! > i
@@ -349,7 +414,36 @@ export default function PreviewBlockEditor({
               >
                 下移
               </button>
-              {active === row.id ? (
+              {draft.conflicts?.[draft.base?.[row.id]?.id ?? ""] &&
+                (() => {
+                  const id = draft.base![row.id].id,
+                    conflict = draft.conflicts![id];
+                  function choose(text: string) {
+                    const next = {
+                      ...draft!,
+                      conflicts: { ...draft!.conflicts },
+                      rows: draft!.rows.map((r) =>
+                        r.id === row.id ? { ...r, text } : r,
+                      ),
+                    };
+                    delete next.conflicts[id];
+                    current.current = next;
+                    setDraft(next);
+                    queueEdit(target, next);
+                  }
+                  return (
+                    <aside>
+                      来源版本：{conflict.remote}
+                      <button onClick={() => choose(row.text)}>
+                        保留此段本机修改
+                      </button>
+                      <button onClick={() => choose(conflict.remote)}>
+                        采用此段来源版本
+                      </button>
+                    </aside>
+                  );
+                })()}
+              {active === (draft.base?.[row.id]?.id ?? String(row.id)) ? (
                 <ParagraphInput
                   row={row}
                   sourceBlockId={draft.base?.[row.id]?.id ?? String(row.id)}
@@ -366,7 +460,9 @@ export default function PreviewBlockEditor({
               ) : (
                 <button
                   className="preview-edit-text"
-                  onClick={() => setActive(row.id)}
+                  onClick={() =>
+                    setActive(draft.base?.[row.id]?.id ?? String(row.id))
+                  }
                 >
                   {row.text || "空段落"}
                 </button>

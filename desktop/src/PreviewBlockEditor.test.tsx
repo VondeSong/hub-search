@@ -5,71 +5,119 @@ import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import Editor from "./PreviewBlockEditor";
 
-vi.mock("@tauri-apps/api/core", () => ({invoke: vi.fn()}));
-const draft = {identity:"page",version:"base",rows:[
-  {id:0,group:0,text:"first"}, {id:1,group:0,text:"second"}, {id:2,group:null,text:"locked"},
-]};
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+const draft = {
+  identity: "page",
+  version: "base",
+  rows: [
+    { id: 0, group: 0, text: "first" },
+    { id: 1, group: 0, text: "second" },
+    { id: 2, group: null, text: "locked" },
+  ],
+};
 const openOriginal = vi.fn();
 const render = async (provider: "craft" | "obsidian" = "craft") => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  await act(async () => root.render(<Editor provider={provider} libraryId="space" documentId="document" pageId="page" onOpenOriginal={openOriginal} onClose={()=>{}}/>));
+  await act(async () =>
+    root.render(
+      <Editor
+        provider={provider}
+        libraryId="space"
+        documentId="document"
+        pageId="page"
+        onOpenOriginal={openOriginal}
+        onClose={() => {}}
+      />,
+    ),
+  );
   const click = async (name: string) => {
-    const button = Array.from(container.querySelectorAll("button")).find(b => b.textContent === name);
+    const button = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent === name,
+    );
     expect(button).toBeDefined();
     await act(async () => button!.click());
   };
-  return {container, click, close: async () => {await act(async () => root.unmount());container.remove();}};
+  return {
+    container,
+    click,
+    close: async () => {
+      await act(async () => root.unmount());
+      container.remove();
+    },
+  };
 };
-afterEach(() => {vi.resetAllMocks(); localStorage.clear();});
-
-it("recovers reordered rows offline and preserves them when opening the Craft original fails", async () => {
-  vi.mocked(invoke).mockResolvedValueOnce(draft);
-  const first = await render();
-  await first.click("下移");
-  expect(first.container.querySelector(".preview-edit-text")?.textContent).toBe("second");
-  expect(first.container.querySelector("pre")?.textContent).toBe("locked");
-  await first.close();
-  openOriginal.mockRejectedValue("Craft 原文打开失败");
-  const restored = await render();
-  expect(invoke).toHaveBeenCalledTimes(1);
-  await restored.click("保存草稿并打开 Craft 原文");
-  expect(restored.container.querySelector("[role=status]")?.textContent).toContain("打开失败");
-  expect(openOriginal).toHaveBeenCalledOnce();
-  await restored.close();
-  const reopened = await render();
-  expect(reopened.container.querySelector(".preview-edit-text")?.textContent).toBe("second");
-  expect(invoke).toHaveBeenCalledTimes(1);
-  await reopened.close();
+afterEach(() => {
+  vi.resetAllMocks();
+  localStorage.clear();
 });
 
-it("keeps undo and commit inactive during composition", async () => {
+it("persists a reorder on close without submitting or opening Craft", async () => {
+  vi.useFakeTimers();
   vi.mocked(invoke).mockResolvedValue(draft);
   const view = await render();
   await view.click("下移");
-  const region = view.container.querySelector("section")!;
-  await act(async () => region.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true})));
-  await view.click("保存草稿并打开 Craft 原文");
-  await act(async () => region.dispatchEvent(new KeyboardEvent("keydown",{key:"z",ctrlKey:true,bubbles:true})));
-  expect(invoke).toHaveBeenCalledTimes(1);
-  expect(view.container.querySelector(".preview-edit-text")?.textContent).toBe("second");
-  await act(async () => region.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true})));
-  await act(async () => region.dispatchEvent(new KeyboardEvent("keydown",{key:"z",ctrlKey:true,bubbles:true})));
-  expect(view.container.querySelector(".preview-edit-text")?.textContent).toBe("first");
   await view.close();
+  const jobs = Object.keys(localStorage).filter((k) =>
+    k.startsWith("hub.preview-outbox."),
+  );
+  expect(jobs).toHaveLength(1);
+  expect(JSON.parse(localStorage.getItem(jobs[0])!).draft.rows[0].text).toBe(
+    "second",
+  );
+  expect(openOriginal).not.toHaveBeenCalled();
+  vi.clearAllTimers();
+  vi.useRealTimers();
 });
 
-it("retries a failed presentation read without repeating the confirmed save", async () => {
-  vi.mocked(invoke).mockResolvedValueOnce(draft)
-    .mockResolvedValueOnce("原件已保存，索引刷新失败")
-    .mockRejectedValueOnce("读取失败").mockResolvedValueOnce(draft);
+it("keeps unconfirmed composition text out of the durable outbox", async () => {
+  vi.useFakeTimers();
+  vi.mocked(invoke).mockResolvedValue(draft);
+  Object.defineProperty(Range.prototype, "getClientRects", {
+    configurable: true,
+    value: () => [],
+  });
+  Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+    configurable: true,
+    value: () => new DOMRect(),
+  });
   const view = await render("obsidian");
-  await view.click("提交修改");
-  expect(view.container.querySelector("[role=status]")?.textContent).toContain("原件已保存，索引刷新失败");
-  await view.click("重试读取原件");
-  expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).toEqual([
-    "load_preview_blocks", "commit_preview_blocks", "load_preview_blocks", "load_preview_blocks",
-  ]);
+  await view.click("first");
+  const input = view.container.querySelector<HTMLElement>(
+    "[contenteditable=true]",
+  )!;
+  await act(async () => {
+    input.dispatchEvent(
+      new CompositionEvent("compositionstart", { bubbles: true }),
+    );
+  });
+  await act(async () => {
+    input.querySelector("p")!.textContent = "中文";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(80);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5200);
+  });
+  expect(
+    Object.keys(localStorage).filter((k) =>
+      k.startsWith("hub.preview-outbox."),
+    ),
+  ).toHaveLength(0);
+  await act(async () => {
+    input.dispatchEvent(
+      new CompositionEvent("compositionend", { bubbles: true }),
+    );
+    await vi.advanceTimersByTimeAsync(1100);
+  });
   await view.close();
+  const saved = Object.keys(localStorage).find((k) =>
+    k.startsWith("hub.preview-outbox."),
+  );
+  expect(JSON.parse(localStorage.getItem(saved!)!).draft.rows[0].text).toBe(
+    "中文",
+  );
+  vi.clearAllTimers();
+  vi.useRealTimers();
 });

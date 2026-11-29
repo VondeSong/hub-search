@@ -101,9 +101,16 @@ pub(crate) async fn load_preview_blocks(
     app: AppHandle,
     library_id: String,
     document_id: String,
+    refresh_cache: Option<bool>,
+    known_version: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let c = open_database(&database_path(&app)?)?;
+    let db = database_path(&app)?;
+    let c = open_database(&db)?;
     let base = files::snapshot(&c, &library_id, &document_id)?;
+    if refresh_cache == Some(true) && known_version.as_ref() != Some(&base.hash) {
+        let (root, file, _) = files::path(&c, &library_id, &document_id)?;
+        sync_obsidian_changed_paths_database(&db, &library_id, &root, &HashSet::from([file]))?;
+    }
     if !base.utf8 {
         return Err("仅支持 UTF-8 笔记".into());
     }

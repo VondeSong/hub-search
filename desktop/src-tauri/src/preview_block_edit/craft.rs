@@ -144,16 +144,215 @@ pub(crate) async fn load_craft_preview_blocks(
     library_id: String,
     document_id: String,
     page_id: String,
+    refresh_cache: Option<bool>,
+    known_version: Option<String>,
 ) -> Result<Value, String> {
-    let c = open_database(&database_path(&app)?)?;
-    target(&c, &library_id, &document_id, &page_id)?;
-    let session = session_for_space(&state, &library_id)?;
-    let base = read(&reqwest::Client::new(), &session, &document_id, &page_id).await?;
+    let path = database_path(&app)?;
+    let candidate = target(&open_database(&path)?, &library_id, &document_id, &page_id)?;
+    let mut session = match session_for_space(&state, &library_id) {
+        Ok(session) => session,
+        Err(_) => {
+            refresh_craft_session(&library_id, &state).await?;
+            session_for_space(&state, &library_id)?
+        }
+    };
+    let client = reqwest::Client::new();
+    let base = match read(&client, &session, &document_id, &page_id).await {
+        Err(e) if is_remote_authentication_error(&e) => {
+            refresh_craft_session(&library_id, &state).await?;
+            session = session_for_space(&state, &library_id)?;
+            read(&client, &session, &document_id, &page_id).await?
+        }
+        other => other?,
+    };
     let version = digest(&base)?;
+    if refresh_cache == Some(true) && known_version.as_ref() != Some(&version) {
+        let blobs = blob_store_for(&app, &state)?;
+        if let CraftFetchedDocument::Content(content) =
+            fetch_craft_document(&client, &session, library_id, candidate, true).await?
+        {
+            tokio::task::spawn_blocking(move || {
+                persist_document_batch(&path, &blobs, vec![content])
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+        }
+    }
     Ok(json!({"identity":page_id,"version":version,"rows":rows(&base),"base":base}))
 }
 // Craft exposes no atomic version/parent precondition for block updates or moves.
 #[tauri::command]
-pub(crate) async fn commit_craft_preview_blocks() -> Result<(), String> {
-    Err("请打开 Craft 原文核对并应用本地草稿".into())
+pub(crate) async fn commit_craft_preview_blocks(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    library_id: String,
+    document_id: String,
+    page_id: String,
+    version: String,
+    base: Vec<Value>,
+    proposal: Vec<Block>,
+) -> Result<(), String> {
+    target(
+        &open_database(&database_path(&app)?)?,
+        &library_id,
+        &document_id,
+        &page_id,
+    )?;
+    if digest(&base)? != version || base.len() != proposal.len() {
+        return Err("基线无效".into());
+    }
+    let original = rows(&base);
+    let mut used = HashSet::new();
+    for (slot, wanted) in original.iter().zip(&proposal) {
+        let old = original.get(wanted.id).ok_or("段落身份无效")?;
+        if !used.insert(wanted.id)
+            || old.group != slot.group
+            || old.group != wanted.group
+            || (old.group.is_none() && (old.id != slot.id || old.text != wanted.text))
+            || (old.text != wanted.text && !craft_plain(&wanted.text))
+        {
+            return Err("无法应用跨结构修改".into());
+        }
+    }
+    let session = session_for_space(&state, &library_id)?;
+    let client = reqwest::Client::new();
+    let mut live = read(&client, &session, &document_id, &page_id).await?;
+    let mut conflicts = Vec::new();
+    for wanted in &proposal {
+        let old = &original[wanted.id];
+        if wanted.text == old.text {
+            continue;
+        }
+        let id = &base[wanted.id]["id"];
+        let Some(i) = live.iter().position(|r| &r["id"] == id) else {
+            conflicts.push(id);
+            continue;
+        };
+        let current = &rows(&live)[i];
+        if current.group.is_none() {
+            conflicts.push(id);
+            continue;
+        }
+        if current.text == wanted.text {
+            continue;
+        }
+        if current.text != old.text {
+            conflicts.push(id);
+            continue;
+        }
+        let command = format!(
+            "blocks update --json {}",
+            craft_cli_quote(&json!({"id":id,"markdown":wanted.text}).to_string())
+        );
+        let result = call_craft_tool_raw(
+            &client,
+            &session,
+            "craft_write",
+            json!({"command":command}),
+            81100,
+        )
+        .await;
+        live = read(&client, &session, &document_id, &page_id).await?;
+        if !live
+            .iter()
+            .any(|r| &r["id"] == id && r["markdown"].as_str() == Some(wanted.text.as_str()))
+        {
+            result?;
+            return Err("写入未获来源确认，等待重新核对".into());
+        }
+    }
+    let ids = |items: &[Value]| {
+        items
+            .iter()
+            .map(|r| r["id"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let initial = ids(&base);
+    let desired: Vec<_> = proposal.iter().map(|b| initial[b.id].clone()).collect();
+    if desired != initial && desired != ids(&live) {
+        let mut expected = initial;
+        for (i, id) in desired.iter().enumerate() {
+            if expected[i] == *id {
+                continue;
+            }
+            live = read(&client, &session, &document_id, &page_id).await?;
+            let Some(from) = expected.iter().position(|v| v == id) else {
+                return Err("冲突：移动目标已变化".into());
+            };
+            let checked = rows(&live);
+            if ids(&live) != expected
+                || checked[i].group.is_none()
+                || checked[i].group != checked[from].group
+            {
+                return Err("冲突：来源顺序或同父锚点已变化".into());
+            }
+            let command = format!(
+                "blocks move --id {} --targetSiblingId {} --position before",
+                craft_cli_quote(id),
+                craft_cli_quote(&expected[i])
+            );
+            let result = call_craft_tool_raw(
+                &client,
+                &session,
+                "craft_write",
+                json!({"command":command}),
+                81200,
+            )
+            .await;
+            expected.remove(from);
+            expected.insert(i, id.clone());
+            live = read(&client, &session, &document_id, &page_id).await?;
+            if ids(&live) != expected {
+                result?;
+                return Err("冲突：移动结果与预期不同".into());
+            }
+        }
+    }
+    if conflicts.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("冲突：来源段落已变化 {}", json!(conflicts)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a selected daily Craft library; source reads only"]
+    fn live_root_and_subpage_blocks() {
+        let database = std::env::var("HUB_PREVIEW_READONLY_DB").expect("daily database");
+        let library = std::env::var("HUB_PREVIEW_CRAFT_LIBRARY").expect("selected Craft library");
+        let c = Connection::open_with_flags(database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+        let (document,page):(String,String)=c.query_row(
+            "SELECT i.document_id,i.page_id FROM content_items i JOIN documents d ON d.space_id=i.space_id AND d.id=i.document_id WHERE i.space_id=? AND i.content_type='craft_subpage' AND i.page_id IS NOT NULL AND length(d.markdown)>0 ORDER BY length(d.markdown),i.document_id,i.page_id LIMIT 1",
+            [&library],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        target(&c, &library, &document, &page).unwrap();
+        tauri::async_runtime::block_on(async {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(35))
+                .build()
+                .unwrap();
+            let mut credential = load_credential(&library).expect("existing Craft connection");
+            let token = restore_credential_access_token(&client, &library, &mut credential)
+                .await
+                .expect("renew existing connection");
+            let auth = initialize_authenticated_connection(&client, &credential.mcp_url, token)
+                .await
+                .expect("connect to Craft");
+            assert_eq!(auth.session.space_id, library);
+            for id in [&document, &page] {
+                let blocks = read(&client, &auth.session, &document, id)
+                    .await
+                    .expect("read native Craft blocks");
+                println!(
+                    "{} native children, {} editable",
+                    blocks.len(),
+                    rows(&blocks).iter().filter(|r| r.group.is_some()).count()
+                );
+            }
+        });
+    }
 }
