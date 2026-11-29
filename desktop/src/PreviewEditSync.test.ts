@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { mergeCraft, mergeText } from "./PreviewCraftMerge";
+import type { Draft } from "./PreviewEditSync";
 import { invoke } from "@tauri-apps/api/core";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const target = {
@@ -21,6 +22,131 @@ afterEach(() => {
   vi.resetAllMocks();
   localStorage.clear();
 });
+it.each(["removed", "reordered"])(
+  "retains an unconfirmed Craft operation across receipt recovery and continued typing (%s)",
+  async (kind) => {
+    vi.useFakeTimers();
+    let sync = await import("./PreviewEditSync");
+    const t = { ...target, provider: "craft" as const };
+    const snapshot = (ids: string[], texts = ids): Draft => ({
+      identity: "page", version: texts.join("|"),
+      base: ids.map((id, i) => ({ id, markdown: texts[i] })),
+      rows: texts.map((text, id) => ({ id, text, group: 0 })),
+    });
+    const intent = snapshot(["A", "B", "C"]);
+    intent.rows[1].text = "written B";
+    if (kind === "removed") intent.rows[0].text = "orphan A";
+    else intent.rows.unshift(intent.rows.pop()!);
+    const ids = kind === "removed" ? ["B", "C"] : ["B", "A", "C"];
+    let remote = snapshot(ids, ids.map(id => id === "B" ? "written B" : id));
+    const edited = (d: Draft, text: string) => ({
+      ...d, rows: d.rows.map(r => d.base![r.id].id === "C" ? { ...r, text } : r),
+    });
+    const key = "hub.preview-outbox." + sync.editKey(t);
+    localStorage.setItem(key, JSON.stringify({
+      target: t, revision: 2, draft: edited(intent, "new C"),
+      confirmed: remote, confirmedIntent: intent, confirmedRevision: 1,
+    }));
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      if (name === "load_craft_preview_blocks") return remote;
+      remote = snapshot(ids, (args as Draft).rows.map(r => r.text));
+    });
+    sync.startPreviewSync();
+    await vi.advanceTimersByTimeAsync(4000);
+    sync.queueEdit(t, edited(sync.pendingDraft(t)!, "newest C"));
+    await vi.advanceTimersByTimeAsync(4000);
+    vi.resetModules();
+    sync = await import("./PreviewEditSync");
+    sync.startPreviewSync();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(remote.rows[remote.rows.length - 1].text).toBe("newest C");
+    const pending = sync.pendingDraft(t);
+    if (kind === "removed") expect(pending?.structureConflict).toContain("orphan A");
+    else expect(pending?.desiredOrder).toEqual(["C", "A", "B"]);
+  },
+);
+
+it("pauses after three proven pre-write rejections and retains the note", async () => {
+  vi.useFakeTimers();
+  const sync = await import("./PreviewEditSync");
+  const source = draft("base");
+  vi.mocked(invoke).mockImplementation(async name => {
+    if (name === "load_preview_blocks") return source;
+    throw "原笔记已变化或被替换；草稿已保留，请重新准备修改";
+  });
+  const wanted = { ...draft("wanted"), originalRows: source.rows };
+  sync.queueEdit(target, wanted);
+  await vi.advanceTimersByTimeAsync(120000);
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "commit_preview_blocks")).toHaveLength(3);
+  expect(sync.pendingDraft(target)).toEqual(wanted);
+});
+
+it("carries a verified merged Craft text into the next typing revision", async () => {
+  vi.useFakeTimers();
+  const sync = await import("./PreviewEditSync");
+  const t = { ...target, provider: "craft" as const };
+  const page = (texts: string[]): Draft => ({
+    identity: "page", version: texts.join("|"),
+    base: texts.map((markdown, i) => ({ id: String(i), markdown })),
+    rows: texts.map((text, id) => ({ id, text, group: 0 })),
+  });
+  const wanted = page(["中", "B"]);
+  wanted.rows[0].text = "前中";
+  let remote = page(["中后", "B"]);
+  const writes: string[][] = [];
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "load_craft_preview_blocks") return remote;
+    const texts = (args as Draft).rows.map(r => r.text);
+    writes.push(texts);
+    remote = page(texts);
+    if (writes.length === 1)
+      sync.queueEdit(t, { ...wanted, rows: [wanted.rows[0], { ...wanted.rows[1], text: "new B" }] });
+  });
+  sync.queueEdit(t, wanted);
+  await vi.advanceTimersByTimeAsync(9000);
+  expect(writes).toEqual([["前中后", "B"], ["前中后", "new B"]]);
+  expect(sync.pendingDraft(t)).toBeUndefined();
+});
+
+it.each(["other paragraph", "same paragraph", "replacement"])(
+  "rechecks the source after losing the note lock race (%s)",
+  async (change) => {
+    vi.useFakeTimers();
+    const sync = await import("./PreviewEditSync");
+    let remote: Draft = {
+      ...draft("base"),
+      rows: ["one", "two"].map((text, id) => ({ id, text, group: 0 })),
+    };
+    let attempts = 0;
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      if (name === "load_preview_blocks") return remote;
+      if (++attempts === 1) {
+        remote = {
+          ...remote, version: "v2",
+          identity: change === "replacement" ? "other file" : remote.identity,
+          rows: remote.rows.map((r, i) => i === (change === "same paragraph" ? 1 : 0)
+            ? { ...r, text: "external" } : r),
+        };
+        throw "原笔记已变化或被替换；草稿已保留，请重新准备修改";
+      }
+      remote = { ...remote, rows: (args as Draft).rows };
+    });
+    const wanted = {
+      ...remote, originalRows: remote.rows,
+      rows: [remote.rows[0], { ...remote.rows[1], text: "local" }],
+    };
+    sync.queueEdit(target, wanted);
+    await vi.advanceTimersByTimeAsync(10000);
+    if (change === "other paragraph") {
+      expect(attempts).toBe(2);
+      expect(remote.rows.map(r => r.text)).toEqual(["external", "local"]);
+      expect(sync.pendingDraft(target)).toBeUndefined();
+    } else {
+      expect(attempts).toBe(1);
+      expect(sync.pendingDraft(target)).toEqual(wanted);
+    }
+  },
+);
 describe("双端编辑", () => {
   it("combines disjoint Chinese edits and identifies overlapping edits", () => {
     expect(mergeText("第一段结尾", "甲第一段结尾", "第一段结尾乙")).toBe(

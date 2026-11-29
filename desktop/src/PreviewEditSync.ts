@@ -25,6 +25,7 @@ export type Target = {
   pageId: string;
 };
 type Job = {
+  noteRejections?: number;
   pausedMessage?: string;
   target: Target;
   draft: Draft;
@@ -34,14 +35,17 @@ type Job = {
     revision: number;
     plan?: Draft;
     step?: Draft;
+    observedTextIds?: string[];
     returned?: boolean;
   };
   confirmed?: Draft;
   confirmedConflicts?: Record<string, Conflict>;
+  confirmedTextIds?: string[];
   confirmedRevision?: number;
   confirmedIntent?: Draft;
 };
 const prefix = "hub.preview-outbox.";
+const maxNoteRejections = 3;
 export const editKey = (t: Target) =>
   JSON.stringify([t.provider, t.libraryId, t.documentId, t.pageId]);
 export const readSource = (
@@ -120,6 +124,8 @@ export function queueEdit(target: Target, draft: Draft) {
     slots.set(key, s);
   }
   if (s.job.draft.identity !== draft.identity) throw Error("文件身份已变更");
+  if ((s.job.noteRejections ?? 0) >= maxNoteRejections)
+    s.job = { ...s.job, noteRejections: undefined };
   s.job = { ...s.job, pausedMessage: undefined, draft, revision: s.job.revision + 1 };
   s.dirty = true;
   s.paused = false;
@@ -185,11 +191,14 @@ function sameCraftOrder(a: Draft, b: Draft) {
     a.rows.every((r, i) => a.base![r.id].id === b.base![b.rows[i].id].id)
   );
 }
-function verifyCraftStep(step: Draft, fresh: Draft) {
-  if (step.identity !== fresh.identity) throw Error("冲突：来源身份已变化");
-  const textEdit = step.rows.find(
+function craftTextStep(step: Draft) {
+  return step.rows.find(
     (r) => r.group !== null && step.base![r.id].markdown !== r.text,
   );
+}
+function verifyCraftStep(step: Draft, fresh: Draft) {
+  if (step.identity !== fresh.identity) throw Error("冲突：来源身份已变化");
+  const textEdit = craftTextStep(step);
   if (textEdit) {
     const id = step.base![textEdit.id].id;
     if (
@@ -248,11 +257,15 @@ function mergeNote(local: Draft, remote: Draft): Draft {
   return { ...remote, rows };
 }
 async function deliver(key: string, s: Slot) {
-  if (s.busy || s.paused || slots.get(key) !== s) return;
+  if (
+    s.busy || s.paused || slots.get(key) !== s ||
+    (s.job.noteRejections ?? 0) >= maxNoteRejections
+  ) return;
   s.busy = true;
   s.remoteAt = 0;
   const sent = s.job,
     t = sent.target;
+  let rejectedBeforeWrite = false;
   try {
     persist(key, s);
     await flushUserProfileStorage();
@@ -263,6 +276,7 @@ async function deliver(key: string, s: Slot) {
       revision: sent.revision,
     };
     let ack = sent.confirmed ?? batch.draft;
+    const observedTextIds = new Set(sent.inFlight?.observedTextIds);
     let conflictDraft: Draft | undefined;
     let verified: Draft | undefined;
     let needsWrite = true;
@@ -274,6 +288,15 @@ async function deliver(key: string, s: Slot) {
         let step = sent.inFlight?.step;
         if (step && sent.inFlight?.returned) verifyCraftStep(step, remote);
         while (true) {
+          // A text receipt covers only the native block changed by this step.
+          if (step) {
+            const edited = craftTextStep(step);
+            if (edited && remote.identity === step.identity) {
+              const id = step.base![edited.id].id;
+              if (remote.base!.some(b => b.id === id && b.markdown === edited.text))
+                observedTextIds.add(id);
+            }
+          }
           // A move may have succeeded even when its response was lost.
           if (step && sameCraftOrder(step, remote))
             plan = alignOrder(
@@ -301,6 +324,7 @@ async function deliver(key: string, s: Slot) {
               revision: batch.revision,
               plan,
               step,
+              observedTextIds: [...observedTextIds],
             },
           };
           s.dirty = true;
@@ -337,12 +361,22 @@ async function deliver(key: string, s: Slot) {
         s.dirty = true;
         persist(key, s);
         await flushUserProfileStorage();
-        if (needsWrite)
-          await invoke("commit_preview_blocks", {
-            ...t,
-            ...ack,
-            proposal: ack.rows,
-          });
+        if (needsWrite) {
+          try {
+            await invoke("commit_preview_blocks", {
+              ...t,
+              ...ack,
+              proposal: ack.rows,
+            });
+          } catch (e) {
+            // Both native preconditions return before any bytes are written.
+            rejectedBeforeWrite = !sent.inFlight && !!ack.originalRows && [
+              "原件内容已变化，草稿已保留",
+              "原笔记已变化或被替换；草稿已保留，请重新准备修改",
+            ].includes(e instanceof Error ? e.message : String(e));
+            throw e;
+          }
+        }
       }
       if (conflictDraft && s.job.revision === batch.revision) {
         s.job = { ...s.job, draft: conflictDraft, pausedMessage: "冲突 · 请核对来源", inFlight: undefined };
@@ -358,8 +392,10 @@ async function deliver(key: string, s: Slot) {
       s.job = {
         ...s.job,
         confirmed: ack,
+        noteRejections: undefined,
         inFlight: undefined,
         confirmedConflicts: conflictDraft?.conflicts,
+        confirmedTextIds: t.provider === "craft" ? [...observedTextIds] : undefined,
         confirmedRevision: batch.revision,
         confirmedIntent: batch.draft,
       };
@@ -388,23 +424,31 @@ async function deliver(key: string, s: Slot) {
     if (newer) {
       if (t.provider === "craft") {
         const local = s.job.draft;
+        const previousIntent = s.job.confirmedIntent ?? sent.draft;
         const prior = new Map(
-          (s.job.confirmedIntent ?? sent.draft).rows.map((r) => [
-            (s.job.confirmedIntent ?? sent.draft).base![r.id].id,
+          previousIntent.rows.map((r) => [
+            previousIntent.base![r.id].id,
             r.text,
           ]),
         );
+        const observedText = new Map(
+          ack.rows.map(r => [ack.base![r.id].id, r.text]),
+        );
+        const written = new Set(s.job.confirmedTextIds);
         const acknowledgedBase = local.base!.map((b) =>
-          prior.has(b.id) && !s.job.confirmedConflicts?.[b.id]
+          prior.has(b.id) && observedText.has(b.id) &&
+          (written.has(b.id) || observedText.get(b.id) === prior.get(b.id)) &&
+          !s.job.confirmedConflicts?.[b.id]
             ? { ...b, markdown: prior.get(b.id) }
             : b,
         );
-        const previousIntent = s.job.confirmedIntent ?? sent.draft;
         const latest = { ...local, base: acknowledgedBase };
-        const aligned = alignOrder(
-          latest,
-          previousIntent.rows.map((r) => previousIntent.base![r.id].id),
-        );
+        const aligned = sameCraftOrder(previousIntent, ack)
+          ? alignOrder(
+              latest,
+              previousIntent.rows.map((r) => previousIntent.base![r.id].id),
+            )
+          : latest;
         const draft = mergeCraft(aligned, fresh).draft;
         s.job = { ...s.job, draft, confirmed: undefined };
         s.dirty = true;
@@ -443,17 +487,18 @@ async function deliver(key: string, s: Slot) {
     }
     s.failure = 0;
   } catch (e) {
-    const message = errorMessage(e);
+    const rejectionCount = rejectedBeforeWrite
+      ? (sent.noteRejections ?? 0) + 1
+      : 0;
+    const rejectionLimit = rejectionCount >= maxNoteRejections;
+    const message = rejectionLimit
+      ? "冲突：原件连续变化，已暂停重试，草稿已保留"
+      : errorMessage(e);
     const invalid =
       /无法应用跨结构修改|仅支持单行纯文本段落|改变了 Markdown 结构|段落数量不匹配|无法跨越只读块|只读块发生变化/.test(
         message,
       );
     const conflict = /冲突|身份已变化|原件内容已变化/.test(message);
-    const rejectedVersion =
-      t.provider === "obsidian" &&
-      !sent.inFlight &&
-      !!s.job.inFlight?.draft.originalRows &&
-      /原件内容已变化/.test(message);
     const rejectedRevision = s.job.inFlight?.revision ?? sent.revision;
     const craftRecheck =
       t.provider === "craft" &&
@@ -462,9 +507,9 @@ async function deliver(key: string, s: Slot) {
         message,
       ) &&
       !message.includes("提交后");
-    s.paused = invalid || (conflict && !rejectedVersion && !craftRecheck);
-    if ((invalid || rejectedVersion) && s.job.inFlight) {
-      s.job = { ...s.job, inFlight: undefined };
+    s.paused = invalid || (rejectedBeforeWrite ? rejectionLimit : conflict && !craftRecheck);
+    if ((invalid || rejectedBeforeWrite) && s.job.inFlight) {
+      s.job = { ...s.job, noteRejections: rejectionCount, inFlight: undefined };
       s.dirty = true;
       persist(key, s);
     }
