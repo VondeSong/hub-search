@@ -25,6 +25,7 @@ export type Target = {
   pageId: string;
 };
 type Job = {
+  reviewedVersion?: string;
   noteRejections?: number;
   pausedMessage?: string;
   target: Target;
@@ -148,6 +149,9 @@ export function pendingMessage(t: Target) {
 export function pendingDraft(t: Target) {
   return slots.get(editKey(t))?.job.draft;
 }
+export function noteNeedsReview(t: Target) {
+  return t.provider === "obsidian" && !!slots.get(editKey(t))?.paused;
+}
 export function refreshPausedCraft(t: Target) {
   const key = editKey(t),
     slot = slots.get(key);
@@ -256,6 +260,53 @@ function mergeNote(local: Draft, remote: Draft): Draft {
   });
   return { ...remote, rows };
 }
+function orderedNote(d: Draft) {
+  return !!d.originalRows && d.rows.length === d.originalRows.length &&
+    d.rows.every((r, i) => r.id === d.originalRows![i].id && r.group === d.originalRows![i].group);
+}
+function sameNoteShape(a: Draft, b: Draft) {
+  return a.identity === b.identity && a.rows.length === b.rows.length &&
+    a.rows.every((r, i) => r.group === b.rows[i].group);
+}
+function retainedNoteEdits(ack: Draft, fresh: Draft) {
+  return orderedNote(ack) && sameNoteShape(ack, fresh) &&
+    ack.rows.every((r, i) => r.text === ack.originalRows![i].text || r.text === fresh.rows[i].text);
+}
+export async function reviewNoteRecovery(t: Target) {
+  const slot = slots.get(editKey(t));
+  if (t.provider !== "obsidian" || !slot?.paused || slot.busy) throw Error("请等待来源核对完成");
+  const job = slot.job;
+  const fresh = await readSource(t);
+  if (slot.job !== job || !slot.paused) throw Error("草稿已变化，请重新查看差异");
+  const local = job.draft;
+  const ack = job.confirmed ?? job.inFlight?.step;
+  const intent = job.confirmedIntent && job.confirmed ? job.confirmedIntent : job.inFlight?.draft ?? local;
+  const aligned = orderedNote(local) && sameNoteShape(local, fresh) &&
+    (!ack || (orderedNote(ack) && orderedNote(intent) && sameNoteShape(local, ack) &&
+      sameNoteShape(local, intent) && intent.rows.every((r, i) => r.id === local.rows[i].id)));
+  const differences = [];
+  const rows = fresh.rows.slice();
+  for (let i = 0; i < Math.max(local.rows.length, fresh.rows.length); i++) {
+    const base = (ack ?? local).originalRows?.[i]?.text;
+    const remote = fresh.rows[i]?.text;
+    const typed = local.rows[i]?.text;
+    const wanted = ack && typed === intent.rows[i]?.text ? ack.rows[i]?.text : typed;
+    const restore = wanted !== base || (!!ack && typed !== intent.rows[i]?.text);
+    if (wanted !== remote || remote !== base)
+      differences.push({ paragraph: i + 1, base, remote, local: wanted });
+    if (aligned && restore) rows[i] = { ...rows[i], text: wanted! };
+  }
+  return { differences, merged: aligned ? { ...fresh, rows } : undefined, job };
+}
+export function applyNoteRecovery(t: Target, review: Awaited<ReturnType<typeof reviewNoteRecovery>>) {
+  const slot = slots.get(editKey(t));
+  if (!review.merged || !slot?.paused || slot.busy || slot.job !== review.job)
+    throw Error("草稿已变化，请重新查看差异");
+  slot.job = { target: t, revision: slot.job.revision, draft: review.merged, reviewedVersion: review.merged.version };
+  queueEdit(t, review.merged);
+  flushDocument(t);
+  changed(editKey(t), "待同步", review.merged);
+}
 async function deliver(key: string, s: Slot) {
   if (
     s.busy || s.paused || slots.get(key) !== s ||
@@ -352,8 +403,10 @@ async function deliver(key: string, s: Slot) {
           remote = await readSource(t);
           if (ack.identity !== remote.identity)
             throw Error("冲突：文件身份已变化，提交状态待核对");
+          if (!sent.inFlight && sent.reviewedVersion && sent.reviewedVersion !== remote.version)
+            throw Error("冲突：核对差异后原件又有修改，请重新查看差异");
           if (sent.inFlight && sameLayout(ack, remote)) needsWrite = false;
-          else if (sent.inFlight && remote.version !== ack.version)
+          else if (sent.inFlight)
             throw Error("冲突：写入结果未知，原件已有其他版本");
           else if (remote.version !== ack.version) ack = mergeNote(ack, remote);
         }
@@ -392,6 +445,7 @@ async function deliver(key: string, s: Slot) {
       s.job = {
         ...s.job,
         confirmed: ack,
+        reviewedVersion: undefined,
         noteRejections: undefined,
         inFlight: undefined,
         confirmedConflicts: conflictDraft?.conflicts,
@@ -406,7 +460,7 @@ async function deliver(key: string, s: Slot) {
     }
     const fresh = verified ?? (await readSource(t, true));
     const newer = s.job.revision !== (s.job.confirmedRevision ?? sent.revision);
-    if (t.provider === "obsidian" && !sameLayout(ack, fresh))
+    if (t.provider === "obsidian" && !sameLayout(ack, fresh) && !retainedNoteEdits(ack, fresh))
       throw Error(
         ack.identity !== fresh.identity
           ? "冲突：提交返回成功，回读文件身份已变化"
@@ -460,13 +514,16 @@ async function deliver(key: string, s: Slot) {
       // Obsidian offsets change after writing. Rebind only to the verified written layout.
       const intent = s.job.confirmedIntent ?? ack;
       const mapping = new Map(
-        intent.rows.map((row, i) => [row.id, { row, fresh: fresh.rows[i] }]),
+        intent.rows.map((row, i) => [row.id, { row, fresh: fresh.rows[i], written: ack.rows[i] }]),
       );
       const draft = {
         ...fresh,
         rows: s.job.draft.rows.map((r) => {
           const aligned = mapping.get(r.id);
           if (!aligned) throw Error("冲突：待提交段落身份变化");
+          if (r.text !== aligned.row.text && aligned.fresh.text !== r.text &&
+              (aligned.fresh.text !== aligned.written.text || aligned.written.text !== aligned.row.text))
+            throw Error("冲突：继续输入期间同一段落已修改");
           return {
             ...aligned.fresh,
             text: r.text === aligned.row.text ? aligned.fresh.text : r.text,

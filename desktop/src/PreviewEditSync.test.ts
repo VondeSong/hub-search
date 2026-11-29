@@ -66,6 +66,59 @@ it.each(["removed", "reordered"])(
   },
 );
 
+it.each(["retained", "rollback", "same paragraph", "replacement", "changed after review"])(
+  "reconciles late full-note saves against the write receipt (%s)", async kind => {
+    vi.useFakeTimers();
+    let sync = await import("./PreviewEditSync");
+    const snapshot = (a: string, b: string, version: string): Draft => ({
+      identity: "file", version,
+      rows: [{ id: 0, text: a, group: 0 }, { id: a.length + 2, text: b, group: 0 }],
+    });
+    let remote = snapshot("A", "B", "base");
+    const local = { ...remote, originalRows: remote.rows, rows: remote.rows.map(
+      (r, i) => i === 0 ? { ...r, text: "axis" } : r) };
+    const writes: string[][] = [];
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      if (name === "load_preview_blocks") return remote;
+      const texts = (args as Draft).rows.map(r => r.text);
+      writes.push(texts);
+      if (writes.length === 1) {
+        sync.queueEdit(target, { ...local, rows: [{ ...local.rows[0], text: "axis typing" }, local.rows[1]] });
+        remote = snapshot(kind === "retained" ? "axis" : kind === "same paragraph" ? "external A" : "A", "external B", "late");
+        if (kind === "replacement") remote.identity = "replacement";
+      } else remote = snapshot(texts[0], texts[1], "merged");
+    });
+    sync.queueEdit(target, local);
+    await vi.advanceTimersByTimeAsync(12000);
+    if (kind !== "retained") {
+      expect(writes).toEqual([["axis", "B"]]);
+      vi.resetModules();
+      sync = await import("./PreviewEditSync");
+      sync.startPreviewSync();
+      await vi.advanceTimersByTimeAsync(120000);
+      const review = await sync.reviewNoteRecovery(target);
+      expect(writes).toHaveLength(1);
+      if (kind === "replacement") {
+        expect(review.merged).toBeUndefined();
+        return;
+      }
+      expect(review.merged?.rows.map(r => r.text)).toEqual(["axis typing", "external B"]);
+      if (kind === "changed after review") remote = snapshot("A", "newer B", "later");
+      sync.applyNoteRecovery(target, review);
+      await vi.advanceTimersByTimeAsync(6000);
+      if (kind === "changed after review") {
+        expect(writes).toHaveLength(1);
+        expect(sync.pendingMessage(target)).toContain("重新查看差异");
+        expect((await sync.reviewNoteRecovery(target)).merged?.rows.map(r => r.text))
+          .toEqual(["axis typing", "newer B"]);
+        return;
+      }
+    }
+    expect(writes).toEqual([["axis", "B"], ["axis typing", "external B"]]);
+    expect(sync.pendingDraft(target)).toBeUndefined();
+  },
+);
+
 it("pauses after three proven pre-write rejections and retains the note", async () => {
   vi.useFakeTimers();
   const sync = await import("./PreviewEditSync");

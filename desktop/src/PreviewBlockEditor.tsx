@@ -14,6 +14,9 @@ import {
   readSource,
   resolveFromSource,
   refreshPausedCraft,
+  reviewNoteRecovery,
+  noteNeedsReview,
+  applyNoteRecovery,
   type Draft,
   type Row,
 } from "./PreviewEditSync";
@@ -132,6 +135,7 @@ export default function PreviewBlockEditor({
     JSON.stringify([provider, libraryId, documentId, pageId]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [message, setMessage] = useState("");
+  const [review, setReview] = useState<Awaited<ReturnType<typeof reviewNoteRecovery>>>();
   const [pending, setPending] = useState(false);
   const [confirmReload, setConfirmReload] = useState(false);
   const [active, setActive] = useState<string | null>(null);
@@ -188,6 +192,7 @@ export default function PreviewBlockEditor({
         userProfileStorage.removeItem(key);
       }
       setMessage(d.message);
+      setReview(undefined);
     }
     async function pull() {
       clearTimeout(timer);
@@ -297,6 +302,7 @@ export default function PreviewBlockEditor({
       setActive(null);
       history.current = [];
       setMessage("已读取最新来源");
+      setReview(undefined);
     } catch (error) {
       setMessage(String(error));
     } finally {
@@ -360,6 +366,26 @@ export default function PreviewBlockEditor({
           <button onClick={() => setConfirmReload(false)}>保留草稿</button>
         )}
         <div role="status">{message || (!draft ? "正在读取原件…" : "")}</div>
+        {noteNeedsReview(target) && (
+          <button onClick={async () => {
+            try { setReview(await reviewNoteRecovery(target)); }
+            catch (error) { setMessage(String(error)); }
+          }}>查看原件与草稿差异</button>
+        )}
+        {review && (
+          <aside>
+            {review.differences.map(d => <div key={d.paragraph}>
+              <strong>第 {d.paragraph} 段</strong>
+              <p>基线：{d.base ?? "无"}</p><p>原件：{d.remote ?? "无"}</p>
+              <p>本机：{d.local ?? "无"}</p>
+              {review.merged && <p>合并结果：{review.merged.rows[d.paragraph - 1]?.text}</p>}
+            </div>)}
+            {review.merged ? <button onClick={() => {
+              try { applyNoteRecovery(target, review); }
+              catch (error) { setMessage(String(error)); setReview(undefined); }
+            }}>应用此合并结果</button> : <p>文件身份或段落结构已变化，请按上述差异在原件中核对。</p>}
+          </aside>
+        )}
         {draft?.structureConflict && (
           <aside>
             <p>{draft.structureConflict}</p>
