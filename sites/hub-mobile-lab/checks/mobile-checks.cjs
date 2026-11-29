@@ -115,6 +115,30 @@ assert.equal(context.allReviewCards()[0].deck,'test');
 assert.equal(context.st.grades.c1,'困难');
 assert.equal(context.st.drafts['card-c1'],undefined);
 assert.equal(context.cards[0].q,'question');
+
+const libraryTimers = [];
+let libraryBacks = 0;
+context.window = { setTimeout: callback => libraryTimers.push(callback) };
+context.back = () => libraryBacks++;
+assert.equal(context.demoLibrary('craft').state, 'stopped');
+assert.equal(context.demoLibrary('dida365').state, 'reauthorize');
+canSave = false;
+assert.equal(context.updateDemoLibrary('craft', { frequency: '30' }), false);
+assert.equal(context.demoLibrary('craft').frequency, 'inherit');
+canSave = true;
+context.mobileFeatureAction('library-demo-sync', 'craft');
+context.mobileFeatureAction('library-demo-sync', 'craft');
+assert.equal(libraryTimers.length, 1);
+assert.equal(context.demoLibraryStatus(context.demoLibrary('craft')), '正在连接…');
+libraryTimers.shift()();
+assert.equal(context.demoLibrary('craft').state, 'connected');
+assert.equal(context.demoLibrary('craft').documents, 12);
+context.mobileFeatureAction('library-demo-add', 'feishu');
+context.mobileFeatureAction('library-demo-add', 'feishu');
+assert.equal(context.demoLibrary('feishu').state, 'connected');
+assert.equal(context.demoLibraries().length, 3);
+assert.equal(libraryBacks, 1);
+
 async function backupChecks() {
   const data={kind:'hub-mobile-review-demo',version:1,customCards:[{id:'demo-card-extra',q:'question',a:'answer',deck:'test',doc:'d1'}],reviewed:['c1'],grades:{c1:'记得'}};
   const input=payload=>({files:[{size:100,text:async()=>JSON.stringify(payload)}],value:'file'});
@@ -138,6 +162,6 @@ async function backupChecks() {
   const retained=JSON.stringify(context.st);
   await context.restoreReviewBackup(input({...data,reviewed:[],grades:{c1:'困难'}}));
   assert.equal(JSON.stringify(context.st),retained);
-  console.log('PASS: date identity, legacy drafts, capture rollback, tag routing, staged sync/retry/rollback, inbox deduplication/recovery, card edit failure/provenance, backup validation/merge/rollback');
+  console.log('PASS: date identity, legacy drafts, capture rollback, tag routing, staged sync/retry/rollback, library connection/retry/rollback, inbox deduplication/recovery, card edit failure/provenance, backup validation/merge/rollback');
 }
 backupChecks().catch(error=>{console.error(error);process.exitCode=1;});

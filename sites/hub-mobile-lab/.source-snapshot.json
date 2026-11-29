@@ -3,9 +3,9 @@
   "site": "mobile",
   "project_id": "appgprj_6af1d2dc12308191acc37e5566699c2d",
   "site_url": "https://hub-mobile-lab-von11.song02211368537057.chatgpt.site",
-  "source_commit": "c1b12967c72b3f05ce39d095790c25f88f0acccc",
-  "published_version": 32,
-  "deployment_id": "appgdep_6afd1ac2c1d881919ecaceef25a6df96",
+  "source_commit": "766b87e41832c59894603291268ce2cbd2c712e7",
+  "published_version": 33,
+  "deployment_id": "appgdep_6b0b7ef6a0a8819193c592d3f67fa134",
   "files": {
     ".openai/hosting.json": {
       "sha256": "543a776095c0181cc870f784c075ab4f263fb739e3649cd8db74f493fb5b4ca3",
@@ -13,9 +13,9 @@
       "bytes": 106
     },
     "DESIGN.md": {
-      "sha256": "dc1d504055581a741352d39aac00ffae4f23b9292a959d88c6ac7ad34d80d11e",
+      "sha256": "0c619897b0928ac95537fb5e9bd8028d630c0d19a8ea1b955def68e6723462a1",
       "mode": "100644",
-      "bytes": 11853
+      "bytes": 12164
     },
     "PRODUCT.md": {
       "sha256": "625d08288c336b4d82c1d9640ac7f1ebf0f487a1975a8631b29c5c95af71207a",
@@ -43,14 +43,14 @@
       "bytes": 6579
     },
     "checks/mobile-checks.cjs": {
-      "sha256": "066272d5a7554026a4e0d17812d5a6910bfdce3d47f5167d4f1a7f5cb7b960ee",
+      "sha256": "03b81afd64984d5b222b61c6966b120a13122c785ffd9153982114bdf80e6034",
       "mode": "100644",
-      "bytes": 7889
+      "bytes": 9045
     },
     "checks/search-interactions-checks.cjs": {
-      "sha256": "1b8acb1f31856b65add1c888d7b7293bd4d8b477031d77a3c532849a04a6b153",
+      "sha256": "5ef18d681f6a881301254c998fbe60f622d1fa962565933ae8b040eafa3cdc1e",
       "mode": "100644",
-      "bytes": 37294
+      "bytes": 37317
     },
     "checks/task-tools-checks.cjs": {
       "sha256": "644141fd418f71c586a3a34d53b9616ba2b1b847d49ceefa3f0f157cd133db8a",
@@ -68,9 +68,9 @@
       "bytes": 3783
     },
     "checks/workspace-checks.cjs": {
-      "sha256": "8650b65ce5234384cbfb95a8df555d22f9470eea51d0ca3540c59df26dd02fc7",
+      "sha256": "49d13b08ccf6ee3c88b3b8ea42afc23715aa95429634e580d6d2a81611f87860",
       "mode": "100644",
-      "bytes": 8826
+      "bytes": 8849
     },
     "dist/agents-preferences.js": {
       "sha256": "eefaffef84fbefb6227dc5e067c4581cf109ddf012db28d5a11d385fee0ba2ad",
@@ -93,9 +93,9 @@
       "bytes": 38111
     },
     "dist/app.js": {
-      "sha256": "edbcf535d2429ee19054433047d3c9643d95da30229d7d4a210f2f4a9b14a104",
+      "sha256": "e452939770af2a036a7ea4f44a6f3e9b96ea5bfaec400e59aa86f207cf61c479",
       "mode": "100644",
-      "bytes": 66086
+      "bytes": 66911
     },
     "dist/hub.svg": {
       "sha256": "a7229c43b74d0dba3e1441f0d14c62320e441a8c16df9c1f2378f88ffbe172b1",
@@ -103,9 +103,9 @@
       "bytes": 254
     },
     "dist/index.html": {
-      "sha256": "486380af4a684a4a8795e47275bbff411c6f1190f940643f6442a14988fac461",
+      "sha256": "cb05978d96b19e8dd282092513f0d699f9da35744f1138f3d6f2d1cacddd032e",
       "mode": "100644",
-      "bytes": 1720
+      "bytes": 1730
     },
     "dist/journal-feed-tools.js": {
       "sha256": "7f2051ff3a51da56eda688e5747a5325a8559765bd8a5a2b42b778d9c9b4e58b",
@@ -123,9 +123,9 @@
       "bytes": 39873
     },
     "dist/mobile-features.js": {
-      "sha256": "c38c47d5e3cc9e6a0e799040e85bcbcb6fb8bda0d59e019e987ac5f7c6fe4895",
+      "sha256": "3f01476aac9125484200eabbfd1568a6539b294946b03bc98379c34b8c3aaed8",
       "mode": "100644",
-      "bytes": 31139
+      "bytes": 36466
     },
     "dist/mobile-polish.css": {
       "sha256": "a984623585fdd6dddccc93fd2776319bf7ddbe08633b21e4c587571a98a0c74e",
@@ -133,14 +133,14 @@
       "bytes": 10738
     },
     "dist/mobile.js": {
-      "sha256": "678295b54267cf9ec8afe0dd8323e5a16c14795bd82ad571ac53f8c09c729c58",
+      "sha256": "92129f883a05619824d1080875e260b351e94cd57962f720891d41cd40869772",
       "mode": "100644",
-      "bytes": 16367
+      "bytes": 16362
     },
     "dist/style.css": {
-      "sha256": "b97c2863349fd0a517dc86bb5b3f2cc7b575601a79b95888a1e92ce327269b72",
+      "sha256": "fe8088963ae8aef2674cf5760c39e8b5aef9c41ddc5fe23fe41eac6317bb519c",
       "mode": "100644",
-      "bytes": 45279
+      "bytes": 45536
     },
     "dist/task-tools.css": {
       "sha256": "1cc62e833839ffc9263fa3aff185c54234c113e2a789b8b8cf750e49ea1fe697",
@@ -333,5 +333,5 @@
       "bytes": 3301
     }
   },
-  "imported_at": "2026-11-18T03:33:26.971315+00:00"
+  "imported_at": "2026-11-29T01:26:22.729456+00:00"
 }

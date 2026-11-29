@@ -23,7 +23,7 @@ const context = {
 vm.createContext(context);
 const run = code => vm.runInContext(code,context);
 for(const file of ['mobile.js','mobile-features.js','workflows.js','agents-runtime.js','agents-ui.js','task-tools.js','workspace-tools.js'])run(fs.readFileSync('dist/'+file,'utf8'));
-const app=fs.readFileSync('dist/app.js','utf8');
+const app=fs.readFileSync('dist/app.js','utf8').replace(/\r\n/g, '\n');
 assert.ok(app.includes('initAgents();\nsetupMobile();'));
 run(app.slice(0,app.lastIndexOf('initAgents();\nsetupMobile();')));
 context.render=()=>renders++;

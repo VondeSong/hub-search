@@ -74,6 +74,26 @@ it("closes the top capture while preserving an underlying settings layer", async
   expect(setters.setCaptureOpen).toHaveBeenCalledWith(false);
   expect(setters.setSettingsOpen).not.toHaveBeenCalled(); expect(route).not.toHaveBeenCalled();
 });
+it("pops a library detail and its category before closing settings", async () => {
+  const route = vi.fn();
+  await act(async () => root.render(<Harness settingsOpen />));
+  owner.bindRoute(route);
+  await act(async () => owner.openSettingsPage({ category: "libraries" }));
+  await act(async () => owner.openSettingsPage({ category: "libraries", library: { kind: "detail", id: "library" } }));
+  const pop = async () => act(async () => {
+    window.history.back();
+    await new Promise(resolve => setTimeout(resolve, 30));
+  });
+  setters.setSettingsOpen.mockClear();
+  await pop();
+  expect(owner.settingsPage).toEqual({ category: "libraries" });
+  await pop();
+  expect(owner.settingsPage).toBeNull();
+  expect(setters.setSettingsOpen).not.toHaveBeenCalled();
+  await pop();
+  expect(setters.setSettingsOpen).toHaveBeenCalledWith(false);
+  expect(route).not.toHaveBeenCalled();
+});
 it("does not pop the destination when saving replaces the capture entry", async()=>{
   const back=vi.spyOn(window.history,"back"); await act(async()=>root.render(<Harness captureOpen/>));
   window.history.replaceState({hubMobileRoute:"journals"},"");

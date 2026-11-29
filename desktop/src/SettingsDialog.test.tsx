@@ -27,15 +27,21 @@ describe("SettingsDialog accessibility", () => {
     delete (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
   });
 
-  it("offers phone settings without the desktop MCP entry", async () => {
+  it("offers phone settings as grouped navigation", async () => {
+    const openPage = vi.fn();
     await act(async () => root.render(
-      <SettingsDialog mobile canClose category="libraries" onCategoryChange={() => undefined} onClose={() => undefined}>
+      <SettingsDialog mobile canClose category="libraries" onOpenMobilePage={openPage} onCategoryChange={() => undefined} onClose={() => undefined}>
         <div>资料库内容</div>
       </SettingsDialog>,
     ));
-    const options = [...container.querySelectorAll("option")].map((option) => option.value);
-    expect(options).toEqual(["libraries", "cloud", "display", "behavior", "index"]);
-    expect(container.textContent).not.toContain("Obsidian");
+    const rows = [...container.querySelectorAll<HTMLButtonElement>(".mobile-settings-row")];
+    expect(container.querySelector("select")).toBeNull();
+    expect(rows.map(row => row.querySelector("strong")?.textContent)).toContain("云同步");
+    expect(rows.some(row => row.textContent?.includes("AI 与扩展"))).toBe(false);
+    const libraries = rows.find(row => row.querySelector("strong")?.textContent === "资料库");
+    expect(libraries).toBeTruthy();
+    await act(async () => libraries?.click());
+    expect(openPage).toHaveBeenCalledWith({ category: "libraries" });
   });
   it("shows global notices inside the active modal footer", async () => {
     await act(async () => root.render(<SettingsDialog canClose category="codex" onCategoryChange={() => undefined} onClose={() => undefined}><div>设置内容</div></SettingsDialog>));

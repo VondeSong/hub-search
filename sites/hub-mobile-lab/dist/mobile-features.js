@@ -184,6 +184,101 @@ function mobileTagItems(label) {
 function mobileTagRows() {
   return group(allMobileLabels().filter(t => match(t,tagQuery)).map(t => row(t, (Object.values(docs).filter(d=>d.tag===t).length + st.notes.filter(n=>journalTags(n.text).includes(t)).length) + ' 条资料','tag','go:label/tag-'+encodeURIComponent(t))).join(''),'未找到标签。');
 }
+const DEMO_LIBRARY_PROVIDERS = { craft: 'Craft', feishu: '飞书', dida365: '滴答清单' };
+const DEMO_LIBRARY_SEEDS = [
+  { id: 'craft', name: '项目资料', documents: 12, state: 'stopped', frequency: 'inherit' },
+  { id: 'dida365', name: '个人任务', documents: 6, state: 'reauthorize', frequency: 'inherit' }
+];
+const DEMO_LIBRARY_STATES = {
+  connected: '连接可用',
+  stopped: '已停止自动重试',
+  reauthorize: '授权已失效'
+};
+const DEMO_LIBRARY_FREQUENCIES = [
+  ['inherit', '沿用全局（15 分钟）'],
+  ['0', '仅手动同步'],
+  ...[5, 15, 30, 60, 180, 360, 720, 1440].map(minutes =>
+    [String(minutes), minutes < 60 ? minutes + ' 分钟' : minutes / 60 + ' 小时'])
+];
+const syncingDemoLibraries = new Set();
+
+function demoLibraries() {
+  return st.demoLibraryConnections ?? DEMO_LIBRARY_SEEDS;
+}
+
+function demoLibrary(id) {
+  return demoLibraries().find(library => library.id === id);
+}
+
+function demoLibraryStatus(library) {
+  return syncingDemoLibraries.has(library.id) ? '正在连接…' : DEMO_LIBRARY_STATES[library.state];
+}
+
+function librarySettingsPage() {
+  const list = demoLibraries().map(library => row(
+    library.name,
+    [DEMO_LIBRARY_PROVIDERS[library.id], '本地 ' + library.documents + ' 条', demoLibraryStatus(library)].join(' · '),
+    'folder',
+    'go:library-connection/' + library.id
+  )).join('');
+  return section('已连接资料库', group(list, '尚未添加资料库。')) +
+    group(row('添加资料库', '选择来源', 'plus', 'go:library-add')) +
+    '<p class="settings-note">资料库及连接状态均为演示。</p>';
+}
+
+function libraryConnectionPage(id) {
+  const library = demoLibrary(id);
+  if (!library) return missing();
+  const busy = syncingDemoLibraries.has(id);
+  const cached = library.documents
+    ? '本地 ' + library.documents + ' 条缓存仍可查看。'
+    : '本地暂无缓存。';
+  const hint = busy ? '' : library.state === 'stopped' ? '连续同步失败三次。'
+    : library.state === 'reauthorize' ? '重新授权后可继续同步。' : '';
+  const status = '<div class="info' + (!busy && library.state !== 'connected' ? ' warning' : '') + '" role="status">' +
+    '<strong>' + esc(demoLibraryStatus(library)) + '</strong><br>' + esc(hint + cached) + '</div>';
+  const action = library.state === 'reauthorize' ? '重新授权'
+    : library.state === 'stopped' ? '重试同步' : '同步一次';
+  const options = DEMO_LIBRARY_FREQUENCIES.map(([value, label]) =>
+    '<option value="' + value + '"' + (library.frequency === value ? ' selected' : '') + '>' + esc(label) + '</option>'
+  ).join('');
+  return section(DEMO_LIBRARY_PROVIDERS[id], status + '<div class="actions">' +
+      (busy ? '<button type="button" class="btn" disabled>请稍候</button>' : btn(action, 'library-demo-sync:' + id, '', 'sync')) +
+    '</div>') +
+    section('同步设置', group('<label class="setting-switch library-frequency"><strong>同步频率</strong>' +
+      '<select data-library-frequency="' + id + '"' + (busy ? ' disabled' : '') + '>' + options + '</select></label>')) +
+    (!busy && library.state === 'connected'
+      ? '<div class="actions">' + plain('模拟连接中断', 'library-demo-interrupt:' + id) + '</div>' : '') +
+    '<p class="settings-note">此处演示同步和授权流程，无需输入真实凭据。</p>';
+}
+
+function libraryAddPage() {
+  return section('选择来源', group(Object.entries(DEMO_LIBRARY_PROVIDERS).map(([id, name]) =>
+    demoLibrary(id)
+      ? row(name, '已添加 · 查看连接', 'folder', 'go:library-connection/' + id)
+      : row(name, '添加演示资料库', 'plus', 'library-demo-add:' + id)
+  ).join(''))) + '<p class="settings-note">添加会在当前浏览器创建示例连接。</p>';
+}
+
+function updateDemoLibrary(id, patch, notice = '') {
+  return commitMobile(() => {
+    st.demoLibraryConnections = demoLibraries().map(library =>
+      library.id === id ? { ...library, ...patch } : library
+    );
+  }, notice);
+}
+
+function syncDemoLibrary(id) {
+  if (!demoLibrary(id) || syncingDemoLibraries.has(id)) return;
+  const connectionState = st;
+  syncingDemoLibraries.add(id);
+  render();
+  window.setTimeout(() => {
+    syncingDemoLibraries.delete(id);
+    if (st !== connectionState || !updateDemoLibrary(id, { state: 'connected' }, '示例连接已恢复')) render();
+  }, 650);
+}
+
 function deviceSyncPage() {
   const p = syncPreferences(), counts = { pending:0, uploaded:0, written:0, error:0 };
   st.notes.forEach(n => { counts[n.syncState || 'pending']++; });
@@ -254,6 +349,23 @@ function readingManagement(id) {
   sheet('本文管理','<p class="prose">'+esc(item.t)+'</p>'+group(row('正文',st.cache[id]?'已标记离线示例':'可以标记为离线示例','note','reading-cache:'+id)+row('原文出处',item.src+' · 示例未提供真实外链','link','reading-original:'+id)) + (id==='r3'?section('附件',group(sourceRow('d7'))+'<p class="fine">本示例提供 PDF 文字摘录，暂不提供原文件。</p>'):'<p class="fine">这篇示例没有附件。</p>') + '<p class="settings-note">此处演示正文与附件的缓存状态，不能作为实际离线可用的确认。</p>');
 }
 function mobileFeatureAction(action,key) {
+  if (action === 'library-demo-sync') {
+    syncDemoLibrary(key);
+    return true;
+  }
+  if (action === 'library-demo-interrupt') {
+    if (demoLibrary(key) && !syncingDemoLibraries.has(key)) updateDemoLibrary(key, { state: 'stopped' });
+    return true;
+  }
+  if (action === 'library-demo-add') {
+    if (!Object.hasOwn(DEMO_LIBRARY_PROVIDERS, key) || demoLibrary(key)) return true;
+    const saved = commitMobile(() => {
+      st.demoLibraryConnections = [...demoLibraries(),
+        { id: key, name: DEMO_LIBRARY_PROVIDERS[key] + '资料库', documents: 0, state: 'connected', frequency: 'inherit' }];
+    }, '演示资料库已添加');
+    if (saved) back();
+    return true;
+  }
   if (action === 'edit-card') { cardEditSheet(key);return true; }
   if (action === 'journal-reset') { journalQuery='';journalTag='';journalPeriod='all';render();return true; }
   if (action === 'journal-period') { journalPeriod=key;render();return true; }
@@ -292,6 +404,13 @@ document.addEventListener('input',event=>{
 });
 document.addEventListener('change',event=>{
   const el=event.target;
+  if (el.dataset.libraryFrequency) {
+    const id = el.dataset.libraryFrequency;
+    if (demoLibrary(id) && DEMO_LIBRARY_FREQUENCIES.some(([value]) => value === el.value)) {
+      if (!updateDemoLibrary(id, { frequency: el.value }, '同步频率已保存')) render();
+    }
+    return;
+  }
   if(el.id==='quick-photos'||el.id==='quick-files'){void addCaptureAttachments(el);return;}
   if(el.id==='journal-tag'){journalTag=el.value;render();return;}
   if(el.dataset.syncPref){const key=el.dataset.syncPref;commitMobile(()=>{syncPreferences()[key]=el.checked;},'本设备演示偏好已保存');return;}

@@ -1,4 +1,5 @@
 import {
+  ChevronLeft,
   ChevronRight,
   Cloud,
   Database,
@@ -13,11 +14,16 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, ReactNode } from "react";
 import { useOperationStatus } from "./useOperationStatus";
+import type { MobileSettingsPage } from "./useMobileOverlayHistory";
+import "./MobileSettings.css";
 
 export type SettingsCategory = "libraries" | "display" | "behavior" | "codex" | "mcp" | "index" | "cloud";
 
 type SettingsDialogProps = {
   mobile?: boolean;
+  mobilePage?: MobileSettingsPage | null;
+  mobileLibraryTitle?: string;
+  onOpenMobilePage?: (page: MobileSettingsPage) => void;
   externalModalOpen?: boolean;
   canClose: boolean;
   category: SettingsCategory;
@@ -33,6 +39,17 @@ type SettingsCategoryMeta = {
   Icon: ComponentType<{ size?: number; className?: string }>;
   sepAfter?: boolean;
 };
+
+const MOBILE_SETTINGS_COPY: Record<string, [string, string]> = {
+  libraries: ["资料库", "管理来源连接、同步频率和授权"],
+  cloud: ["云同步", "速记、阅读、闪卡与异常重试"],
+  general: ["通用与外观", "页面外观、阅读和操作偏好"],
+  display: ["外观与阅读", "页面底色、字号与阅读偏好"],
+  behavior: ["操作", "调整手机上的操作方式"],
+  index: ["数据管理", "本机数据、缓存与备份"],
+  logs: ["活动与日志", "查看同步记录和异常"],
+};
+const MOBILE_SETTINGS_PREFERENCES = ["general", "display", "behavior"];
 
 const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
   {
@@ -214,6 +231,9 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
 
 export function SettingsDialog({
   mobile = false,
+  mobilePage = null,
+  mobileLibraryTitle,
+  onOpenMobilePage,
   externalModalOpen = false,
   canClose,
   category,
@@ -346,47 +366,53 @@ export function SettingsDialog({
   }, []);
 
   if (mobile) {
+    const mobileTitle = mobilePage?.library?.kind === "connect" ? "添加或重新连接资料库"
+      : mobilePage ? mobileLibraryTitle || MOBILE_SETTINGS_COPY[category]?.[0] || activeMeta.label
+      : "设置";
+    const mobileGroups = [
+      ["数据", categories.filter(({ value }) => !MOBILE_SETTINGS_PREFERENCES.includes(value))],
+      ["偏好", categories.filter(({ value }) => MOBILE_SETTINGS_PREFERENCES.includes(value))],
+    ] as const;
     return (
       <div ref={overlayRef} className="connection-overlay settings-overlay">
         <section
           ref={dialogRef}
-          className="connection-card space-settings"
+          className="connection-card space-settings mobile-settings-shell"
           data-category={category}
           role="dialog"
           aria-modal="true"
           aria-labelledby="settings-dialog-title"
           tabIndex={-1}
         >
-          <button className="modal-close" onClick={onClose} disabled={!canClose} aria-label="关闭"><X size={18} /></button>
-          <div className="settings-brand"><img className="hub-mark" src="/icons/hub.png" srcSet="/icons/hub@2x.png 2x" alt="" /><h2 id="settings-dialog-title">Hub 设置</h2></div>
-          <p>管理资料库、软件数据与同步，调整阅读和操作习惯。</p>
-          <div className="settings-layout">
-            <nav className="settings-category-tabs" aria-label="设置分类">
-              {categories.map(({ value, label }) => (
-                <button
-                  key={value}
-                  className={category === value ? "active" : ""}
-                  aria-current={category === value ? "page" : undefined}
-                  onClick={() => onCategoryChange(value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </nav>
-            <label className="mobile-settings-category-picker">
-              <span>设置分类</span>
-              <select
-                value={category}
-                aria-label="设置分类"
-                onChange={(event) => onCategoryChange(event.target.value as SettingsCategory)}
-              >
-                {categories.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
-            <div ref={contentRef} className="settings-detail" role="region" aria-label={activeMeta.label} tabIndex={0}>
+          <header className="mobile-settings-bar">
+            <button className={mobilePage ? undefined : "mobile-settings-close"} type="button" onClick={onClose} disabled={!canClose} aria-label={mobilePage ? "返回" : "关闭"}>
+              {mobilePage ? <ChevronLeft size={22} aria-hidden="true" /> : <X size={18} aria-hidden="true" />}
+            </button>
+            <h2 id="settings-dialog-title">{mobileTitle}</h2>
+          </header>
+          {mobilePage ? (
+            <div ref={contentRef} key={mobileTitle} className="settings-detail mobile-settings-scroll" role="region" aria-label={mobileTitle} tabIndex={0}>
               {children}
             </div>
-          </div>
+          ) : (
+            <nav className="mobile-settings-scroll" aria-label="设置分类">
+              {mobileGroups.map(([name, group]) => group.length > 0 && (
+                <section key={name} className="mobile-settings-section" aria-label={name}>
+                  <h3>{name}</h3>
+                  <div className="mobile-settings-group">
+                    {group.map(({ value, label, desc, Icon }) => {
+                      const [title, description] = MOBILE_SETTINGS_COPY[value] ?? [label, desc];
+                      return <button type="button" key={value} className="mobile-settings-row" onClick={() => onOpenMobilePage?.({ category: value })}>
+                        <span className="mobile-settings-row-icon"><Icon size={17} aria-hidden="true" /></span>
+                        <span className="mobile-settings-row-copy"><strong>{title}</strong><small>{description}</small></span>
+                        <ChevronRight size={16} aria-hidden="true" />
+                      </button>;
+                    })}
+                  </div>
+                </section>
+              ))}
+            </nav>
+          )}
           <footer className={`settings-operation-status${operationStatus ? ` ${operationStatus.tone}` : ""}`} role={operationStatus?.tone === "error" ? "alert" : "status"} aria-label="操作状态">
             {operationStatus && <span title={operationStatus.text}>{operationStatus.text}</span>}
           </footer>

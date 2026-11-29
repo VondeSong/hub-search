@@ -7,6 +7,8 @@ import type { ManagedSpacesSection } from "./ManagedSpacesSection";
 import type { SettingsCategory } from "./SettingsDialog";
 import type { SettingsConnectionsSection } from "./SettingsConnectionsSection";
 import type { StorageSyncSettingsSection } from "./StorageSyncSettingsSection";
+import { MobileSettingsLibraries } from "./MobileSettingsLibraries";
+import type { MobileSettingsPage } from "./useMobileOverlayHistory";
 
 const LazyBehaviorSettingsSection = lazy(() => import("./BehaviorSettingsSection").then((module) => ({ default: module.BehaviorSettingsSection })));
 const LazyDisplaySettingsSection = lazy(() => import("./DisplaySettingsSection").then((module) => ({ default: module.DisplaySettingsSection })));
@@ -20,6 +22,8 @@ const LazyCloudSyncSettingsSection = lazy(() => import("./CloudSyncSettingsSecti
 
 export type SettingsContentProps = {
   category: SettingsCategory;
+  mobilePage?: MobileSettingsPage | null;
+  onOpenMobilePage?: (page: MobileSettingsPage) => void;
   managedSpaces: ComponentProps<typeof ManagedSpacesSection>;
   storageSync: ComponentProps<typeof StorageSyncSettingsSection>;
   display: ComponentProps<typeof DisplaySettingsSection>;
@@ -30,6 +34,8 @@ export type SettingsContentProps = {
 
 export function SettingsContent({
   category,
+  mobilePage,
+  onOpenMobilePage,
   managedSpaces,
   storageSync,
   display,
@@ -40,11 +46,31 @@ export function SettingsContent({
   const visitedCategories = useRef(new Set<SettingsCategory>());
   visitedCategories.current.add(category);
   const visited = visitedCategories.current;
+  const mobileLibrary = mobilePage?.library;
+  const libraryDetail = mobileLibrary?.kind === "detail" ? mobileLibrary.id : null;
+  const mobileLibraryList = mobilePage?.category === "libraries" && !mobileLibrary;
+  const managed = libraryDetail === null ? managedSpaces.spaces : managedSpaces.spaces.filter(space => space.id === libraryDetail);
 
   return (
     <>
-      {visited.has("libraries") && <Suspense fallback={<CategoryLoading category="libraries" />}>
-        <LazyManagedSpacesSection {...managedSpaces} />
+      {mobileLibraryList && <MobileSettingsLibraries
+        spaces={managedSpaces.spaces}
+        indexStatus={managedSpaces.indexStatus}
+        libraryRuntime={managedSpaces.libraryRuntime}
+        renderLibraryIcon={managedSpaces.renderLibraryIcon}
+        onOpen={id => onOpenMobilePage?.({ category: "libraries", library: { kind: "detail", id } })}
+        onAdd={() => onOpenMobilePage?.({ category: "libraries", library: { kind: "connect" } })}
+      />}
+      {visited.has("libraries") && (!mobilePage || libraryDetail !== null) && <Suspense fallback={<CategoryLoading category="libraries" />}>
+        {libraryDetail !== null && managed.length === 0
+          ? <p className="mobile-settings-note" role="status">此资料库已移除。</p>
+          : <LazyManagedSpacesSection
+              {...managedSpaces}
+              spaces={managed}
+              mobileDetail={libraryDetail !== null}
+              onReconnect={libraryDetail === null ? undefined : space =>
+                onOpenMobilePage?.({ category: "libraries", library: { kind: "connect", provider: space.provider } })}
+            />}
       </Suspense>}
       <div className="background-settings settings-content-panels">
         {visited.has("cloud") && <Suspense fallback={<CategoryLoading category="cloud" />}>
@@ -69,8 +95,8 @@ export function SettingsContent({
           />
         </Suspense>}
       </div>
-      {visited.has("libraries") && <Suspense fallback={<CategoryLoading category="libraries" />}>
-        <LazySettingsConnectionsSection {...connections} />
+      {visited.has("libraries") && (!mobilePage || mobileLibrary?.kind === "connect") && <Suspense fallback={<CategoryLoading category="libraries" />}>
+        <LazySettingsConnectionsSection {...connections} preferredProvider={mobileLibrary?.kind === "connect" ? mobileLibrary.provider : undefined} />
       </Suspense>}
     </>
   );

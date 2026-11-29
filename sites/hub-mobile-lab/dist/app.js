@@ -77,8 +77,8 @@ const detail=(t,badge,body)=>'<article class="detail">'+badge+'<h1>'+esc(t)+'</h
 const sourceRow=(id)=>row(docs[id].t,docs[id].s+' · '+docs[id].tag,'note','go:doc/'+id);
 const routes={future:'后续功能',deck:'牌组', 'collab-sync':'协作同步演示',search:'搜索',browse:'浏览',tasks:'任务',review:'复习',insights:'洞察',reading:'阅读',favorites:'收藏',recent:'最近浏览',logs:'日志',tags:'标签',libraries:'资料库',settings:'设置',sync:'同步状态',agent:'助手',agents:'助手','agent-chat':'助手对话','agent-connection':'云端连接',requests:'更新请求',request:'请求详情',guide:'功能梳理',doc:'资料详情',article:'阅读详情',task:'任务详情',finding:'发现详情','journal-search':'搜索日志','journal-select':'选择笔记','journal-edit':'编辑日志','journal-record':'日志详情',capture:'快速记录',recap:'阶段回顾',works:'工作与专题',work:'工作详情',saved:'日志',label:'标签详情',study:'牌组复习',appearance:'外观与阅读'};
 const parent={future:'settings',deck:'review','collab-sync':'future',reading:'browse',favorites:'browse',recent:'browse',logs:'browse',tags:'browse',libraries:'browse',settings:'browse',sync:'browse',agent:'browse',agents:'browse','agent-chat':'agents','agent-connection':'agents',requests:'insights',request:'insights',guide:'browse',doc:'browse',article:'browse',task:'tasks',finding:'insights',recap:'insights','journal-search':'logs','journal-select':'logs','journal-edit':'logs','journal-record':'logs',capture:'browse',works:'browse',work:'browse',saved:'browse',label:'browse',study:'review',appearance:'browse'};
-Object.assign(routes,{connections:'连接总览',note:'本地笔记',card:'闪卡详情',widgets:'小组件预览'});
-Object.assign(parent,{insights:'browse',connections:'browse',note:'browse',card:'review',agent:'agents',widgets:'settings'});
+Object.assign(routes,{connections:'连接总览',note:'本地笔记',card:'闪卡详情',widgets:'小组件预览','library-settings':'资料库','library-connection':'资料库详情','library-add':'添加资料库'});
+Object.assign(parent,{insights:'browse',connections:'browse',note:'browse',card:'review',agent:'agents',widgets:'settings','library-settings':'settings','library-connection':'library-settings','library-add':'library-settings'});
 let activeRoute='', scrolls={}, sheets=new Map(), sheetSerial=0;
 const tabFor=p=>{let cursor=p;for(let i=0;i<5;i++){if(navs.some(x=>x[0]===cursor))return cursor;cursor=parent[cursor]}return 'browse'};
 history.scrollRestoration='manual';
@@ -305,6 +305,9 @@ function content(p,id){
  case 'label':{const t=labelFromRoute(id);return t?intro(t,'具有此标签的资料与速记。')+section('资料',group(mobileTagItems(t))):missing()}
 
  case 'libraries':return workspaceLibrariesPage();case 'connections':return workspaceConnectionsPage();
+ case 'library-settings':return librarySettingsPage();
+ case 'library-connection':return libraryConnectionPage(id);
+ case 'library-add':return libraryAddPage();
  case 'sync':return deviceSyncPage();case 'collab-sync':return syncPage();case 'future':return futurePage();case 'deck':return deckPage(id);
  case 'settings':return settingsPage();case 'appearance':return appearancePage();case 'widgets':return widgetPreviewPage();
  default:return missing();
@@ -317,7 +320,9 @@ function render(restore=false){
  if(activeRoute!==key){workspaceRememberOpened(key);if(p!=='search')workspaceSearchActive=false;}
  activeRoute=key;document.body.dataset.view=p;
  const isStudy=p==='study'&&allReviewCards().some(c=>(st.studyDeck==='全部'||c.deck===st.studyDeck)&&!st.reviewed.includes(c.id));
- document.body.classList.toggle('focus-session',isStudy);$('#tabs').hidden=isStudy||p==='agent-chat'||p==='widgets'||['logs','journal-search','journal-select','journal-edit','journal-record'].includes(p);
+ const settingsPageActive=['settings','library-settings','library-connection','library-add'].includes(p) ||
+   (['sync','connections','appearance'].includes(p) && history.state?.from==='settings');
+ document.body.classList.toggle('focus-session',isStudy);$('#tabs').hidden=isStudy||settingsPageActive||p==='agent-chat'||p==='widgets'||['logs','journal-search','journal-select','journal-edit','journal-record'].includes(p);
  const brand='<span class="brand">Hub <span class="sample-label">示例资料</span></span>';
  if(isTab||p==='agent')$('#header').innerHTML=mobileRootHeader(p==='agent'?'agents':p);
  else if(['agent-chat','agent-connection'].includes(p))$('#header').innerHTML=agentsHeader(p,id);
@@ -328,6 +333,7 @@ function render(restore=false){
  else if(p==='journal-edit')$('#header').innerHTML=journalEditorHeader(id);
  else if(p==='journal-record')$('#header').innerHTML=iconBtn('返回日志','back','back')+'<span class="top-title">日志详情</span>'+iconBtn('记录操作','journal-menu:'+id,'more');
  else if(p==='widgets')$('#header').innerHTML=plain('返回 Hub','back','back')+brand+iconBtn('添加到手机的说明','widget-help','info');
+ else if(settingsPageActive)$('#header').innerHTML=iconBtn('返回','back','back')+'<h1 class="top-title">'+esc(p==='library-connection'?(demoLibrary(id)?.name||routes[p]):routes[p])+'</h1><span class="icon-btn" aria-hidden="true"></span>';
  else if(p==='doc'||p==='note')$('#header').innerHTML=iconBtn('返回','back','back')+'<span class="top-title">'+(p==='note'?'本地笔记':'资料')+'</span><div class="top-actions">'+iconBtn('资料出处','doc-source:'+id,'link')+iconBtn('更多操作','doc-tools:'+id,'more')+'</div>';
  else $('#header').innerHTML=iconBtn('返回','back','back')+'<h1 class="top-title">'+routes[p]+'</h1>'+iconBtn('快速速记','quick-capture:note','plus');
  const selected=['agent','agents','agent-chat','agent-connection'].includes(p)?'agents':isTab?p:history.state?.tab||tabFor(p);

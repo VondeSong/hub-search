@@ -210,15 +210,6 @@ function AppContent() {
     return () => window.removeEventListener("hub:open-codex-settings", openCodexSettings);
   }, [runtimeCapabilities.mobile]);
 
-  useEffect(() => {
-    const openCloudSettings = () => {
-      setSettingsCategory("cloud");
-      setShowConnection(true);
-    };
-    window.addEventListener("hub:open-cloud-sync-settings", openCloudSettings);
-    return () => window.removeEventListener("hub:open-cloud-sync-settings", openCloudSettings);
-  }, []);
-
   const [pendingTaskTarget, setPendingTaskTarget] = useState<{ taskId: string; libraryId: string; insightId?: string } | null>(null);
   const [pendingInsightId, setPendingInsightId] = useState<string>("");
   const moduleQueries = useRef<Partial<Record<DesktopSidebarView, string>>>({});
@@ -335,12 +326,30 @@ const { results, searching, resultsCurrent, selectedIndex, setSelectedIndex } = 
   const { mcpUrl,setMcpUrl,craftApiUrl,setCraftApiUrl,craftApiKey,setCraftApiKey,obsidianPath,setObsidianPath,connectingAction,connectionError,setConnectionError,connectionErrorProvider,setConnectionErrorProvider,feishuAppId,setFeishuAppId,feishuAppSecret,setFeishuAppSecret,feishuAuthorization,setFeishuAuthorization,selectedFeishuSpaceIds,setSelectedFeishuSpaceIds,feishuBitableUrl,setFeishuBitableUrl,feishuBitableSourceId,setFeishuBitableSourceId,connect,saveCraftApiConnection,connectDida365,connectFeishu,addSelectedFeishuSpaces,addFeishuBitable,addObsidian } = useLibraryConnections({ ready, spaces, registryError, reloadSpaces, refreshStatus, libraryManagement, selectOnlyLibrary, selectLibraries, searchInput, showOperationStatus });
   const { editingExclusions,setEditingExclusions,exclusionDraft,setExclusionDraft,savingExclusions,renamingLibraryId,setRenamingLibraryId,libraryNameDraft,setLibraryNameDraft,iconCrop,setIconCrop,relocatingLibraryId,relocateObsidian,removeSpace,editExclusions,saveExclusions,updateLibraryIcon,resetLibraryIcon,beginRenameLibrary,saveLibraryName,commitLibraryIcon } = useManagedLibraryOperations({ libraryManagement, reloadSpaces, refreshStatus, removeLibrarySelection, setConnectionError, setConnectionErrorProvider, setMaintenanceMessage });
   useEffect(() => { if (connectionError) showOperationStatus(connectionError, "error", 10000); }, [connectionError, showOperationStatus]);
-  const { openFlashcards: openStandaloneFlashcards, closeFlashcards: closeStandaloneFlashcards, openPreview: openMobilePreview, closePreview: closeMobilePreview, bindRoute: bindMobileRoute, openRouteFromPreview, openRouteFromFlashcards } = useMobileOverlayHistory({
+  const {
+    openFlashcards: openStandaloneFlashcards, closeFlashcards: closeStandaloneFlashcards,
+    openPreview: openMobilePreview, closePreview: closeMobilePreview, bindRoute: bindMobileRoute,
+    openRouteFromPreview, openRouteFromFlashcards, settingsPage: mobileSettingsPage,
+    openSettingsPage: openMobileSettingsPage, backSettingsPage: backMobileSettingsPage,
+  } = useMobileOverlayHistory({
     enabled: isMobileLayout, filtersOpen, settingsOpen: showConnection, captureOpen: quickCaptureOpen, setCaptureOpen: setQuickCaptureOpen,
     setFiltersOpen, setSettingsOpen: setShowConnection, setPreviewOpen: setMobilePreviewOpen,
     setFlashcardsOpen: setFlashcardsStandaloneOpen, setSelectedTag: setSelectedSidebarTag,
     consumeSearchBack: mobileSearch.consumeBack,
   });
+  const openSettingsCategory = useCallback((category: SettingsCategory) => {
+    if (isMobileLayout) {
+      openMobileSettingsPage({ category });
+      return;
+    }
+    setSettingsCategory(category);
+    setShowConnection(true);
+  }, [isMobileLayout, openMobileSettingsPage]);
+  useEffect(() => {
+    const openCloudSettings = () => openSettingsCategory("cloud");
+    window.addEventListener("hub:open-cloud-sync-settings", openCloudSettings);
+    return () => window.removeEventListener("hub:open-cloud-sync-settings", openCloudSettings);
+  }, [openSettingsCategory]);
   const initialLibrariesPresented = useRef(false);
   useEffect(() => { if (!ready || initialLibrariesPresented.current) return; initialLibrariesPresented.current = true; setShowConnection((!isMobileLayout && spaces.length === 0) || Boolean(registryError)); }, [ready, registryError, spaces.length, isMobileLayout]);
 
@@ -1110,9 +1119,8 @@ useEffect(() => {
   }, [pushMobileRoute]);
 
   const openDesktopLibraryManagement = useCallback(() => {
-    setSettingsCategory("libraries");
-    setShowConnection(true);
-  }, []);
+    openSettingsCategory("libraries");
+  }, [openSettingsCategory]);
 
   const openPinnedLibrary = useCallback((libraryId: string) => {
     setFlashcardsStandaloneOpen(false);
@@ -1376,8 +1384,11 @@ useEffect(() => {
         }}/> : undefined,
     },
   };
+  const mobileSettingsLibraryId = mobileSettingsPage?.library?.kind === "detail" ? mobileSettingsPage.library.id : null;
   const settingsContentProps: SettingsContentProps = {
-    category: settingsCategory,
+    category: (isMobileLayout ? mobileSettingsPage?.category : null) ?? settingsCategory,
+    mobilePage: isMobileLayout ? mobileSettingsPage : null,
+    onOpenMobilePage: openMobileSettingsPage,
     managedSpaces: {
       allowVaultExport: runtimeCapabilities.localVault,
       spaces,
@@ -1510,7 +1521,8 @@ useEffect(() => {
   };
   const openCaptureSyncSettings = () => {
     if (window.history.state?.hubQuickCapture) window.history.replaceState({ hubMobileRoute: window.history.state.hubMobileRoute || "browse", hubSettings: true }, "");
-    setQuickCaptureOpen(false); setSettingsCategory("cloud"); setShowConnection(true);
+    setQuickCaptureOpen(false);
+    openSettingsCategory("cloud");
   };
   const availableLibraryIds = new Set(spaces.map(space => space.id));
   const effectiveMobileLibraryIds = selectedLibraryIds === null
@@ -1519,7 +1531,7 @@ useEffect(() => {
   const mobileSpaceActions = {
     onLibraries: () => setFiltersOpen(true),
     onConnections: () => setShowConnectionSheet(true),
-    onAppearance: () => { setSettingsCategory("display"); setShowConnection(true); },
+    onAppearance: () => openSettingsCategory("display"),
   };
   const mobileAgentsScopeLabel = effectiveMobileLibraryIds === null
     ? "全部资料库"
@@ -1546,7 +1558,7 @@ useEffect(() => {
     mobileHeader: showMobileHeader ? <MobileHeader connection={linkStatus} title={flashcardsActive?"复习":mobileConnectionsOpen?"连接总览":mobileBrowseOpen?"浏览":({home:"搜索",tasks:"任务",collections:"阅读",favorites:"收藏",history:"最近浏览",tags:"标签",insights:"洞察"} as {[key:string]:string})[desktopSidebarView]} onBack={!flashcardsActive && ((!["home", "tasks"].includes(desktopSidebarView) && !mobileBrowseOpen) || mobileConnectionsOpen) ? () => window.history.state?.hubMobileRoute ? window.history.back() : navigateMobile("browse") : undefined} onSettings={() => setShowConnection(true)} spaceActions={mobileSpaceActions} /> : undefined,
     style: shellStyle,
     startWindowDrag,
-    mainContent: isMobileLayout && mobileAgentsOpen && !flashcardsActive ? <Suspense fallback={<div className="workspace-lazy-loading">正在打开助手…</div>}><LazyCloudAgents openRecentOnEntry onClose={closeMobileAgents} selectedLibraryIds={effectiveMobileLibraryIds} scopeLabel={mobileAgentsScopeLabel} onOpenScope={() => setFiltersOpen(true)} onOpenJournal={id => { setJournalTarget(id); pushMobileRoute("journals"); }} onOpenTask={id => { window.history.pushState({ hubMobileRoute: "tasks", hubInsightTask: id }, ""); applyMobileRoute("tasks"); }} headerActions={<MobileHeaderControls connection={linkStatus} onSettings={() => setShowConnection(true)} spaceActions={mobileSpaceActions} />} /></Suspense> : isMobileLayout && mobileConnectionsOpen && !flashcardsActive ? <MobileConnections onContent={() => { setSettingsCategory("cloud"); setShowConnection(true); }} onAgents={() => navigateMobile("agents")} /> : isMobileLayout && mobileBrowseOpen && !flashcardsActive ? <MobileBrowse
+    mainContent: isMobileLayout && mobileAgentsOpen && !flashcardsActive ? <Suspense fallback={<div className="workspace-lazy-loading">正在打开助手…</div>}><LazyCloudAgents openRecentOnEntry onClose={closeMobileAgents} selectedLibraryIds={effectiveMobileLibraryIds} scopeLabel={mobileAgentsScopeLabel} onOpenScope={() => setFiltersOpen(true)} onOpenJournal={id => { setJournalTarget(id); pushMobileRoute("journals"); }} onOpenTask={id => { window.history.pushState({ hubMobileRoute: "tasks", hubInsightTask: id }, ""); applyMobileRoute("tasks"); }} headerActions={<MobileHeaderControls connection={linkStatus} onSettings={() => setShowConnection(true)} spaceActions={mobileSpaceActions} />} /></Suspense> : isMobileLayout && mobileConnectionsOpen && !flashcardsActive ? <MobileConnections onContent={() => openSettingsCategory("cloud")} onAgents={() => navigateMobile("agents")} /> : isMobileLayout && mobileBrowseOpen && !flashcardsActive ? <MobileBrowse
       favoriteCount={favoriteResults.length}
       historyCount={viewHistory.length}
       journalCount={journalDates.length}
@@ -1583,7 +1595,7 @@ useEffect(() => {
       initialItemKey={moduleTarget?.kind==="reading"?moduleTarget.id:undefined}
       initialQuery={moduleTarget?.query} initialContext={moduleTarget?.context}
       onSearchTargetHandled={clearModuleTarget}
-      onOpenLibrarySettings={() => { setSettingsCategory("libraries"); setShowConnection(true); }}
+      onOpenLibrarySettings={() => openSettingsCategory("libraries")}
       onToggleDesktopSidebar={!isMobileLayout ? () => changeDesktopSidebarSetting(!desktopSidebarEnabled) : undefined}
     /></Suspense> : tasksActive ? <Suspense fallback={<div className="workspace-lazy-loading">正在打开任务…</div>}><LazyTaskWorkspace
       mobileTarget={mobileTaskTarget} onBackToInsight={()=>window.history.back()}
@@ -1726,18 +1738,21 @@ useEffect(() => {
     settingsDialog: <>
       {isMobileLayout && <JournalVoiceHost onOpen={() => setQuickCaptureOpen(false)} />}
       {isMobileLayout && showConnectionSheet && <MobileConnectionSheet onClose={() => setShowConnectionSheet(false)} onStatus={setLinkStatus}
-        onContent={() => {setShowConnectionSheet(false);setSettingsCategory("cloud");setShowConnection(true);}}
+        onContent={() => { setShowConnectionSheet(false); openSettingsCategory("cloud"); }}
         onAgents={() => {setShowConnectionSheet(false);navigateMobile("agents");}}/>}
       {isMobileLayout && quickCaptureOpen && <Suspense fallback={null}><LazyMobileQuickCapture citation={captureCitation} onClose={() => {setQuickCaptureOpen(false);setCaptureCitation("");}} onSaved={savedMobileCapture} onSyncSettings={openCaptureSyncSettings} /></Suspense>}
       {showConnection ? (
       <Suspense fallback={<div className="connection-overlay"><div className="settings-lazy-loading">正在打开设置…</div></div>}>
         <LazySettingsDialog
           mobile={isMobileLayout}
+          mobilePage={mobileSettingsPage}
+          mobileLibraryTitle={mobileSettingsLibraryId === null ? undefined : spaces.find(space => space.id === mobileSettingsLibraryId)?.name}
+          onOpenMobilePage={openMobileSettingsPage}
           canClose={!iconCrop}
           externalModalOpen={Boolean(iconCrop)}
-          category={settingsCategory}
+          category={settingsContentProps.category}
           onCategoryChange={setSettingsCategory}
-          onClose={() => setShowConnection(false)}
+          onClose={isMobileLayout ? backMobileSettingsPage : () => setShowConnection(false)}
         >
           <LazySettingsContent {...settingsContentProps} />
           {iconCrop && <LibraryIconCrop source={iconCrop.source} name={iconCrop.space.name} onCancel={()=>setIconCrop(null)} onSave={iconSvg => commitLibraryIcon(iconCrop.space, iconSvg)}/>}

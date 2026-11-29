@@ -399,6 +399,11 @@ body[data-view="study"] .page-heading h1 { font-size: 26px; }
 .setting-switch strong { font-size: 15px; font-weight: 600; }
 .setting-switch small { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .group > .setting-switch { border-radius: 0; }
+.library-frequency { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
+.library-frequency select { min-width: 0; width: 100%; min-height: 44px; }
+@media (max-width: 350px) {
+  .library-frequency { grid-template-columns: 1fr; gap: 8px; }
+}
 .setting-switch + .setting-switch { border-top: 1px solid var(--line-soft); }
 .setting-switch input[type="checkbox"] { -webkit-appearance: none; appearance: none; flex: 0 0 46px; width: 46px; height: 28px; margin: 0; border: 1px solid transparent; border-radius: 20px; cursor: pointer; background: radial-gradient(circle at 13px 13px, var(--surface-raised) 0 10px, transparent 10.7px), var(--line); }
 .setting-switch input[type="checkbox"]:checked { background: radial-gradient(circle at 31px 13px, var(--button-ink) 0 10px, transparent 10.7px), var(--blue); }

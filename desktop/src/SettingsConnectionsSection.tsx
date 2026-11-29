@@ -32,6 +32,7 @@ type FeishuAuthorizationSummary = {
 };
 
 type SettingsConnectionsSectionProps = {
+  preferredProvider?: Provider;
   runtimeCapabilities: RuntimeCapabilities;
   spaces: LibrarySummary[];
   feishuAuthorization: FeishuAuthorizationSummary | null;
@@ -67,6 +68,7 @@ type SettingsConnectionsSectionProps = {
 };
 
 export function SettingsConnectionsSection({
+  preferredProvider,
   runtimeCapabilities,
   spaces,
   feishuAuthorization,
@@ -110,8 +112,8 @@ export function SettingsConnectionsSection({
   const connectedFeishuSpaces = spaces.filter((space) => space.provider === "feishu" && space.connected && !space.location?.includes("/base/"));
   return (
     <div className="settings-connections settings-category libraries">
-      <div className="settings-connections-heading"><h3>添加或重新连接资料库</h3><p>选择软件展开填写，已输入的内容会保留。</p></div>
-      <ConnectionGroup provider="feishu" label="飞书" description="文档、知识库与多维表格" busy={connectingAction === "feishu" || connectingAction === "feishuBitable"}>
+      {!preferredProvider && <div className="settings-connections-heading"><h3>添加或重新连接资料库</h3><p>选择软件展开填写，已输入的内容会保留。</p></div>}
+      {(!preferredProvider || preferredProvider === "feishu") && <ConnectionGroup provider="feishu" label="飞书" description="文档、知识库与多维表格" busy={connectingAction === "feishu" || connectingAction === "feishuBitable"} open={preferredProvider === "feishu"}>
       {policy("feishu")}
       <FeishuLibraryConnectionSection
         mobile={runtimeCapabilities.mobile}
@@ -140,8 +142,8 @@ export function SettingsConnectionsSection({
         addFeishuBitable={addFeishuBitable}
         contentPolicy={policies.feishu}
       />
-      </ConnectionGroup>
-      <ConnectionGroup provider="dida365" label="滴答清单" description="项目、任务与检查项" busy={connectingAction === "dida365"}>
+      </ConnectionGroup>}
+      {(!preferredProvider || preferredProvider === "dida365") && <ConnectionGroup provider="dida365" label="滴答清单" description="项目、任务与检查项" busy={connectingAction === "dida365"} open={preferredProvider === "dida365"}>
       {policy("dida365")}
       <DidaConnectionSection
         mobile={runtimeCapabilities.mobile}
@@ -150,8 +152,8 @@ export function SettingsConnectionsSection({
         connectDida365={connectDida365}
         contentPolicy={policies.dida365}
       />
-      </ConnectionGroup>
-      {runtimeCapabilities.localVault && <ConnectionGroup provider="obsidian" label="Obsidian" description="本地 Markdown 资料库" busy={connectingAction === "obsidian"}>
+      </ConnectionGroup>}
+      {!preferredProvider && runtimeCapabilities.localVault && <ConnectionGroup provider="obsidian" label="Obsidian" description="本地 Markdown 资料库" busy={connectingAction === "obsidian"}>
       {policy("obsidian")}
       <ObsidianConnectionSection
         obsidianPath={obsidianPath}
@@ -161,7 +163,7 @@ export function SettingsConnectionsSection({
         addObsidian={addObsidian}
         contentPolicy={policies.obsidian}
       /></ConnectionGroup>}
-      <ConnectionGroup provider="craft" label="Craft" description="空间页面与附件" busy={connectingAction === "craft"}>
+      {(!preferredProvider || preferredProvider === "craft") && <ConnectionGroup provider="craft" label="Craft" description="空间页面与附件" busy={connectingAction === "craft"} open={preferredProvider === "craft"}>
       {policy("craft")}
       <CraftConnectionSection
         mobile={runtimeCapabilities.mobile}
@@ -177,13 +179,13 @@ export function SettingsConnectionsSection({
         saveCraftApiConnection={saveCraftApiConnection}
         contentPolicy={policies.craft}
       />
-      </ConnectionGroup>
+      </ConnectionGroup>}
     </div>
   );
 }
 
-function ConnectionGroup({ provider, label, description, busy, children }: { provider: Provider; label: string; description: string; busy: boolean; children: ReactNode }) {
-  return <details className="provider-connection-card" name="settings-library-connections" data-provider={provider}>
+function ConnectionGroup({ provider, label, description, busy, open, children }: { provider: Provider; label: string; description: string; busy: boolean; open?: boolean; children: ReactNode }) {
+  return <details className="provider-connection-card" name="settings-library-connections" data-provider={provider} open={open || undefined}>
     <summary>
       <LibraryIcon provider={provider} name={label} />
       <span className="provider-connection-heading"><strong>{label}</strong><small>{description}</small></span>

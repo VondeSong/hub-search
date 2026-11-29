@@ -95,7 +95,7 @@ function fixture(saved = {}) {
   vm.createContext(context);
   const run = code => vm.runInContext(code, context);
   for (const file of ['mobile.js', 'mobile-features.js', 'workflows.js', 'agents-runtime.js', 'agents-ui.js', 'task-tools.js', 'workspace-tools.js']) run(read(file));
-  const app = read('app.js'), startup = app.lastIndexOf('initAgents();\nsetupMobile();');
+  const app = read('app.js').replace(/\r\n/g, '\n'), startup = app.lastIndexOf('initAgents();\nsetupMobile();');
   assert.ok(startup >= 0, 'find the full-app startup boundary, without executing its browser lifecycle');
   run(app.slice(0, startup));
   context.render = () => state.renders++;

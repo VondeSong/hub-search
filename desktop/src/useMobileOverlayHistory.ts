@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Provider } from "./ProviderLabels";
+import type { SettingsCategory } from "./SettingsDialog";
+
+export type MobileSettingsPage = {
+  category: SettingsCategory;
+  library?: { kind: "detail"; id: string } | { kind: "connect"; provider?: Provider };
+};
 
 type Options = {
   enabled: boolean; filtersOpen: boolean; settingsOpen: boolean;
@@ -11,6 +18,7 @@ type Options = {
 /** One owner for temporary mobile history entries and their exit/popstate rules. */
 export function useMobileOverlayHistory(options: Options) {
   const latest = useRef(options); latest.current = options;
+  const [settingsPage, setSettingsPage] = useState<MobileSettingsPage | null>(null);
   const entries = useRef({ flashcards: false, preview: false, filters: false, settings: false, closingFilters: false, closingSettings: false, capture: false, closingCapture: false });
   const route = useRef<(value: string) => void>(() => undefined);
   const bindRoute = useCallback((handler: (value: string) => void) => { route.current = handler; }, []);
@@ -52,6 +60,25 @@ export function useMobileOverlayHistory(options: Options) {
     route.current(value);
     return true;
   }, []);
+  const openSettingsPage = useCallback((page: MobileSettingsPage) => {
+    if (!latest.current.enabled) return;
+    if (!window.history.state?.hubSettings) {
+      window.history.pushState({ ...(window.history.state ?? {}), hubSettings: true }, "");
+    }
+    const state = window.history.state;
+    window.history.pushState({
+      ...state,
+      hubSettingsPage: page,
+      hubSettingsDepth: (state.hubSettingsDepth ?? 0) + 1,
+    }, "");
+    entries.current.settings = true;
+    setSettingsPage(page);
+    latest.current.setSettingsOpen(true);
+  }, []);
+  const backSettingsPage = useCallback(() => {
+    if (window.history.state?.hubSettingsPage) window.history.back();
+    else latest.current.setSettingsOpen(false);
+  }, []);
   useEffect(() => {
     if (!options.enabled) return;
     if (!window.history.state?.hubMobileRoute) window.history.replaceState({ ...(window.history.state ?? {}), hubMobileRoute: "search" }, "");
@@ -61,7 +88,14 @@ export function useMobileOverlayHistory(options: Options) {
       if (state.closingFilters) { state.closingFilters = false; return; }
       if (state.closingSettings) { state.closingSettings = false; return; }
       if (state.capture && !event.state?.hubQuickCapture) { state.capture = false; current.setCaptureOpen?.(false); return; }
-      if (state.settings && !event.state?.hubSettings) { state.settings = false; current.setSettingsOpen(false); return; }
+      if (state.settings) {
+        setSettingsPage(event.state?.hubSettingsPage ?? null);
+        if (!event.state?.hubSettings) {
+          state.settings = false;
+          current.setSettingsOpen(false);
+        }
+        return;
+      }
       if (state.flashcards && !event.state?.hubFlashcards) { state.flashcards = false; current.setFlashcardsOpen(false); return; }
       if (state.preview && !event.state?.hubMobilePreview) { state.preview = false; current.setPreviewOpen(false); if(event.state?.hubMobileRoute==="browse") route.current("browse"); return; }
       if (state.filters && !event.state?.hubMobileFilter) { state.filters = false; current.setFiltersOpen(false); return; }
@@ -89,7 +123,11 @@ export function useMobileOverlayHistory(options: Options) {
       if (!window.history.state?.hubSettings) window.history.pushState({ ...(window.history.state ?? {}), hubSettings: true }, ""); state.settings = true;
     } else if (!options.settingsOpen && state.settings) {
       state.settings = false;
-      if (window.history.state?.hubSettings) { state.closingSettings = true; window.history.back(); }
+      setSettingsPage(null);
+      if (window.history.state?.hubSettings) {
+        state.closingSettings = true;
+        window.history.go(-1 - (window.history.state.hubSettingsDepth ?? 0));
+      }
     }
   }, [options.enabled, options.settingsOpen]);
   useEffect(() => {
@@ -102,5 +140,5 @@ export function useMobileOverlayHistory(options: Options) {
       if (window.history.state?.hubQuickCapture) { state.closingCapture = true; window.history.back(); }
     }
   }, [options.enabled, options.captureOpen]);
-  return { openFlashcards, closeFlashcards, openPreview, closePreview, bindRoute, openRouteFromPreview, openRouteFromFlashcards };
+  return { openFlashcards, closeFlashcards, openPreview, closePreview, bindRoute, openRouteFromPreview, openRouteFromFlashcards, settingsPage, openSettingsPage, backSettingsPage };
 }
