@@ -9,11 +9,12 @@ vi.mock("@tauri-apps/api/core", () => ({invoke: vi.fn()}));
 const draft = {identity:"page",version:"base",rows:[
   {id:0,group:0,text:"first"}, {id:1,group:0,text:"second"}, {id:2,group:null,text:"locked"},
 ]};
+const openOriginal = vi.fn();
 const render = async (provider: "craft" | "obsidian" = "craft") => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  await act(async () => root.render(<Editor provider={provider} libraryId="space" documentId="document" pageId="page" onClose={()=>{}}/>));
+  await act(async () => root.render(<Editor provider={provider} libraryId="space" documentId="document" pageId="page" onOpenOriginal={openOriginal} onClose={()=>{}}/>));
   const click = async (name: string) => {
     const button = Array.from(container.querySelectorAll("button")).find(b => b.textContent === name);
     expect(button).toBeDefined();
@@ -30,18 +31,16 @@ it("recovers reordered rows offline and preserves them when opening the Craft or
   expect(first.container.querySelector(".preview-edit-text")?.textContent).toBe("second");
   expect(first.container.querySelector("pre")?.textContent).toBe("locked");
   await first.close();
-  vi.mocked(invoke).mockRejectedValue("Craft 原文打开失败");
+  openOriginal.mockRejectedValue("Craft 原文打开失败");
   const restored = await render();
   expect(invoke).toHaveBeenCalledTimes(1);
   await restored.click("保存草稿并打开 Craft 原文");
   expect(restored.container.querySelector("[role=status]")?.textContent).toContain("打开失败");
-  expect(invoke).toHaveBeenLastCalledWith("open_result",expect.objectContaining({
-    blockId:"page", pageId:"page", libraryId:"space", documentId:"document",
-  }));
+  expect(openOriginal).toHaveBeenCalledOnce();
   await restored.close();
   const reopened = await render();
   expect(reopened.container.querySelector(".preview-edit-text")?.textContent).toBe("second");
-  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenCalledTimes(1);
   await reopened.close();
 });
 

@@ -85,12 +85,14 @@ export default function PreviewBlockEditor({
   documentId,
   pageId,
   provider,
+  onOpenOriginal,
   onClose,
 }: {
   libraryId: string;
   documentId: string;
   pageId: string;
   provider: "craft" | "obsidian";
+  onOpenOriginal: () => void | Promise<void>;
   onClose: () => void;
 }) {
   const key =
@@ -172,7 +174,7 @@ export default function PreviewBlockEditor({
         await flushUserProfileStorage();
         setReceipt("本地草稿已保存");
         setMessage("");
-        await invoke("open_result", {libraryId, documentId, pageId, blockId: pageId});
+        await onOpenOriginal();
         return;
       }
       await flushUserProfileStorage();

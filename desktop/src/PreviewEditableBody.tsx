@@ -14,9 +14,11 @@ const sourceText = new Set([
 
 export function PreviewEditableBody({
   result,
+  onOpenOriginal,
   children,
 }: {
   result: SearchResult;
+  onOpenOriginal: (result: SearchResult) => void;
   children: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
@@ -44,6 +46,7 @@ export function PreviewEditableBody({
         pageId={pageId}
         documentId={result.documentId}
         libraryId={result.libraryId || result.spaceId}
+        onOpenOriginal={() => onOpenOriginal({ ...result, libraryId: result.libraryId || result.spaceId, pageId, blockId: pageId })}
         onClose={() => setEditing(false)}
       />
     </Suspense>
