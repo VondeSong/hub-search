@@ -626,6 +626,8 @@
       reviewDeck: "",
       recentDocs: [],
       reviewRatings: {},
+      reviewRound: null,
+      expandedReviewCards: [],
       cardFlipped: false,
 
       inboxCards: [
@@ -827,7 +829,7 @@
        ======================================================================== */
     const storeKey = "hub.mobile.prototype.v5";
     const draftKeys = ["captureDraft", "captureQuote", "captureTags", "captureSegments", "captureFiles", "captureDate"];
-    const durableKeys = [...draftKeys, "recentDocs", "readingLargeFont", "reviewRatings", "inboxCards", "agentSessions", "activeSessionId", "agentOfflineMode", "personalApi", "apiFault", "ossStatus"];
+    const durableKeys = [...draftKeys, "recentDocs", "readingLargeFont", "reviewRatings", "reviewRound", "inboxCards", "agentSessions", "activeSessionId", "agentOfflineMode", "personalApi", "apiFault", "ossStatus"];
     const sessionKeys = ["agentMessages", "attachedMaterialIds", "attachedPhotos", "activeSkill", "agentContextMode", "savedNoteMsgIds", "convertedTaskMsgIds", "cotExpandedMap", "handoffExpanded", "handoffCached", "promptDraft"];
     state.promptDraft = "";
     const emptySession = { agentMessages: [], attachedMaterialIds: [], attachedPhotos: [], activeSkill: null,
@@ -1065,7 +1067,7 @@
 
       // Hide FAB on Agents chat or Review study to avoid blocking composer / rating buttons
       const fab = document.getElementById("btn-fab-capture");
-      if (state.activeTab === "agents" || (state.activeTab === "review" && state.reviewSubTab === "today") || getActivePushView()) {
+      if (state.activeTab === "agents" || (state.activeTab === "review" && ["today","study"].includes(state.reviewSubTab)) || getActivePushView()) {
         fab.style.opacity = "0";
         fab.style.pointerEvents = "none";
       } else {
@@ -1098,6 +1100,10 @@
         btn.onclick = () => {
           state.pushStack = [];
           state.collectionQuery = "";
+          if (state.activeTab === "review" && state.reviewSubTab === "study" && state.reviewRound) {
+            state.reviewRound.paused = true;
+            state.reviewSubTab = "today";
+          }
           state.activeTab = btn.getAttribute("data-tab");
           renderAll();
         };
@@ -2696,43 +2702,190 @@
     function cardSource(card) {
       return card.docId ? `<button class="flow-btn" data-card-source="${escapeHtml(card.docId)}">查看出处 · ${escapeHtml(card.source)}</button>` : `<p>来源 · ${escapeHtml(card.source)}</p>`;
     }
+    function newReviewRound(deck) {
+      const ids = dueCards(deck).map(card => card.id);
+      if (!ids.length) return;
+      state.reviewRound = {id:crypto.randomUUID(), deck, queue:ids, total:ids.length, face:"question", response:null, last:null, paused:false};
+    }
+
+    function resetReviewResponse(round) {
+      round.face = "question";
+      round.response = null;
+    }
+
+    function commitRoundRating(round, id, rating) {
+      const beforeRound = state.reviewRound;
+      const beforeRating = state.reviewRatings[id];
+      state.reviewRound = round;
+      if (rating) state.reviewRatings[id] = rating;
+      else delete state.reviewRatings[id];
+      if (!persist()) {
+        state.reviewRound = beforeRound;
+        if (beforeRating) state.reviewRatings[id] = beforeRating;
+        else delete state.reviewRatings[id];
+        return;
+      }
+      renderAll();
+    }
+
+    function rateRoundCard(round, card, rating) {
+      if (round !== state.reviewRound || round.queue[0] !== card.id || round.face !== "answer" || round.paused) return;
+      const rule = intervals.find(([label]) => label === rating);
+      if (!rule) return;
+      const next = Date.now() + rule[2] * 60000;
+      const last = {id:card.id, prior:state.reviewRatings[card.id] || null, next, response:round.response};
+      commitRoundRating({...round, last, face:"question", response:null, queue:round.queue.slice(1)}, card.id, {label:rating, next});
+    }
+
+    function undoRoundRating(round) {
+      const last = round?.last;
+      if (round !== state.reviewRound || !last || state.reviewRatings[last.id]?.next !== last.next || round.queue.includes(last.id)) return;
+      commitRoundRating({...round, face:"answer", response:last.response, paused:false, last:null,
+        queue:[last.id, ...round.queue]}, last.id, last.prior);
+    }
+
+    const reviewExercises = {
+      "fc-1": {kind:"choice", options:["仅限定本机搜索范围","同时授权上传资料库"], correct:0},
+      "fc-2": {kind:"ordering", options:["已存本机","已上传 OSS","已写入 OS"]}
+    };
+
+    function reviewAnswerInput(card, round) {
+      const exercise = reviewExercises[card.id];
+      if (!exercise) return '<label>我的回答（选填）<textarea data-rv-response rows="2">'+escapeHtml(round.response || "")+'</textarea></label>';
+      if (exercise.kind === "choice") return '<div class="rv-choices">'+exercise.options.map((text,i)=>
+        `<button class="rv-btn" data-choice="${i}" aria-pressed="${round.response===i}">${escapeHtml(text)}</button>`).join("")+'</div>';
+      const order = round.response || [1,2,0];
+      return '<div class="rv-choices">'+order.map((i,position)=>
+        `<button class="rv-btn" data-order="${position}" ${position===0?"disabled":""} aria-label="${escapeHtml(exercise.options[i])}，上移">${position+1}. ${escapeHtml(exercise.options[i])} ${position?"↑":""}</button>`).join("")+'</div>';
+    }
+    function bindReviewAnswer(container,card,round) {
+      if (!card) return;
+      const input = container.querySelector("[data-rv-response]");
+      if(input) input.oninput=()=>{round.response=input.value;persist()};
+      container.querySelectorAll("[data-choice]").forEach(b=>b.onclick=()=>{round.response=Number(b.dataset.choice);renderAll()});
+      container.querySelectorAll("[data-order]").forEach(b=>b.onclick=()=>{
+        const i=Number(b.dataset.order), order=round.response || [1,2,0];
+        if(i<1)return;
+        [order[i-1],order[i]]=[order[i],order[i-1]];
+        round.response=order;renderAll();
+      });
+    }
+    function reviewResponseSummary(card, round) {
+      const exercise=reviewExercises[card.id];
+      if (!exercise) return round.response ? `<p>我的回答 · ${escapeHtml(round.response)}</p>` : "";
+      if (exercise.kind==="choice" && round.response==null) return "<p>本题未选择</p>";
+      const answer=exercise.kind==="choice"?exercise.options[round.response]:(round.response||[1,2,0]).map(i=>exercise.options[i]).join(" → ");
+      const correct = exercise.kind === "choice" ? round.response === exercise.correct :
+        (round.response || [1,2,0]).every((item, index) => item === index);
+      return `<p>我的回答 · ${escapeHtml(answer)}<br><small>${correct ? "答对了 · 建议选良好" : "再记一次 · 建议选重来"}</small></p>`;
+    }
     function renderReviewTab(container) {
-      const queue = dueCards(state.reviewDeck);
-      const card = queue[0];
+      const round = state.reviewRound;
+      if (state.reviewSubTab === "study" && (!round || round.paused)) state.reviewSubTab = "today";
+      const active = state.reviewSubTab === "study";
+      const deckDetail = state.reviewSubTab === "deck";
+      const card = active && FLASHCARDS.find(c => c.id === round.queue[0]);
       const decks = [...new Set([...FLASHCARDS.map(c => c.deck), "UI 视觉与 Craft 交互细节"])];
-      const names = { today: "今日复习", decks: "牌库", inbox: "AI 收件箱" };
-      const counts = { today: dueCards().length, decks: decks.length, inbox: state.inboxCards.length };
-      container.innerHTML = `<nav class="task-switch" aria-label="复习视图">${Object.entries(names).map(([key,name]) =>
-        `<button data-review-subtab="${key}" aria-pressed="${state.reviewSubTab === key}">${name} (${counts[key]})</button>`).join("")}</nav>
-        ${state.reviewSubTab === "today" ? `<div class="task-toolbar"><h3>${escapeHtml(state.reviewDeck || "全部牌组")}</h3><small>剩余 ${queue.length} 张</small></div>
-          ${card ? `<section class="study-card"><small>${escapeHtml(card.deck)}</small>
-            <button id="flashcard-surface" aria-expanded="${state.cardFlipped}"><strong>${escapeHtml(card.front)}</strong>
-            <span>${state.cardFlipped ? escapeHtml(card.back) : "轻触查看答案"}</span></button>${cardSource(card)}</section>
-            ${state.cardFlipped ? `<div class="rate-row">${intervals.map(([name,time]) => `<button data-rate-card="${name}">${name}<small>${time}</small></button>`).join("")}</div>` : ""}` :
-            `<section class="flow-empty"><h3>${state.reviewDeck ? "本牌组已完成" : "今日复习已完成"}</h3><p>当前没有到期卡片</p><button class="flow-btn" data-review-subtab="decks">返回牌库</button></section>`}
-          ${state.reviewDeck ? '<button class="text-btn" data-start-deck="">查看全部到期卡</button>' : ""}` :
-          state.reviewSubTab === "decks" ? `<div class="task-group">${decks.map(deck => `<button class="deck-row" data-start-deck="${escapeHtml(deck)}"><strong>${escapeHtml(deck)}</strong><small>${dueCards(deck).length ? "待复习 " + dueCards(deck).length : "已完成"} ›</small></button>`).join("")}</div>` :
-          state.inboxCards.length ? state.inboxCards.map(c => `<article class="study-card"><small>${escapeHtml(c.source)}</small><h3>${escapeHtml(c.front)}</h3><p>${escapeHtml(c.back)}</p>
-            <div class="flow-actions"><button class="flow-btn primary" data-adopt-card="${c.id}">采用入库</button><button class="flow-btn" data-dismiss-card="${c.id}">跳过</button></div></article>`).join("") : '<p class="flow-empty">没有待确认的候选闪卡</p>'}`;
-      container.querySelectorAll("[data-review-subtab]").forEach(b => b.onclick = () => { state.reviewSubTab = b.dataset.reviewSubtab; state.cardFlipped = false; renderAll(); });
-      container.querySelectorAll("[data-start-deck]").forEach(b => b.onclick = () => { state.reviewDeck = b.dataset.startDeck; state.reviewSubTab = "today"; state.cardFlipped = false; renderAll(); });
+      const deck = state.reviewDeck || "";
+      const selected = dueCards(deck);
+      const undo = round?.last && state.reviewRatings[round.last.id]?.next === round.last.next;
+      const btn = (action, title, primary = false) => `<button type="button" class="rv-btn ${primary ? "rv-primary" : ""}" data-rv="${action}">${title}</button>`;
+      const deckList = list => `<div class="rv-group">${list.map(d => `<button class="rv-row" data-deck="${escapeHtml(d)}"><span>${escapeHtml(d)}</span><small>${dueCards(d).length} 张待复习 ›</small></button>`).join("")}</div>`;
+      const tabs = Object.entries({today:"今日复习",decks:"牌库",inbox:"AI 收件箱"}).map(([k,n],i) =>
+        `<button data-review-subtab="${k}" aria-pressed="${state.reviewSubTab===k || (deckDetail && k==="decks")}">${n} <small>${[dueCards().length,decks.length,state.inboxCards.length][i]}</small></button>`).join("");
+      let body;
+      if (active && card) {
+        const revealed = round.face === "answer";
+        body = `<div class="rv-head">${btn("pause","‹ 今日计划")}<span>${round.total-round.queue.length+1} / ${round.total}</span></div>
+          <section class="rv-paper"><small>${escapeHtml(card.deck)}</small><h2><button id="flashcard-surface" type="button" aria-expanded="${revealed}" aria-describedby="review-flip-hint">${escapeHtml(card.front)}</button></h2><span hidden id="review-flip-hint">${revealed ? "返回题面" : "翻开答案"}</span>
+          ${revealed ? `${reviewResponseSummary(card,round)}<div class="rv-answer">${escapeHtml(card.back)}</div>` : reviewAnswerInput(card,round)}
+          ${revealed ? "" : btn("reveal","查看答案",true)}</section>
+          ${revealed ? `<div class="rv-ratings">${intervals.map(([n,t])=>`<button data-rate-card="${n}">${n}<small>${t}</small></button>`).join("")}</div><small>下次复习间隔为本地演示值</small>` : ""}
+          <div class="rv-tools">${cardSource(card)}<details><summary>更多</summary>${round.queue.length>1?btn("later","稍后再看"):""}${btn("pause","暂停本轮")}${undo?btn("undo","撤销上次评分"):""}</details></div>`;
+      } else if (active && !round.queue.length) {
+        body = `<section class="rv-paper"><small>本轮完成</small><h2>已复习 ${round.total} 张</h2>${btn("home","返回今日计划",true)}${undo?btn("undo","撤销上次评分"):""}</section>`;
+      } else if (state.reviewSubTab==="inbox") {
+        body = state.inboxCards.map(c=>`<article class="rv-paper"><small>${escapeHtml(c.source)}</small><h3>${escapeHtml(c.front)}</h3><details><summary>预览答案</summary><p>${escapeHtml(c.back)}</p></details>
+          <details class="rv-adopt"><summary>采用到牌组</summary><label>目标牌组 <select>${decks.map(d=>`<option>${escapeHtml(d)}</option>`).join("")}</select></label>
+          <button class="rv-btn rv-primary" data-adopt-card="${escapeHtml(c.id)}">确认入库</button></details><button class="rv-btn" data-dismiss-card="${escapeHtml(c.id)}">跳过</button></article>`).join("") || "<p>收件箱已清空</p>";
+      } else if (deckDetail) {
+        const cards = FLASHCARDS.filter(item => item.deck === deck);
+        body = `<div class="rv-head">${btn("decks","‹ 牌库")}<small>${cards.length} 张卡片</small></div>
+          <section class="rv-paper"><small>牌组</small><h2>${escapeHtml(deck)}</h2><p>${selected.length} 张待复习</p>
+          ${round?.queue.length ? btn("start","继续原轮 · "+escapeHtml(round.deck||"全部牌组"),true) : selected.length ? btn("start","复习此牌组",true) : ""}
+          ${round?.queue.length && round.deck !== deck && selected.length ? btn("switch-deck","改为复习此牌组") : ""}
+          ${btn("all","查看全部到期卡")}</section>
+          ${cards.map(item=>`<details class="rv-paper" data-deck-card="${escapeHtml(item.id)}" ${state.expandedReviewCards.includes(item.id)?"open":""}><summary>${escapeHtml(item.front)}</summary><p class="rv-answer">${escapeHtml(item.back)}</p>${cardSource(item)}</details>`).join("")}`;
+      } else if (state.reviewSubTab==="decks") {
+        body = "<h2>我的牌组</h2>"+deckList(decks);
+      } else {
+        const pending = round?.queue.length;
+        const plan = pending ? round.queue.map(id=>FLASHCARDS.find(c=>c.id===id)).filter(Boolean) : selected;
+        body = `<section class="rv-paper"><small>${pending?"进行中的一轮":escapeHtml(deck||"今日计划")}</small>
+          <h2>${pending?`还剩 ${pending} 张`:`${selected.length} 张待复习`}</h2>
+          ${pending?`<p>${escapeHtml(round.deck||"全部牌组")} · 已完成 ${round.total-pending} / ${round.total}</p>`:""}
+          ${plan.length?btn("start",pending?"继续本轮":"开始复习",true):"<p>当前没有到期卡片</p>"}
+          ${plan.length?`<details><summary>预览本轮</summary><ol>${plan.slice(0,5).map(c=>`<li>${escapeHtml(c.front)}</li>`).join("")}</ol></details>`:""}
+          ${deck&&!pending?btn("all","查看全部到期卡"):""}</section>
+          <h3>按牌组复习</h3>${deckList(decks)}`;
+      }
+      container.innerHTML = `<div class="rv-work">${active?"":`<nav class="task-switch" aria-label="复习视图">${tabs}</nav>`}${body}</div>`;
+      container.querySelectorAll("[data-deck-card]").forEach(row => {
+        row.ontoggle = () => {
+          if (!row.isConnected) return;
+          state.expandedReviewCards = Array.from(container.querySelectorAll("[data-deck-card][open]"), el => el.dataset.deckCard);
+          rememberRoute();
+        };
+      });
+      container.querySelectorAll("[data-review-subtab]").forEach(b=>b.onclick=()=>{state.reviewSubTab=b.dataset.reviewSubtab;state.reviewDeck="";renderAll()});
+      container.querySelectorAll("[data-deck]").forEach(b=>b.onclick=()=>{state.reviewDeck=b.dataset.deck;state.reviewSubTab="deck";renderAll()});
+      container.querySelectorAll("[data-rv]").forEach(b=>b.onclick=()=>{
+        switch(b.dataset.rv) {
+          case "switch-deck":
+            if (!window.confirm("结束当前未完成的一轮，改为复习此牌组？已保存的评分会保留。")) return;
+            newReviewRound(deck);
+            state.reviewSubTab = "study";
+            break;
+          case "start":
+            if (!round?.queue.length) newReviewRound(deck);
+            if (!state.reviewRound) return;
+            state.reviewDeck = state.reviewRound.deck;
+            state.reviewRound.paused = false;
+            state.reviewSubTab = "study";
+            break;
+          case "pause": round.paused=true;state.reviewSubTab="today";break;
+          case "all":state.reviewDeck="";state.reviewSubTab="today";break;
+          case "decks":state.reviewSubTab="decks";state.reviewDeck="";break;
+          case "reveal":round.face="answer";break;
+          case "later":if(round.queue.length<2)return;round.queue.push(round.queue.shift());resetReviewResponse(round);break;
+          case "undo":undoRoundRating(round);return;
+          case "home":state.reviewRound=null;state.reviewDeck="";state.reviewSubTab="today";break;
+        }
+        renderAll();
+      });
+      container.querySelectorAll("[data-rate-card]").forEach(b=>b.onclick=()=>rateRoundCard(round,card,b.dataset.rateCard));
+      container.querySelectorAll("[data-card-source]").forEach(source => { source.onclick=()=>openPushView("doc-detail",source.dataset.cardSource); });
+      container.querySelectorAll("[data-adopt-card],[data-dismiss-card]").forEach(b=>b.onclick=()=>{
+        const id=b.dataset.adoptCard||b.dataset.dismissCard;
+        const item=state.inboxCards.find(c=>c.id===id);if(!item)return;
+        const inbox = state.inboxCards;
+        const add = b.dataset.adoptCard && !FLASHCARDS.some(c => c.id === id);
+        if (add) FLASHCARDS.push({...item, deck:b.closest("details").querySelector("select").value});
+        state.inboxCards = inbox.filter(c => c.id !== id);
+        if (!persist()) {
+          if (add) FLASHCARDS.pop();
+          state.inboxCards = inbox;
+          return;
+        }
+        renderAll();
+        showToast(b.dataset.adoptCard ? "已加入所选牌组" : "已跳过候选卡");
+      });
       const surface = container.querySelector("#flashcard-surface");
-      if (surface) surface.onclick = () => { state.cardFlipped = !state.cardFlipped; renderAll(); };
-      const source = container.querySelector("[data-card-source]");
-      if (source) source.onclick = () => openPushView("doc-detail", source.dataset.cardSource);
-      container.querySelectorAll("[data-rate-card]").forEach(b => b.onclick = () => {
-        if (!state.cardFlipped || dueCards(state.reviewDeck)[0]?.id !== card.id) return;
-        const [label,,minutes] = intervals.find(([name]) => name === b.dataset.rateCard);
-        state.reviewRatings[card.id] = { label, next: Date.now() + minutes * 60000 };
-        state.cardFlipped = false; renderAll(); showToast("已记录：" + label);
-      });
-      container.querySelectorAll("[data-adopt-card],[data-dismiss-card]").forEach(b => b.onclick = () => {
-        const item = state.inboxCards.find(c => c.id === (b.dataset.adoptCard || b.dataset.dismissCard));
-        if (!item) return;
-        state.inboxCards = state.inboxCards.filter(c => c.id !== item.id);
-        if (b.dataset.adoptCard && !FLASHCARDS.some(c => c.id === item.id)) FLASHCARDS.push({ ...item, deck: "从资料提炼" });
-        renderAll(); showToast(b.dataset.adoptCard ? "已加入牌库与今日队列" : "已跳过此候选");
-      });
+      if (surface) surface.onclick = () => {
+        round.face = round.face === "answer" ? "question" : "answer";
+        renderAll();
+      };
+      bindReviewAnswer(container,card,round);
     }
 
     /* ========================================================================
@@ -2785,11 +2938,11 @@
       "taskFilterStatus","taskFilterSource","taskListFilter","selectedTagFilter","reviewDeck","reviewSubTab","cardFlipped","insightBucket"];
     function snapshot() {
       const route = Object.fromEntries(routeFields.map(k => [k,state[k]]));
-      return { ...route, hubMobile: 5, sheetId, mainY: document.querySelector("#m-main").scrollTop,
+      return { ...route, reviewRoundId:state.reviewRound?.id || null, expandedReviewCards:[...state.expandedReviewCards], hubMobile: 5, sheetId, mainY: document.querySelector("#m-main").scrollTop,
         detailY: document.querySelector("#m-push-body").scrollTop };
     }
     function screenKey(route) {
-      return JSON.stringify([route.activeTab, route.pushStack, route.activeTab === "review" ? [route.reviewSubTab,route.reviewDeck] : null]);
+      return JSON.stringify([route.activeTab, route.pushStack, route.activeTab === "review" ? [route.reviewSubTab,route.reviewDeck,route.reviewSubTab === "study" ? route.reviewRoundId : null] : null]);
     }
     function rememberRoute() {
       const old = history.state, now = snapshot();
@@ -2826,7 +2979,22 @@
       const sameScreen = screenKey(snapshot()) === screenKey(route);
       hideSheet();
       // A sheet may have just applied new filters to the same screen.
+      if (state.reviewRound && state.reviewSubTab === "study" && (route.activeTab !== "review" || route.reviewSubTab !== "study"))
+        state.reviewRound.paused = true;
       if (!sameScreen || reload) for (const k of routeFields) state[k] = structuredClone(route[k]);
+      state.expandedReviewCards = route.expandedReviewCards || [];
+      if (state.activeTab === "review") {
+        if (!("reviewRoundId" in route) && route.reviewSubTab === "today" && route.cardFlipped && !state.reviewRound) {
+          newReviewRound(route.reviewDeck || "");
+          if (state.reviewRound) {
+            state.reviewRound.face = "answer";
+            state.reviewSubTab = "study";
+          }
+        } else if (state.reviewSubTab === "study") {
+          if (state.reviewRound && state.reviewRound.id === route.reviewRoundId) state.reviewRound.paused = false;
+          else state.reviewSubTab = "today";
+        }
+      }
       renderAll();
       if (route.sheetId && sheets.has(route.sheetId)) mountSheet(route.sheetId, sheets.get(route.sheetId));
       else if (reload && route.sheetId?.startsWith("capture-")) openQuickCaptureSheet();
@@ -5278,8 +5446,9 @@
           openPushView("doc-detail", "doc-1");
         } else if (sc === "review-study") {
           state.activeTab = "review";
-          state.reviewSubTab = "today";
-          state.cardFlipped = true;
+          if (!state.reviewRound?.queue.length) newReviewRound("");
+          state.reviewSubTab = state.reviewRound ? "study" : "today";
+          if (state.reviewRound) { state.reviewRound.paused = false; state.reviewRound.face = "answer"; }
           renderAll();
         }
       };

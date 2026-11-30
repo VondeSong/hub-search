@@ -2637,3 +2637,36 @@ html, body {
 .ax-rec-collapse { display:grid; place-items:center; width:100%; height:30px; border:0; background:none; cursor:pointer; touch-action:none; }
 .ax-rec-collapse span { width:36px; height:4px; background:#68696b; border-radius:3px; }
 .ax-device-caption { display:block; color:#d3d3d3; padding:7px 10px; }
+
+/* Mobile review · one paper surface per decision */
+.rv-work { display:grid; gap:16px; padding:4px 0 70px; color:var(--m-ink); font-variant-numeric:tabular-nums; }
+.rv-work h2,.rv-work h3,.rv-work p { margin:0; }
+.rv-work h2 { font-size:clamp(21px,4vw,27px); line-height:1.45; letter-spacing:-.025em; }
+.rv-work h3 { font-size:16px; }
+.rv-work small { color:var(--m-ink-2); font-size:12px; }
+.rv-paper,.rv-group { border:.5px solid var(--m-hairline-strong); border-radius:20px; background:var(--m-surface); overflow:hidden; }
+.rv-paper { display:grid; gap:18px; padding:clamp(18px,4vw,26px); box-shadow:var(--m-shadow-card); }
+.rv-paper p,.rv-answer,.rv-paper li { max-width:66ch; line-height:1.75; overflow-wrap:anywhere; }
+.rv-answer { padding-top:16px; border-top:.5px solid var(--m-hairline); white-space:pre-line; }
+.rv-work button,.rv-work summary,.rv-work select { min-height:44px; touch-action:manipulation; }
+.rv-work summary { cursor:pointer; align-content:center; font-weight:600; }
+.rv-paper details { border-top:.5px solid var(--m-hairline); }
+.rv-paper ol { padding-inline-start:22px; }
+.rv-row { display:flex; width:100%; justify-content:space-between; align-items:center; gap:12px; text-align:left; color:inherit; background:transparent; border:0; padding:14px 16px; font-weight:600; }
+.rv-row+.rv-row { border-top:.5px solid var(--m-hairline); }
+.rv-row small { flex:none; }
+.rv-btn,.rv-ratings button { border:.5px solid var(--m-hairline-strong); color:var(--m-ink); background:var(--m-surface); border-radius:14px; padding:8px 15px; font-weight:650; }
+.rv-btn.rv-primary { background:var(--m-ink); color:var(--m-surface); border:0; border-radius:999px; }
+.rv-tools,.rv-head { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap; }
+.rv-head { align-items:center; }
+.rv-tools details[open] { width:100%; }
+.rv-tools .rv-btn { margin:0 4px 4px 0; }
+.rv-ratings { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.rv-ratings small { display:block; margin-top:5px; }
+.rv-work select,.rv-work textarea { width:100%; border:.5px solid var(--m-hairline-strong); border-radius:10px; padding:8px; color:var(--m-ink); background:var(--m-surface); }
+.rv-adopt[open] label { display:block; margin:8px 0; }
+.rv-choices { display:grid; gap:8px; }
+.rv-work button[aria-pressed=true].rv-btn { outline:2px solid currentColor; }
+
+.rv-paper #flashcard-surface { display:block; width:100%; min-height:44px; text-align:start; padding:0; border:0; background:transparent; color:inherit; font:inherit; }
+.rv-work .task-switch [aria-pressed=true] small { color:inherit; }
