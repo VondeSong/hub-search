@@ -973,6 +973,12 @@ html:not([data-runtime-platform="android"]) .settings-desktop-shell .settings-se
   box-shadow: 0 0 0 2.5px rgba(0, 122, 255, 0.12);
 }
 
+html:not([data-runtime-platform="android"]) .settings-desktop-shell .settings-search-box > svg {
+  flex: 0 0 15px;
+  width: 15px;
+  height: 15px;
+}
+
 html:not([data-runtime-platform="android"]) .settings-desktop-shell .settings-search-box input {
   flex: 1;
   min-width: 0;
@@ -980,6 +986,8 @@ html:not([data-runtime-platform="android"]) .settings-desktop-shell .settings-se
   outline: none;
   background: transparent;
   color: var(--hub-text-primary);
+  height: 18px;
+  padding: 0;
   font: inherit;
   font-size: 12px;
 }
@@ -1014,7 +1022,7 @@ html:not([data-runtime-platform="android"]) .settings-desktop-shell .settings-ca
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 0 10px 10px;
+  padding: 0 8.4375px 10px;
   border: 0;
   border-radius: 0;
   background: transparent;

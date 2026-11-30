@@ -797,10 +797,15 @@ html:not([data-runtime-platform="android"]) .module-history .workspace-chrome:no
 html:not([data-runtime-platform="android"]) .module-history .workspace-chrome:not(.has-subrow) .workspace-top-search {
   flex: 0 1 auto;
   margin-inline-start: auto;
+  order: 1;
 }
+html:not([data-runtime-platform="android"]) .module-history .search-header-actions { order: -1; }
 html:not([data-runtime-platform="android"]) .module-history .workspace-chrome:not(.has-subrow) .workspace-top-search .search-box {
   flex: 0 1 240px;
   inline-size: 240px;
+}
+html:not([data-runtime-platform="android"]) .module-history .workspace-top-search .search-shortcut-hint {
+  height: 19.5px;
 }
 html:not([data-runtime-platform="android"]) .module-history .workspace-chrome:not(.has-subrow) .workspace-chrome-actions {
   margin-inline-start: 0;
@@ -818,6 +823,27 @@ html:not([data-runtime-platform="android"]) .module-history .collection-list-res
   color: var(--hub-text-secondary);
   font-size: 12.5px;
   line-height: 1.5;
+}
+html:not([data-runtime-platform="android"]) .module-history .collection-list-results .recent-item:not(.saved-snippet,.detail-card) .recent-row {
+  min-height: 47.25px;
+  padding-block: 6px;
+}
+html:not([data-runtime-platform="android"]) .module-history .collection-list-results .recent-item:not(.saved-snippet,.detail-card) .recent-copy {
+  display: grid;
+  gap: 0;
+}
+html:not([data-runtime-platform="android"]) .module-history .collection-list-results .recent-item:not(.saved-snippet,.detail-card) :is(.recent-title,.recent-path) {
+  max-width: none;
+  line-height: 1.5;
+}
+html:not([data-runtime-platform="android"]) .module-history .collection-list-results .recent-item:not(.saved-snippet,.detail-card) .recent-path {
+  font-size: 11px;
+}
+html:not([data-runtime-platform="android"]) .module-history .collection-list-results .recent-item:not(.saved-snippet,.detail-card) .recent-separator {
+  display: none;
+}
+html:not([data-runtime-platform="android"]) .module-history .collection-list-results .recent-item.saved-snippet .recent-path {
+  flex-basis: auto;
 }
 html:not([data-runtime-platform="android"]) .module-history .collection-list-results .recent-item.selected :is(.recent-row,.recent-title) {
   color: var(--hub-text-primary);

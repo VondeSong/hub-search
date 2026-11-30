@@ -23,9 +23,10 @@ html:not([data-runtime-platform="android"]) .collections-workspace .task-workspa
   border-bottom: 0.5px solid rgba(15, 23, 42, .08);
 }
 
-.collections-workspace .collection-header .task-source-chips {
+html:not([data-runtime-platform="android"]) .collections-workspace .collection-header .task-source-chips {
   align-items: center;
-  gap: 7px;
+  flex: 0 0 auto;
+  gap: 8px;
 }
 .reading-window-title { font-size: 13.5px; font-weight: 600; letter-spacing: -.025em; flex: 0 0 auto; }
 .reading-inline-scopes,
@@ -39,7 +40,12 @@ html:not([data-runtime-platform="android"]) .collections-workspace .task-workspa
   padding: 3px;
   gap: 2px;
 }
-.reading-source-segment { margin-inline: auto; }
+.reading-source-segment {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
 .reading-inline-scopes { border-radius: 9px; }
 .collections-workspace .reading-inline-scopes > button {
   padding: 4px 8px; border: 0; border-radius: 7px; font-size: 11.5px; color: #525252; white-space: nowrap;
@@ -48,8 +54,8 @@ html:not([data-runtime-platform="android"]) .collections-workspace .task-workspa
   background: #fff; color: var(--reading-ink); box-shadow: 0 1px 2.5px rgb(15 23 42 / .09), 0 0 0 .5px rgb(15 23 42 / .04);
 }
 html:not([data-runtime-platform="android"]) .collections-workspace .collection-header .reading-source-segment .task-source-chip {
-  min-height: 25.3333px;
-  height: 25.3333px;
+  min-height: calc(76px / 3);
+  height: calc(76px / 3);
   padding: 4px 10px;
   border: 0;
   border-radius: 7.5px;
@@ -66,10 +72,14 @@ html:not([data-runtime-platform="android"]) .collections-workspace .collection-h
   font-weight: 500;
   box-shadow: 0 1px 2.5px rgb(15 23 42 / .09), 0 0 0 .5px rgb(15 23 42 / .04);
 }
-.collections-workspace .collection-header .reading-source-segment .task-source-chip strong { font: 500 10.5px/1.3 var(--hub-font-mono); }
+html:not([data-runtime-platform="android"]) .collections-workspace .reading-source-segment .task-source-chip > span { font-weight: inherit; }
+.collections-workspace .collection-header .reading-source-segment .task-source-chip strong {
+  font: 400 11px/1.5 Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
 .collections-workspace .reading-source-segment .task-source-chip svg { color: #a3a3a3; }
 .collections-workspace .reading-source-segment .task-source-chip.active svg { color: #2563eb; }
-.collections-workspace .collection-header-tools { gap: 4px; }
+.collections-workspace .collection-header-tools { gap: 4px; margin-inline-start: 0; }
 .collections-workspace .collection-header-tools > button,
 .collections-workspace .collection-header-tools .collection-sync-trigger,
 .collections-workspace .collection-header .workspace-panel-toggle {
@@ -296,6 +306,7 @@ html:not([data-runtime-platform="android"]) .collections-workspace .collection-d
   color: var(--reading-ink);
   font: inherit;
 }
+html:not([data-runtime-platform="android"]) .collections-workspace :is(.collection-detail-content, .collection-database)::-webkit-scrollbar { width: 5px; }
 .reading-editorial-body { display: contents; }
 html:not([data-runtime-platform="android"]) .collections-workspace .reading-editorial-body {
   display: block;
@@ -391,7 +402,7 @@ html:not([data-runtime-platform="android"]) .collections-workspace .reading-edit
 .reading-view-draft { flex-shrink: 0; display: flex; align-items: center; gap: 2px; }
 .collections-workspace .reading-view-draft button { padding: 3px 4px; font-size: 10.5px; color: #1d4ed8; }
 
-.reading-article-kicker { display: flex; align-items: center; gap: 8px; margin: 0 auto 10px; color: #a3a3a3; font: 11.5px var(--hub-font-mono); font-variant-numeric: tabular-nums; }
+.reading-article-kicker { display: flex; align-items: center; gap: 8px; margin: 0 auto 10px; color: #a3a3a3; font: 11.5px/1.45 "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 .reading-article-kicker strong { color: #737373; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; }
 .reading-end-actions { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 40px auto 0; padding-top: 20px; border-top: 1px solid var(--reading-hair); font-size: 12.5px; white-space: nowrap; }
 .reading-end-actions > span { color: #e5e5e5; }

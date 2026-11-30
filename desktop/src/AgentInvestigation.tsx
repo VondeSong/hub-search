@@ -738,7 +738,14 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
     }).then(value=>{if(disposed)value();else detach=value;}).catch(()=>{/* Snapshot polling remains available when the event bridge is absent. */});
     return ()=>{disposed=true;detach?.();if(timer)clearTimeout(timer);};
   },[open,visible,view?.work.id]);
-  useEffect(()=>{const input=goalInput.current;if(input){input.style.height="auto";input.style.height=Math.min(160,Math.max(44,input.scrollHeight))+"px";}},[goal,open]);
+  useEffect(() => {
+    const input = goalInput.current;
+    if (!input) return;
+    input.style.removeProperty("height");
+    if (input.scrollHeight > input.clientHeight) {
+      input.style.height = Math.min(160, input.scrollHeight) + "px";
+    }
+  }, [goal, open]);
   const changeCompaction = async (cancel=false) => {
     if(!view || busy || active || view.work.revision===undefined || view.work.authorizationVersion===undefined)return;
     const id=view.work.id;const ticket=sequence.current;

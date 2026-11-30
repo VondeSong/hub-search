@@ -215,7 +215,7 @@ html:not([data-theme="dark"],[data-theme="black"],[data-theme="sage"]) .journal-
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  height: 23.6px;
+  height: 23.625px;
   min-height: 0;
   max-height: none;
   aspect-ratio: auto;
@@ -380,10 +380,11 @@ html:not([data-runtime-platform="android"]) .desktop-app-shell .journal-desktop 
 }
 .desktop-app-shell .journal-desktop .journal-toolbar-search input { height: 18px; }
 .desktop-app-shell .journal-desktop .journal-toolbar-search > svg { width: 11.8125px; height: 11.8125px; color: var(--hub-text-tertiary); }
+html:not([data-runtime-platform="android"]) .journal-desktop .journal-toolbar-actions .journal-back-month-btn { min-width: 70px; }
 .desktop-app-shell .journal-desktop .journal-toolbar-actions .journal-serif-toggle {
   height: 24px;
   min-height: 24px;
-  min-width: 30px;
+  min-width: 32px;
   border: 0;
   background: transparent;
 }

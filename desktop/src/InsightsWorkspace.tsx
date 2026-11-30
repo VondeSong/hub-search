@@ -131,9 +131,10 @@ function InsightDetail({data,item,onClose,onUpdate,onOpenWork,libraries,onOpenTa
  };
  const text=item.snapshot?.text??"";
  const title=findingPreview(text).title;
- const readerText=desktop?text.replace(/^#{1,3}[ \t]+发现[ \t]*[:：]?[ \t]*\r?\n\s*/u,""):text;
- const separateTitle=desktop&&title.length>0&&readerText.startsWith(title);
- const displayedText=separateTitle?readerText.slice(title.length).trimStart():readerText;
+ const readerText=desktop?text.trimStart().replace(/^#{1,3}[ \t]+发现[ \t]*[:：]?[ \t]*\r?\n\s*/u,""):text;
+ const titleLine=desktop?readerText.match(/^(?:\*\*([^*\r\n]+)\*\*|#{1,6}[ \t]+([^\r\n]+))[ \t]*(?:\r?\n|$)/u):null;
+ const readerTitle=titleLine ? (titleLine[1]??titleLine[2]).trim() : desktop&&title&&readerText.startsWith(title) ? title : "";
+ const displayedText=readerTitle?readerText.slice(titleLine?.[0].length??readerTitle.length).trimStart():readerText;
  const revisions=<label className="insights-revisions"><span>{desktop?"内容版本":"查看内容版本"}</span><select aria-label="查看内容版本" value={item.contentRevision??item.headRevision} onChange={e=>void data.open(item.id,Number(e.target.value)).catch(e=>setError(String(e)))}>{Array.from({length:item.headRevision},(_,i)=>i+1).reverse().map(n=><option key={n} value={n}>版本 {n}{n===item.headRevision?"（当前）":""}</option>)}</select></label>;
  const citations=<div className="insights-source-list">{item.snapshot?.sourceCitations.map((citation,index)=><article key={index}><strong>{citation.excerpt.title}</strong><blockquote>{citation.quote}</blockquote><button type="button" disabled={data.busy} onClick={()=>void openCitation(index)}>查看引用原文 <ArrowUpRight size={13}/></button></article>)}</div>;
  const navigation=<div className="insights-detail-navigation"><button type="button" disabled={!onPrevious} onClick={onPrevious}>上一条</button><button type="button" disabled={!onNext} onClick={onNext}>下一条</button><button type="button" aria-pressed={focus} onClick={onFocus}>{focus?"退出专注":"专注阅读"}</button>
@@ -146,7 +147,7 @@ function InsightDetail({data,item,onClose,onUpdate,onOpenWork,libraries,onOpenTa
  const body=<>
   {(!inline||!desktop)&&navigation}
   <div className="insights-detail-body"><div className="insights-detail-article">{!desktop&&source&&item.snapshot&&!item.checking?<AgentCitationPreview value={{excerpt:source.excerpt,quote:source.quote??"",onReturn:()=>setSource(null)}}/>:<>
-   {separateTitle&&<h2 className="insights-finding-heading">{title}</h2>}
+   {readerTitle&&<h2 className="insights-finding-heading">{readerTitle}</h2>}
    <div className="insights-detail-meta">{desktop?<><FindingStatus item={item}/><FindingValidity item={item}/></>:<><span>{stateNames[item.processingState]}</span><span>{validityNames[item.validity]}</span></>}
     {desktop&&item.snapshot?revisions:<span>内容版本 {item.contentRevision??item.headRevision}</span>}
     {desktop&&item.snapshot&&current&&<button type="button" className="insights-star" disabled={data.busy} aria-label={item.starred?"取消星标":"星标发现"} aria-pressed={!!item.starred} onClick={()=>void act("insightStar",{starred:!item.starred})}><Star size={15} fill={item.starred?"currentColor":"none"}/></button>}

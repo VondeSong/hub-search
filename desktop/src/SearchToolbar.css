@@ -415,6 +415,7 @@ html:not([data-runtime-platform="android"]) .desktop-app-shell .search-filter-re
   .desktop-search-filter-popover { animation: none; }
 }
 @media (max-width: 545px) {
+  html:not([data-runtime-platform="android"]) .workspace-top-search .search-shortcut-hint { height: 19.5px; }
   .desktop-search-filter-popover { position: fixed; inset: 46px 10px auto auto; }
 }
 

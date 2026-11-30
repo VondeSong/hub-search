@@ -877,7 +877,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
     <div className="collection-browse-controls" hidden={detailOpen&&(compactPreview||runtimeCapabilities.mobile)}>
     {runtimeCapabilities.mobile?<MobileReadingControls view={view} onChange={changeView} count={page?.matched} tags={page?.availableTags||[]} onSync={openCloudSyncSettings}><CollectionViewTabs onChange={changeView} compact={true} onNotice={setNotice}/><CollectionSort key={`${view.id}:${view.layout}`} rules={sorts} onChange={changeSorts}/></MobileReadingControls>:<>
     <header className="task-workspace-header collection-header" onMouseDown={e=>{if(!(e.target as HTMLElement).closest("button, input, select, textarea, a, summary, details, [role=button]"))shellHeader?.onMouseDown(e);}}>
-      <div className="task-source-chips" role="group" aria-label="阅读来源">
+      <div className="task-source-chips">
         {!runtimeCapabilities.mobile&&toggleReadingNavigation&&<button className="task-icon-button workspace-panel-toggle" aria-label="切换侧边栏" aria-expanded={shellHeader?.readingNavigationExpanded} onClick={toggleReadingNavigation}><PanelLeft size={16}/></button>}
         {shellHeader?.readingNavigationExpanded === false ? <div className="reading-inline-scopes" role="group" aria-label="阅读状态">
           {([["all", "全部"], ["unread", "待读"], ["in_progress", "进行中"], ["read", "已读"]] as const).map(([scope, label]) => (
@@ -885,10 +885,10 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
               onClick={() => selectView(scope)}>{label}</button>
           ))}
         </div> : <strong className="reading-window-title">阅读</strong>}
-        <div className="reading-source-segment">
+      </div>
+      <div className="reading-source-segment" role="group" aria-label="阅读来源">
         <button className={`task-source-chip ${view.source==="all"?"active":""}`} aria-pressed={view.source==="all"} onClick={()=>changeView({source:"all"})}><Layers size={12}/><span>全部</span><strong>{pageState ? activeTotal.toLocaleString("en-US") : "…"}</strong></button>
         {sources.map(s=>{const Icon=readingSourceIcons[s.id];return <button key={s.id} className={`task-source-chip collection-chip-${s.id} ${view.source===s.id?"active":""}`} aria-pressed={view.source===s.id} onClick={()=>changeView({source:s.id})}><Icon size={12}/><span>{readingSourceLabel(s.id)}</span><strong>{pageState?.sources ? s.count.toLocaleString("en-US") : "…"}</strong></button>;})}
-        </div>
       </div>
       {!runtimeCapabilities.mobile&&<div className="collection-header-tools">
         {searchOpen&&!compactControls?<label className="task-toolbar-search"><Search size={14}/><input ref={searchInputRef} aria-label="搜索阅读内容" placeholder="搜索标题、正文或作者…" value={query} onChange={event=>setQuery(event.target.value)}/><button aria-label="关闭搜索" onClick={dismissSearch}><X size={13}/></button></label>:<button ref={searchButtonRef} aria-label="搜索阅读内容" title="阅读内搜索 (/)" aria-expanded={searchOpen} onClick={()=>setSearchOpen(!searchOpen)}><Search size={15}/></button>}

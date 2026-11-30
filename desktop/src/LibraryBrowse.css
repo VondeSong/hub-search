@@ -429,9 +429,11 @@ html:not([data-runtime-platform="android"]) .library-browser .library-browser-re
 }
 html:not([data-runtime-platform="android"]) .library-browser-body > .library-reader-resizer { width: 5px; min-width: 5px; flex: 0 0 5px; }
 @container library-workspace (min-width: 961px) {
-  html:not([data-runtime-platform="android"]) .library-browser-body:not(.library-browser-column-mode):has(> .library-browser-reader:not([hidden])) > .library-browser-list { min-width: 248px; }
+  html:not([data-runtime-platform="android"]) .library-browser-body:not(.library-browser-column-mode):has(> .library-browser-reader:not([hidden])) > .library-browser-list {
+    flex: 0 0 max(248px, calc(100% - var(--library-reader-percent, 70%)));
+  }
   html:not([data-runtime-platform="android"]) .library-browser-body:not(.library-browser-column-mode):has(> .library-browser-reader:not([hidden])) > .library-browser-reader {
-    flex-basis: min(calc(var(--library-reader-percent, 70%) - 5px), calc(100% - 253px));
+    flex: 1 1 0;
   }
 }
 

@@ -766,6 +766,7 @@
 }
 .aw-today-plan {
   position: relative;
+  display: flex;
   margin: 0;
 }
 .aw-suggestions {
@@ -781,6 +782,7 @@
   box-shadow: var(--paper-shadow);
   border: 1px solid var(--hairline);
 }
+html:not([data-runtime-platform="android"]) .aw-scroll { scrollbar-gutter: stable; }
 .aw-scroll {
   grid-row: 2;
   padding: 20.25px;
@@ -818,7 +820,7 @@
   font-size: 12px;
   letter-spacing: 0.025em;
   color: var(--ink-secondary);
-  margin: 0 4px 8px;
+  margin: 0 0 8px;
 }
 .aw-list h3 small {
   margin-left: auto;
@@ -1394,7 +1396,7 @@
   background: rgba(255, 255, 255, 0.9);
   border: 0.5px dashed rgba(37, 99, 235, 0.35);
 }
-.aw-eod-btn {
+.aw-shell .aw-eod-btn {
   height: 23.625px;
   border-radius: 99px;
   background: var(--bg-subtle);

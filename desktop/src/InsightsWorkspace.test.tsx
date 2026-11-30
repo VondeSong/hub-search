@@ -322,7 +322,7 @@ it("renders native finding emphasis without exposing markdown markers or loading
 });
 
 it("uses the finding body for a sectioned card heading without changing the stored content",async()=>{
- const raw="## 发现\n\n先核对常用目录的深度。模板是理想目标，工程笔记给出了常用工作区建议。\n\n## 适用条件\n\n用于日常工作区。";
+ const raw="\n\n## 发现\n\n先核对常用目录的深度。模板是理想目标，工程笔记给出了常用工作区建议。\n\n## 适用条件\n\n用于日常工作区。";
  store.items[0].snapshot!.text=raw;await mount();
  expect(host.querySelector('.insights-card h2')!.textContent).toBe("先核对常用目录的深度。");
  expect(host.querySelector('.insights-card-summary')!.textContent).toContain("模板是理想目标");

@@ -838,17 +838,19 @@ body.resizing-panes .insights-split-gutter::after {
 }
 
 /* Centered Pure White Reading Canvas */
+html:not([data-runtime-platform="android"]) .insights-v4 .insights-inline-detail.insights-v4-detail { margin: 0; }
 .insights-v4 .insights-v4-detail > .insights-detail-body { padding: 26px clamp(20px, 4vw, 44px) 36px; background: var(--insights-paper); }
+html:not([data-runtime-platform="android"]) .insights-v4 .insights-v4-detail > .insights-detail-body { padding-inline: clamp(20px, 4vw, 28px); }
 .insights-v4 .insights-detail-article {
   max-width: 660px;
   margin: 0 auto;
 }
-.insights-v4 .insights-finding-heading {
+html:not([data-runtime-platform="android"]) .insights-v4.insights-workspace .insights-finding-heading {
   margin: 0 0 10px;
   font-size: 20px;
   font-weight: 650;
   letter-spacing: -0.015em;
-  line-height: 1.4;
+  line-height: 1.38;
   color: var(--hub-text-primary, #18181B);
   overflow-wrap: anywhere;
 }
