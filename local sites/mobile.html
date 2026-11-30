@@ -638,7 +638,6 @@
       captureDraft: "",
       captureQuote: null, // optional linked quote from doc/reading
       captureTags: ["#架构思考"],
-      captureRecording: false,
       captureSegments: [],
       captureFiles: [],
       captureDate: "",
@@ -658,8 +657,8 @@
         defaultDemoKey: "demo-ds-valid",
         rotateDemoKey: "demo-ds-next",
         models: [
-          { id: "deepseek-reasoner", name: "DeepSeek Reasoner", fast: true },
-          { id: "deepseek-chat", name: "DeepSeek Chat", fast: false }
+          { id: "deepseek-flash", name: "DeepSeek V4.1 Flash", levels: ["none","low","high","max"], initial: "high" },
+          { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", levels: ["none","low","high","max"], initial: "high" }
         ]
       },
       openai: {
@@ -669,9 +668,10 @@
         defaultDemoKey: "demo-oa-valid",
         rotateDemoKey: "demo-oa-next",
         models: [
-          { id: "gpt-5.4", name: "GPT-5.4", fast: true },
-          { id: "gpt-5.4-mini", name: "GPT-5.4 Mini", fast: true },
-          { id: "gpt-4.1", name: "GPT-4.1", fast: false }
+          { id: "gpt-5.4", name: "GPT-5.4", fast: true, levels: ["none","low","medium","high","xhigh"], initial: "none" },
+          { id: "gpt-5.4-mini", name: "GPT-5.4 Mini", fast: true, levels: ["none","low","medium","high","xhigh"], initial: "none" },
+          { id: "gpt-4.1", name: "GPT-4.1", fast: true },
+          { id: "chat-latest", name: "ChatGPT Instant（滚动别名）" }
         ]
       }
     };
@@ -687,16 +687,19 @@
       return s.slice(0, 5) + "••••" + s.slice(-4);
     }
 
-    function speedLabel(provider, speed) {
-      if (speed === "fast") return provider === "openai" ? "Fast" : "快速";
-      return "标准";
+    const effortLabels = {none:"关闭", low:"低", medium:"中", high:"高", xhigh:"很高", max:"最高"};
+    function isRetiredModel(cfg) {
+      return cfg?.provider === "deepseek" && ["deepseek-chat","deepseek-reasoner"].includes(cfg.modelId);
     }
-
-    function speedHintText(provider, speed) {
-      if (provider === "openai") {
-        return speed === "fast" ? "使用 OpenAI Fast，费用高于标准速度。" : "使用 OpenAI 标准费率。";
+    function configurationLabel(cfg) {
+      if (isRetiredModel(cfg)) {
+        return cfg.modelId === "deepseek-chat" || cfg.speed === "fast" ? "旧配置 · 推理关闭" : "旧配置 · 推理开启";
       }
-      return speed === "fast" ? "关闭 DeepSeek 思考，以更快获得回复。" : "沿用 DeepSeek 模型的默认思考模式。";
+      const labels = [];
+      if (effortLabels[cfg.effort]) labels.push("推理" + effortLabels[cfg.effort]);
+      const supportsFast = PERSONAL_PROVIDERS.openai.models.some(m => m.id === cfg.modelId && m.fast);
+      if (cfg.provider === "openai" && supportsFast) labels.push(cfg.speed === "fast" ? "Fast" : "标准");
+      return labels.join(" · ") || "模型默认";
     }
 
     function getJournalReceiptSummary() {
@@ -777,6 +780,7 @@
         provider: spec.id,
         modelId: model.id,
         modelName: model.name,
+        effort: model.levels?.includes(saved?.effort) ? saved.effort : model.initial,
         speed: model.fast && saved?.speed ? saved.speed : "standard",
         keyMasked: maskDemoKey(demoKey),
         demoKeyValue: demoKey
@@ -882,6 +886,18 @@
         }
         if (!state.personalApi.profiles) state.personalApi.profiles = {};
         if (!state.personalApi.invalidatedKeys) state.personalApi.invalidatedKeys = {};
+        for (const cfg of [...Object.values(state.personalApi.profiles), state.personalApi.active]) {
+          if (!cfg) continue;
+          if (isRetiredModel(cfg)) {
+            cfg.effort = cfg.modelId === "deepseek-chat" || cfg.speed === "fast" ? "none" : "high";
+            const replacement = PERSONAL_PROVIDERS.deepseek.models[0];
+            cfg.modelId = replacement.id;
+            cfg.modelName = replacement.name;
+            cfg.speed = "standard";
+          }
+          const model = PERSONAL_PROVIDERS[cfg.provider]?.models.find(m => m.id === cfg.modelId);
+          if (model && !model.levels?.includes(cfg.effort)) cfg.effort = model.initial;
+        }
         if (!["ready", "offline", "timeout", "401"].includes(state.apiFault)) {
           state.apiFault = state.agentOfflineMode ? "offline" : "ready";
         }
@@ -1654,10 +1670,10 @@
       const messages = sessionData(session).agentMessages;
       const cfg = userMsg.lockedConfig;
       const pLabel = providerLabel(cfg.provider);
-      const sLabel = speedLabel(cfg.provider, cfg.speed);
+      const sLabel = configurationLabel(cfg);
       const turnDocs = (userMsg.recalledDocIds || []).map(id => DOCUMENTS.find(d => d.id === id)).filter(Boolean);
       const kbTotal = userMsg.recalledKb || "0.0 KB";
-      const isDeepSeekFast = cfg.provider === "deepseek" && cfg.speed === "fast";
+      const thinkingOff = cfg.effort === "none" || cfg.modelId === "deepseek-chat" || (cfg.modelId === "deepseek-reasoner" && cfg.speed === "fast");
       const isOpenAiFast = cfg.provider === "openai" && cfg.speed === "fast";
       const replyId = "a-" + userMsg.requestId;
 
@@ -1672,13 +1688,13 @@
         ? `📎 附带已锁定的 ${turnDocs.length} 篇本机材料 (${kbTotal})`
         : `🌐 纯直连对话：未附带本机资料片段`;
 
-      const cotSteps = isDeepSeekFast ? null : [
+      const cotSteps = thinkingOff ? null : [
         { time: "11ms", text: step1Text },
         {
           time: isOpenAiFast ? "0.4s" : "0.9s",
           text: isOpenAiFast
             ? `⚡ 个人 API 直连 ${pLabel} (${cfg.modelName} · Fast 更高费率) 完成响应`
-            : `✦ 个人 API 直连 ${pLabel} (${cfg.modelName} · ${sLabel}) 完成思考与推理`
+            : `✦ 个人 API 直连 ${pLabel} (${cfg.modelName} · ${sLabel}) 完成响应`
         }
       ];
 
@@ -1692,11 +1708,7 @@
         ? `手机端已通过 **${userMsg.contextMode === "auto-rag" ? "本机 SQLite 召回" : "手动指定材料"}** 随本轮附带 ${turnDocs.length} 篇片段（${kbTotal}），使用个人 API 直连 **${pLabel} · ${cfg.modelName}**。`
         : `已通过个人 API 直连 **${pLabel} · ${cfg.modelName}**（不依赖桌面开机）。`;
 
-      const speedBody = isDeepSeekFast
-        ? "本轮使用 DeepSeek 快速回复，已关闭思考过程以更快返回。"
-        : isOpenAiFast
-        ? "本轮使用 OpenAI Fast（费率高于标准速度）。"
-        : "本轮沿用标准速度。";
+      const speedBody = "本轮配置：" + sLabel + (isOpenAiFast ? "（较高费率）" : "") + "。";
 
       messages.push({
         id: replyId,
@@ -1705,11 +1717,11 @@
         provider: cfg.provider,
         modelId: cfg.modelId,
         modelName: cfg.modelName,
-        speed: cfg.speed,
-        thinkingDisabled: isDeepSeekFast,
+        speed: cfg.speed, effort: cfg.effort,
+        thinkingDisabled: thinkingOff,
         localRagSummary: userMsg.contextMode === "auto-rag" ? `本机召回 ${turnDocs.length} 篇` : userMsg.contextMode === "manual" ? `指定材料 ${turnDocs.length} 篇` : "纯直连对话",
         cotSteps,
-        cotDuration: isDeepSeekFast ? "0.4s" : isOpenAiFast ? "0.5s" : "1.1s",
+        cotDuration: thinkingOff ? "0.4s" : isOpenAiFast ? "0.5s" : "1.1s",
         text: `${retriedNote}针对您的提问「**${userMsg.text}**」：\n${modeBody}\n${speedBody}`,
         citations: turnDocs.map(d => d.id)
       });
@@ -1732,6 +1744,7 @@
         showToast("请先恢复模型 API 网络，再手动送达这条消息");
         return;
       }
+      if (isRetiredModel(message.lockedConfig)) { showToast("原模型已退役，可将原文带入新一轮"); return; }
       const provider = message.lockedConfig.provider;
       const profile = state.personalApi.profiles[provider];
       const invalidated = state.personalApi.invalidatedKeys[provider];
@@ -1766,7 +1779,7 @@
         ? `${providerLabel(activeApi.provider)} · 超时`
         : state.apiFault === "offline"
         ? `${providerLabel(activeApi.provider)} · 离线`
-        : `${activeApi.modelName} · ${speedLabel(activeApi.provider, activeApi.speed)}`;
+        : `${activeApi.modelName} · ${configurationLabel(activeApi)}`;
 
       const legacyDraft = isLegacy ? state.promptDraft : "";
       const statusBannerHtml = isLegacy ? `
@@ -1804,7 +1817,7 @@
         <div class="m-api-banner is-warn" id="api-fault-banner">
           <div class="m-api-banner-body">
             <div class="m-api-banner-title">网络超时 · 直连 ${escapeHtml(providerLabel(activeApi.provider))} 响应超时</div>
-            <div class="m-api-banner-sub">已发送失败的轮次会固定原服务商、模型、速度与材料，恢复后可直接重试原轮。</div>
+            <div class="m-api-banner-sub">已发送失败的轮次会固定原服务商、模型、推理深度、速度与材料，恢复后可直接重试原轮。</div>
           </div>
           <div class="m-api-banner-actions">
             <button type="button" id="btn-banner-recover-timeout" class="m-scope-trigger is-filtered" style="height:30px;font-size:11.5px;">恢复 API 连接</button>
@@ -1896,7 +1909,7 @@
                 : `🌐 纯直连提问 (未附本机资料)`;
               const locked = msg.lockedConfig;
               const lockedSummary = locked
-                ? `${providerLabel(locked.provider)} · ${locked.modelName} · ${speedLabel(locked.provider, locked.speed)} · ${turnDocs.length} 篇材料`
+                ? `${providerLabel(locked.provider)} · ${locked.modelName} · ${configurationLabel(locked)} · ${turnDocs.length} 篇材料`
                 : "";
               const readyToRetry401 = canRetry401Turn(msg);
 
@@ -1916,7 +1929,8 @@
                   <div class="m-chat-bubble-user">${escapeHtml(msg.text)}</div>
                   ${msg.deliveryState === "legacyPending" || (!msg.requestId && msg.pendingOffline) ? `
                     <div class="m-turn-status is-warn">历史暂存 · 保留原文</div>
-                  ` : isReadOnly ? "" : msg.deliveryState === "offline" || msg.pendingOffline ? `
+                  ` : isReadOnly ? "" : !msg.replyId && isRetiredModel(locked) ? `<div class="m-turn-status is-warn">原模型已退役 · ${escapeHtml(locked.modelName)}
+                    <button type="button" class="text-btn" data-retired-draft="${escapeHtml(msg.id)}">原文带入草稿</button></div>` : msg.deliveryState === "offline" || msg.pendingOffline ? `
                     <div class="m-turn-status is-warn">
                       <div>⏳ 离线暂存本机 · 联网后按原请求送达</div>
                       <div class="m-turn-meta">请求 ${escapeHtml(msg.requestId || "local")} · ${escapeHtml(lockedSummary)}</div>
@@ -1955,7 +1969,7 @@
             const senderTitle = msg.legacyOrigin
               ? msg.legacyOrigin
               : !msg.requestId || !msg.provider ? "历史助手 · 原 VPS / Codex 记录"
-              : `${providerLabel(msg.provider)} · ${msg.modelName || "个人 API"}${msg.speed === "fast" ? ` · ${speedLabel(msg.provider, msg.speed)}` : ""}`;
+              : `${providerLabel(msg.provider)} · ${msg.modelName || "个人 API"}${(msg.effort || msg.speed === "fast") ? ` · ${configurationLabel(msg)}` : ""}`;
 
             return `
               <div class="m-card m-card-padded">
@@ -1969,14 +1983,14 @@
 
                 ${msg.thinkingDisabled ? `
                   <div class="m-fast-note">
-                    <span>⚡ DeepSeek 快速回复 · 本轮已关闭思考</span>
+                    <span>本轮已关闭推理</span>
                   </div>
                 ` : msg.cotSteps ? `
                   <div class="m-cot-card">
                     <button type="button" class="m-cot-header" data-toggle-cot="${msg.id}">
                       <span style="display:flex;align-items:center;gap:6px;min-width:0;">
                         <i data-lucide="cpu" style="width:13px;height:13px;color:var(--m-accent);flex-shrink:0;"></i>
-                        <span class="m-truncate">${isCotOpen ? `检索与思考过程（${msg.cotSteps.length} 步 · ${msg.cotDuration}）` : `${escapeHtml(msg.cotSteps[0].text.slice(0, 28))}... (${msg.cotDuration})`}</span>
+                        <span class="m-truncate">${isCotOpen ? `处理过程（${msg.cotSteps.length} 步 · ${msg.cotDuration}）` : `${escapeHtml(msg.cotSteps[0].text.slice(0, 28))}... (${msg.cotDuration})`}</span>
                       </span>
                       <i data-lucide="${isCotOpen ? "chevron-up" : "chevron-down"}" style="width:14px;height:14px;flex-shrink:0;"></i>
                     </button>
@@ -2270,6 +2284,13 @@
         btn.onclick = () => showToast("已复制回答正文与引用出处");
       });
 
+      container.querySelectorAll("[data-retired-draft]").forEach(btn => btn.onclick = () => {
+        const message = state.agentMessages.find(m => m.id === btn.dataset.retiredDraft);
+        if (!message || isReadOnly) return;
+        if (state.promptDraft && state.promptDraft !== message.text) { showToast("请先处理输入框里的草稿"); return; }
+        state.promptDraft = message.text;
+        renderAll(); document.getElementById("input-agent-prompt")?.focus();
+      });
       // Withdraw pending offline turn back to composer draft
       container.querySelectorAll("[data-withdraw-offline]").forEach(btn => {
         btn.onclick = () => {
@@ -2368,6 +2389,7 @@
             provider: state.personalApi.active.provider,
             modelId: state.personalApi.active.modelId,
             modelName: state.personalApi.active.modelName,
+            effort: state.personalApi.active.effort,
             speed: state.personalApi.active.speed
           };
 
@@ -3243,19 +3265,10 @@
                   </button>
                 ` : ""}
                 ${j.quote ? `<p>关联原文：<button class="text-btn" data-journal-doc="${escapeHtml(j.quote.docId)}">${escapeHtml(j.quote.title)}</button></p>` : ""}
-                ${(j.segments || []).map((v,i) => `<p>模拟语音 ${i+1} · ${v.seconds} 秒</p>`).join("")}
+                ${(j.segments || []).map((v,i) => segmentCard(v,i)).join("")}
                 ${j.simulatedSync && j.receipt !== "os" ? `<button class="flow-btn" data-journal-receipt="${j.id}">${j.receipt === "failed" ? "重试" : "模拟同步"}</button>` : ""}
-                ${j.voice ? `
-                  <div style="padding:8px 10px;border-radius:10px;background:var(--m-surface-subtle);border:0.5px solid var(--m-hairline-strong);margin-bottom:8px;font-size:12px;color:var(--m-ink-2);">
-                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-                      <span style="font-weight:600;color:var(--m-accent-ink);display:flex;align-items:center;gap:5px;">
-                        <i data-lucide="mic" style="width:13px;height:13px;"></i> 语音附件 · ${j.voice.duration}
-                      </span>
-                      <span style="font-family:var(--m-font-mono);font-size:10.5px;color:var(--m-ink-3);">▂▄▆▃▅▇▄▂</span>
-                    </div>
-                    <div style="font-size:11.5px;color:var(--m-ink-2);">${escapeHtml(j.voice.transcript)}</div>
-                  </div>
-                ` : ""}
+                ${j.voice ? `<section class="voice-card"><header><strong>语音摘录</strong><span>${escapeHtml(j.voice.duration)}</span></header>
+                  <details><summary>查看示例转写</summary><p>${escapeHtml(j.voice.transcript)}</p></details></section>` : ""}
                 ${j.attachments && j.attachments.length ? `
                   <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
                     ${j.attachments.map(att => `
@@ -3274,6 +3287,7 @@
         `;
 
         document.getElementById("btn-push-back").onclick = () => closePushView();
+        body.querySelectorAll("[data-audio]").forEach(loadAudio);
         body.querySelectorAll("[data-photo]").forEach(img => displayPhoto(img,img.dataset.photo));
         body.querySelectorAll("[data-journal-doc]").forEach(b => b.onclick = () => openPushView("doc-detail",b.dataset.journalDoc));
         body.querySelectorAll("[data-journal-receipt]").forEach(b => b.onclick = () => openReceiptSheet(JOURNALS.find(j => j.id === b.dataset.journalReceipt)));
@@ -3475,6 +3489,7 @@
       scheduleRoute();
     }
     function mountSheet(id, builder) {
+      if (sheetId && sheetId !== id && document.querySelector("#capture-form")) endCaptureSegment();
       sheetId = id;
       const layer = document.getElementById("m-sheet-layer"), box = document.getElementById("m-sheet-content");
       box.replaceChildren();
@@ -3484,6 +3499,7 @@
       if (window.lucide) window.lucide.createIcons();
     }
     function hideSheet() {
+      redrawCapture = null;
       endCaptureSegment();
       sheetId = null;
       const layer = document.getElementById("m-sheet-layer");
@@ -3676,7 +3692,169 @@
       } catch { img.alt += "（无法读取）"; }
     }
     let addingPhotos = false;
-    function openQuickCaptureSheet() {
+    const voiceParts = id => IDBKeyRange.bound(["voice-part",id,0],["voice-part",id,Number.MAX_SAFE_INTEGER]);
+    function dbComplete(tx) {
+      return new Promise((resolve,reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
+    }
+    async function clearVoiceParts(id, removeAudio = false) {
+      if (!id) return;
+      const db = await photoStore(), tx = db.transaction("photos","readwrite");
+      const store = tx.objectStore("photos");
+      store.delete(voiceParts(id)); store.delete(["voice-session",id]);
+      if (removeAudio) store.delete(id);
+      await dbComplete(tx);
+    }
+    function removeStoredAudio(id) {
+      return clearVoiceParts(id,true).catch(() => showToast("本机音频清理失败"));
+    }
+    async function recoverInterruptedVoice() {
+      const db = await photoStore();
+      const ids = await new Promise((resolve,reject) => {
+        const req = db.transaction("photos").objectStore("photos").getAllKeys(IDBKeyRange.bound(["voice-session"],["voice-session",[]]));
+        req.onsuccess = () => resolve(req.result.map(k => k[1])); req.onerror = () => reject(req.error);
+      });
+      for (const id of ids) {
+        const recover = async () => {
+          if (captureSession?.audioId === id) return;
+          const rows = await new Promise((resolve,reject) => {
+            const req = db.transaction("photos").objectStore("photos").getAll(voiceParts(id));
+            req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+          });
+          if (!rows.length) return;
+          const saved = JSON.parse(localStorage.getItem(storeKey) || "{}");
+          if (![...(saved.captureSegments || []),...(saved.journals || []).flatMap(j => j.segments || [])].some(v => v.audioId === id)) {
+            const last = rows[rows.length-1];
+            const r = {audioId:id, blob:new Blob(rows.map(v => v.blob),{type:rows[0].blob.type}), seconds:last.seconds};
+            await saveVoiceDraft(r);
+            showToast("已恢复上次中断的录音到速记草稿"); redrawCapture?.();
+          }
+          await clearVoiceParts(id);
+        };
+        if (navigator.locks) await navigator.locks.request(id,{ifAvailable:true}, lock => lock && recover());
+        else if (sessionStorage.getItem("axis-voice-session") === id) await recover();
+      }
+    }
+    let captureSession = null;
+    let redrawCapture = null;
+    const clockText = sec => Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2,"0");
+    function segmentCard(v, i, editable = false) {
+      const real = Boolean(v.audioId);
+      return `<section class="voice-card"><header><strong>语音 ${i+1}</strong><span>${clockText(Number(v.seconds) || 0)} · ${real ? "本机录音" : "模拟片段"}</span></header>
+        ${real ? `<audio controls preload="none" data-audio="${escapeHtml(v.audioId)}" aria-label="播放第 ${i+1} 段录音"></audio>` : ""}
+        ${v.original ? `<details><summary>查看原文（演示）</summary><p>${escapeHtml(v.original)}</p></details>` : real ? "<small>原音已保留 · 未接入转写服务</small>" : "<small>仅保留演示时长，无音频</small>"}
+        ${editable ? `<div class="flow-actions">${!real && !v.original ? `<button type="button" class="text-btn" data-demo-text="${i}">体验示例转写</button>` : ""}<button type="button" class="text-btn" data-remove-segment="${i}">移除本段</button></div>` : ""}
+      </section>`;
+    }
+    async function loadAudio(player) {
+      try {
+        const db = await photoStore();
+        const blob = await new Promise((resolve,reject) => {
+          const req = db.transaction("photos").objectStore("photos").get(player.dataset.audio);
+          req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+        });
+        if (!player.isConnected) return;
+        if (!blob) throw Error();
+        const url = URL.createObjectURL(blob);
+        player.src = url;
+        const disposed = new MutationObserver(() => {
+          if (player.isConnected) return;
+          player.pause(); URL.revokeObjectURL(url); disposed.disconnect();
+        });
+        disposed.observe(document.body,{childList:true,subtree:true});
+      } catch { if (player.isConnected) player.replaceWith("本机音频无法读取"); }
+    }
+    function elapsedVoice(r) {
+      return r.elapsed + (r.started ? Date.now()-r.started : 0);
+    }
+    window.addEventListener("beforeunload", e => {
+      if (captureSession && captureSession.phase !== "requesting") { e.preventDefault(); e.returnValue = ""; }
+    });
+    async function saveVoiceDraft(r) {
+      const db = await photoStore(), tx = db.transaction("photos","readwrite");
+      tx.objectStore("photos").put(r.blob,r.audioId);
+      await dbComplete(tx);
+      const segment = {seconds:r.seconds,audioId:r.audioId};
+      state.captureSegments.push(segment);
+      if (!persist()) { state.captureSegments.pop(); throw Error("无法保存草稿"); }
+    }
+    async function startVoice(simulated) {
+      if (captureSession) return;
+      const r = {simulated,phase:"requesting", elapsed:0, started:0, recorder:null, timer:null, chunks:[]};
+      captureSession = r;
+      redrawCapture?.();
+      try {
+        if (!simulated) {
+          if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw Error();
+          const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+          if (captureSession !== r) { stream.getTracks().forEach(t => t.stop()); return; }
+          r.stream = stream;
+          r.recorder = new MediaRecorder(stream);
+          r.audioId = "voice-" + crypto.randomUUID();
+          sessionStorage.setItem("axis-voice-session",r.audioId);
+          if (navigator.locks) {
+            const held = new Promise(resolve => { r.release = resolve; });
+            await new Promise((resolve,reject) => navigator.locks.request(r.audioId,() => { resolve(); return held; }).catch(reject));
+          }
+          const db = await photoStore();
+          if (captureSession !== r) { r.stream.getTracks().forEach(t => t.stop()); r.release?.(); return; }
+          r.recorder.ondataavailable = e => {
+            if (!e.data.size || r.discard) return;
+            const seq = r.chunks.push(e.data);
+            const tx = db.transaction("photos","readwrite"), store = tx.objectStore("photos");
+            store.put(true,["voice-session",r.audioId]);
+            store.put({blob:e.data,seconds:Math.max(1,Math.round(elapsedVoice(r)/1000))},["voice-part",r.audioId,seq]);
+            tx.onabort = () => showToast("分段备份失败，请保持页面打开直到本段保存完成");
+          };
+          r.recorder.onstop = async () => {
+            clearInterval(r.timer);
+            const seconds = Math.max(1,Math.round(elapsedVoice(r)/1000));
+            r.stream.getTracks().forEach(t => t.stop());
+            const blob = new Blob(r.chunks,{type:r.recorder.mimeType});
+            if (!r.discard && blob.size) {
+              r.phase = "saving"; redrawCapture?.();
+              try {
+                r.blob = blob; r.seconds = seconds;
+                await saveVoiceDraft(r);
+              } catch { r.blob = blob; r.seconds = seconds; r.phase = "failed"; redrawCapture?.(); return; }
+            } else if (!r.discard) showToast("未收到音频，请重录");
+            await clearVoiceParts(r.audioId,r.discard).catch(() => showToast("录音缓存待清理"));
+            r.release?.();
+            if (captureSession === r) captureSession = null;
+            redrawCapture?.();
+          };
+          r.recorder.start(250);
+        }
+        r.phase = "recording"; r.started = Date.now();
+        r.timer = setInterval(() => {
+          const clock = document.querySelector("#voice-clock");
+          if (clock) clock.textContent = clockText(Math.floor(elapsedVoice(r)/1000));
+        },250);
+        redrawCapture?.();
+      } catch {
+        r.release?.(); r.stream?.getTracks().forEach(t => t.stop());
+        if (captureSession !== r) return;
+        captureSession = null; redrawCapture?.();
+        showToast("麦克风不可用，可检查权限或选择模拟体验");
+      }
+    }
+    function endCaptureSegment(discard = false) {
+      const r = captureSession;
+      if (!r || r.phase === "saving" || r.phase === "failed") return;
+      clearInterval(r.timer);
+      r.elapsed = elapsedVoice(r); r.started = 0;
+      if (r.phase === "requesting") { r.release?.(); r.stream?.getTracks().forEach(t => t.stop()); }
+      if (r.recorder && r.recorder.state !== "inactive") {
+        r.phase = "saving"; r.discard = discard; r.recorder.stop();
+      } else {
+        if (!discard && r.phase !== "requesting") {
+          state.captureSegments.push({seconds:Math.max(1,Math.round(r.elapsed/1000))});
+          persist();
+        }
+        captureSession = null;
+      }
+      redrawCapture?.();
+    }
+    function openQuickCaptureSheet(autoVoice = false) {
       openSheet(box => {
         function renderCapture() {
           box.innerHTML = `<form class="flow-form" id="capture-form">
@@ -3687,11 +3865,17 @@
               `<button type="button" class="flow-btn" data-cap-tag="${t}" aria-pressed="${state.captureTags.includes(t)}">${t}</button>`).join("")}</div>
             <label>归属日期<input type="date" name="date" required value="${escapeHtml(state.captureDate || localDay())}"></label>
             <div class="flow-actions"><label class="flow-btn file-label">添加图片<input type="file" id="cap-files" accept="image/*" multiple ${addingPhotos ? "disabled" : ""}></label>
-              <button type="button" class="flow-btn" id="cap-btn-voice">${state.captureRecording ? "结束本段" : "模拟录音"}</button></div>
+              </div>
+            <div class="voice-card" aria-label="录音控制">${captureSession ? `
+              <header><strong>${({requesting:"等待麦克风权限",recording:"录音中",paused:"已暂停",saving:"保存音频中",failed:"本机音频保存失败"})[captureSession.phase]}</strong><span>${captureSession.simulated ? "模拟 · " : ""}<time id="voice-clock">${clockText(Math.floor(elapsedVoice(captureSession)/1000))}</time></span></header>
+              <div class="flow-actions">${["recording","paused"].includes(captureSession.phase) ? `<button type="button" class="flow-btn" id="voice-pause">${captureSession.phase === "paused" ? "继续" : "暂停"}</button><button type="button" class="flow-btn primary" id="voice-finish">完成本段</button>` : ""}
+              ${captureSession.phase === "failed" ? '<button type="button" class="flow-btn" id="voice-save">重试保存</button>' : ""}
+              ${captureSession.phase !== "saving" ? '<button type="button" class="text-btn" id="voice-discard">取消本段</button>' : ""}</div>
+              <small>收起时结束本段并保留草稿</small>` : `<div class="flow-actions"><button type="button" class="flow-btn" id="cap-btn-voice">开始录音</button><button type="button" class="text-btn" id="voice-demo">模拟体验</button></div>`}</div>
             ${state.captureFiles.map((f,i) => `<div class="capture-item"><img data-photo="${f.id}" alt="${escapeHtml(f.name)}"><span>${escapeHtml(f.name)}</span><button type="button" class="text-btn" data-remove-file="${i}">移除</button></div>`).join("")}
-            ${state.captureSegments.map((v,i) => `<div class="capture-item"><span>模拟语音 ${i+1} · ${v.seconds} 秒</span><button type="button" class="text-btn" data-remove-segment="${i}">移除</button></div>`).join("")}
+            ${state.captureSegments.map((v,i) => segmentCard(v,i,true)).join("")}
             <div class="task-toolbar"><small id="draft-status" role="status">${addingPhotos ? "正在保存图片…" : "草稿存于此浏览器"}</small>
-            <button class="flow-btn primary" id="cap-submit" ${addingPhotos || state.captureRecording ? "disabled" : ""}>记下</button></div></form>`;
+            <button class="flow-btn primary" id="cap-submit" ${addingPhotos || captureSession ? "disabled" : ""}>记下</button></div></form>`;
           const form = box.querySelector("form");
           form.querySelectorAll("[data-photo]").forEach(img => displayPhoto(img,img.dataset.photo));
           const update = () => { if (!persist()) form.querySelector("#draft-status").textContent = "保存失败，草稿仍在此页"; };
@@ -3704,15 +3888,49 @@
             state.captureTags = state.captureTags.includes(t) ? state.captureTags.filter(x => x !== t) : [...state.captureTags,t];
             update(); renderCapture(); });
           form.querySelectorAll("[data-remove-file],[data-remove-segment]").forEach(b => b.onclick = () => {
-            if (b.hasAttribute("data-remove-file")) state.captureFiles.splice(Number(b.dataset.removeFile),1);
-            else state.captureSegments.splice(Number(b.dataset.removeSegment),1);
-            update(); renderCapture();
+            const isPhoto = b.hasAttribute("data-remove-file");
+            const list = isPhoto ? state.captureFiles : state.captureSegments;
+            const index = Number(isPhoto ? b.dataset.removeFile : b.dataset.removeSegment);
+            const removed = list.splice(index,1)[0];
+            if (!persist()) list.splice(index,0,removed);
+            else if (!isPhoto) removeStoredAudio(removed.audioId);
+            renderCapture();
           });
-          form.querySelector("#cap-btn-voice").onclick = () => {
-            if (state.captureRecording) endCaptureSegment();
-            else state.captureRecording = Date.now();
+          form.querySelectorAll("[data-audio]").forEach(loadAudio);
+          for (const btn of form.querySelectorAll("[data-demo-text]")) btn.onclick = () => {
+            const v = state.captureSegments[Number(btn.dataset.demoText)];
+            if (!v || v.original) return;
+            v.original = "嗯，今天想记一下这个想法。";
+            const sample = "【示例转写】今天想记一下这个想法。";
+            state.captureDraft += (state.captureDraft ? "\n\n" : "") + sample;
             update(); renderCapture();
           };
+          const action = (id, fn) => form.querySelector(id)?.addEventListener("click",fn);
+          action("#cap-btn-voice",() => startVoice(false));
+          action("#voice-demo",() => startVoice(true));
+          action("#voice-finish",() => endCaptureSegment());
+          action("#voice-discard",() => {
+            if (captureSession?.phase === "failed") { const r = captureSession; removeStoredAudio(r.audioId).finally(() => r.release?.()); captureSession = null; }
+            else endCaptureSegment(true);
+            renderCapture();
+          });
+          action("#voice-save",async () => {
+            const r = captureSession;
+            if (r?.phase !== "failed") return;
+            r.phase = "saving"; renderCapture();
+            try { await saveVoiceDraft(r); await clearVoiceParts(r.audioId).catch(() => showToast("录音缓存待清理")); r.release?.(); captureSession = null; }
+            catch { r.phase = "failed"; }
+            redrawCapture?.();
+          });
+          action("#voice-pause",() => {
+            const r = captureSession;
+            if (r.phase === "recording") {
+              r.recorder?.pause(); r.elapsed = elapsedVoice(r); r.started = 0; r.phase = "paused";
+            } else {
+              r.recorder?.resume(); r.started = Date.now(); r.phase = "recording";
+            }
+            renderCapture();
+          });
           form.querySelector("#cap-files").onchange = async e => {
             const files = [...e.target.files];
             if (state.captureFiles.length + files.length > 9 || files.some(f => !f.type.startsWith("image/") || f.size > 20*1024*1024)) {
@@ -3725,7 +3943,7 @@
           };
           form.onsubmit = e => {
             e.preventDefault();
-            if (addingPhotos || state.captureRecording) return;
+            if (addingPhotos || captureSession) return;
             if (!state.captureDraft.trim() && !state.captureSegments.length && !state.captureFiles.length) { showToast("请写正文或添加附件"); return; }
             const draft = Object.fromEntries(draftKeys.map(key => [key,state[key]]));
             const entry = { id: crypto.randomUUID(), date: state.captureDate || localDay(),
@@ -3738,14 +3956,10 @@
             closeSheet(); openPushView("journal-detail",entry.id); showToast("已存本机");
           };
         }
+        redrawCapture = () => { if (box.querySelector("#capture-form")) renderCapture(); };
         persist(); renderCapture();
+        if (autoVoice) { autoVoice = false; startVoice(false); }
       }, "capture");
-    }
-    function endCaptureSegment() {
-      if (!state.captureRecording) return;
-      state.captureSegments.push({ seconds: Math.max(1,Math.round((Date.now()-state.captureRecording)/1000)) });
-      state.captureRecording = false;
-      persist();
     }
     function openReceiptSheet(journal) {
       openSheet(box => {
@@ -3769,7 +3983,7 @@
           const summary = getJournalReceiptSummary();
           const activeApi = state.personalApi?.active;
           const apiDetail = activeApi
-            ? `当前：${providerLabel(activeApi.provider)} · ${activeApi.modelName}（${speedLabel(activeApi.provider, activeApi.speed)}）· 手机使用个人 API Key 直连模型，不依赖桌面开机；实时余额以服务商控制台为准。`
+            ? `当前：${providerLabel(activeApi.provider)} · ${activeApi.modelName}（${configurationLabel(activeApi)}）· 手机使用个人 API Key 直连模型，不依赖桌面开机；实时余额以服务商控制台为准。`
             : "手机使用自己的 API Key 直接请求 DeepSeek / OpenAI，不依赖桌面开机。";
 
           box.innerHTML = `
@@ -3985,6 +4199,7 @@
       let models = null; // null until verified!
       let modelId = "";
       let speed = "standard";
+      let effort;
       let busy = false;
       let error = "";
       let infoNote = "";
@@ -4017,7 +4232,7 @@
             <div style="padding:10px 16px;border-bottom:0.5px solid var(--m-hairline);display:flex;align-items:center;justify-content:space-between;">
               <div>
                 <div style="font-size:15px;font-weight:700;color:var(--m-ink);">个人模型设置</div>
-                <div style="font-size:11px;color:var(--m-ink-3);">直连 DeepSeek / OpenAI 个人 API · 演示模式不连接真实服务</div>
+                <div style="font-size:11px;color:var(--m-ink-3);">个人 API 演示 · 展示示例模型，未查询账号权限</div>
               </div>
               <button type="button" id="pm-top-cancel" style="background:none;border:none;color:var(--m-ink-2);font-weight:600;cursor:pointer;">取消</button>
             </div>
@@ -4057,21 +4272,12 @@
                     </details>
                   </div>
 
-                  <div class="pm-row" role="group" aria-label="回复速度">
-                    <span class="pm-label">回复速度</span>
-                    <div class="pm-segment">
-                      <label class="${speed === "standard" ? "is-checked" : ""}">
-                        <input type="radio" name="pm-speed" value="standard" ${speed === "standard" ? "checked" : ""} />标准
-                      </label>
-                      ${selected.fast ? `
-                        <label class="${speed === "fast" ? "is-checked" : ""}">
-                          <input type="radio" name="pm-speed" value="fast" ${speed === "fast" ? "checked" : ""} />快速
-                        </label>
-                      ` : ""}
-                    </div>
-                  </div>
+                  ${selected.levels ? `<label class="pm-row"><span class="pm-label">推理深度</span>
+                    <select id="pm-effort">${selected.levels.map(level => `<option value="${level}" ${level === effort ? "selected" : ""}>${effortLabels[level]}${level === selected.initial ? "（默认）" : ""}</option>`).join("")}</select></label>` : ""}
+                  ${selected.fast ? `<div class="pm-row"><span class="pm-label">回复速度</span>
+                    <div class="pm-segment" role="group" aria-label="回复速度">${["standard","fast"].map(value => `<label class="${value === speed ? "is-checked" : ""}"><input type="radio" name="pm-speed" value="${value}" ${value === speed ? "checked" : ""}>${value === "fast" ? "Fast" : "标准"}</label>`).join("")}</div></div>` : ""}
                 </div>
-                <p class="pm-note">${escapeHtml(speedHintText(provider, speed))}</p>
+                <p class="pm-note">${selected.fast ? "Fast 使用较高费率。" : selected.id === "chat-latest" ? "随 ChatGPT Instant 更新的 API 模型别名。" : "关闭推理后直接回答。"}</p>
               ` : `
                 <div class="pm-card">
                   <div class="pm-row" role="group" aria-label="提供商">
@@ -4104,7 +4310,7 @@
                 </div>
                 <div class="pm-demo-bar">
                   <p class="pm-note" style="flex:1;min-width:160px;">
-                    验证后显示可选模型与支持速度。演示校验仅接受 <code>${escapeHtml(spec.demoKeys.join(" / "))}</code>，请勿输入真实密钥。
+                    验证后显示示例模型及其支持的设置。演示校验仅接受 <code>${escapeHtml(spec.demoKeys.join(" / "))}</code>，请勿输入真实密钥。
                   </p>
                   <button type="button" class="pm-quiet" id="pm-fill-demo" style="min-height:30px;font-size:11px;">填入演示值</button>
                 </div>
@@ -4207,6 +4413,7 @@
                 const nextId = btn.getAttribute("data-pm-model");
                 if (nextId !== modelId) {
                   modelId = nextId;
+                  effort = models.find(m => m.id === nextId)?.initial;
                   speed = "standard";
                   error = "";
                 }
@@ -4214,6 +4421,8 @@
               };
             });
 
+            const effortInput = box.querySelector("#pm-effort");
+            if (effortInput) effortInput.onchange = () => { effort = effortInput.value; };
             box.querySelectorAll('input[name="pm-speed"]').forEach(radio => {
               radio.onchange = () => {
                 speed = radio.value;
@@ -4254,6 +4463,7 @@
                 models = spec.models.map(m => ({ ...m }));
                 const preferred = models.find(m => m.id === saved?.modelId) || models[0];
                 modelId = preferred.id;
+                effort = preferred.levels?.includes(saved?.effort) && saved.modelId === modelId ? saved.effort : preferred.initial;
                 speed = preferred.fast && preferred.id === saved?.modelId ? (saved.speed || "standard") : "standard";
                 infoNote = "";
                 renderForm();
@@ -4274,6 +4484,7 @@
               provider,
               modelId: chosen.id,
               modelName: chosen.name,
+              effort: chosen.levels?.includes(effort) ? effort : chosen.initial,
               speed: chosen.fast ? speed : "standard",
               keyMasked: maskDemoKey(finalKey),
               demoKeyValue: finalKey
@@ -4459,7 +4670,14 @@
     /* ========================================================================
        Studio Inspector & Global Bindings
        ======================================================================== */
-    document.getElementById("btn-fab-capture").onclick = () => openQuickCaptureSheet();
+    const captureFab = document.getElementById("btn-fab-capture");
+    let holdTimer, openedByHold = false;
+    captureFab.onpointerdown = () => {
+      openedByHold = false;
+      holdTimer = setTimeout(() => { openedByHold = true; openQuickCaptureSheet(true); }, 550);
+    };
+    for (const event of ["pointerup","pointerleave","pointercancel"]) captureFab.addEventListener(event,() => clearTimeout(holdTimer));
+    captureFab.onclick = e => { if (!openedByHold || e.detail === 0) openQuickCaptureSheet(); openedByHold = false; };
 
     document.getElementById("btn-toggle-frame").onclick = () => {
       const html = document.documentElement;
@@ -4540,6 +4758,7 @@
 
     document.getElementById("exit-fullscreen").onclick = () => document.getElementById("btn-toggle-frame").click();
     restoreData();
+    recoverInterruptedVoice().catch(() => showToast("本机录音草稿暂时无法恢复"));
     if (history.state?.hubMobile === 5) restoreRoute(history.state,true);
     else renderAll();
   </script>

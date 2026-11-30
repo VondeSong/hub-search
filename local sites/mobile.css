@@ -1819,3 +1819,11 @@ html, body {
   .pm-segment button, .pm-segment label { padding: 0 8px; font-size: 12px; }
   .m-api-banner { flex-direction: column; align-items: stretch; }
 }
+
+.voice-card { display:grid; gap:8px; min-width:0; margin:8px 0; padding:12px; background:var(--m-surface-subtle); border:1px solid var(--m-hairline); border-radius:12px; }
+.voice-card header {display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:13px;}
+.voice-card header span,.voice-card small {color:var(--m-ink-2); font-variant-numeric:tabular-nums;}
+.voice-card audio {width:100%; min-width:0; height:40px;}
+.voice-card button {min-height:44px;}
+.voice-card summary {cursor:pointer;}
+#pm-effort {color:var(--m-ink); background:var(--m-surface); padding:6px; border:1px solid var(--m-hairline); border-radius:8px;}
