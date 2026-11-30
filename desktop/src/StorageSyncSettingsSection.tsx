@@ -104,7 +104,7 @@ export function StorageSyncSettingsSection(props: StorageSyncSettingsSectionProp
     <SettingsGroup title="整库备份与换电脑迁移">
       <DataPortabilitySettings blocked={changingStorage || flashcardsBusy || Boolean(management.busy) || Boolean(management.status?.activeOperation)}
         onBusyChange={setPortabilityBusy} insetExtras={<>
-        <SettingsRow title="专项备份快捷入口" detail="Craft 原始快照与闪卡专属备份（.hubfc）按模块独立保留与核验。">
+        <SettingsRow title="单独备份 Craft 或闪卡" detail="查看 Craft 原始快照，或将闪卡导出为 .hubfc 文件。">
           <div className="settings-inset-actions">
             {desktopSettings.onOpenCraftBackups && <button type="button" className="settings-inset-pill" onClick={desktopSettings.onOpenCraftBackups}>Craft 原始归档 →</button>}
             <button type="button" className="settings-inset-pill" disabled={flashcardsBusy} aria-expanded={flashcardsOpen} onClick={() => setFlashcardsOpen(value => !value)}>{flashcardsOpen ? "收起" : "导出闪卡 .hubfc"}</button>

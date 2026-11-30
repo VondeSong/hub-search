@@ -133,7 +133,7 @@ export function DataPortabilitySettings({ blocked = false, onBusyChange, insetEx
     const showOperation = Boolean(state.busy || status?.activeOperation || state.error || state.notice ||
       directoryPreview || backupPreview || state.createdBackup || state.restoreResult);
     return <>
-      <SettingsRow title="整库手动备份与恢复" detail="包含 Hub 数据、Craft 原件和附件。完全退出后也可直接复制整个数据文件夹。">
+      <SettingsRow title="备份与恢复 Hub 数据" detail="将数据保存为备份文件，或从已有副本恢复。">
         <div className="settings-inset-actions">{backup}
           <button type="button" className="settings-inset-pill" aria-expanded={restoreOpen} disabled={!status} onClick={() => setRestoreOpen(value => !value)}>{restoreOpen ? "收起" : "恢复 / 打开目录…"}</button>
         </div>
@@ -152,15 +152,29 @@ export function DataPortabilitySettings({ blocked = false, onBusyChange, insetEx
         </div>
       </SettingsRow>
       {scheduleOpen && <div className="settings-inset-drawer data-portability">{scheduleSettings}</div>}
-      <SettingsRow title={<span>换电脑加密授权副本</span>} badge={status && <SettingsBadge tone={status.hasAccountCopy ? "ok" : "neutral"}>{status.hasAccountCopy ? "已含加密副本" : "按需准备"}</SettingsBadge>}
+      <SettingsRow title="迁移账号授权" badge={status && <SettingsBadge tone={status.hasAccountCopy ? "ok" : "neutral"}>{status.hasAccountCopy ? "已含加密副本" : "按需准备"}</SettingsBadge>}
         detail="使用至少 12 个字符的迁移密码加密所选账号授权，复制后在新电脑解锁。">
         <button type="button" className="settings-inset-pill" aria-expanded={migrationOpen} disabled={!status || accountBusy} onClick={() => setMigrationOpen(value => !value)}>
           {migrationOpen ? "收起" : status?.hasAccountCopy ? "管理副本" : "准备迁移副本"}
         </button>
       </SettingsRow>
       {migrationOpen && <div className="settings-inset-drawer data-portability">{account}</div>}
+      <details className="data-inset-details backup-scope">
+        <summary>换电脑前核对文件范围</summary>
+        <div className="settings-inset-drawer data-portability">
+          {status ? <>
+            <section><h4>数据目录之外 · {externalDependencies.length} 项</h4>
+              <p>换电脑前逐项核对位置。Obsidian 原库需单独复制，再在新电脑上连接。</p>
+              {externalDependencies.length > 0 && <Dependencies values={externalDependencies} currentRoot={status.root} disabled={locked} onRelocate={dependency => void state.relocateDependency(dependency)} />}
+            </section>
+            <section><h4>随数据目录复制 · {localDependencies.length} 项</h4>
+              <p>完全退出 Hub 后，复制整个数据文件夹即可带走以下原件。</p>
+              {localDependencies.length > 0 && <Dependencies values={localDependencies} currentRoot={status.root} disabled={locked} onRelocate={dependency => void state.relocateDependency(dependency)} />}
+            </section>
+          </> : <p role="status">{state.error || "正在读取文件范围…"}</p>}
+        </div>
+      </details>
       {insetExtras}
-      <details className="data-inset-details"><summary>外部文件与备份依赖</summary><div className="settings-inset-drawer data-portability">{dependencies}</div></details>
     </>;
   }
   return <section className="data-portability" aria-label="备份与迁移操作">

@@ -112,7 +112,8 @@ export function SettingsConnectionsSection({
   const connectedFeishuSpaces = spaces.filter((space) => space.provider === "feishu" && space.connected && !space.location?.includes("/base/"));
   return (
     <div className="settings-connections settings-category libraries">
-      {!preferredProvider && <div className="settings-connections-heading"><h3>添加或重新连接资料库</h3><p>选择软件展开填写，已输入的内容会保留。</p></div>}
+      {!preferredProvider && <div className="settings-connections-heading"><h3>添加或重新连接资料库</h3></div>}
+      <div className="provider-connections-list">
       {(!preferredProvider || preferredProvider === "feishu") && <ConnectionGroup provider="feishu" label="飞书" description="文档、知识库与多维表格" busy={connectingAction === "feishu" || connectingAction === "feishuBitable"} open={preferredProvider === "feishu"}>
       {policy("feishu")}
       <FeishuLibraryConnectionSection
@@ -180,6 +181,7 @@ export function SettingsConnectionsSection({
         contentPolicy={policies.craft}
       />
       </ConnectionGroup>}
+      </div>
     </div>
   );
 }
