@@ -82,6 +82,39 @@ function basePreviewProps(overrides: Partial<PreviewPaneProps> = {}): PreviewPan
 }
 
 describe("Phase 1 preview & split integration", () => {
+  it("keeps the library toolbar and return button outside the scrolling paper", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    containers.push(container);
+    const root = createRoot(container);
+    const previewCard = createRef<HTMLElement>();
+    const props = basePreviewProps({ libraryLayout: true, previewCard });
+    await act(async () => root.render(<PreviewPane {...props} />));
+
+    const scroll = container.querySelector<HTMLDivElement>(".preview-library-scroll")!;
+    const heading = container.querySelector(".preview-heading");
+    expect(scroll.previousElementSibling).toBe(heading);
+    expect(scroll.firstElementChild).toBe(previewCard.current);
+    expect(previewCard.current?.querySelector(".preview-content p")?.textContent).toBe("测试正文");
+
+    const scrollTo = vi.fn();
+    Object.defineProperties(scroll, {
+      scrollTop: { value: 300, writable: true },
+      clientHeight: { value: 500 },
+      scrollHeight: { value: 1600 },
+      scrollTo: { value: scrollTo },
+    });
+    await act(async () => scroll.dispatchEvent(new Event("scroll")));
+    const topButton = container.querySelector<HTMLButtonElement>(".preview-scroll-top")!;
+    expect(topButton.parentElement).toBe(scroll.parentElement);
+    await act(async () => topButton.click());
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+
+    await act(async () => root.render(<PreviewPane {...props} selected={baseResult({ id: "doc-2" })} />));
+    expect(scroll.scrollTop).toBe(0);
+    await act(async () => root.unmount());
+  });
+
   it("merges moreMenuItems with wide-text toggle into one menu and hides hub favorites", async () => {
     const container = document.createElement("div");
     document.body.appendChild(container);

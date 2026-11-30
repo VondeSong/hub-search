@@ -629,10 +629,11 @@
 }
 .aw-shell .aw-nav h3 {
   font-size: 11px;
+  font-weight: 500;
   letter-spacing: 0.025em;
   color: var(--ink-tertiary);
-  margin: 0 0 6px;
-  padding: 0 10px;
+  margin: 0 0 5.0625px;
+  padding: 0 8.4375px;
 }
 .aw-nav header {
   margin-top: 16px;
@@ -676,12 +677,27 @@
   grid-row: 1;
   grid-column: 2/-1;
   flex-wrap: nowrap;
-  gap: 8px;
+  gap: 8.4375px;
   padding: 0 13.5px;
   background: var(--bg-titlebar);
   border-bottom: 0.5px solid var(--hairline);
   min-width: 0;
 }
+.aw-shell .aw-bar > button:first-child {
+  flex: 0 0 23.625px;
+  width: 23.625px;
+  height: 23.625px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  color: var(--ink-secondary);
+}
+.aw-shell .aw-bar > button:first-child:hover { background: var(--bg-hover); color: var(--ink-primary); }
+.aw-bar > button:first-child > svg { width: 11.8125px; height: 11.8125px; }
+.aw-shell .aw-bar .aw-ai { height: 23.625px; border: 0; padding-inline: 10.125px; gap: 3.375px; }
+.aw-shell .aw-nav > button { margin-bottom: 2px; }
 .aw-nav-hidden .aw-bar {
   grid-column: 1/-1;
 }
@@ -705,9 +721,11 @@
   height: 23.625px;
   background: var(--bg-subtle);
   border: 0.5px solid var(--hairline);
-  border-radius: 99px;
-  padding: 0 10px;
+  border-radius: 9999px;
+  padding: 0 8.4375px;
+  gap: 5.0625px;
 }
+.aw-bar label > svg { width: 11.8125px; height: 11.8125px; color: var(--ink-tertiary); flex: none; }
 .aw-shell .aw-bar input {
   border: none;
   background: transparent;
@@ -719,7 +737,7 @@
   display: flex;
   border-radius: 8px;
   background: var(--bg-subtle);
-  padding: 2px;
+  padding: 1.6875px;
   border: 0.5px solid var(--hairline);
 }
 .aw-switch button {

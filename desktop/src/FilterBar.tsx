@@ -141,11 +141,15 @@ export function DesktopSearchFilters({
     </div>
     <div className="search-filter-section" role="group" aria-label="内容类型">
       <span>内容类型 · {defaultTypes ? "默认全部" : `已选 ${enabledCount}`}</span>
-      <div className="search-filter-pills">
-        {sourceOptions.map(([key, label]) =>
-          <button key={key} type="button" aria-pressed={!defaultTypes && sources[key]} onClick={() => toggleType(key)}>
-            {label}{sourceFacetCounts && count(sourceFacetCounts[key] ?? 0)}
-          </button>)}
+      <div className="search-filter-type-pills">
+        {[sourceOptions.slice(0, 4), sourceOptions.slice(4)].map(row => (
+          <div className="search-filter-pills search-filter-type-row" key={row[0][0]}>
+            {row.map(([key, label]) =>
+              <button key={key} type="button" aria-pressed={!defaultTypes && sources[key]} onClick={() => toggleType(key)}>
+                <span>{label}{sourceFacetCounts && count(sourceFacetCounts[key] ?? 0)}</span>
+              </button>)}
+          </div>
+        ))}
       </div>
     </div>
     <div className="search-filter-section" role="group" aria-label="限定文件夹">

@@ -35,7 +35,7 @@ import { PreviewThemePicker, usePreviewTheme } from "./PreviewTheme";
 import { PdfPreviewPanel } from "./PdfPreviewPanel";
 import { isPdfContent } from "./PdfPreviewModel";
 import { HighlightedText } from "./SearchPresentation";
-import { resultDisplayTitle, resultSectionLabel } from "./SearchResultPresentation";
+import { formatDate, resultDisplayTitle, resultSectionLabel } from "./SearchResultPresentation";
 import type {
   LibrarySummary,
   OcrImagePreview,
@@ -154,8 +154,11 @@ export const PreviewPane = memo(function PreviewPane({
   onTogglePreviewFocus,
   onNotify,
 }: PreviewPaneProps) {
+  const libraryPaper = libraryLayout && runtimeCapabilities.desktop;
   const contentRef = useRef<HTMLDivElement>(null);
-  const previewTheme = usePreviewTheme(contentRef);
+  const libraryScrollRef = useRef<HTMLDivElement>(null);
+  const scrollRef = libraryPaper ? libraryScrollRef : contentRef;
+  const previewTheme = usePreviewTheme(scrollRef);
   const [wideText, setWideText] = useState<boolean>(loadPreviewWideText);
   const toggleWideText = useCallback(() => {
     setWideText((current) => {
@@ -170,22 +173,30 @@ export const PreviewPane = memo(function PreviewPane({
   }, []);
   const [citation, setCitation] = useState<CitationLocation | null>(null);
   const previousScroll = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!libraryScrollRef.current) return;
+    previousScroll.current = null;
+    libraryScrollRef.current.scrollTop = 0;
+  }, [selected?.id]);
   const showCitation = useCallback((value: CitationLocation | null) => {
-    if (value && previousScroll.current === null) previousScroll.current = contentRef.current?.scrollTop ?? 0;
+    if (value && previousScroll.current === null) previousScroll.current = scrollRef.current?.scrollTop ?? 0;
     setCitation(value);
-  }, []);
+  }, [scrollRef]);
   useLayoutEffect(() => {
     if (!citation && previousScroll.current !== null) {
-      if (contentRef.current) contentRef.current.scrollTop = previousScroll.current;
+      if (scrollRef.current) scrollRef.current.scrollTop = previousScroll.current;
       previousScroll.current = null;
     }
-  }, [citation]);
+  }, [citation, scrollRef]);
   useEffect(() => { setCitation(null); }, [selected?.id, previewMarkdown]);
   const [showScrollTop, setShowScrollTop] = useState(false);
+  const updateScrollTop = useCallback(() => {
+    const scroll = scrollRef.current;
+    setShowScrollTop(Boolean(scroll && scroll.scrollTop > scroll.clientHeight / 2 && scroll.scrollHeight > scroll.clientHeight));
+  }, [scrollRef]);
   useEffect(() => {
-    const content = contentRef.current;
-    setShowScrollTop(Boolean(content && content.scrollTop > content.clientHeight / 2 && content.scrollHeight > content.clientHeight));
-  }, [selected?.id, previewMarkdown, previewLoading]);
+    updateScrollTop();
+  }, [selected?.id, previewMarkdown, previewLoading, updateScrollTop]);
   const didaStatus = selected?.provider === "dida365"
     ? previewMarkdown?.match(/^\*\*状态[：:]\*\*\s*(已完成|已放弃|未完成)/m)?.[1]
       ?? (selected.taskStatus === 2 ? "已完成" : selected.taskStatus === -1 ? "已放弃" : "未完成")
@@ -199,7 +210,6 @@ export const PreviewPane = memo(function PreviewPane({
   const themedDocument = runtimeCapabilities.platform !== "android" && !isPdfContent(selected?.contentType) && !pdfPreview && !ocrImagePreview && !taskPreview && !!renderedPreviewMarkdown;
   const canOpenSource = canOpenResultSource(selected, spaces, runtimeCapabilities.platform);
   const supportsFavorites = Boolean(selected && selected.provider !== "hub");
-  const libraryPaper = libraryLayout && runtimeCapabilities.desktop;
   const showMoreMenu = Boolean(journalDate || moreMenuItems || (runtimeCapabilities.platform !== "android" && onTogglePreviewFocus));
   const titleContent = selected && <>
     <PreviewTitle agentSource={{result:selected}} key={selected.id} text={resultDisplayTitle(selected)} className={taskPreview ? "preview-dida-heading" : undefined}>
@@ -217,6 +227,7 @@ export const PreviewPane = memo(function PreviewPane({
       </div>
     )}
   </>;
+  const libraryUpdated = libraryPaper && formatDate(selected?.modifiedAt);
   const previewHeading = selected ? (
     <PreviewHeading provider={selected.provider} source={<>
           <span className={`provider-badge ${selected.provider}`}>{providerName(selected.provider)}</span>
@@ -301,20 +312,30 @@ export const PreviewPane = memo(function PreviewPane({
       {!libraryPaper && titleContent}
     </PreviewHeading>
   ) : null;
+  const scrollTopButton = !citation && showScrollTop && (
+    <button type="button" className="preview-scroll-top" aria-label="回到预览顶部" title="回到顶部" onClick={() => {
+      const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      scrollRef.current?.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+    }}><ArrowUp size={18} aria-hidden="true" /></button>
+  );
   return (
-    <PreviewFrame toolbar={libraryPaper ? previewHeading : undefined} className={`${className || ""}${citation ? " preview-citation-active" : ""}${themedDocument && previewTheme.theme === "craft" ? " preview-theme-craft" : ""}${runtimeCapabilities.platform !== "android" && wideText ? " preview-wide-text" : ""}${libraryPaper ? " preview-library-paper" : ""}`} label={label} cardRef={previewCard} empty={!selected ? <div className="preview-placeholder">选择一个结果以预览完整页面</div> : undefined} onMouseDown={(event) => {
+    <PreviewFrame toolbar={libraryPaper ? previewHeading : undefined}
+      paperScroll={libraryPaper ? { className: "preview-library-scroll", ref: libraryScrollRef, onScroll: updateScrollTop } : undefined}
+      overlay={libraryPaper ? scrollTopButton : undefined}
+      className={`${className || ""}${citation ? " preview-citation-active" : ""}${themedDocument && previewTheme.theme === "craft" ? " preview-theme-craft" : ""}${runtimeCapabilities.platform !== "android" && wideText ? " preview-wide-text" : ""}${libraryPaper ? " preview-library-paper" : ""}`} label={label} cardRef={previewCard} empty={!selected ? <div className="preview-placeholder">选择一个结果以预览完整页面</div> : undefined} onMouseDown={(event) => {
       if (event.target === event.currentTarget) startWindowDrag(event);
     }}>
       {selected && (
         <>
             {!libraryPaper && previewHeading}
             {themedDocument && !citation && <PreviewThemePicker {...previewTheme} sourceLayout={selected.provider === "craft"} />}
-            <div className="preview-content" ref={contentRef} onScroll={(event) => {
-              const content = event.currentTarget;
-              setShowScrollTop(content.scrollTop > content.clientHeight / 2 && content.scrollHeight > content.clientHeight);
-            }}>
+            <div className="preview-content" ref={contentRef} onScroll={libraryPaper ? undefined : updateScrollTop}>
               {citation && <AgentCitationPreview value={{...citation,onReturn:()=>{showCitation(null);citation.onReturn();}}}/> }
               <div hidden={!!citation}>
+              {libraryPaper && <div className="preview-library-metadata">
+                <span>{selected.libraryName || selected.spaceName || providerName(selected.provider)}</span>
+                {libraryUpdated && <span>更新于 {libraryUpdated}</span>}
+              </div>}
               {libraryPaper && titleContent}
               {contentBefore}
               {editTarget ? <PreviewEditableBody key={JSON.stringify(editTarget)} target={editTarget} result={selected} onOpenOriginal={result => openSelectedResult(result, "preview")}>
@@ -338,13 +359,10 @@ export const PreviewPane = memo(function PreviewPane({
                 <span>{Math.max(0, previewMatchIndex + 1)} / {previewMatchCount}</span>
                 <button type="button" onClick={() => navigatePreviewMatch(1)}>下一处<ChevronDown size={18} /></button>
             </nav>}
-            {!citation && showScrollTop && <button type="button" className="preview-scroll-top" aria-label="回到预览顶部" title="回到顶部" onClick={() => {
-              const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-              contentRef.current?.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
-            }}><ArrowUp size={18} aria-hidden="true" /></button>}
+            {!libraryPaper && scrollTopButton}
             {runtimeCapabilities.mobile && !previewLoading && !citation && mobileDock}
             <PreviewSelectionActions
-              scrollRef={contentRef}
+              scrollRef={scrollRef}
               contentKey={selected.id}
               title={resultDisplayTitle(selected)}
               agentEntry={selected.provider !== "hub" ? { result: selected } : null}

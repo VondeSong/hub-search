@@ -305,15 +305,18 @@ html:not([data-runtime-platform="android"]) .desktop-app-shell .journal-desktop 
   list-style: none;
 }
 .journal-desktop .journal-toolbar-menu > summary::-webkit-details-marker { display: none; }
+.journal-desktop .journal-toolbar-top .journal-nav-toggle { width: 23.625px; height: 23.625px; }
+.journal-desktop .journal-nav-toggle > svg { width: 11.8125px; height: 11.8125px; }
 .journal-desktop :is(.journal-nav-toggle,.journal-toolbar-menu > summary):hover { background: var(--hub-control-fill); }
+.desktop-app-shell .journal-desktop .journal-layout-segment { background: var(--hub-bg-subtle); }
 .desktop-app-shell .journal-desktop .journal-layout-segment > button {
   width: auto;
-  height: 24px;
-  padding: 0 8.5px;
+  height: 23.625px;
+  padding: 0 8.4375px;
   font-size: 12px;
 }
 .desktop-app-shell .journal-desktop .journal-layout-segment > button > span { display: inline; }
-.desktop-app-shell .journal-desktop .journal-layout-segment > button > svg { width: 11px; height: 11px; }
+.desktop-app-shell .journal-desktop .journal-layout-segment > button > svg { width: 10.125px; height: 10.125px; }
 .journal-desktop .journal-toolbar-menu { position: relative; flex: none; }
 .journal-desktop .journal-toolbar-menu:not([open]):not(:focus-within) > summary { opacity: 0; }
 .journal-desktop .journal-toolbar-top:hover .journal-toolbar-menu > summary,
@@ -350,18 +353,21 @@ html:not([data-runtime-platform="android"]) .desktop-app-shell .journal-desktop 
   flex-wrap: nowrap;
   min-width: 0;
   justify-content: flex-end;
-  gap: 4px;
+  gap: 5.0625px;
 }
 .desktop-app-shell .journal-desktop .journal-toolbar-search {
   flex: 0 1 190px;
   min-width: 42px;
   max-width: none;
-  height: 24px;
-  padding: 0 8.4px;
+  height: 23.625px;
+  padding: 0 8.4375px;
+  gap: 5.0625px;
   border-radius: 999px;
-  background: var(--hub-control-fill);
+  background: var(--hub-bg-subtle);
+  color: var(--hub-text-primary);
 }
-.desktop-app-shell .journal-desktop .journal-toolbar-search input { height: 22px; }
+.desktop-app-shell .journal-desktop .journal-toolbar-search input { height: 18px; }
+.desktop-app-shell .journal-desktop .journal-toolbar-search > svg { width: 11.8125px; height: 11.8125px; color: var(--hub-text-tertiary); }
 .desktop-app-shell .journal-desktop .journal-toolbar-actions .journal-serif-toggle {
   height: 24px;
   min-height: 24px;

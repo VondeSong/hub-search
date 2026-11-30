@@ -377,10 +377,9 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
  </div>;
  const mainActions=<div className="insights-header-actions">
   {(scope==="decision"||perspectiveFilter==="decision")&&<button type="button" onClick={()=>setDecisions(true)}>记录与回顾决定</button>}
-  <button type="button" className="insights-primary" onClick={()=>setDiscovery({})}><Plus size={14}/>开始发现</button>
-  {desktop&&<button type="button" className="insights-import" title="从已有分析导入" onClick={()=>setPicker({})}>从已有分析导入</button>}
-  <details className="insights-menu"><summary aria-label="洞察更多操作"><MoreHorizontal size={18}/></summary><div className="insights-menu-content">
-   {!desktop&&<button type="button" onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");setPicker({});}}>从已有分析导入</button>}
+  <button type="button" className="insights-primary" onClick={()=>setDiscovery({})}><Plus size={desktop?13.5:14}/>{desktop?"发现新洞察":"开始发现"}</button>
+  <details className="insights-menu"><summary aria-label="洞察更多操作"><MoreHorizontal size={desktop?16:18}/></summary><div className="insights-menu-content">
+   <button type="button" onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");setPicker({});}}>从已有分析导入</button>
    {data.detail?.snapshot&&<button type="button" onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");setDiscovery({target:data.detail!});}}>加入新记录并核对当前发现</button>}
    <button type="button" onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");setRecall(true);}}><BookOpen size={15}/>寻找旧知识</button>
    <button type="button" aria-label="核对当前来源" disabled={data.loading||data.busy} onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");void data.refresh();}}><RefreshCw size={15}/>核对当前来源</button>
@@ -389,6 +388,8 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
     <button type="button" onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");navigate("draft");}}><FileText size={15}/>工作草稿</button>
     <button type="button" onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");navigate("history");}}><History size={15}/>处理记录</button>
     <button type="button" onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");navigate("cases");}}><Globe2 size={15}/>真实案例</button>
+    {chrome?.actions&&<div className="insights-shell-controls">{chrome.actions}</div>}
+    <p className="insights-menu-storage-note">洞察保存在本机，资料按 Hub 当前同步内容核对。</p>
    </>}
   </div></details>
  </div>;
@@ -399,9 +400,9 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
    {desktop&&modeSwitch}
    {desktop&&secondarySectionNames[section]&&<span className="insights-secondary-badge">{secondarySectionNames[section]}</span>}
   </div>
-  <label className="insights-search"><Search size={14}/><input ref={searchInput} aria-label="搜索发现与依据" value={query} onChange={e=>handleSearchChange(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&desktop&&section!=="discoveries"&&query.trim()){e.preventDefault();setSection("discoveries");setFocus(false);}}} placeholder="搜索发现、事项与依据…"/>{query?<button type="button" className="insights-search-clear" aria-label="清除搜索" onClick={clearSearch}><X size={12}/></button>:desktop?<span className="insights-search-kbd" aria-hidden="true">/</span>:null}</label>
+  <label className="insights-search"><Search size={desktop?13.5:14}/><input ref={searchInput} aria-label="搜索发现与依据" value={query} onChange={e=>handleSearchChange(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&desktop&&section!=="discoveries"&&query.trim()){e.preventDefault();setSection("discoveries");setFocus(false);}}} placeholder="搜索发现、事项与依据…"/>{query?<button type="button" className="insights-search-clear" aria-label="清除搜索" onClick={clearSearch}><X size={12}/></button>:desktop?<span className="insights-search-kbd" aria-hidden="true">/</span>:null}</label>
   {desktop&&mainActions}
-  {chrome?.actions}
+  {!desktop&&chrome?.actions}
  </div>;
  const desktopViewTools=<div className="insights-view-tools">
   <button type="button" className="insights-sort" aria-pressed={sortOldest} aria-label={sortOldest?"按最早更新排序":"按最近更新排序"} title={sortOldest?"当前按最早更新排序，点击切换":"当前按最近更新排序，点击切换"} onClick={()=>setSortOldest(!sortOldest)}><ArrowDownUp size={12}/><span>{sortOldest?"最早":"最近"}</span></button>
@@ -513,7 +514,7 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
      onKeyDown={event=>{if(event.key==="Home"){event.preventDefault();setListWidth(minimumListWidth);saveInsightsListWidth(minimumListWidth);return;}if(event.key==="End"){event.preventDefault();setListWidth(maximumListWidth);saveInsightsListWidth(maximumListWidth);return;}if(event.key==="Enter"){event.preventDefault();setListWidth(defaultListWidth);saveInsightsListWidth(defaultListWidth);return;}if(event.key!=="ArrowLeft"&&event.key!=="ArrowRight")return;event.preventDefault();const next=clampListWidth(listWidth+(event.key==="ArrowRight"?16:-16));setListWidth(next);saveInsightsListWidth(next);}}/>}
     {data.detail&&<InsightDetail key={data.detail.id} desktop={desktop} closeRef={layout==="table"?tableClose:undefined} onReview={()=>setDiscovery({target:data.detail!})} inline={layout!=="cards"&&(desktop||!focus)} onSnooze={()=>openSnooze(data.detail!)} initialFeedback={detailDrafts.current[data.detail.id]??""} onFeedback={value=>{detailDrafts.current[data.detail!.id]=value;}} focus={focus} onFocus={()=>setFocus(!focus)} onPrevious={position>0?()=>go(-1):undefined} onNext={position>=0&&position<visible.length-1?()=>go(1):undefined} data={data} item={data.detail} libraries={libraries} onOpenTask={onOpenTask} onClose={closeFinding} onUpdate={()=>setPicker({target:data.detail!})} onOpenWork={openWork}/>}
     {layout==="split"&&!data.detail&&<div className="insights-detail-empty"><Sparkles size={30}/><h2>从一条发现，接着看下去</h2><p>选择左侧发现，查看资料依据与处理记录。</p></div>}
-   </div><p className="insights-footnote">{data.more?"当前数量仅含已载入发现 · ":""}保存在本机 · 资料按 Hub 当前同步内容核对 · 打开和筛选不会启动分析</p></>}
+   </div>{!desktop&&<p className="insights-footnote">{data.more?"当前数量仅含已载入发现 · ":""}保存在本机 · 资料按 Hub 当前同步内容核对 · 打开和筛选不会启动分析</p>}</>}
   </div>
   {decisions&&<InsightDialog title="决定与条件" wide onClose={()=>setDecisions(false)}><InsightNotebookWorkspace generation={data.generation} kind="decision" query="" onOpenWork={openWork}/></InsightDialog>}
   {snooze&&<InsightDialog title="什么时候再看？" onClose={()=>setSnooze(null)}><p className="insights-dialog-intro">稍后只控制这条发现出现的时间，不改变事实判断或原任务。</p><div className="insights-picker-body"><div className="insights-detail-actions">{[["两小时后",2],["明天此时",24],["一周后",168]].map(([name,h])=><button type="button" key={name} onClick={()=>setSnoozeDate(localDate(Number(h)))}>{name}</button>)}</div><label>明确的稍后时间<input type="datetime-local" value={snoozeDate} onChange={e=>setSnoozeDate(e.target.value)}/></label><p>到期后，在下一次打开面板时回到待关注。关闭期间不发送提醒。</p></div>{data.error&&<p role="alert">{data.error}</p>}<footer><button type="button" onClick={()=>setSnooze(null)}>取消</button><button type="button" disabled={data.busy||!snoozeDate||!Number.isFinite(new Date(snoozeDate).getTime())||new Date(snoozeDate).getTime()<=Date.now()} onClick={()=>void data.change(snooze,"insightStatus",{state:"later",snoozeUntil:new Date(snoozeDate).getTime()}).then(()=>setSnooze(null)).catch(()=>undefined)}>保存稍后时间</button></footer></InsightDialog>}

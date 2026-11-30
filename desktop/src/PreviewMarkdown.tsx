@@ -34,7 +34,7 @@ function usePreviewNearViewport<T extends HTMLElement>() {
   useEffect(() => {
     const element = elementRef.current;
     if (!element || nearViewport) return;
-    const root = element.closest(".preview-content");
+    const root = element.closest(".preview-library-scroll") ?? element.closest(".preview-content");
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {

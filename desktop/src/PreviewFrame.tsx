@@ -1,9 +1,9 @@
 import { ArrowUpRight, Check, Copy, Link2, X } from "lucide-react";
-import type { MouseEventHandler, ReactNode, Ref } from "react";
+import type { ComponentPropsWithRef, MouseEventHandler, ReactNode, Ref } from "react";
 export { PreviewTitle } from "./PreviewTitle";
 
 /** Shared reading surface for search, tasks, and collected items. */
-export function PreviewFrame({ children, className = "", label, cardRef, onMouseDown, empty, toolbar }: {
+export function PreviewFrame({ children, className = "", label, cardRef, onMouseDown, empty, toolbar, paperScroll, overlay }: {
   children?: ReactNode;
   className?: string;
   label?: string;
@@ -11,9 +11,12 @@ export function PreviewFrame({ children, className = "", label, cardRef, onMouse
   onMouseDown?: MouseEventHandler<HTMLElement>;
   empty?: ReactNode;
   toolbar?: ReactNode;
+  paperScroll?: Pick<ComponentPropsWithRef<"div">, "className" | "ref" | "onScroll">;
+  overlay?: ReactNode;
 }) {
+  const paper = <article className="preview-card" ref={cardRef}>{children}</article>;
   return <aside className={`preview-pane ${className}`} aria-label={label} onMouseDown={onMouseDown}>
-    {empty ?? <>{toolbar}<article className="preview-card" ref={cardRef}>{children}</article></>}
+    {empty ?? <>{toolbar}{paperScroll ? <div {...paperScroll}>{paper}</div> : paper}{overlay}</>}
   </aside>;
 }
 

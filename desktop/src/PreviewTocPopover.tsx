@@ -86,7 +86,7 @@ export const PreviewTocPopover = memo(function PreviewTocPopover({
     setOpen((current) => {
       if (current) return false;
       const wrap = wrapRef.current;
-      const card = wrap?.closest(".preview-card");
+      const card = wrap?.closest(".preview-card") ?? wrap?.closest(".preview-pane");
       if (wrap && card) {
         const triggerRect = wrap.getBoundingClientRect();
         const cardRect = card.getBoundingClientRect();

@@ -134,8 +134,8 @@ html:not([data-runtime-platform="android"]) .workspace-top-search .search-filter
 }
 
 html:not([data-runtime-platform="android"]) .workspace-top-search .search-filter-control .filter-toggle > svg {
-  width: 13.5px;
-  height: 13.5px;
+  width: 16px;
+  height: 16px;
   stroke-width: 2;
 }
 
@@ -252,8 +252,11 @@ html:not([data-runtime-platform="android"]) .desktop-app-shell .search-filter-re
   color: var(--hub-text-primary);
   font-size: 13.5px;
   line-height: 1.5;
-  transform-origin: top right;
-  animation: filter-popover-in 140ms cubic-bezier(.2,.8,.2,1) both;
+  animation: search-filter-enter 150ms cubic-bezier(.2,.8,.2,1);
+}
+@keyframes search-filter-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .workspace-chrome .desktop-search-filter-popover button {
   min-height: 0;
@@ -325,12 +328,22 @@ html:not([data-runtime-platform="android"]) .desktop-app-shell .search-filter-re
   font-size: 12px;
   white-space: nowrap;
 }
-.workspace-chrome .search-filter-pills button:hover { background: var(--hub-bg-hover); }
+.workspace-chrome .search-filter-pills button:hover { background: var(--hub-bg-hover); color: var(--hub-text-primary); }
 .workspace-chrome .search-filter-pills button[aria-pressed="true"] {
   border-color: rgba(0, 122, 255, .22);
   color: var(--hub-accent);
   background: var(--hub-accent-soft);
   font-weight: 500;
+}
+.search-filter-type-pills { display: grid; grid-template-columns: minmax(0, 1fr); min-inline-size: 0; gap: 5.0625px; }
+.search-filter-pills.search-filter-type-row { flex-wrap: nowrap; }
+.workspace-chrome .search-filter-type-row button { min-inline-size: 0; gap: 0; padding-inline: 0; }
+.search-filter-type-row button > span { display: inline-flex; align-items: center; gap: 5px; }
+/* Keep the reference's two rows when real counts need more room than its sample counts. */
+.search-filter-type-row button::before,
+.search-filter-type-row button::after { content: ""; inline-size: 10px; flex: 0 1 auto; }
+@media (max-width: 347px) {
+  .search-filter-pills.search-filter-type-row { flex-wrap: wrap; }
 }
 .search-filter-folder-query {
   display: flex;
@@ -343,7 +356,7 @@ html:not([data-runtime-platform="android"]) .desktop-app-shell .search-filter-re
   background: var(--hub-bg-subtle);
   color: var(--hub-text-primary);
 }
-.search-filter-folder-query svg { flex-shrink: 0; color: var(--hub-text-tertiary); }
+.search-filter-folder-query svg { flex-shrink: 0; width: 10.125px; height: 10.125px; color: var(--hub-text-tertiary); }
 .desktop-app-shell .workspace-top-search .search-filter-folder-query input {
   width: 100%;
   min-width: 0;
@@ -380,6 +393,7 @@ html:not([data-runtime-platform="android"]) .desktop-app-shell .search-filter-re
 }
 .search-filter-footer { padding-top: 6.75px; border-top: 0.5px solid var(--hub-hairline); color: var(--hub-text-tertiary); font-size: 11px; }
 .workspace-chrome .search-filter-footer button {
+  gap: 6px;
   padding: 3.375px 10.125px;
   border-radius: 999px;
   background: var(--hub-text-primary);

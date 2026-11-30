@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowUpRight, List, Network, PanelLeft, Plus, Rows3, Search, X } from "lucide-react";
+import { ArrowUpRight, List, Network, PanelLeft, Rows3, Search, X } from "lucide-react";
 import { useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode, type RefObject } from "react";
 import { splitTagPath, tagCleanupReason, type SidebarTagGroup, type SidebarTagSummary } from "./DesktopSidebarPresentation";
 import type { PreviewPane } from "./PreviewPane";
@@ -255,13 +255,13 @@ export function DesktopTagsWorkspace({ workspaceRef, data, preview, catalog }: P
     <header className="top-bar">
       {view === "browse" && <button type="button" className={`icon-btn${collapsed ? "" : " active"}`} aria-label="切换主题栏" aria-expanded={!collapsed} onClick={() => setCollapsed(value => !value)}><PanelLeft size={15} /></button>}
       <div className="mode-switch" role="group" aria-label="视角切换">
-        <button type="button" className={`mode-btn${view === "browse" ? " active" : ""}`} aria-pressed={view === "browse"} onClick={() => setMode("browse")}><PanelLeft size={14} />主题浏览</button>
-        <button type="button" className={`mode-btn${view === "graph" ? " active" : ""}`} aria-pressed={view === "graph"} onClick={() => setMode("graph")}><Network size={14} />关系视角</button>
+        <button type="button" className={`mode-btn${view === "browse" ? " active" : ""}`} aria-pressed={view === "browse"} onClick={() => setMode("browse")}><PanelLeft size={13.5} strokeWidth={1.8} />主题浏览</button>
+        <button type="button" className={`mode-btn${view === "graph" ? " active" : ""}`} aria-pressed={view === "graph"} onClick={() => setMode("graph")}><Network size={13.5} strokeWidth={1.8} />关系视角</button>
       </div>
-      <label className="search-pill"><Search size={14} /><input aria-label="查找主题" value={query} placeholder="找一个主题或想法…" onChange={event => { setQuery(event.target.value); setCollapsed(false); if (view === "graph") setView("browse"); }} /></label>
+      <label className="search-pill"><Search size={13.5} strokeWidth={1.8} /><input aria-label="查找主题" value={query} placeholder="找一个主题或想法…" onChange={event => { setQuery(event.target.value); setCollapsed(false); if (view === "graph") setView("browse"); }} /></label>
       <div className="spacer" />
       <button type="button" className="btn-ghost" onClick={() => setOverlay("tidy")}>{catalog.cleanupCount ? <span className="dot-blue" /> : null}整理{catalog.cleanupCount ? <span className="mono topic-accent">{catalog.cleanupCount}</span> : null}</button>
-      <button type="button" className="btn-primary" onClick={() => setOverlay("new")}><Plus size={13} />新建主题</button>
+      <button type="button" className="btn-primary" aria-label="新建主题" onClick={() => setOverlay("new")}>+ 新建主题</button>
     </header>
 
     {view === "browse" && <div className="split-stage">
