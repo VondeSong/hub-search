@@ -1,10 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { normalizeResults } from "./SearchResultNormalization";
 import type { SearchResult } from "./SearchTypes";
 import { journalMonthDays, normalizeJournalView, type JournalViewConfig } from "./JournalViews";
 
 export type JournalPage = { items: SearchResult[]; total: number; days: number; libraries: number; revision: string };
+type LastJournalPage = { key: string; page: JournalPage };
+export const JournalPageCache = createContext<(RefObject<LastJournalPage | null> & { epoch: number }) | null>(null);
+// Let rapid navigation finish before competing with the next workspace for native reads.
+export const JOURNAL_REVALIDATE_DELAY_MS = 1_500;
 const PAGE_SIZE = 200;
 const EMPTY_PAGE: JournalPage = { items: [], total: 0, days: 0, libraries: 0, revision: "" };
 export function journalRange(value: JournalViewConfig) {
@@ -22,7 +26,7 @@ function validPage(page: JournalPage) {
     && [page.total, page.days, page.libraries].every(count => Number.isSafeInteger(count) && count >= 0);
 }
 export function useJournalPage(view: JournalViewConfig, scope: string[] | null, revision: string, enabled = true, dateWindow?: { from: string; to: string }) {
-  const [page, setPage] = useState<JournalPage>(EMPTY_PAGE);
+  const cache = useContext(JournalPageCache);
   const [loading, setLoading] = useState(false), [error, setError] = useState("");
   const [reload, setReload] = useState(0), [pageLimit, setPageLimit] = useState({ key: "", count: PAGE_SIZE });
   const completed = useRef<{ key: string; reload: number; page: JournalPage } | null>(null);
@@ -30,9 +34,11 @@ export function useJournalPage(view: JournalViewConfig, scope: string[] | null, 
   const selectedScope = scope === null ? view.libraries : view.libraries === null ? scope : scope.filter(id => view.libraries!.includes(id));
   const scopeKey = JSON.stringify(canonicalScope(selectedScope));
   const query = view.query.trim();
-  const key = JSON.stringify([scopeKey, range, query, view.sort, view.ascending, revision]);
-  const request = useMemo(() => ({ spaceIds: JSON.parse(scopeKey) as string[] | null, options: { from: range.from, to: range.to, query, sort: view.sort, ascending: view.ascending } }), [scopeKey, range.from, range.to, query, view.sort, view.ascending]);
+  const key = JSON.stringify([scopeKey, range, query, view.sort, view.ascending, revision, cache?.epoch]);
   const autoComplete = view.layout === "calendar" || view.layout === "stream";
+  const [page, setPage] = useState<JournalPage>(() =>
+    enabled && autoComplete && cache?.current?.key === key ? cache.current.page : EMPTY_PAGE);
+  const request = useMemo(() => ({ spaceIds: JSON.parse(scopeKey) as string[] | null, options: { from: range.from, to: range.to, query, sort: view.sort, ascending: view.ascending } }), [scopeKey, range.from, range.to, query, view.sort, view.ascending]);
   const count = pageLimit.key === key ? pageLimit.count : PAGE_SIZE;
   useEffect(() => {
     if (!enabled) {
@@ -43,7 +49,11 @@ export function useJournalPage(view: JournalViewConfig, scope: string[] | null, 
     if (cached && (cached.items.length >= cached.total || (!autoComplete && cached.items.length >= count))) {
       setPage(cached); setLoading(false); setError(""); return;
     }
-    setLoading(true); setError("");
+    // A remount can show the previous complete page while a new native read
+    // verifies external changes. Never reuse its revision as a paging cursor.
+    const previous = autoComplete && reload === 0 && cache?.current?.key === key ? cache.current.page : null;
+    if (previous && !cached) setPage(previous);
+    setLoading(!previous); setError("");
     async function read() {
       try {
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -70,14 +80,16 @@ export function useJournalPage(view: JournalViewConfig, scope: string[] | null, 
           if (changed) continue;
           const complete = { ...first!, items };
           completed.current = { key, reload, page: complete };
+          if (autoComplete && cache && items.length === complete.total) cache.current = { key, page: complete };
           setPage(complete); setLoading(false); return;
         }
         throw new Error("日志正在更新，请稍后重试");
       } catch (e) { if (!cancelled) { setError(e instanceof Error ? e.message : String(e)); setLoading(false); } }
     }
-    void read();
-    return () => { cancelled = true; };
-  }, [request, key, count, autoComplete, reload, enabled]);
+    const timer = previous ? window.setTimeout(() => void read(), JOURNAL_REVALIDATE_DELAY_MS) : undefined;
+    if (!previous) void read();
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [request, key, count, autoComplete, reload, enabled, cache]);
   const retry = useCallback(() => setReload(n => n + 1), []);
   const loadMore = useCallback(() => setPageLimit(current => ({ key, count: (current.key === key ? current.count : PAGE_SIZE) + PAGE_SIZE })), [key]);
   return useMemo(() => ({ ...page, loading, error, retry, loadMore }), [page, loading, error, retry, loadMore]);

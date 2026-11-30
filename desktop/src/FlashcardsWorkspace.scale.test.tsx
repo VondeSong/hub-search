@@ -6,7 +6,7 @@ import type { Flashcard } from "./FlashcardTypes";
 import { flashcardPageFixture, flashcardReviewPlanFixture } from "./FlashcardQuery.fixture";
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
-import { FlashcardsWorkspace } from "./FlashcardsWorkspace";
+import { FlashcardsWorkspace, type FlashcardLibrarySnapshot } from "./FlashcardsWorkspace";
 let root: Root, host: HTMLDivElement, cards: Flashcard[];
 let intersections: Array<() => void>;
 const deck = { id: "large", name: "Large deck", cardCount: 1201, dueCount: 1201, newCount: 0, updatedAt: 1 };
@@ -98,3 +98,21 @@ it("rates a review without rereading the hidden browser bodies", async () => {
   expect(invokeMock.mock.calls.filter(([command]) => command === "list_flashcards_page")).toHaveLength(before);
   expect(host.querySelector(".flashcards-review-card")?.textContent).toContain("Question 1");
 });
+
+it("shows the previous deck tree on return and replaces it when the native read settles", async () => {
+  const snapshot = { current: null as FlashcardLibrarySnapshot | null };
+  const workspace = () => <FlashcardsWorkspace onClose={() => undefined} librarySnapshot={snapshot} />;
+  await act(async () => root.render(workspace()));
+  await settle();
+  expect(snapshot.current?.decks[0].name).toBe(deck.name);
+  await act(async () => root.render(null));
+  const read = invokeMock.getMockImplementation()!;
+  let finish!: (decks: typeof deck[]) => void;
+  invokeMock.mockImplementation((command, args) => command === "list_flashcard_decks"
+    ? new Promise(resolve => { finish = resolve; })
+    : read(command, args));
+  await act(async () => root.render(workspace()));
+  expect(host.querySelector(".flashcards-decks")?.textContent).toContain(deck.name);
+  await act(async () => finish([{ ...deck, name: "Updated deck" }]));
+  expect(host.querySelector(".flashcards-decks")?.textContent).toContain("Updated deck");
+}, 15_000);

@@ -46,6 +46,17 @@ export function validJournalDailyRange(from: string, to: string): boolean {
   return !!localCivilDate(from) && !!localCivilDate(to) && from < to;
 }
 
+const sourceDayFormatters = new Map<string, Intl.DateTimeFormat>();
+function sourceDayFormatter(timeZone: string) {
+  let formatter = sourceDayFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+    if (sourceDayFormatters.size >= 64) sourceDayFormatters.clear();
+    sourceDayFormatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
 /** Civil schedules keep their provider day; timed events use the local instant. */
 export function journalTaskTimestampDate(value: string | undefined, allDay = false, timeZone?: string): string {
   const input = value?.trim();
@@ -61,7 +72,7 @@ export function journalTaskTimestampDate(value: string | undefined, allDay = fal
       const instant = new Date(input);
       if (!Number.isFinite(instant.getTime())) return "";
       try {
-        const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(instant);
+        const parts = sourceDayFormatter(timeZone).formatToParts(instant);
         const part = (type: string) => parts.find(part => part.type === type)?.value || "";
         const sourceDate = `${part("year")}-${part("month")}-${part("day")}`;
         return localCivilDate(sourceDate) ? sourceDate : "";

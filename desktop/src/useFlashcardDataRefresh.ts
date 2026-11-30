@@ -2,7 +2,9 @@ import { useEffect, useRef } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 /** Observe committed sync data without replacing an editor or active review session. */
-export function useFlashcardDataRefresh(refresh: () => Promise<unknown> | unknown) {
+export function useFlashcardDataRefresh(refresh: () => Promise<unknown> | unknown, initialize?: () => Promise<unknown> | unknown) {
+  const initialRef = useRef(initialize);
+  initialRef.current = initialize;
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   useEffect(() => {
@@ -10,17 +12,25 @@ export function useFlashcardDataRefresh(refresh: () => Promise<unknown> | unknow
     let running = false;
     let queued = false;
     let unlisten: UnlistenFn | undefined;
-    const changed = async () => {
+    let ready = false;
+    const run = async (initialize = false) => {
       if (disposed) return;
       if (running) { queued = true; return; }
       running = true;
       try {
         do {
           queued = false;
-          await refreshRef.current();
+          if (initialize && initialRef.current) await initialRef.current();
+          else await refreshRef.current();
+          initialize = false;
         } while (queued && !disposed);
       } catch { /* Each consumer owns its error presentation. */ }
       finally { running = false; }
+    };
+    const changed = () => { if (ready) void run(); };
+    const registered = () => {
+      ready = true;
+      void run(true);
     };
     window.addEventListener("hub:cloud-data-changed", changed);
     if ("__TAURI_INTERNALS__" in window) {
@@ -28,9 +38,10 @@ export function useFlashcardDataRefresh(refresh: () => Promise<unknown> | unknow
         if (disposed) { detach(); return; }
         unlisten = detach;
         // Close the gap between the initial read and asynchronous listener registration.
-        void changed();
-      }).catch(() => undefined);
-    }
+        registered();
+      }).catch(registered);
+    } else if (initialRef.current) registered();
+    else ready = true;
     return () => {
       disposed = true;
       window.removeEventListener("hub:cloud-data-changed", changed);

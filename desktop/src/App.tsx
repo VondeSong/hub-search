@@ -144,6 +144,7 @@ function obsidianWatchLabel(status?: ObsidianWatchStatus): string {
 }
 
 function AppContent() {
+  const flashcardLibrary = useRef<import("./FlashcardsWorkspace").FlashcardLibrarySnapshot | null>(null);
   useAgentConditionNotices();
   const journalViewStore = useJournalViewStore();
   const [error, setError] = useState("");
@@ -411,7 +412,7 @@ const { results, searching, resultsCurrent, selectedIndex, setSelectedIndex } = 
   const flashcardsActive = flashcardsStandaloneOpen || desktopSidebarView === "flashcards";
   const showMobileHeader = isMobileLayout && !mobilePreviewOpen
     && (flashcardsActive || (!mobileAgentsOpen && desktopSidebarView !== "journals"));
-  const { flashcardDueCount, taskOpenCount, updateFlashcardDueCount, updateTaskOpenCount } = useNavigationBadges({ ready, flashcardsActive });
+  const { flashcardDueCount, taskOpenCount, updateFlashcardDueCount, updateTaskOpenCount } = useNavigationBadges({ ready });
 
   const insightsActive = desktopSidebarView === "insights" && !flashcardsStandaloneOpen;
   const tasksActive = desktopSidebarView === "tasks" && !flashcardsStandaloneOpen;
@@ -1685,6 +1686,7 @@ useEffect(() => {
       onToggleFavorite={toggleFavorite}
       onToggleSnippetFavorite={toggleSnippetFavorite}
     /></Suspense> : flashcardsActive ? <Suspense fallback={<div className="workspace-lazy-loading">正在打开闪卡…</div>}><LazyFlashcardsWorkspace
+      librarySnapshot={isMobileLayout ? undefined : flashcardLibrary}
       initialCardId={moduleTarget?.kind==="flashcard"?moduleTarget.id:undefined}
       onSearchTargetHandled={clearModuleTarget}
       onDueCountChange={updateFlashcardDueCount}
@@ -1896,11 +1898,11 @@ useEffect(() => {
     } : undefined,
   };
 
-  return <AgentPanelProvider><TaskStatusStyleProvider style={appSettings.taskStatusStyle}><JournalViewsContext.Provider value={journalViewStore}><JournalRecordsProvider enabled={runtimeCapabilities.desktop && desktopSidebarView === "journals"} dataVersion={journalDataVersion(indexStatus, currentSpaceIds)} scope={currentSpaceIds}><IsolatedRuntimeProbe /><CollectionViewsProvider><GlobalExclusionReviewProvider active={runtimeCapabilities.desktop}><AppLayout {...appLayoutProps} /></GlobalExclusionReviewProvider></CollectionViewsProvider></JournalRecordsProvider></JournalViewsContext.Provider></TaskStatusStyleProvider></AgentPanelProvider>;
+  return <TaskStatusStyleProvider style={appSettings.taskStatusStyle}><JournalViewsContext.Provider value={journalViewStore}><JournalRecordsProvider enabled={runtimeCapabilities.desktop && desktopSidebarView === "journals"} dataVersion={journalDataVersion(indexStatus, currentSpaceIds)} scope={currentSpaceIds}><IsolatedRuntimeProbe /><CollectionViewsProvider><GlobalExclusionReviewProvider active={runtimeCapabilities.desktop}><AppLayout {...appLayoutProps} /></GlobalExclusionReviewProvider></CollectionViewsProvider></JournalRecordsProvider></JournalViewsContext.Provider></TaskStatusStyleProvider>;
 }
 
 function App() {
-  return <UnifiedTaskProvider dataVersion="app-session"><AppContent /></UnifiedTaskProvider>;
+  return <UnifiedTaskProvider dataVersion="app-session"><AgentPanelProvider><AppContent /></AgentPanelProvider></UnifiedTaskProvider>;
 }
 
 export default App;

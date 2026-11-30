@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { userProfileStorage } from "./UserProfileStorage";
 import { normalizeResults } from "./SearchResultNormalization";
 import type { SearchResult } from "./SearchTypes";
+import { JOURNAL_REVALIDATE_DELAY_MS, JournalPageCache, type JournalPage } from "./useJournalPage";
 import { QUICK_JOURNAL_UPDATED } from "./QuickJournalEvents";
 import { useJournalViews, type JournalViewConfig } from "./JournalViews";
 
@@ -22,11 +23,53 @@ export function JournalRecordsProvider({enabled,dataVersion,scope,children}:{ena
  const view=useJournalViews(),query=view?.view.query||"";
  const [items,setItems]=useState<QuickJournalItem[]>([]),[index,setIndex]=useState<JournalRecordIndex[]>([]),[pins,setPins]=useState(readPins),[error,setError]=useState(""),[loading,setLoading]=useState(false),[revision,setRevision]=useState(0);
  const refresh=()=>setRevision(n=>n+1),scopeKey=JSON.stringify(scope);
- useEffect(()=>{if(!enabled)return;let live=true;setLoading(true);setError("");setItems([]);setIndex([]);
-  void Promise.all([invoke<{items:QuickJournalItem[];error:string}>("list_quick_journal"),invoke<JournalRecordIndex[]>("journal_record_index",{spaceIds:scope,query}),invoke<{settings:{libraryId:string}}>("get_quick_journal_settings")]).then(([quick,docs,settings])=>{if(!live)return;const values=quick.items.map(item=>({...item,libraryId:item.libraryId||settings.settings.libraryId})).filter(item=>!item.deleted&&(scope===null||scope.includes(item.libraryId)));setItems(values);setIndex([...docs.map(item=>({...item,preview:item.preview?normalizeResults([item.preview])[0]:undefined})),...values.map(item=>({id:item.record.id,date:item.record.date,libraryId:item.libraryId,path:item.path,matchesQuery:`${item.body} ${item.record.attachments.map(a=>a.name).join(" ")}`.toLowerCase().includes(query.trim().toLowerCase()),hasAttachments:item.record.attachments.length>0,hasTags:/(?:^|\s)#[^\s#]+/u.test(item.body)}))]);setError(quick.error||"");}).catch(e=>{if(live)setError(String(e));}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};
- },[enabled,dataVersion,revision,scopeKey,query]);
- useEffect(()=>{if(!enabled)return;window.addEventListener(QUICK_JOURNAL_UPDATED,refresh);return()=>{window.removeEventListener(QUICK_JOURNAL_UPDATED,refresh);};},[enabled]);
+ const projectionKey = JSON.stringify([scopeKey, query, dataVersion, revision]);
+ const lastProjection = useRef("");
+ const lastPage = useMemo(() => ({ current: null as { key: string; page: JournalPage } | null, epoch: revision }), [revision]);
+ useEffect(() => {
+   if (!enabled) return;
+   let live = true;
+   const warm = lastProjection.current === projectionKey;
+   if (!warm) { setItems([]); setIndex([]); }
+   setLoading(!warm);
+   setError("");
+   const read = async () => {
+     try {
+       const [quick, docs, settings] = await Promise.all([
+         invoke<{ items: QuickJournalItem[]; error: string }>("list_quick_journal"),
+         invoke<JournalRecordIndex[]>("journal_record_index", { spaceIds: scope, query }),
+         invoke<{ settings: { libraryId: string } }>("get_quick_journal_settings"),
+       ]);
+       if (!live) return;
+       const values = quick.items.map(item => ({ ...item, libraryId: item.libraryId || settings.settings.libraryId }))
+         .filter(item => !item.deleted && (scope === null || scope.includes(item.libraryId)));
+       setItems(values);
+       setIndex([
+         ...docs.map(item => ({ ...item, preview: item.preview ? normalizeResults([item.preview])[0] : undefined })),
+         ...values.map(item => ({
+           id: item.record.id, date: item.record.date, libraryId: item.libraryId, path: item.path,
+           matchesQuery: `${item.body} ${item.record.attachments.map(a => a.name).join(" ")}`.toLowerCase().includes(query.trim().toLowerCase()),
+           hasAttachments: item.record.attachments.length > 0, hasTags: /(?:^|\s)#[^\s#]+/u.test(item.body),
+         })),
+       ]);
+       lastProjection.current = projectionKey;
+       setError(quick.error || "");
+     } catch (reason) {
+       if (live) setError(String(reason));
+     } finally {
+       if (live) setLoading(false);
+     }
+   };
+   const timer = warm ? window.setTimeout(() => void read(), JOURNAL_REVALIDATE_DELAY_MS) : undefined;
+   if (!warm) void read();
+   return () => { live = false; window.clearTimeout(timer); };
+ }, [enabled, projectionKey]);
+ useEffect(() => {
+   const invalidate = () => setRevision(n => n + 1);
+   window.addEventListener(QUICK_JOURNAL_UPDATED, invalidate);
+   return () => window.removeEventListener(QUICK_JOURNAL_UPDATED, invalidate);
+ }, []);
  const togglePin=(id:string)=>{const next=new Set(pins);if(next.has(id))next.delete(id);else next.add(id);try{userProfileStorage.setItem(PIN_KEY,JSON.stringify([...next]));setPins(next);}catch(e){setError(`置顶保存失败：${String(e)}`);}};
- return <Context.Provider value={{items,index,pins,error,loading,refresh,togglePin}}>{children}</Context.Provider>;
+ return <Context.Provider value={{items,index,pins,error,loading,refresh,togglePin}}><JournalPageCache.Provider value={lastPage}>{children}</JournalPageCache.Provider></Context.Provider>;
 }
 export const useJournalRecords=()=>useContext(Context);

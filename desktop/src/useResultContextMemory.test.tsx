@@ -47,3 +47,22 @@ it("restores a row by identity and its scroll position after an asynchronous con
     expect(host.querySelector("output")!.textContent).toBe("a");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
+
+it("restores scroll when the journal replaces the list without unmounting its owner", async () => {
+  const root = createRoot(document.createElement("div"));
+  const rows = [{ entityKey: "shared" }];
+  let pane: HTMLDivElement | null = null;
+  function Sample({ journal }: { journal: boolean }) {
+    const [, choose] = useState(0);
+    const memory = useResultContextMemory(journal ? "journal-without-list" : "return-home", rows, 0, true, choose);
+    return journal ? null : <div ref={node => { memory.ref.current = pane = node; }} onScroll={memory.onScroll} />;
+  }
+  try {
+    await act(async () => root.render(<Sample journal={false} />));
+    pane!.scrollTop = 400;
+    await act(async () => pane!.dispatchEvent(new Event("scroll")));
+    await act(async () => root.render(<Sample journal />));
+    await act(async () => root.render(<Sample journal={false} />));
+    expect(pane!.scrollTop).toBe(400);
+  } finally { await act(async () => root.unmount()); }
+});

@@ -9,11 +9,15 @@ export function useResultContextMemory(
 ) {
   const ref = useRef<HTMLDivElement>(null);
   const active = useRef("");
+  const lastPane = useRef<HTMLDivElement | null>(null);
   const pendingIndex = useRef<number | null>(null);
   const previousItems = useRef(items);
   useLayoutEffect(() => {
-    if (!ready || !restore || !ref.current) return;
-    const entering = active.current !== context;
+    if (!ref.current) { lastPane.current = null; return; }
+    if (!ready || !restore) return;
+    const newPane = lastPane.current !== ref.current;
+    lastPane.current = ref.current;
+    const entering = newPane || active.current !== context;
     if (!entering && previousItems.current === items) return;
     // Local search publishes order and selection together. Remapping that new
     // position through the old array would select another source and close its
@@ -37,7 +41,8 @@ export function useResultContextMemory(
     if (entering) {
       const focused = document.activeElement;
       const editing = keepFocusedInputVisible && focused instanceof HTMLInputElement && ref.current.contains(focused);
-      ref.current.scrollTop = editing ? 0 : saved?.top ?? 0;
+      const top = editing ? 0 : saved?.top ?? 0;
+      if (top || !newPane || editing) ref.current.scrollTop = top;
     }
   }, [context, items, index, ready, restore, selectionManagedByData, keepFocusedInputVisible]);
   useEffect(() => {

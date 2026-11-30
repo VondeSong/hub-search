@@ -5,7 +5,7 @@ import { todayFlashcardDueCount } from "./FlashcardStudyPlan";
 import { useWindowResumeRefresh } from "./useWindowResumeRefresh";
 import { useFlashcardDataRefresh } from "./useFlashcardDataRefresh";
 
-export function useNavigationBadges({ ready, flashcardsActive }: { ready: boolean; flashcardsActive: boolean }) {
+export function useNavigationBadges({ ready }: { ready: boolean }) {
   const active = useRef(true), revision = useRef(0);
   useEffect(() => { active.current = true; return () => { active.current = false; revision.current++; }; }, []);
 const [flashcardDueCount, setFlashcardDueCount] = useState(0);
@@ -22,7 +22,7 @@ const refreshTodayReviewCount = useCallback(async () => {
     if (active.current && requested === revision.current) setFlashcardDueCount(todayFlashcardDueCount(stats, settings.dailyNewLimit));
   }, [ready]);
 
-useEffect(() => { void refreshTodayReviewCount().catch(() => undefined); }, [refreshTodayReviewCount, flashcardsActive]);
+useEffect(() => { void refreshTodayReviewCount().catch(() => undefined); }, [refreshTodayReviewCount]);
 
 useWindowResumeRefresh(refreshTodayReviewCount);
 useFlashcardDataRefresh(refreshTodayReviewCount);

@@ -54,3 +54,12 @@ it("leaves a sidebar selection position alone while refreshing inactive local se
   await render({selectionActive:false,revision:1});
   expect(current.selected?.id).toBe("first");
 });
+
+it("reuses settled results across navigation without issuing another native read",async()=>{
+  invoke.mockResolvedValue([result("one"),result("two")]);
+  await render();
+  await act(async()=>current.choose(1));
+  await render({selectionActive:false});await render({selectionActive:true});
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(current.selected?.id).toBe("two");
+});

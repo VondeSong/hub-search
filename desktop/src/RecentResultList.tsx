@@ -1,7 +1,7 @@
 import { cleanSearchSnippet } from "./ResultExcerpt";
 import "./ResultFavoriteToggle.css";
 import { ChevronRight, Star } from "lucide-react";
-import { memo, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { TaskCompletionIcon } from "./TaskCompletionIcon";
 import {
   compactRecentPath,
@@ -34,6 +34,7 @@ function mobileRecentSourceLabel(result: SearchResult, path: string) {
 }
 
 export type RecentResultListProps = {
+  deferOffscreen?: boolean;
   recentGroups: RecentGroup[];
   selectedIndex: number;
   isMobileLayout: boolean;
@@ -153,6 +154,7 @@ const RecentResultRow = memo(function RecentResultRow({
 });
 
 export function RecentResultList({
+  deferOffscreen = false,
   recentGroups,
   selectedIndex,
   isMobileLayout,
@@ -168,12 +170,31 @@ export function RecentResultList({
   snippetFavoriteIds,
   onToggleFavorite,
 }: RecentResultListProps) {
+  const list = useRef<HTMLDivElement>(null);
+  const [revealed, setRevealed] = useState<Set<number>>(() => new Set());
+  const defer = deferOffscreen && typeof IntersectionObserver !== "undefined";
+  const firstScreen = defer ? Math.ceil(window.innerHeight / 32) + 6 : 0;
+  useEffect(() => {
+    if (!defer || !list.current) return;
+    const observer = new IntersectionObserver(entries => {
+      const visible = entries.filter(entry => entry.isIntersecting);
+      if (visible.length) setRevealed(previous => {
+        const next = new Set(previous);
+        for (const entry of visible) next.add(Number((entry.target as HTMLElement).dataset.recentIndex));
+        return next;
+      });
+    }, { root: list.current.closest(".results-pane"), rootMargin: "320px 0px" });
+    list.current.querySelectorAll("[data-recent-index]").forEach(row => observer.observe(row));
+    return () => observer.disconnect();
+  }, [defer, recentGroups, revealed, selectedIndex]);
   return (
-    <div className={isMobileLayout ? "recent-list recent-list-compact" : "recent-list"} role="listbox">
+    <div className={isMobileLayout ? "recent-list recent-list-compact" : "recent-list"} role="listbox" ref={list}>
       {recentGroups.map((group) => (
         <section className={`recent-group ${isMobileLayout && group.key === "recent" ? "mobile-recent-cards" : ""} ${group.hideEntryDates ? "journal-day-group" : ""}`} key={group.key}>
           {group.label && <h2 className="recent-group-label">{group.label}<small>{group.entries.length > 1 ? `${group.entries.length} ${isMobileLayout ? "项" : "个来源"}` : ""}</small></h2>}
-          {group.entries.map(({ result, index }) => <RecentResultRow
+          {group.entries.map(({ result, index }) => defer && index >= firstScreen && index !== selectedIndex && !revealed.has(index) ? (
+              <div key={result.entityKey} className="recent-item" data-recent-index={index} aria-hidden="true"><span className="recent-row" /></div>
+            ) : <RecentResultRow
               key={result.entityKey}
               result={result}
               index={index}

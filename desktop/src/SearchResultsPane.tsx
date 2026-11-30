@@ -290,6 +290,7 @@ export function SearchResultsPane({
         </section>
       ) : !showContent || (mobileSearchPage && emptyResults) ? null : !query.trim() ? (
         <RecentResultList
+          deferOffscreen={searchLanding && compact && !isMobileLayout}
           recentGroups={recentGroups}
           selectedIndex={displayedSelectedIndex}
           isMobileLayout={isMobileLayout}

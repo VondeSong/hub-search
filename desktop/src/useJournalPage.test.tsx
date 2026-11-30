@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultJournalView, type JournalViewConfig } from "./JournalViews";
-import { journalRange, useJournalPage, type JournalPage } from "./useJournalPage";
+import { JOURNAL_REVALIDATE_DELAY_MS, JournalPageCache, journalRange, useJournalPage, type JournalPage } from "./useJournalPage";
 import type { SearchResult } from "./SearchTypes";
 
 const invokeMock = vi.hoisted(() => vi.fn());
@@ -136,4 +136,33 @@ describe("snapshot-aware journal pagination", () => {
     invokeMock.mockResolvedValue({ ...page(2), items: [item("same", "a"), item("same", "b")], libraries: 2 });
     await render(); expect(state.items).toHaveLength(2); expect(state.error).toBe(""); expect(state.libraries).toBe(2);
   });
+});
+
+it("shows the last matching stream on return while checking for new records", async () => {
+  const cache = { current: null, epoch: 0 };
+  const show = (key: string, revision = "1") => act(async () => {
+    root.render(<JournalPageCache.Provider value={cache}>
+      <Harness key={key} view={{ layout: "stream" }} revision={revision} />
+    </JournalPageCache.Provider>);
+  });
+  invokeMock.mockResolvedValue(page(1));
+  await show("first");
+  let finish!: (value: JournalPage) => void;
+  invokeMock.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  vi.useFakeTimers();
+  try {
+    await show("brief-visit");
+    await act(async () => root.render(null));
+    await vi.advanceTimersByTimeAsync(JOURNAL_REVALIDATE_DELAY_MS);
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    await show("return");
+    expect(state.items[0]?.id).toBe("record-0");
+    expect(state.loading).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(JOURNAL_REVALIDATE_DELAY_MS); });
+    await act(async () => finish(page(1, 0, "r2", "fresh")));
+    expect(state.items[0]?.id).toBe("fresh-0");
+    await show("changed", "2");
+    expect(state.items).toEqual([]);
+    expect(state.loading).toBe(true);
+  } finally { vi.useRealTimers(); }
 });

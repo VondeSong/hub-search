@@ -132,7 +132,15 @@ const FlashcardQuality = lazy(() => import("./FlashcardQuality").then(module => 
 const FlashcardBackup = lazy(() => import("./FlashcardBackup").then(module => ({ default: module.FlashcardBackup })));
 const ImageOcclusionCanvas = lazy(() => import("./ImageOcclusionCanvas").then(module => ({ default: module.ImageOcclusionCanvas })));
 
+export type FlashcardLibrarySnapshot = {
+  decks: FlashcardDeckSummary[];
+  folders: FlashcardDeckFolderSummary[];
+  expandedFolders: Set<string>;
+  dashboard: FlashcardDashboardStats;
+};
+
 type Props = {
+  librarySnapshot?: { current: FlashcardLibrarySnapshot | null };
   initialCardId?: string;
   onSearchTargetHandled?: () => void;
   onClose: () => void;
@@ -222,16 +230,16 @@ const CARD_TYPE_LABELS: Record<Flashcard["cardType"], string> = {
 };
 const MEDIA_PLACEMENT_LABELS: Record<NonNullable<FlashcardMedia["placement"]>, string> = { question: "问题", answer: "答案", explanation: "解释" };
 
-export function FlashcardsWorkspace({ onClose, onDueCountChange, desktopSidebarVisible = false, onToggleDesktopSidebar, sourceOpenMode = "client", onStatusMessage, initialCardId, onSearchTargetHandled }: Props) {
+export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange, desktopSidebarVisible = false, onToggleDesktopSidebar, sourceOpenMode = "client", onStatusMessage, initialCardId, onSearchTargetHandled }: Props) {
   const isAndroid = typeof document !== "undefined" && document.documentElement.dataset.runtimePlatform === "android";
-  const [decks, setDecks] = useState<FlashcardDeckSummary[]>([]);
-  const [deckFolders, setDeckFolders] = useState<FlashcardDeckFolderSummary[]>([]);
+  const [decks, setDecks] = useState<FlashcardDeckSummary[]>(() => librarySnapshot?.current?.decks ?? []);
+  const [deckFolders, setDeckFolders] = useState<FlashcardDeckFolderSummary[]>(() => librarySnapshot?.current?.folders ?? []);
   const [selectedDeckId, setSelectedDeckId] = useWorkspaceSession("flashcards.deck", "");
   const [activeView, setActiveView] = useWorkspaceSession<FlashcardView>("flashcards.view", "due");
   const cardRequests = useRef(new ViewRequest());
   const cardViewKey = (view: FlashcardView, deckId: string) => `${view}:${view === "deck" ? deckId : ""}`;
   cardRequests.current.select(cardViewKey(activeView, selectedDeckId));
-  const [dashboardStats, setDashboardStats] = useState<FlashcardDashboardStats | null>(null);
+  const [dashboardStats, setDashboardStats] = useState<FlashcardDashboardStats | null>(() => librarySnapshot?.current?.dashboard ?? null);
   const dashboardRefreshRevision = useRef(0);
   const [drafts, setDrafts] = useState<FlashcardDraft[]>([]);
   const draftRefreshRevisionRef = useRef(0);
@@ -349,7 +357,12 @@ export function FlashcardsWorkspace({ onClose, onDueCountChange, desktopSidebarV
   const [queryToolsOpen, setQueryToolsOpen] = useState(false);
   const [databaseSearchOpen, setDatabaseSearchOpen] = useState(false);
   const [galleryCoverIndexes, setGalleryCoverIndexes] = useState<Record<string, number>>({});
-  const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(new Set());
+  const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(() => librarySnapshot?.current?.expandedFolders ?? new Set());
+  useEffect(() => {
+    if (librarySnapshot && !loading && !error && dashboardStats) {
+      librarySnapshot.current = { decks, folders: deckFolders, expandedFolders: expandedFolderIds, dashboard: dashboardStats };
+    }
+  }, [librarySnapshot, loading, error, dashboardStats, decks, deckFolders, expandedFolderIds]);
   const [deckDropTarget, setDeckDropTarget] = useState<string | null>(null);
   const [deckInsertTarget, setDeckInsertTarget] = useState<string | null>(null);
   const [deckDragPreview, setDeckDragPreview] = useState<{ name: string; x: number; y: number } | null>(null);
@@ -514,7 +527,7 @@ export function FlashcardsWorkspace({ onClose, onDueCountChange, desktopSidebarV
   const browser = useFlashcardBrowser({
     deckId: activeView === "deck" ? selectedDeckId || null : null, dueOnly: false,
     query: { search: cardSearch, cardType: cardTypeFilter, stage: cardStageFilter, sort: cardSort, ascending: cardSortAscending, includeMastered: !activeDeckView || activeDeckView.showAll, includeSubdecks: activeView === "deck" && Boolean(activeDeckView?.showSubdecks) },
-  }, deckDatabaseView === "column" && !isAndroid ? "column" : deckDatabaseView === "grid" ? "grid" : "linear", databaseViewActive && !reviewing && !loading, setError);
+  }, deckDatabaseView === "column" && !isAndroid ? "column" : deckDatabaseView === "grid" ? "grid" : "linear", databaseViewActive && !reviewing && (!loading || Boolean(librarySnapshot?.current)), setError);
   const cards = useMemo(() => deckDatabaseView === "column" && !isAndroid
     ? Object.values(browser.columns).flatMap(page => page?.items ?? []) : browser.page.items, [browser.columns, browser.page.items, deckDatabaseView, isAndroid]);
   const refreshViewCards = useCallback((view = activeView, deckId = selectedDeckId, _fresh = true) => {
@@ -553,10 +566,6 @@ export function FlashcardsWorkspace({ onClose, onDueCountChange, desktopSidebarV
     return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
   }, [isAndroid, refreshDashboard, refreshStudySettings]);
 
-  useEffect(() => {
-    void refreshStudySettings().catch(() => undefined).finally(() => setDailyLimitReady(true));
-  }, [refreshStudySettings]);
-
   const refreshDrafts = useCallback(async () => {
     const revision = ++draftRefreshRevisionRef.current;
     const next = await invoke<FlashcardDraft[]>("list_flashcard_drafts");
@@ -564,18 +573,7 @@ export function FlashcardsWorkspace({ onClose, onDueCountChange, desktopSidebarV
     return next;
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    void Promise.all([refreshDecks(), refreshDeckFolders(), refreshDashboard()])
-      .catch((reason) => { if (!cancelled) setError(String(reason)); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; cardRequests.current.invalidate(); };
-  }, [refreshDashboard, refreshDeckFolders, refreshDecks]);
-
-  useEffect(() => {
-    void refreshDrafts().catch((reason) => setError(String(reason)));
-  }, [refreshDrafts]);
+  useEffect(() => () => { cardRequests.current.invalidate(); }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -716,8 +714,8 @@ export function FlashcardsWorkspace({ onClose, onDueCountChange, desktopSidebarV
     ? todayFlashcardDueCount(dashboardStats, effectiveDailyNewLimit)
     : decks.reduce((sum, deck) => sum + deck.dueCount, 0);
   useEffect(() => {
-    if (dashboardStats && dailyLimitReady) onDueCountChange?.(totalDueCount);
-  }, [dashboardStats, dailyLimitReady, totalDueCount, onDueCountChange]);
+    if (!loading && dashboardStats && dailyLimitReady) onDueCountChange?.(totalDueCount);
+  }, [loading, dashboardStats, dailyLimitReady, totalDueCount, onDueCountChange]);
   const totalCardCount = useMemo(() => decks.reduce((sum, deck) => sum + deck.cardCount, 0), [decks]);
   const {plan:reviewPlan,starting:startingReview,start:beginPlannedReview}=useFlashcardStudyPlan({
     deckId:activeView === "deck" ? selectedDeckId || null : null,
@@ -1605,7 +1603,12 @@ export function FlashcardsWorkspace({ onClose, onDueCountChange, desktopSidebarV
   useFlashcardDataRefresh(() => Promise.all([
     refreshDecks(), refreshDeckFolders(), refreshViewCards(activeView, selectedDeckId),
     refreshDashboard(), refreshStudySettings(), refreshDrafts(),
-  ]).catch(reason => setError(String(reason))));
+  ]).catch(reason => setError(String(reason))), async () => {
+    const loadLibrary = Promise.all([refreshDecks(), refreshDeckFolders(), refreshDashboard()])
+      .finally(() => setLoading(false));
+    const loadSettings = refreshStudySettings().finally(() => setDailyLimitReady(true));
+    await Promise.all([loadLibrary, loadSettings, refreshDrafts()]).catch(reason => setError(String(reason)));
+  });
 
   const runBatchUpdate = async () => {
     if (selectedCardIds.size === 0) return;
@@ -2536,7 +2539,7 @@ export function FlashcardsWorkspace({ onClose, onDueCountChange, desktopSidebarV
     </header>}
 
     {!isAndroid && chromeActions && createPortal(<><button type="button" onClick={() => setBackupOpen(true)} title="闪卡备份与恢复" aria-label="闪卡备份与恢复" aria-haspopup="dialog"><History size={18} /></button><button className="flashcards-chrome-sync" type="button" onClick={openCloudSyncSettings} title="云同步设置" aria-label="云同步设置" aria-haspopup="dialog"><Cloud size={18} /></button></>, chromeActions)}
-    {loading ? <div className="flashcards-loading"><LoaderCircle className="spin" size={24} />正在准备闪卡库…</div> : <div className="flashcards-body" ref={flashcardsBodyRef} inert={backupOpen}>
+    {loading && !librarySnapshot?.current ? <div className="flashcards-loading"><LoaderCircle className="spin" size={24} />正在准备闪卡库…</div> : <div className="flashcards-body" ref={flashcardsBodyRef} inert={backupOpen}>
       <aside className="flashcards-decks">
         {isAndroid && mobilePage === "library" ? <>
           {mobileIntro()}
