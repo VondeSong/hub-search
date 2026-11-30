@@ -12,10 +12,9 @@ export const personalCall = <T,>(op: string, fields: Record<string, unknown> = {
   invoke<T>("cloud_agents", { action: { op: "personal", request: { ...fields, op } } });
 export const providerLabel = (value?: string) => value === "openai" ? "OpenAI" : "DeepSeek";
 
-export function PersonalModelSettings({ connection, onSaved, onLegacy, onCancel }: {
+export function PersonalModelSettings({ connection, onSaved, onCancel }: {
   connection?: PersonalConnection | null;
   onSaved: (connection: PersonalConnection) => void;
-  onLegacy?: () => void;
   onCancel: () => void;
 }) {
   const [provider, setProvider] = useState<PersonalProvider>(connection?.provider ?? "deepseek");
@@ -170,8 +169,6 @@ export function PersonalModelSettings({ connection, onSaved, onLegacy, onCancel 
         {busy ? verified ? "正在保存…" : "正在读取模型…" : verified ? "保存配置" : "验证密钥"}
       </button>
     </div>
-    {onLegacy && !verified && <button type="button" className="personal-model-quiet personal-model-history"
-      disabled={busy} onClick={onLegacy}>查看旧网关会话与草稿</button>}
     {verified && <p className="personal-model-note personal-model-privacy">发送消息时，对话和所选材料会直接发给 {providerLabel(provider)}。</p>}
   </form>;
 }

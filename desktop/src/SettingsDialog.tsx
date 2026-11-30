@@ -80,13 +80,13 @@ const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
   {
     value: "cloud",
     label: "跨设备云同步",
-    desc: "通过阿里云 OSS 在多台设备间同步闪卡、阅读、速记与技能（不含云端对话）",
+    desc: "通过阿里云 OSS 在多台设备间同步闪卡、阅读、速记与技能",
     Icon: Cloud,
   },
   {
     value: "ai",
     label: "AI 与扩展",
-    desc: "管理多模型提供方、个人云端 VPS、规则记忆入口及双向 MCP 工具接口",
+    desc: "管理多模型提供方、规则记忆入口及双向 MCP 工具接口",
     Icon: Sparkles,
   },
   {
@@ -180,9 +180,9 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   },
   {
     category: "ai",
-    title: "个人云端 VPS、共享记忆与工具授权",
-    desc: "管理云端助手连接与订阅用量、新对话的共享记忆和外部工具入口",
-    keywords: "vps 云端助手 服务地址 用量 共享记忆 规则 Playwright 独立浏览器 context7",
+    title: "共享记忆与工具授权",
+    desc: "管理新对话的共享记忆、规则和外部工具入口",
+    keywords: "共享记忆 规则 Playwright 独立浏览器 context7",
   },
   {
     category: "ai",

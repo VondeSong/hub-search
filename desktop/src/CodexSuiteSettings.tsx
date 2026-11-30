@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { RefreshCw } from "lucide-react";
@@ -10,92 +10,19 @@ import { loadMemoryPreference } from "./AgentPreferences";
 import { useSharedMemory } from "./useSharedMemory";
 import { MemoryManager } from "./SharedMemory";
 import { McpSettingsSection } from "./McpSettingsSection";
-import { quotaLabel, type CloudAccount } from "./CloudAgentPreferences";
 import { SettingsBadge, SettingsGroup, SettingsRow, SettingsSegments, SettingsSwitch } from "./SettingsInset";
 
-type ProviderPanel = "codex" | "deepseek" | "vps";
+type ProviderPanel = "codex" | "deepseek";
 
-function VpsConnectionSettings({ endpoint, onConnected }: { endpoint: string | null | undefined; onConnected: (value: string) => void }) {
-  const [draftEndpoint, setDraftEndpoint] = useState<string>();
-  const [token, setToken] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [usage, setUsage] = useState<CloudAccount["limits"]>();
-  const [usageStatus, setUsageStatus] = useState("");
-  const [usageRefresh, setUsageRefresh] = useState(0);
-  useEffect(() => {
-    setUsage(undefined);
-    if (!endpoint) { setUsageStatus(""); return; }
-    let live = true;
-    setUsageStatus("正在读取订阅用量…");
-    void invoke<{ account?: CloudAccount; cached?: boolean; accessDenied?: boolean }>("cloud_agents", { action: { op: "list", query: "", readOnly: true } })
-      .then(result => {
-        if (!live) return;
-        if (result.accessDenied) { setUsageStatus("设备授权已失效，请重新连接。"); return; }
-        const limits = result.account?.limits?.filter(limit => Number.isFinite(limit.usedPercent)) ?? [];
-        setUsage(limits);
-        setUsageStatus(result.cached ? "当前使用本机缓存，联网后可重新核对用量。" : limits.length ? "" : "云端暂未提供用量读数。");
-      })
-      .catch(reason => { if (live) setUsageStatus(`无法读取订阅用量：${String(reason)}`); });
-    return () => { live = false; };
-  }, [endpoint, usageRefresh]);
-  const connect = async (event: FormEvent) => {
-    event.preventDefault();
-    if (saving) return;
-    setSaving(true); setError(""); setNotice("");
-    try {
-      const result = await invoke<{ endpoint: string }>("cloud_agents", { action: { op: "connect", endpoint: draftEndpoint ?? endpoint ?? "", token } });
-      onConnected(result.endpoint);
-      setDraftEndpoint(undefined); setToken(""); setUsageRefresh(value => value + 1); setNotice("连接已验证并保存。");
-    } catch (reason) { setError(String(reason)); }
-    finally { setSaving(false); }
-  };
-  return <form className="ai-inset-vps-form" onSubmit={event => void connect(event)}>
-    {!!usage?.length && <div className="ai-inset-quotas">
-      {usage.map((limit, index) => <div key={index}>
-        <label><span>{quotaLabel(limit.windowDurationMins)}</span><span className="settings-inset-mono">{limit.usedPercent}%</span></label>
-        <progress max={100} value={limit.usedPercent} aria-label={quotaLabel(limit.windowDurationMins)} />
-      </div>)}
-    </div>}
-    {usageStatus && <p role="status">{usageStatus} {endpoint && !saving && <button type="button" className="settings-inset-link" onClick={() => setUsageRefresh(value => value + 1)}>重新读取</button>}</p>}
-    <div className="ai-inset-vps-fields">
-      <label>服务地址<input type="url" required disabled={saving} value={draftEndpoint ?? endpoint ?? ""} onChange={event => setDraftEndpoint(event.target.value)} placeholder="https://agents.example.com" /></label>
-      <label>设备密钥<input type="password" required disabled={saving} value={token} onChange={event => setToken(event.target.value)} autoComplete="off" /></label>
-    </div>
-    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-    <div className="settings-inset-actions"><button type="submit" className="settings-inset-primary" disabled={saving}>{saving ? "正在验证…" : "测试并更新连接"}</button></div>
-  </form>;
-}
-
-function AiProviders({ active, credential, configured, credentialError, revealVps, onVpsRevealed }: {
+function AiProviders({ active, credential, configured, credentialError }: {
   active: boolean;
   credential: ReactNode;
   configured: boolean | null;
   credentialError: string;
-  revealVps?: boolean;
-  onVpsRevealed?: () => void;
 }) {
   const accounts = useCodexAccounts(active);
   const [expanded, setExpanded] = useState<ProviderPanel>();
-  const [endpoint, setEndpoint] = useState<string | null>();
-  const [endpointError, setEndpointError] = useState("");
-  const vpsButton = useRef<HTMLButtonElement>(null);
   const account = accounts.current;
-  useEffect(() => {
-    if (!revealVps) return;
-    setExpanded("vps");
-    vpsButton.current?.focus({ preventScroll: true });
-    onVpsRevealed?.();
-  }, [revealVps, onVpsRevealed]);
-  useEffect(() => {
-    let live = true;
-    setEndpointError("");
-    void invoke<{ endpoint: string } | null>("cloud_agents", { action: { op: "config" } }).then(config => {
-      if (live) setEndpoint(config?.endpoint ?? null);
-    }).catch(reason => { if (live) setEndpointError(String(reason)); });
-    return () => { live = false; };
-  }, []);
   const toggle = (provider: ProviderPanel) => setExpanded(previous => previous === provider ? undefined : provider);
   return <SettingsGroup title="模型提供方">
     <SettingsRow title={<span>Codex · 本机外部 CLI</span>}
@@ -112,15 +39,6 @@ function AiProviders({ active, credential, configured, credentialError, revealVp
       <button type="button" className="settings-inset-pill" aria-expanded={expanded === "deepseek"} onClick={() => toggle("deepseek")}>{expanded === "deepseek" ? "收起" : configured ? "更新密钥" : "配置密钥"}</button>
     </SettingsRow>
     {expanded === "deepseek" && <div className="settings-inset-drawer">{credential}{credentialError && <p role="alert">{credentialError}</p>}</div>}
-    <SettingsRow title={<span>个人云端助手（VPS）</span>} badge={<SettingsBadge tone={endpointError ? "warn" : endpoint ? "ok" : "neutral"}>
-      {endpointError ? "读取失败" : endpoint ? "已配置" : endpoint === null ? "未连接" : "正在读取…"}
-    </SettingsBadge>} detail={endpoint ? <span className="settings-inset-mono">{endpoint} · 云端会话与跨设备接续</span> : "连接个人 VPS，管理云端会话与订阅用量"}>
-      <button ref={vpsButton} type="button" className="settings-inset-pill" aria-expanded={expanded === "vps"} onClick={() => toggle("vps")}>{expanded === "vps" ? "收起" : "连接与用量"}</button>
-    </SettingsRow>
-    {expanded === "vps" && <div className="settings-inset-drawer ai-inset-vps">
-      {endpointError && <p role="alert">{endpointError}</p>}
-      <VpsConnectionSettings endpoint={endpoint} onConnected={value => { setEndpoint(value); setEndpointError(""); }} />
-    </div>}
   </SettingsGroup>;
 }
 
@@ -144,9 +62,8 @@ function SharedMemorySettings() {
   </SettingsGroup>;
 }
 
-export function CodexSuiteSettings({ active = true, revealVps, onVpsRevealed }: {
+export function CodexSuiteSettings({ active = true }: {
   active?: boolean;
-  revealVps?: boolean; onVpsRevealed?: () => void;
 } = {}) {
   const suite = useCodexSuite(active);
   const [draft, setDraft] = useState<CodexSettings>(suite.settings);
@@ -232,7 +149,7 @@ export function CodexSuiteSettings({ active = true, revealVps, onVpsRevealed }: 
     onClick={() => void save()}>{saving ? "正在保存…" : "保存模型设置"}</button>;
   const activeModel = `当前生效：${modelProviderLabel(suite.settings.provider)} · ${suite.settings.model || "CLI 默认模型"}`;
   return <section className="settings-category codex settings-inset-page ai-inset" aria-label="模型运行设置">
-    <AiProviders active={active} credential={credential} configured={configured} credentialError={credentialError} revealVps={revealVps} onVpsRevealed={onVpsRevealed} />
+    <AiProviders active={active} credential={credential} configured={configured} credentialError={credentialError} />
     <SettingsGroup title="默认运行策略">
       <SettingsRow title="默认对话模型" detail="新建助手对话与调查任务的默认模型">
         <div className="settings-inset-actions ai-inset-model-controls">{providerControl}{modelControl}

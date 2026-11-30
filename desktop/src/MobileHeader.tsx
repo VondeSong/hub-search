@@ -3,7 +3,7 @@ import { JournalCaptureButton } from "./JournalVoice";
 import { useState, type ReactNode } from "react";
 import { MobileSpaceMenu, type MobileSpaceActions } from "./MobileSpaceMenu";
 
-export type MobileLinkStatus = { oss: boolean; vps: boolean; pendingUpload?: number; vpsLabel?: string };
+export type MobileLinkStatus = { oss: boolean; modelApi: boolean; pendingUpload?: number; modelApiLabel?: string };
 
 export function mobileConnectionSummary(connection?: MobileLinkStatus) {
   const ossState: "ok" | "warn" | "idle" = connection?.pendingUpload
@@ -11,17 +11,11 @@ export function mobileConnectionSummary(connection?: MobileLinkStatus) {
     : connection?.oss
       ? "ok"
       : "idle";
-  const vpsState: "ok" | "warn" | "idle" = connection?.vps
+  const modelApiState: "ok" | "warn" | "idle" = connection?.modelApi
     ? "ok"
-    : connection?.vpsLabel === "离线缓存" || connection?.vpsLabel === "连接异常" || connection?.vpsLabel === "访问受限"
-      ? "warn"
-      : "idle";
-  const label = connection?.pendingUpload
-    ? `待上传 ${connection.pendingUpload}`
-    : connection?.vpsLabel === "离线缓存" || connection?.vpsLabel === "连接异常" || connection?.vpsLabel === "访问受限"
-      ? "助手离线"
-      : "连接";
-  return { ossState, vpsState, label };
+    : connection?.modelApiLabel === "连接不可用" ? "warn" : "idle";
+  const label = connection?.pendingUpload ? `待上传 ${connection.pendingUpload}` : "连接";
+  return { ossState, modelApiState, label };
 }
 
 export function MobileHeaderControls({
@@ -34,11 +28,11 @@ export function MobileHeaderControls({
   spaceActions?: MobileSpaceActions;
 }) {
   const [spaceOpen, setSpaceOpen] = useState(false);
-  const { ossState, vpsState, label } = mobileConnectionSummary(connection);
+  const { ossState, modelApiState, label } = mobileConnectionSummary(connection);
   return <>
     {spaceActions && <button type="button" className="bw-connection" aria-label={`连接状态：${label}`} onClick={spaceActions.onConnections}>
       <i data-ready={connection?.oss} data-state={ossState} />
-      <i data-ready={connection?.vps} data-state={vpsState} />
+      <i data-ready={connection?.modelApi} data-state={modelApiState} />
       <span>{label}</span>
     </button>}
     <button
@@ -63,7 +57,7 @@ export function MobileHeader({ title, connection, onBack, onSettings, onAgents, 
       {!onBack && <MobileHeaderControls connection={connection} onSettings={onSettings} spaceActions={spaceActions} />}
       {onAgents && <button type="button" aria-label="助手" onClick={onAgents}><Cloud size={21} /></button>}
       {children}
-      {!onBack && title !== "复习" && title !== "云端助手" && <span className="bw-fab"><JournalCaptureButton label="快速记录" size={14} /></span>}
+      {!onBack && title !== "复习" && title !== "手机助手" && <span className="bw-fab"><JournalCaptureButton label="快速记录" size={14} /></span>}
     </div>
   </header>;
 }

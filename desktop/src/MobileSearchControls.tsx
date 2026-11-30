@@ -178,7 +178,7 @@ export function MobileSearchFilterForm({ filters, onSelectLibraries, onApply, li
   }}>
     <div className="mobile-filter-body">
       <p>{libraryOnly
-        ? "仅筛选云端助手自动关联的资料库范围（按库生效，不按单文件夹裁剪；全部资料库时也会检索速记）。"
+        ? "仅筛选手机助手自动关联的资料库范围（按库生效，不按单文件夹裁剪；全部资料库时也会检索速记）。"
         : "仅筛选本机已建立索引的内容，不会向 Agents 授权资料。"}</p>
       <section className="bw-scope-libraries" aria-label="资料范围">
         <header><strong>已选 {selectedCount} / {filters.spaces.length} 个资料库

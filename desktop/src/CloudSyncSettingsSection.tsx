@@ -80,7 +80,6 @@ const attachmentModules = ["flashcards", "reading", "quick"] as const;
 export function CloudSyncSettingsSection({
   active = true,
   desktop = false,
-  onOpenVps,
   onOpenLogs,
   onOpenData,
   onOpenSources,
@@ -88,7 +87,6 @@ export function CloudSyncSettingsSection({
 }: {
   active?: boolean;
   desktop?: boolean;
-  onOpenVps?: () => void;
   onOpenLogs?: () => void;
   onOpenData?: () => void;
   onOpenSources?: () => void;
@@ -428,8 +426,7 @@ export function CloudSyncSettingsSection({
     const deviceMode = policy ? !policy.enabled ? "paused" : policy.autoSync ? "auto" : "manual" : undefined;
     return <section ref={sectionRef} className="settings-category cloud settings-inset-page cloud-inset" aria-label="云同步设置">
       <div className="cloud-inset-banner">
-        <span>跨设备同步闪卡、阅读、速记与技能（阿里云 OSS）。云端对话服务请前往「AI 与扩展」配置 VPS。</span>
-        {onOpenVps && <button type="button" className="settings-inset-link" onClick={onOpenVps}>查看 VPS →</button>}
+        <span>跨设备同步闪卡、阅读、速记与技能（阿里云 OSS）。</span>
       </div>
       <SettingsGroup title="云空间与总控" action={onOpenLogs && <button type="button" className="settings-inset-link" onClick={onOpenLogs}>查看活动与日志 →</button>}>
         <SettingsRow icon={<span className={`cloud-inset-space-icon${connected && policy?.enabled ? "" : " is-muted"}`}><Cloud size={20} aria-hidden="true" /></span>}

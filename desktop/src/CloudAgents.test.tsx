@@ -9,7 +9,7 @@ import { runtimeCapabilities } from "./RuntimePlatform";
 import { loadComposerDrafts, saveComposerDraft } from "./CloudAgentDrafts";
 
 const invoke = vi.fn();
-vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (cmd: string, args: { action: { op: string; request?: unknown } }) => invoke(cmd, useChatFixture && args.action.op === "personal" ? { action: args.action.request } : args) }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("./CloudAgentMedia", async importOriginal => {
   const actual = await importOriginal<typeof import("./CloudAgentMedia")>();
@@ -21,6 +21,7 @@ vi.mock("./CloudAgentDrafts", () => ({ loadComposerDrafts: vi.fn(async () => new
 let node: HTMLDivElement, root: Root;
 let entries: { id: string; title: string; archived: boolean; updated: number; preview: string; status: string; matches: boolean }[];
 let running = false;
+let useChatFixture = true;
 const click = async (label: string) => {
   const element = [...node.querySelectorAll<HTMLElement>("button,summary")].find(el => el.getAttribute("aria-label") === label || el.textContent?.trim() === label);
   expect(element, label).toBeTruthy();
@@ -46,6 +47,7 @@ const androidBack = async () => {
 };
 const render = async () => { await act(async () => root.render(<CloudAgents onClose={vi.fn()}/>)); };
 beforeEach(() => {
+  useChatFixture = true;
   localStorage.clear();
   (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   node = document.createElement("div"); document.body.append(node); root = createRoot(node);
@@ -79,6 +81,7 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); node.remove(); window.history.replaceState(null, ""); });
 
 it("opens personal settings without probing the gateway and sends only on explicit submit", async () => {
+  useChatFixture = false;
   runtimeCapabilities.mobile = true;
   const profile = { binding: "personal-api-v1-deepseek", provider: "deepseek", model: "deepseek-v4-pro", speed: "fast", endpoint: "https://api.deepseek.com/chat/completions" };
   let saved = false;
@@ -111,6 +114,7 @@ it("opens personal settings without probing the gateway and sends only on explic
   });
   await act(async () => root.render(<MobilePersonalAgents />));
   expect(node.textContent).toContain("欢迎使用手机助手");
+  expect(node.textContent).not.toContain("旧网关");
   expect(node.querySelector('input[type="password"]')).toBeNull();
   await click("配置模型 API");
   await androidBack();
@@ -161,28 +165,8 @@ it("restores an unsent mobile question after remount without sending it", async 
   expect(invoke.mock.calls.some(([, args]) => args.action.op === "send")).toBe(false);
 });
 
-it("keeps gateway drafts and receipts read-only in the legacy viewer", async () => {
-  runtimeCapabilities.mobile = true;
-  vi.mocked(loadComposerDrafts).mockResolvedValue(new Map([["one", {
-    text: "保留旧草稿", attachments: [], skillPaths: [], skillVersion: "",
-  }]]));
-  vi.mocked(outbox).mockResolvedValue({
-    thread: "one", turn: "turn", text: "已记录", attachments: [],
-    delivery: { phase: "checking" },
-  });
-  await act(async () => root.render(<CloudAgents legacyReader />));
-  expect(node.querySelector("textarea")?.readOnly).toBe(true);
-  expect(node.querySelector("textarea")?.value).toBe("保留旧草稿");
-  expect(saveComposerDraft).not.toHaveBeenCalled();
-  expect(setOutboxDelivery).not.toHaveBeenCalled();
-  expect(vi.mocked(outbox).mock.calls.every(([, value]) => value === undefined)).toBe(true);
-  for (const [, args] of invoke.mock.calls) {
-    expect(["config", "list", "read", "attachment"]).toContain(args.action.op);
-    expect(args.action.readOnly).toBe(true);
-  }
-});
-
 it("stops each retry using the attempt displayed for the latest turn", async () => {
+  useChatFixture = false;
   runtimeCapabilities.mobile = true;
   let status = "running", attempt = "first";
   const stops: string[] = [];
@@ -194,7 +178,7 @@ it("stops each retry using the attempt displayed for the latest turn", async () 
     if (request.op === "retry") { expect(request.attempt).toBe("first"); attempt = "second"; status = "running"; return {}; }
     throw Error(request.op);
   });
-  await act(async () => root.render(<CloudAgents personal />));
+  await act(async () => root.render(<CloudAgents />));
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
   await click("停止生成");
   await click("重新请求本轮模型");
@@ -231,16 +215,6 @@ it("opens the real conversation list with summaries, dates and archive counts", 
   expect(node.textContent).toContain("已归档的记录");
   expect(node.textContent).not.toContain("已找到参考依据");
 });
-it("opens connection settings directly without restoring a chat or submitting credentials",async()=>{
- const close=vi.fn();await act(async()=>root.render(<CloudAgents initialSettings onClose={close}/>));
- expect(node.querySelector('input[type="url"]')?.getAttribute("type")).toBe("url");
- expect(node.querySelector<HTMLInputElement>('input[type="url"]')?.value).toBe("https://example.test");
- expect(node.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("");
- expect(node.textContent).toContain("设备密钥");expect(outbox).not.toHaveBeenCalled();
- expect(invoke.mock.calls.some(c=>["connect","send"].includes(c[1].action.op))).toBe(false);
- await click("返回语音速记");expect(close).toHaveBeenCalledOnce();expect(node.querySelector(".cloud-agents-home")).toBeNull();
-});
-
 it("searches real message matches and preserves query, scroll and chat drafts on return", async () => {
   await render();
   await type(node.querySelector('input[type="search"]')!, "正文独有词"); await waitSearch();
@@ -311,7 +285,7 @@ it("keeps the mobile chat-close action separate from leaving the Agents page", a
   expect(onClose).not.toHaveBeenCalled();
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
   expect(node.querySelector("textarea")?.value).toBe("保留这条尚未发送的草稿");
-  await returnToList(); await click("关闭云端助手");
+  await returnToList(); await click("关闭手机助手");
   expect(onClose).toHaveBeenCalledOnce();
   expect(invoke.mock.calls.some(([, args]) => args.action.op === "send")).toBe(false);
 });
@@ -541,54 +515,6 @@ it("returns from skills to the same material picker before going back to chat", 
   expect(node.querySelector(".cloud-agents-compose")).not.toBeNull();
 });
 
-it("persists the chosen model in the outbox and reuses it with the original turn on retry", async () => {
-  runtimeCapabilities.mobile = true;
-  const previous = invoke.getMockImplementation()!;
-  const catalog = [{model:"gpt-test",displayName:"Test",isDefault:true,defaultReasoningEffort:"low",supportedReasoningEfforts:[{reasoningEffort:"low"}]},{model:"gpt-other",displayName:"Other",defaultReasoningEffort:"high",supportedReasoningEfforts:[{reasoningEffort:"high"}]}];
-  invoke.mockImplementation(async (command,args) => {
-    const action=args.action;
-    if(action.op==="list") return {threads:[],account:{state:"ready"},modelSelection:true,modelCatalog:{state:"ready",models:catalog}};
-    if(action.op==="read") return {thread:null};
-    if(action.op==="send") return {delivery:"unknown"};
-    return previous(command,args);
-  });
-  await render(); await click("新对话");
-  await type(node.querySelector("textarea")!,"Retain this pending message");
-  await click("选择模型"); await click("GPT-other");
-  expect(node.querySelector('[role="dialog"][aria-label="选择模型"]')).not.toBeNull();
-  await click("完成");
-  expect(node.querySelector("textarea")?.value).toBe("Retain this pending message");
-  expect(invoke.mock.calls.some(([,args])=>args.action.op==="send")).toBe(false);
-  await click("发送");
-  const first=invoke.mock.calls.find(([,args])=>args.action.op==="send")![1].action;
-  expect(first.message.selection).toEqual({model:"gpt-other",effort:"high"});
-  expect(vi.mocked(outbox).mock.calls.some(([,draft])=>draft && draft.turn===first.turn && draft.selection?.model==="gpt-other")).toBe(true);
-  await type(node.querySelector("textarea")!, "还在写下一条草稿");
-  expect(node.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.disabled).toBe(true);
-  await click("选择模型");
-  await act(async () => node.querySelector<HTMLButtonElement>('.cloud-preferences-options button:first-child')!.click());
-  await click("完成");
-  await act(async () => { node.querySelector(".cloud-agents-compose")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
-  expect(invoke.mock.calls.filter(([,args])=>args.action.op==="send")).toHaveLength(1);
-  await click("用原编号重试");
-  const sent=invoke.mock.calls.filter(([,args])=>args.action.op==="send").map(([,args])=>args.action);
-  expect(sent).toHaveLength(2); expect(sent[1]).toEqual(sent[0]);
-  expect(node.querySelector("textarea")?.value).toBe("还在写下一条草稿");
-  expect(saveComposerDraft).toHaveBeenCalledWith("device", first.thread, expect.objectContaining({ text: "还在写下一条草稿", selection: {model:"gpt-test",effort:"low"} }));
-});
-
-it("keeps a draft unsent if the gateway no longer accepts model selections", async () => {
-  runtimeCapabilities.mobile = true;
-  const previous=invoke.getMockImplementation()!; let compatible=true;
-  invoke.mockImplementation(async (command,args)=> args.action.op==="list" ? {threads:[],account:{state:"ready"},modelSelection:compatible,modelCatalog:{state:"ready",models:[{model:"gpt-test",displayName:"Test",isDefault:true,defaultReasoningEffort:"low",supportedReasoningEfforts:[{reasoningEffort:"low"}]}]}} : previous(command,args));
-  await render(); await click("新对话"); await type(node.querySelector("textarea")!,"Unsent after service change");
-  compatible=false; await click("发送");
-  expect(node.querySelector("textarea")?.value).toBe("Unsent after service change");
-  expect(node.textContent).toContain("当前云端不支持模型切换");
-  expect(invoke.mock.calls.some(([,args])=>args.action.op==="send")).toBe(false);
-  expect(vi.mocked(outbox).mock.calls.some(([,draft])=>Boolean(draft))).toBe(false);
-});
-
 it("returns to the list on the first attempt when another visit left stale chat history flags", async () => {
   runtimeCapabilities.mobile=true;
   window.history.replaceState({hubMobileRoute:"browse",hubCloudAgentChat:true},"");
@@ -606,27 +532,15 @@ it("returns to the list on the first attempt when another visit left stale chat 
 it("places mobile connection status in the assistant header and opens real settings", async () => {
   runtimeCapabilities.mobile = true;
   await render();
-  expect(node.querySelector(".cloud-agents-header h1")?.textContent).toBe("云端助手");
+  expect(node.querySelector(".cloud-agents-header h1")?.textContent).toBe("手机助手");
   expect(node.querySelector(".cloud-agents-connection-card")).toBeNull();
   const connection=node.querySelector<HTMLButtonElement>(".cloud-agents-home-connection")!;
-  expect(connection.textContent).toContain("个人云端");
+  expect(connection.textContent).toContain("个人 API");
   await act(async()=>connection.click());
-  expect(node.querySelector("input[type=url]")).not.toBeNull();
-  await click("返回并重新读取");
+  expect(node.querySelector("input[type=password]")).not.toBeNull();
+  expect(node.querySelector("input[type=url]")).toBeNull();
+  await click("取消"); await settleHistory();
   expect(node.querySelector(".cloud-agents-home")).not.toBeNull();
-});
-
-it("restores the last mobile report view from disk as an expanded inline handoff without starting a model",async()=>{
- runtimeCapabilities.mobile=true;
- localStorage.setItem("hub-cloud-last:device",JSON.stringify({thread:"one",view:"results"}));
- const handler=invoke.getMockImplementation()!;
- const handoff={id:"one",thread:"one",state:"published",createdAt:1000,publishedAt:2000,manifest:{version:1,title:"桌面两版比较",origin:{workId:"work-one",artifactId:"artifact-one",executionId:"analysis-one",revision:2,generatedAt:"2026-11-18T01:00:00Z",inputs:[{title:"原表.xlsx",sha256:"a".repeat(64)}]},files:[],report:{name:"报告.md",sha256:"b".repeat(64),text:"桌面报告：新增7项，需核对备注。"}}};
- invoke.mockImplementation(async(cmd,args)=>args.action.op==="read"?{thread:{...entries[0],turns:[],before:null,handoff},cached:true,cachedAt:1794963600000,account:{state:"ready"}}:handler(cmd,args));
- await render();
- expect(node.querySelector('.bw-handoff-toggle')?.getAttribute("aria-expanded")).toBe("true");
- expect(node.textContent).toContain("桌面报告：新增7项");expect(node.textContent).toContain("显示本机缓存");
- expect(node.textContent).not.toContain("正在读取对话");expect(JSON.parse(localStorage.getItem("hub-cloud-last:device")!).view).toBe("results");
- expect(invoke.mock.calls.some(([,a])=>a.action.op==="send")).toBe(false);
 });
 
 it("supports auto-rag recall, aborts safely on recall failure, and reuses frozen bundle on retry", async () => {
@@ -742,7 +656,7 @@ it("supports manual multi-material selection with hash verification, cloud-only 
   // Switching to cloud-only sends without calling recallMaterials and without attaching material.
   const recallBeforeCloudOnly = invoke.mock.calls.filter(([, a]) => a.action.op === "recallMaterials").length;
   await act(async () => {
-    [...node.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b => b.textContent?.includes("纯云端"))!.click();
+    [...node.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b => b.textContent?.includes("仅问模型"))!.click();
   });
   await click("发送");
   expect(invoke.mock.calls.filter(([, a]) => a.action.op === "recallMaterials")).toHaveLength(recallBeforeCloudOnly);
@@ -750,15 +664,14 @@ it("supports manual multi-material selection with hash verification, cloud-only 
   expect(cloudOnlySend.message.material).toBeUndefined();
 });
 
-it("exits cleanly to list from session sheet, preserves draft on handoff follow-up, and shows each turn's own model", async () => {
+it("exits cleanly to list from session sheet, and shows each turn's own model", async () => {
   runtimeCapabilities.mobile = true;
   const previous = invoke.getMockImplementation()!;
-  const handoff = { id: "one", thread: "one", state: "published", createdAt: 1000, publishedAt: 2000, manifest: { version: 1, title: "桌面压测报告", origin: { workId: "w", artifactId: "a", executionId: "e", revision: 1, generatedAt: "2026-11-27T00:00:00Z", inputs: [] }, files: [], report: { name: "报告.md", sha256: "b".repeat(64), text: "报告正文" } } };
   invoke.mockImplementation(async (cmd, args) => {
     if (args.action.op === "read") {
       return {
         thread: {
-          ...entries[0], before: null, handoff,
+          ...entries[0], before: null,
           turns: [{ id: "t1", seq: 1, text: "旧问题", answer: "旧回答", status: "completed", attachments: [], selection: { model: "gpt-old-sol", effort: "low" } }],
         },
         account: { state: "ready" },
@@ -769,12 +682,6 @@ it("exits cleanly to list from session sheet, preserves draft on handoff follow-
   await render();
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
   expect(node.querySelector(".bw-answer-brand")?.textContent).toContain("GPT-old Sol");
-
-  // Handoff quick follow-up must NOT overwrite existing unsent user draft.
-  await type(node.querySelector("textarea")!, "我自己的问题草稿");
-  await click("展开报告 ↓");
-  await click("针对此报告追问");
-  expect(node.querySelector("textarea")?.value).toBe("我自己的问题草稿");
 
   // Session sheet -> "全部会话与搜索" cleanly pops both sheet and chat back to list.
   await click("切换或管理会话");

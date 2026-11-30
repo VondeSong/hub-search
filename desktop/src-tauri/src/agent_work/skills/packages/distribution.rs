@@ -641,10 +641,10 @@ pub(crate) fn cloud_skill_payload(
         || !skill.required.is_empty()
         || !versions::compatible_contract(&value["content"]["toolContractVersion"])
     {
-        return Err("VPS 只支持不依赖 Hub 工具或脚本的文字技能".into());
+        return Err("个人模型只支持不依赖 Hub 工具或脚本的文字技能".into());
     }
     if skill.instructions.len() > MAX_REFERENCE {
-        return Err("VPS 技能正文最多 32 KiB".into());
+        return Err("技能正文最多 32 KiB".into());
     }
     let mut files = BTreeMap::new();
     files.insert(
@@ -678,7 +678,7 @@ pub(crate) fn cloud_skill_payload(
         .map(str::len)
         .sum();
     if size > 48 * 1024 {
-        return Err("一次发送的 VPS 技能正文和参考文字合计最多 48 KiB".into());
+        return Err("一次发送的技能正文和参考文字合计最多 48 KiB".into());
     }
     let mut manifest = format!("{version}\n{}\n", skill.name);
     for (path, file) in &files {

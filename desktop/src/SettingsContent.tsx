@@ -54,10 +54,8 @@ export function SettingsContent({
 }: SettingsContentProps) {
   const activeCategory = normalizeSettingsCategory(category);
   const desktop = !behavior.runtimeCapabilities.mobile;
-  const [revealVps, setRevealVps] = useState(false);
   const [revealCraftBackup, setRevealCraftBackup] = useState(false);
   const [revealReadingCache, setRevealReadingCache] = useState(false);
-  const onVpsRevealed = useCallback(() => setRevealVps(false), []);
   const onCraftBackupRevealed = useCallback(() => setRevealCraftBackup(false), []);
   const onReadingCacheRevealed = useCallback(() => setRevealReadingCache(false), []);
   const visitedCategories = useRef(new Set<CanonicalSettingsCategory>());
@@ -94,7 +92,6 @@ export function SettingsContent({
       <div className="background-settings settings-content-panels">
         {visited.has("cloud") && <Suspense fallback={<CategoryLoading category="cloud" />}>
           <LazyCloudSyncSettingsSection active={activeCategory === "cloud"} desktop={desktop} onStatusTone={onCloudStatusTone}
-            onOpenVps={onOpenDesktopCategory && (() => { setRevealVps(true); onOpenDesktopCategory("ai"); })}
             onOpenLogs={onOpenDesktopCategory && (() => onOpenDesktopCategory("logs"))}
             onOpenData={desktop && onOpenDesktopCategory
               ? () => { setRevealReadingCache(true); onOpenDesktopCategory("index"); }
@@ -108,7 +105,7 @@ export function SettingsContent({
           <LazyBehaviorSettingsSection {...behavior} />
         </Suspense>}
         {desktop && visited.has("ai") && <Suspense fallback={<CategoryLoading category="codex" />}>
-          <LazyCodexSuiteSettings active={activeCategory === "ai"} revealVps={revealVps} onVpsRevealed={onVpsRevealed} />
+          <LazyCodexSuiteSettings active={activeCategory === "ai"} />
         </Suspense>}
         {visited.has("index") && <Suspense fallback={<CategoryLoading category="index" />}>
           <LazyStorageSyncSettingsSection

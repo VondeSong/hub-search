@@ -330,10 +330,10 @@ export function MobileBrowse({
           : null
     : null;
   const connectionSummary = linkStatus
-    ? `OSS（${linkStatus.pendingUpload ? `待上传 ${linkStatus.pendingUpload} 条` : linkStatus.oss ? "已配置" : "未开启"}）· 模型 API（${linkStatus.vpsLabel || (linkStatus.vps ? "在线" : "未连接")}）`
+    ? `OSS（${linkStatus.pendingUpload ? `待上传 ${linkStatus.pendingUpload} 条` : linkStatus.oss ? "已配置" : "未开启"}）· 模型 API（${linkStatus.modelApiLabel || (linkStatus.modelApi ? "在线" : "未连接")}）`
     : syncNeedsAttention
       ? "有事项需要查看"
-      : "内容同步与云端助手";
+      : "内容同步与个人模型";
   return <section className="bw-browse" aria-label="浏览">
     <header><h2>创作与个人收集</h2><button onClick={openQuickJournalCapture}>＋ 记一条</button></header>
     <div className="bw-card"><button className="bw-row" onClick={()=>onOpen("journals")}><BookOpen className="bw-row-icon is-journal"/><span><b className="bw-row-title-line"><span>日志 · 按天</span>{receiptBadge && <em className={`bw-receipt-pill ${receiptBadge.tone}`}>{receiptBadge.text}</em>}</b><small>{journalSummary !== null ? `今日已记 ${journalSummary.today} 条 · 支持多段语音补录与 OS 归档回执` : journalCount ? `${journalCount} 个记录日期` : "按日期查看记录"}</small></span><ChevronRight/></button>
@@ -375,15 +375,15 @@ export function MobileBrowse({
         </div>}
       </div>;
     })}</div>
-    <header><h2>发现与连接</h2></header><div className="bw-card"><button className="bw-row" onClick={onOpenInsights}><Sparkles className="bw-row-icon is-insights"/><span><b>洞察 · 发现与阶段回顾</b><small>{attentionInsights ?? "发现与稍后再看"}</small></span><ChevronRight/></button><button className="bw-row" onClick={onOpenSyncHealth}><Cloud className="bw-row-icon is-sync"/><span><b>连接总览 · 内容同步与云端助手</b><small>{connectionSummary}</small></span><ChevronRight/></button></div>
+    <header><h2>发现与连接</h2></header><div className="bw-card"><button className="bw-row" onClick={onOpenInsights}><Sparkles className="bw-row-icon is-insights"/><span><b>洞察 · 发现与阶段回顾</b><small>{attentionInsights ?? "发现与稍后再看"}</small></span><ChevronRight/></button><button className="bw-row" onClick={onOpenSyncHealth}><Cloud className="bw-row-icon is-sync"/><span><b>连接总览 · 内容同步与个人模型</b><small>{connectionSummary}</small></span><ChevronRight/></button></div>
   </section>;
 }
 
 export function MobileConnections({ onContent, onAgents }: { onContent: () => void; onAgents: () => void }) {
   return <section className="mobile-browse-screen" aria-label="连接总览"><div className="mobile-browse-scroll">
-    <h1>连接总览</h1><p className="mobile-browse-intro">内容同步和云端对话各自连接、分别查看状态。</p>
+    <h1>连接总览</h1><p className="mobile-browse-intro">查看内容同步和个人模型 API 的配置。</p>
     <h2>内容同步</h2><div className="mobile-browse-group"><button onClick={onContent}><Cloud size={20} aria-hidden="true"/><span><strong>阿里云内容同步</strong><small>速记、阅读、闪卡与上传队列</small></span><ChevronRight size={18} aria-hidden="true"/></button></div>
-    <h2>云端助手</h2><div className="mobile-browse-group"><button onClick={onAgents}><MessageSquare size={20} aria-hidden="true"/><span><strong>助手会话</strong><small>个人模型 API、密钥设置与本机会话</small></span><ChevronRight size={18} aria-hidden="true"/></button></div>
+    <h2>个人模型</h2><div className="mobile-browse-group"><button onClick={onAgents}><MessageSquare size={20} aria-hidden="true"/><span><strong>助手会话</strong><small>个人模型 API、密钥设置与本机会话</small></span><ChevronRight size={18} aria-hidden="true"/></button></div>
     <p className="mobile-connection-help">内容已上传不代表电脑已写入日记；助手连接正常也不代表内容同步已经开启。</p>
   </div></section>;
 }

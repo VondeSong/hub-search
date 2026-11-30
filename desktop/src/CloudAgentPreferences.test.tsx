@@ -2,36 +2,14 @@
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CloudModelPanel, CloudSkillSheet, quotaLabel, type CloudModel } from "./CloudAgentPreferences";
+import { CloudSkillSheet } from "./CloudAgentPreferences";
 import { runtimeCapabilities } from "./RuntimePlatform";
 vi.mock("./RuntimePlatform", () => ({ runtimeCapabilities: { mobile: false } }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 let host: HTMLDivElement, root: Root;
 beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); runtimeCapabilities.mobile = false; });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
-const model: CloudModel = { model: "gpt-test", displayName: "Test", isDefault: true, defaultReasoningEffort: "low", supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }] };
 async function click(label: string) { const button = [...host.querySelectorAll<HTMLElement>("button,summary")].find(item => item.getAttribute("aria-label") === label || item.textContent?.trim() === label); expect(button, label).toBeTruthy(); await act(async () => button!.click()); }
-
-it("uses only the runtime catalog and the supported efforts", async () => {
-  const choose = vi.fn();
-  await act(async () => root.render(<CloudModelPanel page="model" catalog={{ state: "ready", models: [model] }} selection={{model:model.model,effort:"low"}} disabled={false} onSelect={choose} onPage={vi.fn()} onRefresh={vi.fn()}/>));
-  await click("GPT-test执行端默认模型");
-  expect(choose).toHaveBeenCalledWith({model:model.model,effort:"low"});
-  await act(async () => root.render(<CloudModelPanel page="effort" catalog={{ state: "ready", models: [model] }} selection={{model:model.model,effort:"low"}} disabled={false} onSelect={choose} onPage={vi.fn()} onRefresh={vi.fn()}/>));
-  expect(host.querySelectorAll("button")).toHaveLength(2);
-  expect(host.textContent).not.toContain("Ultra");
-  await click("高为复杂问题投入更多推理");
-  expect(choose).toHaveBeenLastCalledWith({model:model.model,effort:"high"});
-});
-
-it("explains weekly and short quota windows without showing them as time spent", async () => {
-  expect(quotaLabel(10080)).toBe("本周已用"); expect(quotaLabel(300)).toBe("5 小时额度已用");
-  await act(async () => root.render(<CloudModelPanel page="usage" account={{ state: "ready", plan: "prolite", limits: [{usedPercent:18,windowDurationMins:10080},{usedPercent:3,windowDurationMins:300}] }} disabled={false} onSelect={vi.fn()} onPage={vi.fn()} onRefresh={vi.fn()}/>));
-  expect(host.textContent).toContain("ChatGPT Pro Lite"); expect(host.textContent).toContain("本周已用18%");
-  expect(host.textContent).not.toContain("10080"); expect(host.querySelectorAll("progress")).toHaveLength(2);
-  await act(async () => root.render(<CloudModelPanel page="usage" account={{state:"unknown"}} disabled={false} onSelect={vi.fn()} onPage={vi.fn()} onRefresh={vi.fn()}/>));
-  expect(host.textContent).toContain("暂未提供额度读数"); expect(host.querySelector("progress")).toBeNull();
-});
 
 it("browses skill details and optional files before explicitly adding to the message", async () => {
   const choose = vi.fn();

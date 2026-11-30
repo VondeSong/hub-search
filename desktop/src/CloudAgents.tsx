@@ -61,9 +61,8 @@ import { mobileTasks, saveMobileTask } from "./MobileInsightTasks";
 import { CloudAgentSheet, CloudAnswerNote, CloudMaterialPicker } from "./CloudAgentMaterials";
 import { AgentAnswerActions } from "./AgentAnswerActions";
 import { runtimeCapabilities } from "./RuntimePlatform";
-import { CloudModelPanel, CloudSkillSheet, modelLabel, effortLabel, type CloudAccount, type ModelCatalog, type ModelSelection, type SkillChoice } from "./CloudAgentPreferences";
+import { CloudSkillSheet, modelLabel, type CloudAccount, type ModelSelection, type SkillChoice } from "./CloudAgentPreferences";
 import { PersonalModelSettings, personalCall, providerLabel, type PersonalConnection } from "./PersonalModelSettings";
-import {CloudHandoffPanel,CloudPendingHandoffs,type CloudHandoff} from "./CloudHandoff";
 
 type Connection = { endpoint: string; binding: string; provider?: PersonalConnection["provider"]; model?: string; speed?: PersonalConnection["speed"] };
 type Account = CloudAccount;
@@ -74,15 +73,15 @@ export type CloudEmbedRequest = { token: number; mode: "thread" | "new" | "setti
 type Attachment = { id: string; name: string; seconds?: number | null };
 type Progress = { startedAt?: number; finishedAt?: number; summary?: string[]; updates?: string[] };
 type Turn = { id: string; attempt?: string; seq: number; created?: number; text: string; answer: string; error?: string; status: "queued" | "running" | "stopping" | "completed" | "failed" | "stopped"; attachments: Attachment[]; material?: MaterialSnapshot; progress?: Progress; selection?: ModelSelection | null };
-type Thread = Summary & { turns: Turn[]; before: number | null; handoff?:CloudHandoff|null; skill?: { name: string; version: string; paths: string[] } | null; selection?: ModelSelection | null };
+type Thread = Summary & { turns: Turn[]; before: number | null; skill?: { name: string; version: string; paths: string[] } | null; selection?: ModelSelection | null };
 type CacheState = {cached?:boolean;cachedAt?:number;cacheWarning?:string;accessDenied?:boolean;error?:string};
 type Snapshot = CacheState & { thread: Thread | null; account?: Account };
 type Delivery = { turn: string; phase: "sending" | "checking" | "accepted" | "rejected"; error?: string };
 type ChatView = "chat" | "materials" | "results";
 const chatView = (value: unknown): ChatView => value === "materials" || value === "results" ? value : "chat";
 const active = (turn?: Pick<Turn, "status">) => turn && ["queued", "running", "stopping"].includes(turn.status);
-const statusText = { queued: "云端已接收，等待执行", running: "正在回复", stopping: "等待停止确认", completed: "已完成", failed: "未完成", stopped: "已停止" };
-const gatewayCall = <T,>(op: string, fields: Record<string, unknown> = {}) => invoke<T>("cloud_agents", { action: { op, ...fields } });
+const statusText = { queued: "本机已接收，等待执行", running: "正在回复", stopping: "等待停止确认", completed: "已完成", failed: "未完成", stopped: "已停止" };
+const localMaterialCall = <T,>(op: string, fields: Record<string, unknown> = {}) => invoke<T>("cloud_agents", { action: { op, ...fields } });
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const attachmentLabel = (file: { name: string; seconds?: number | null }) => file.seconds == null ? file.name : `${file.name} · ${file.seconds.toFixed(2)} 秒`;
 const asImage = (file: Upload) => `data:${file.mime};base64,${file.data}`;
@@ -97,22 +96,19 @@ function dataUrlToFile(src: string, name: string): File | null {
   return new File([bytes], name, { type: match[1] });
 }
 
-function buildLocalContinuation(title: string, turns: Turn[], handoff?: CloudHandoff | null): string {
-  const parts: string[] = [`【来自个人云端会话：${title}】`];
-  if (handoff?.state === "published" && handoff.manifest.report?.text) {
-    parts.push(`桌面交接报告（第 ${handoff.manifest.origin.revision} 版）：\n${handoff.manifest.report.text.trim()}`);
-  }
+function buildLocalContinuation(title: string, turns: Turn[]): string {
+  const parts: string[] = [`【来自个人模型会话：${title}】`];
   const recent = turns.slice(-2);
   for (const turn of recent) {
     if (turn.text.trim()) parts.push(`提问：${turn.text.trim()}`);
-    if (turn.answer.trim()) parts.push(`云端回复：${turn.answer.trim()}`);
+    if (turn.answer.trim()) parts.push(`模型回复：${turn.answer.trim()}`);
   }
   const full = parts.join("\n\n");
   if (full.length <= 2350) return full;
-  return full.slice(0, 2320) + "\n…（已截断，完整内容请回到云端会话查看）";
+  return full.slice(0, 2320) + "\n…（已截断，完整内容请回到本机会话查看）";
 }
 
-function AttachmentPreview({ file, local, onAttachToLocal, call = gatewayCall }: { call?: typeof gatewayCall; file: Attachment; local?: Upload; onAttachToLocal?: (file: File) => void }) {
+function AttachmentPreview({ file, local, onAttachToLocal, call }: { call: typeof localMaterialCall; file: Attachment; local?: Upload; onAttachToLocal?: (file: File) => void }) {
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -237,7 +233,7 @@ function RunProgress({ turn, waitingToStop }: { turn: Turn; waitingToStop: boole
       <span>{latest || (active(turn) ? state : "运行过程")}</span><ChevronRight size={14}/>
     </button>
     {open && <CloudAgentSheet title="运行过程" compact onClose={() => setOpen(false)}>
-      <div className="cloud-agents-progress-meta"><span>个人云端</span>
+      <div className="cloud-agents-progress-meta"><span>个人模型</span>
         {progress?.startedAt && progress.finishedAt && <span>{Math.max(1, Math.round((progress.finishedAt - progress.startedAt) / 1000))} 秒</span>}
       </div>
       {updates.length > 0 && <ol className="cloud-agents-timeline" aria-label="模型进度">{updates.map((part, index) => <li key={index}>{part}</li>)}</ol>}
@@ -263,14 +259,13 @@ export default function CloudAgents({
   headerActions,
   initialSettings = false,
   openRecentOnEntry = false,
-  personal = false, legacyReader = false, onSwitchHistory, onPersonalSaved,
+  onPersonalSaved,
   embedded = false,
   request,
   onBackToLocal,
   onContinueInLocal,
   onAttachImageToLocal,
   onCatalogUpdated,
-  onHandoffStateChange,
 }: {
   onClose?: () => void;
   onOpenTask?: (id: string) => void;
@@ -281,30 +276,25 @@ export default function CloudAgents({
   headerActions?: ReactNode;
   initialSettings?: boolean;
   openRecentOnEntry?: boolean;
-  personal?: boolean; legacyReader?: boolean; onSwitchHistory?: () => void; onPersonalSaved?: () => void;
+  onPersonalSaved?: () => void;
   embedded?: boolean;
   request?: CloudEmbedRequest;
   onBackToLocal?: () => void;
   onContinueInLocal?: (payload: CloudContinuationPayload) => void;
   onAttachImageToLocal?: (file: File) => void;
   onCatalogUpdated?: (update: CloudCatalogUpdate) => void;
-  onHandoffStateChange?: (handoff: CloudHandoff, meta: { cached: boolean }) => void;
 }) {
   const [convertedTasks, setConvertedTasks] = useState<Record<string, string>>({});
   const mobile = runtimeCapabilities.mobile;
   const desktopEmbedded = embedded && !mobile;
   const [connection, setConnection] = useState<Connection | null>();
   const call = <T,>(op: string, fields: Record<string, unknown> = {}) =>
-    legacyReader && !["config", "list", "read", "attachment"].includes(op)
-      ? Promise.reject<T>(new Error("旧网关记录只读。"))
-      : personal && !["skillVersions", "prepareSkill", "prepareMaterials", "recallMaterials"].includes(op)
-      ? personalCall<T>(op, { binding: connection?.binding, ...fields }) : gatewayCall<T>(op, { ...fields, ...(legacyReader && {readOnly:true}) });
-  const [endpoint, setEndpoint] = useState("");
-  const [token, setToken] = useState("");
+    ["skillVersions", "prepareSkill", "prepareMaterials", "recallMaterials"].includes(op)
+      ? localMaterialCall<T>(op, fields) : personalCall<T>(op, { binding: connection?.binding, ...fields });
   const [settings, setSettings] = useState(initialSettings || request?.mode === "settings");
   const [chatOpen, setChatOpen] = useState(!initialSettings && (request?.mode === "thread" || request?.mode === "new"));
   const [view, setView] = useState<ChatView>("chat");
-  const [sheet, setSheet] = useState<"attachments" | "attachment-skills" | "model" | "effort" | "usage" | "skills" | "sessions">();
+  const [sheet, setSheet] = useState<"attachments" | "attachment-skills" | "skills" | "sessions">();
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [catalogQuery, setCatalogQuery] = useState<string>();
@@ -317,13 +307,10 @@ export default function CloudAgents({
   const lastRequestToken = useRef(request?.token ?? 0);
   const onCatalogUpdatedRef = useRef(onCatalogUpdated);
   onCatalogUpdatedRef.current = onCatalogUpdated;
-  const onHandoffStateChangeRef = useRef(onHandoffStateChange);
-  onHandoffStateChangeRef.current = onHandoffStateChange;
   const [snapshot, setSnapshot] = useState<Thread>();
   const [earlier, setEarlier] = useState<Turn[]>([]);
   const [before, setBefore] = useState<number | null>();
   const [account, setAccount] = useState<Account>();
-  const [modelCatalog, setModelCatalog] = useState<ModelCatalog>();
   const [modelSelection, setModelSelection] = useState<ModelSelection>();
   const [skillError, setSkillError] = useState("");
   const [network, setNetwork] = useState("");
@@ -335,9 +322,7 @@ export default function CloudAgents({
   const [contextMode, setContextMode] = useState<AgentContextMode>("auto-rag");
   const [recalling, setRecalling] = useState(false);
   const [cotExpanded, setCotExpanded] = useState<Record<string, boolean>>({});
-  const [handoffExpanded, setHandoffExpanded] = useState(false);
   const [materialPicker, setMaterialPicker] = useState(false);
-  const [checkedAt, setCheckedAt] = useState<number>();
   const [skills, setSkills] = useState<SkillChoice[]>();
   const [skillVersion, setSkillVersion] = useState("");
   const [skillPaths, setSkillPaths] = useState<string[]>([]);
@@ -392,7 +377,6 @@ export default function CloudAgents({
   const chosenSkill = skills?.find(skill => skill.methodVersion === skillVersion);
   const boundSkill = current?.skill;
   const archived = Boolean(current?.archived ?? catalog.find(item => item.id === selected)?.archived);
-  const handoffWithdrawn = current?.handoff?.state === "withdrawn";
 
   useEffect(() => {
     const timer = setTimeout(() => setQuery(search.trim()), 250);
@@ -445,7 +429,7 @@ export default function CloudAgents({
   useEffect(() => {
     let live = true;
     void call<Connection | null>("config").then(value => {
-      if (live) { setConnection(value); setEndpoint(value?.endpoint ?? ""); }
+      if (live) { setConnection(value); }
     }).catch(error => { if (live) { setConnection(null); setNotice(errorText(error)); } });
     return () => { live = false; };
   }, []);
@@ -481,8 +465,7 @@ export default function CloudAgents({
       } else if (entry?.view === "materials") {
         changeView("materials", threadId);
       } else if (entry?.view === "results") {
-        setHandoffExpanded(true);
-        remember(threadId, "results");
+        changeView("results", threadId);
       }
     }).catch(() => { if (live) setNotice("无法读取本机草稿或待重试的消息。原数据已保留，请重新打开后重试。"); });
     return () => { live = false; };
@@ -507,7 +490,7 @@ export default function CloudAgents({
   }, [desktopEmbedded, request]);
 
   useEffect(() => {
-    if (legacyReader || !mobile || !binding || !chatOpen || busy || draftOwner.current !== binding) return;
+    if (!mobile || !binding || !chatOpen || busy || draftOwner.current !== binding) return;
     const id = selected ?? "new";
     const draft: ComposerDraft = {
       text,
@@ -539,13 +522,12 @@ export default function CloudAgents({
       let running = false;
       let cachedAt:number|undefined;
       let cacheWarning:string|undefined;
-      function access(data:CacheState){if(data.accessDenied){setCatalog([]);setSnapshot(undefined);setChatOpen(false);throw new Error(data.error||"云端访问已撤销。");}if(data.cached)cachedAt=data.cachedAt;cacheWarning=data.cacheWarning||cacheWarning;}
-      const readList = Date.now() >= nextList ? [call<CacheState & { threads: Summary[]; account: Account; threadManagement?: boolean; modelCatalog?: ModelCatalog; modelSelection?: boolean }>("list", { query }).then(data => {
+      function access(data:CacheState){if(data.accessDenied){setCatalog([]);setSnapshot(undefined);setChatOpen(false);throw new Error(data.error||"个人模型配置不可用。");}if(data.cached)cachedAt=data.cachedAt;cacheWarning=data.cacheWarning||cacheWarning;}
+      const readList = Date.now() >= nextList ? [call<CacheState & { threads: Summary[]; account: Account; threadManagement?: boolean }>("list", { query }).then(data => {
         if (!live) return;
         access(data);
         setCatalog(data.threads);
-        setManagement(!legacyReader && Boolean(data.threadManagement));
-        setModelCatalog(data.modelSelection ? data.modelCatalog : undefined);
+        setManagement(Boolean(data.threadManagement));
         setCatalogQuery(query);
         if (!threads.length) setAccount(data.account);
         if (!query) onCatalogUpdatedRef.current?.({ threads: data.threads, account: data.account, threadManagement: Boolean(data.threadManagement), endpoint: connection?.endpoint });
@@ -559,10 +541,9 @@ export default function CloudAgents({
         const result = data.thread;
         if (!result) return;
         if (thread === selected) setSnapshot(result);
-        if (result.handoff) onHandoffStateChangeRef.current?.(result.handoff, { cached: Boolean(data.cached) });
         if (data.account) setAccount(data.account);
         if (active(result.turns[result.turns.length - 1])) running = true;
-        if (!legacyReader && pending?.thread === thread && result.turns.some(item => item.id === pending.turn)) {
+        if (pending?.thread === thread && result.turns.some(item => item.id === pending.turn)) {
           setConfirmedUpload(pending);
           setPending(value => value?.turn === pending.turn ? undefined : value);
           void outbox(outboxKey, null, pending.turn).catch(() => {
@@ -578,7 +559,6 @@ export default function CloudAgents({
       if (relevant.some(item => item.status === "fulfilled")) {
         setNetwork(cachedAt?`显示本机缓存（截至 ${new Date(cachedAt).toLocaleString("zh-CN")}），恢复连接后重新核对。`:"");
         if(cacheWarning)setNotice(cacheWarning);
-        setCheckedAt(cachedAt||Date.now());
         missed = 0;
       } else if (failure?.status === "rejected" && (++missed >= 2 || !navigator.onLine)) {
         setNetwork(errorText(failure.reason));
@@ -615,7 +595,7 @@ export default function CloudAgents({
       window.history.back();
       return;
     }
-    if (!legacyReader && !restoring) {
+    if (!restoring) {
       drafts.current.set(
         selected ?? "new",
         sent
@@ -631,7 +611,6 @@ export default function CloudAgents({
     setMaterials(restoredMaterials);
     setContextMode(sent ? contextMode : normalizeDraftMode(draft, restoredMaterials));
     setMaterialPicker(false);
-    setHandoffExpanded(false);
     setSkillVersion(draft?.skillVersion ?? ""); setSkillPaths(draft?.skillPaths ?? []);
     setModelSelection(draft?.selection);
     follow.current = true;
@@ -681,7 +660,7 @@ export default function CloudAgents({
 
   function remember(id: string | undefined, next: ChatView | "list") {
     const binding = bindingRef.current;
-    if (legacyReader || !mobile || !binding) return;
+    if (!mobile || !binding) return;
     try {
       const entry = next === "list" ? { view: next } : { thread: id ?? "new", view: next };
       localStorage.setItem("hub-cloud-last:" + binding, JSON.stringify(entry));
@@ -700,7 +679,6 @@ export default function CloudAgents({
   }
 
   function showSettings() {
-    if (legacyReader) { onSwitchHistory?.(); return; }
     setNotice("");
     if (mobile && (window.history.state?.hubCloudAgentOwner !== historyOwner.current || !window.history.state?.hubCloudAgentSettings)) {
       window.history.pushState({ ...(window.history.state ?? {}), hubCloudAgentOwner: historyOwner.current, hubCloudAgentChat: chatOpen, hubCloudAgentSettings: true }, "");
@@ -711,7 +689,7 @@ export default function CloudAgents({
   function closeSettings() {
     if (initialSettings) { onClose?.(); return; }
     const ownsEntry = mobile && window.history.state?.hubCloudAgentOwner === historyOwner.current && window.history.state?.hubCloudAgentSettings;
-    if (!personal || !ownsEntry) setSettings(false);
+    if (!ownsEntry) setSettings(false);
     if (ownsEntry) {
       window.history.back();
     }
@@ -733,32 +711,10 @@ export default function CloudAgents({
     finally { setUpdating(false); }
   }
 
-  async function connect(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setNotice("");
-    try {
-      const value = await call<Connection>("connect", { endpoint, token });
-      if (value.binding !== binding) {
-        setCatalog([]); setCatalogQuery(undefined); setSnapshot(undefined); setAccount(undefined); setPending(undefined); setDelivery(undefined); setConfirmedUpload(undefined);
-        setText(""); setAttachments([]); setMaterial(undefined); setMaterials([]); setContextMode("auto-rag"); setSelected(undefined); drafts.current.clear();
-        setModelCatalog(undefined); setModelSelection(undefined); setSkills(undefined); setSkillVersion(""); setSkillPaths([]);
-        if (mobile && window.history.state?.hubCloudAgentOwner === historyOwner.current && window.history.state?.hubCloudAgentSettings && window.history.state?.hubCloudAgentChat) {
-          setChatOpen(false); setView("chat"); setSettings(false); window.history.go(window.history.state.hubCloudAgentPane ? -3 : -2);
-        } else closeSettings();
-      } else {
-        closeSettings();
-      }
-      setConnection(value);
-      setEndpoint(value.endpoint);
-      setToken("");
-    } catch (error) { setNotice(errorText(error)); }
-    finally { setBusy(false); }
-  }
 
   async function send(event?: FormEvent, retry = false) {
     event?.preventDefault();
-    if (legacyReader || !binding || mobile && !draftsReady || sending.current || preparing || archived || handoffWithdrawn) return;
+    if (!binding || mobile && !draftsReady || sending.current || preparing || archived) return;
     if (retry ? !pending || pending.thread !== selected || deliveryPhase === "accepted" || deliveryPhase === "prepared"
       : pending || (!text.trim() && !attachments.length) || active(last)) return;
     const originThread = selected;
@@ -785,18 +741,6 @@ export default function CloudAgents({
         ? await call<CloudSkillPayload>("prepareSkill", { version: chosenSkill.methodVersion, paths: skillPaths })
         : undefined;
       if (!mounted.current || selectedRef.current !== originThread || bindingRef.current !== originBinding) return;
-      if (!personal && !pending && modelCatalog?.state !== "ready" && (modelCatalog || effectiveSelection)) {
-        setNotice("暂时无法核对所选模型，请重新读取模型目录后发送。草稿已保留。"); return;
-      }
-      if (!pending && modelCatalog?.state === "ready" && (!selectedModel || effectiveSelection?.effort && !selectedModel.supportedReasoningEfforts.some(option => option.reasoningEffort === effectiveSelection.effort))) {
-        setNotice("先重新选择可用的模型和推理强度，再发送消息。"); return;
-      }
-      const selection = personal ? undefined : pending ? pending.selection : effectiveSelection;
-      if (selection) {
-        const capabilities = await call<{ modelSelection?: boolean }>("list", { query: "" });
-        if (!mounted.current || selectedRef.current !== originThread || bindingRef.current !== originBinding) return;
-        if (!capabilities.modelSelection) { setNotice("当前云端不支持模型切换，请更新服务后重试。消息尚未执行。"); return; }
-      }
       let resolvedMaterial: MaterialSnapshot | undefined = pending?.material;
       if (!pending) {
         if (!mobile) {
@@ -870,7 +814,6 @@ export default function CloudAgents({
         skill,
         material: resolvedMaterial,
         ...(mobile && sendMode === "manual" && sendMaterials.length > 0 && { sourceMaterials: sendMaterials }),
-        ...(selection && { selection }),
         ...(mobile && { contextMode: sendMode }),
         created: Date.now(),
         delivery: { phase: "prepared", composerThread: originDraftKey },
@@ -939,11 +882,11 @@ export default function CloudAgents({
   }
 
   async function stop(turn: string) {
-    const identity = personal ? last?.id === turn && active(last) ? last.attempt : undefined : turn;
+    const identity = last?.id === turn && active(last) ? last.attempt : undefined;
     if (!selected || !identity || waitingToStop === identity) return;
     setWaitingToStop(identity);
     setNotice("");
-    try { await call("stop", { thread: selected, turn, ...(personal && {attempt: identity}) }); }
+    try { await call("stop", { thread: selected, turn, attempt: identity }); }
     catch {
       setWaitingToStop(undefined);
       setNotice("暂未确认停止，请查看本轮状态后重试。");
@@ -951,7 +894,7 @@ export default function CloudAgents({
   }
 
   async function retryModelTurn(turn: Turn) {
-    if (!personal || !selected || updating || turn.id !== last?.id) return;
+    if (!selected || updating || turn.id !== last?.id) return;
     setUpdating(true); setNotice("");
     try { await call("retry", {thread: selected, turn: turn.id, attempt: turn.attempt}); }
     catch (error) { setNotice(errorText(error)); }
@@ -959,7 +902,6 @@ export default function CloudAgents({
   }
 
   async function releasePending() {
-    if (legacyReader) return;
     if (!binding || !displayedPending || sending.current) return;
     const original = displayedPending;
     const composerThread = original.delivery?.phase === "prepared" ? original.delivery.composerThread : original.thread;
@@ -1046,26 +988,23 @@ export default function CloudAgents({
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
 
-  const connectionLabel = personal ? (connection ? providerLabel(connection.provider) + " · 个人 API" : "配置个人 API") : network ? "连接中断" : account?.state === "login" ? "云端需要登录" : account?.state === "quota" ? "Codex 额度受限" : account?.state === "ready" ? "个人云端 · ChatGPT" : connection ? "已配置个人云端" : "云端对话";
+  const connectionLabel = connection ? providerLabel(connection.provider) + " · 个人 API" : "配置个人 API";
   const turns = [...earlier.filter(item => !current?.turns.some(turn => turn.id === item.id)), ...(current?.turns ?? [])];
   const count = catalog.filter(item => item.archived).length;
   const rows = catalog.filter(item => (scope === "all" || Boolean(item.archived) === (scope === "archived")) &&
     (management ? item.matches : item.title.toLowerCase().includes(query.toLowerCase())));
 
-  const assistantTitle = personal ? "手机助手" : "云端助手";
-  const directMode = personal ? "仅问模型" : "纯云端";
+  const assistantTitle = "手机助手";
+  const directMode = "仅问模型";
   const title = selected ? current?.title || catalog.find(item => item.id === selected)?.title ||
     localPending?.text.slice(0, 48) || (localPending?.attachments.length ? "附件对话" : "对话") : "新对话";
   const activeTurn = active(last) ? last?.id : deliveryPhase === "accepted" ? displayedPending?.turn : undefined;
-  const stopIdentity = personal ? (last?.id === activeTurn ? last?.attempt : undefined) : activeTurn;
+  const stopIdentity = last?.id === activeTurn ? last?.attempt : undefined;
   const stopPending = !stopIdentity || stopIdentity === waitingToStop || last?.status === "stopping";
-  const warning = account?.state === "login" ? "ChatGPT 登录已失效" : account?.state === "quota" ? "订阅额度不足" : network || "";
+  const warning = network || "";
   const unsentNewThread = localPending?.delivery?.phase === "prepared" && localPending.delivery.composerThread !== selected;
-  const attachDisabled = legacyReader || busy || preparing || archived || handoffWithdrawn || (mobile ? !draftsReady || unsentNewThread : Boolean(pending));
-  const defaultModel = modelCatalog?.models.find(item => item.isDefault) ?? modelCatalog?.models[0];
-  const effectiveSelection = modelSelection ?? localPending?.selection ?? current?.selection ?? (defaultModel ? { model: defaultModel.model, effort: defaultModel.defaultReasoningEffort } : undefined);
-  const selectedModel = modelCatalog?.models.find(item => item.model === effectiveSelection?.model);
-  const model = modelLabel((personal ? connection?.model : effectiveSelection?.model) || account?.model || "Codex");
+  const attachDisabled = busy || preparing || archived || (mobile ? !draftsReady || unsentNewThread : Boolean(pending));
+  const model = modelLabel(connection?.model || account?.model || "");
   const selectedSkill = boundSkill?.name || (!mobile ? localPending?.skill?.name : undefined) || chosenSkill?.title;
   function openSkills() { setSheet("skills"); void showSkills(); }
   const skillsOverMaterials = sheet === "attachment-skills";
@@ -1128,7 +1067,6 @@ export default function CloudAgents({
 
   const answerActions = (turn: Turn) => {
     const taskId = convertedTasks[turn.id] || (mobile && turn.status === "completed" ? mobileTasks().find(item => item.id === `agent:${selected || "new"}:${turn.id}`)?.id : undefined);
-    if (legacyReader) return <AgentAnswerActions showLabel text={turn.answer}/>;
     if (mobile) {
       return <div className="bw-answer-receipt-bar">
         {turn.status === "completed" && selected && <CloudAnswerNote request={call} compact key={(binding || "") + turn.id} thread={selected} turn={turn.id} onOpenJournal={onOpenJournal}/>}
@@ -1148,7 +1086,7 @@ export default function CloudAgents({
     </div>;
   };
 
-  const canContinueInLocal = Boolean(desktopEmbedded && onContinueInLocal && chatOpen && !settings && selected && (turns.length > 0 || current?.handoff?.state === "published"));
+  const canContinueInLocal = Boolean(desktopEmbedded && onContinueInLocal && chatOpen && !settings && selected && (turns.length > 0));
 
   const skillControls = <button type="button" onClick={openSkills}><Sparkles size={17}/>{selectedSkill || "技能"}</button>;
 
@@ -1199,7 +1137,7 @@ export default function CloudAgents({
     const parsed = parseMaterialBundle(turnMaterial);
     if (!parsed) {
       if (modeHint === "cloud-only") {
-        return <div className="bw-turn-context-strip"><span className="bw-turn-context-pill is-badge"><Globe size={11}/>{personal ? "仅问模型" : "纯云端提问"}</span></div>;
+        return <div className="bw-turn-context-strip"><span className="bw-turn-context-pill is-badge"><Globe size={11}/>{"仅问模型"}</span></div>;
       }
       return null;
     }
@@ -1222,14 +1160,14 @@ export default function CloudAgents({
   };
 
   return <section className={`cloud-agents${mobile ? " is-mobile" : ""}${desktopEmbedded ? " is-desktop-embedded" : ""}`} aria-label={assistantTitle}>
-    {desktopEmbedded && <div className="cloud-agents-context-strip" role="region" aria-label="个人云端会话">
+    {desktopEmbedded && <div className="cloud-agents-context-strip" role="region" aria-label="个人模型会话">
       <div className="cloud-agents-context-copy">
         <Cloud size={14} aria-hidden="true"/>
-        <strong>{settings ? "个人云端 · 连接与设备" : current?.handoff ? (current.handoff.state === "withdrawn" ? "桌面交接 · 已撤回" : "桌面交接 · 个人云端会话") : "个人云端会话"}</strong>
-        <span>{settings ? (connection ? connection.endpoint : "未连接个人 VPS") : current?.handoff?.state === "withdrawn" ? "已移除云端交接副本，历史回答仍可查看" : current?.handoff ? "桌面固定成果副本，手机与电脑可同步查看与续聊" : "云端与手机同步，可继续追问或带入本机"}</span>
+        <strong>个人模型 API</strong>
+        <span>{connectionLabel}</span>
       </div>
       <div className="cloud-agents-context-actions">
-        {canContinueInLocal && <button type="button" className="cloud-agents-context-btn is-accent" onClick={() => onContinueInLocal?.({ threadId: selected!, title, text: buildLocalContinuation(title, turns, current?.handoff) })}>带入本机继续</button>}
+        {canContinueInLocal && <button type="button" className="cloud-agents-context-btn is-accent" onClick={() => onContinueInLocal?.({ threadId: selected!, title, text: buildLocalContinuation(title, turns) })}>带入本机继续</button>}
         {onBackToLocal && <button type="button" className="cloud-agents-context-btn" onClick={onBackToLocal}>返回本机对话</button>}
       </div>
     </div>}
@@ -1277,29 +1215,24 @@ export default function CloudAgents({
         </div>) : <p className="cloud-preferences-note">还没有保存的会话。</p>}
       </div>
     </CloudAgentSheet>}
-    {!personal && !legacyReader && (sheet === "model" || sheet === "effort" || sheet === "usage") && <CloudAgentSheet title={sheet === "model" ? "选择模型" : sheet === "effort" ? "推理强度" : "订阅用量"} compact closeLabel={mobile ? "完成" : undefined} onClose={() => setSheet(undefined)} onBack={sheet !== "model" ? () => setSheet("model") : undefined}>
-      <CloudModelPanel page={sheet} catalog={modelCatalog} account={account} selection={effectiveSelection} disabled={attachDisabled}
-        onSelect={value => { setModelSelection(value); if (!mobile) setSheet(undefined); }} onPage={setSheet} onRefresh={() => refresh(value => value + 1)}/>
-    </CloudAgentSheet>}
     {(sheet === "skills" || skillsOverMaterials) && <CloudSkillSheet skills={skills} chosen={chosenSkill} paths={skillPaths} bound={boundSkill || (!mobile && localPending?.skill ? { name: localPending.skill.name, version: localPending.skill.version, paths: Object.keys(localPending.skill.files) } : undefined)} loadingError={skillError} onRetry={() => void showSkills()}
       onClose={closeSkills} onChoose={async (skill, paths = []) => { if (skill) await call("prepareSkill", {version:skill.methodVersion,paths}); setSkillVersion(skill?.methodVersion || ""); setSkillPaths(paths); setNotice(""); closeSkills(); }}/>}
     {preview && <CloudAgentSheet title={"data" in preview ? attachmentLabel(preview) : preview.title} compact onClose={() => setPreview(undefined)}>
       {"data" in preview ? <img className="cloud-agent-preview" src={asImage(preview)} alt={attachmentLabel(preview)}/> : <><small>{preview.source}</small><pre>{preview.text}</pre></>}
     </CloudAgentSheet>}
     {!mobile && materialPicker && <CloudMaterialPicker onClose={() => setMaterialPicker(false)} onConfirm={value => { setMaterial(value); setMaterialPicker(false); }}/>}
-    {legacyReader && <button type="button" className="cloud-agents-resume" onClick={onSwitchHistory}>返回个人模型 API · 旧网关记录</button>}
     <header className="cloud-agents-header">
       {mobile && settings ? <>
-        <button type="button" onClick={closeSettings} aria-label="返回"><ArrowLeft size={21}/></button><div><h1>{personal ? "模型设置" : "连接与设备"}</h1></div>
+        <button type="button" onClick={closeSettings} aria-label="返回"><ArrowLeft size={21}/></button><div><h1>{"模型设置"}</h1></div>
       </> : <>
         {connection && !mobile && <button type="button" onClick={showList} aria-label="对话列表"><PanelLeft size={20}/></button>}
-        {mobile && chatOpen ? <button type="button" className="cloud-agents-header-title" onClick={showSettings} aria-label={personal ? "个人模型设置" : "查看云端连接与设备"}>
+        {mobile && chatOpen ? <button type="button" className="cloud-agents-header-title" onClick={showSettings} aria-label={"个人模型设置"}>
           <strong>{assistantTitle}</strong><span>{connectionLabel}</span>
-        </button> : mobile && connection ? <button type="button" className="cloud-agents-header-title cloud-agents-home-connection" onClick={showSettings} aria-label={`查看连接与设备：${warning || connectionLabel}`}>
+        </button> : mobile && connection ? <button type="button" className="cloud-agents-header-title cloud-agents-home-connection" onClick={showSettings} aria-label={`个人模型设置：${warning || connectionLabel}`}>
           <h1>{assistantTitle}</h1><span><Cloud size={13}/>{warning || connectionLabel}<ChevronRight size={13}/></span>
         </button> : <div><h1>{chatOpen ? title : mobile ? assistantTitle : "助手"}</h1><span>{connectionLabel}</span></div>}
-        {connection && (!mobile || (!chatOpen && !headerActions)) && <button type="button" onClick={() => select()} disabled={legacyReader || busy || preparing} aria-label="新对话"><Plus size={22}/></button>}
-        {connection && (!mobile || (!chatOpen && !headerActions)) && <button type="button" onClick={settings ? closeSettings : showSettings} disabled={busy || preparing} aria-label={personal ? "个人模型设置" : "VPS 连接设置"}><Settings2 size={20}/></button>}
+        {connection && (!mobile || (!chatOpen && !headerActions)) && <button type="button" onClick={() => select()} disabled={busy || preparing} aria-label="新对话"><Plus size={22}/></button>}
+        {connection && (!mobile || (!chatOpen && !headerActions)) && <button type="button" onClick={settings ? closeSettings : showSettings} disabled={busy || preparing} aria-label={"个人模型设置"}><Settings2 size={20}/></button>}
         {mobile && !settings && headerActions && <div className="bw-agent-header-controls">{headerActions}</div>}
         {chatOpen && (mobile || known && management) && <details className="cloud-agents-menu"><summary aria-label="会话选项"><MoreHorizontal size={20}/></summary><div>
           {mobile && <button type="button" disabled={busy || preparing} onClick={event => { event.currentTarget.closest("details")!.open = false; select(); }}>新对话</button>}
@@ -1310,50 +1243,39 @@ export default function CloudAgents({
           </>}
           {mobile && <button type="button" onClick={event => { event.currentTarget.closest("details")!.open = false; changeView(view === "materials" ? "chat" : "materials"); }}>{view === "materials" ? "返回对话" : "查看会话材料"}</button>}
           {mobile && <button type="button" onClick={event => { event.currentTarget.closest("details")!.open = false; changeView(view === "results" ? "chat" : "results"); }}>{view === "results" ? "返回对话" : "查看会话成果"}</button>}
-          {mobile && <button type="button" onClick={event => { event.currentTarget.closest("details")!.open = false; showSettings(); }}>{personal ? "个人模型设置" : "连接与设备"}</button>}
+          {mobile && <button type="button" onClick={event => { event.currentTarget.closest("details")!.open = false; showSettings(); }}>{"个人模型设置"}</button>}
         </div></details>}
-        {onClose && (!mobile || (!chatOpen && !headerActions)) && <button type="button" onClick={onClose} aria-label="关闭云端助手"><X size={21}/></button>}
+        {onClose && (!mobile || (!chatOpen && !headerActions)) && <button type="button" onClick={onClose} aria-label="关闭手机助手"><X size={21}/></button>}
       </>}
     </header>
     {mobile && connection && chatOpen && !settings && <div className="bw-chat-tools">
       <button type="button" aria-label="切换或管理会话" aria-haspopup="dialog" onClick={() => setSheet("sessions")}>
         <MessageSquare size={14}/>
         <span>{title}</span>
-        {current?.handoff?.state === "published" && <em className="bw-handoff-tag">桌面接力</em>}
         <ChevronDown size={13}/>
       </button>
-      <button type="button" disabled={legacyReader} aria-label="选择模型" aria-haspopup={personal ? undefined : "dialog"} onClick={personal ? showSettings : () => setSheet("model")}>
+      <button type="button" aria-label="选择模型" onClick={showSettings}>
         <span className={`bw-status-dot${warning ? " is-warn" : ""}`} aria-hidden="true"/>
-        <span>{network ? "离线暂存中" : `${model}${personal && connection.speed === "fast" ? " · 快速" : effectiveSelection?.effort ? ` · ${effortLabel(effectiveSelection.effort)}` : ""}`}</span>
+        <span>{network ? "离线暂存中" : `${model}${connection.speed === "fast" ? " · 快速" : ""}`}</span>
         <SlidersHorizontal size={12}/>
       </button>
     </div>}
-    {connection === undefined ? <p className="cloud-agents-empty" role="status">正在读取连接…</p> : personal && !connection && !settings ? <section className="cloud-agents-connect personal-model-welcome">
+    {connection === undefined ? <p className="cloud-agents-empty" role="status">正在读取连接…</p> : !connection && !settings ? <section className="cloud-agents-connect personal-model-welcome">
       <h2>欢迎使用手机助手</h2>
       <p>添加 DeepSeek 或 OpenAI 的 API Key，即可开始提问，也可以带上选中的笔记一起聊。</p>
       <button type="button" className="cloud-agents-primary" onClick={showSettings}>配置模型 API</button>
-      <button type="button" onClick={onSwitchHistory}>查看旧网关会话与草稿</button>
-    </section> : !connection || settings ? legacyReader ? <p className="cloud-agents-empty">此设备尚未配置旧网关。</p> : personal ? <PersonalModelSettings connection={connection as PersonalConnection | null} onSaved={() => onPersonalSaved?.()} onLegacy={() => onSwitchHistory?.()} onCancel={closeSettings}/> : <form className="cloud-agents-connect" onSubmit={event => void connect(event)}>
-      <h2><Cloud size={22} /> 连接与设备</h2>
-      {connection && <><p role="status">{connectionLabel}</p><p>{connection.endpoint}</p>{network && <p role="alert">{network}</p>}<small>{checkedAt ? `最近成功读取 ${new Date(checkedAt).toLocaleString()}` : "尚未取得本次连接状态"}</small>
-        <button type="button" onClick={() => setSheet("usage")}>订阅用量</button>{pending && <p>有一条消息待核对。恢复连接后会查询原请求。</p>}<button type="button" onClick={closeSettings}>{initialSettings ? "返回语音速记" : "返回并重新读取"}</button>
-      </>}
-      <label>服务地址<input type="url" value={endpoint} onChange={event => setEndpoint(event.target.value)} placeholder="https://agents.example.com" required autoCapitalize="none" /></label>
-      <label>设备密钥<input type="password" value={token} onChange={event => setToken(event.target.value)} autoComplete="off" required /></label>
-      <button className="cloud-agents-primary" disabled={busy}>{busy ? "正在连接…" : "连接"}</button>
-      {notice && <p role="alert">{notice}</p>}
-      {connection&&<CloudPendingHandoffs/>}
-    </form> : !chatOpen ? <div ref={list} className="cloud-agents-home" onScroll={event => { listScroll.current = event.currentTarget.scrollTop; }}>
-      <h2>{personal ? "本机对话" : "你的云端对话"}</h2><p className="cloud-agents-lede">在手机上开始，随时接着聊。</p>
-      {!mobile && <button type="button" className="cloud-agents-connection-card" onClick={showSettings}><Cloud size={21}/><span><strong>{warning || "个人云端"}</strong><small>{connectionLabel}</small></span><ChevronRight size={18}/></button>}
+    </section> : !connection || settings ? <PersonalModelSettings connection={connection as PersonalConnection | null} onSaved={() => onPersonalSaved?.()} onCancel={closeSettings}/>
+     : !chatOpen ? <div ref={list} className="cloud-agents-home" onScroll={event => { listScroll.current = event.currentTarget.scrollTop; }}>
+      <h2>{"本机对话"}</h2><p className="cloud-agents-lede">在手机上开始，随时接着聊。</p>
+      {!mobile && <button type="button" className="cloud-agents-connection-card" onClick={showSettings}><Cloud size={21}/><span><strong>{warning || "个人模型"}</strong><small>{connectionLabel}</small></span><ChevronRight size={18}/></button>}
       <label className="cloud-agents-search"><Search size={20}/><input type="search" aria-label="搜索会话标题或消息" placeholder={management ? "搜索标题或消息" : "搜索会话标题"} maxLength={200} value={search} onChange={event => setSearch(event.target.value)}/></label>
       <div className="cloud-agents-scopes" aria-label="会话范围">{([ ["active", "当前", catalog.length - count], ["archived", "已归档", count], ["all", "全部", catalog.length] ] as const).map(([id,label,total]) => <button type="button" key={id} aria-pressed={scope === id} onClick={() => { setScope(id); listScroll.current = 0; }}>{label} {total}</button>)}</div>
       {(network || notice) && <p role="status" className="cloud-agents-notice">{notice || network} <button type="button" onClick={() => refresh(v => v + 1)}>重新读取</button></p>}
       {pending && <button type="button" className="cloud-agents-resume" onClick={() => select(pending.thread)}>{deliveryPhase === "prepared" ? "有一条未发送消息 · 取回草稿" : "有一条待确认消息 · 返回原会话"}</button>}
-      <div className="cloud-agents-list-heading"><h3>会话</h3>{!legacyReader && <button type="button" onClick={() => select()} disabled={busy || preparing}><Plus size={18}/>新对话</button>}</div>
+      <div className="cloud-agents-list-heading"><h3>会话</h3>{<button type="button" onClick={() => select()} disabled={busy || preparing}><Plus size={18}/>新对话</button>}</div>
       {catalogQuery !== query || search.trim() !== query ? <p role="status">{network ? "恢复连接后继续查找。" : "正在读取会话…"}</p> : rows.length ? <div className="cloud-agents-rows">{rows.map(item => <button type="button" key={item.id} className="cloud-agents-thread" onClick={() => select(item.id)}>
         <span className="cloud-agents-thread-icon">{item.archived ? <Archive size={20}/> : <MessageSquare size={20}/>}</span><span className="cloud-agents-thread-copy"><strong>{item.title}</strong><small>{item.status && active({ status: item.status }) ? statusText[item.status] : item.preview || "打开查看对话"}</small></span><span className="cloud-agents-thread-meta"><time dateTime={new Date(item.updated).toISOString()}>{stamp(item.updated)}</time><ChevronRight size={17}/></span>
-      </button>)}</div> : <div className="cloud-agents-home-empty"><MessageSquare size={28}/><h3>{query ? "没有找到这段对话" : scope === "archived" ? "还没有归档会话" : legacyReader ? "暂无旧网关会话" : "从一个问题开始"}</h3><p>{query ? "换一个词，或切换会话范围再试。" : scope === "archived" ? "归档只收起会话，消息和附件都会保留。" : legacyReader ? "这里显示此网关已有的会话记录。" : "点击新对话，写下你的问题。"}</p></div>}
+      </button>)}</div> : <div className="cloud-agents-home-empty"><MessageSquare size={28}/><h3>{query ? "没有找到这段对话" : scope === "archived" ? "还没有归档会话" : "从一个问题开始"}</h3><p>{query ? "换一个词，或切换会话范围再试。" : scope === "archived" ? "归档只收起会话，消息和附件都会保留。" : "点击新对话，写下你的问题。"}</p></div>}
     </div> : <div className="cloud-agents-body">
       <div className="cloud-agents-chat">
         {mobile && view !== "chat" && <div className="bw-subview-bar">
@@ -1371,43 +1293,7 @@ export default function CloudAgents({
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
         }}>
           {(before === undefined ? current?.before : before) && <button type="button" disabled={loadingEarlier} onClick={() => void loadEarlier()}>查看更早消息</button>}
-          {current?.handoff && (mobile ? <section className="bw-handoff-banner" aria-label="桌面交接报告">
-            <div className="bw-handoff-banner-head">
-              <div className="bw-handoff-banner-title">
-                <span className="bw-handoff-pill">桌面接力</span>
-                <strong>{current.handoff.manifest.title}</strong>
-              </div>
-              <button type="button" className="bw-handoff-toggle" aria-expanded={handoffExpanded} onClick={() => setHandoffExpanded(v => !v)}>
-                {handoffExpanded ? "收起 ↑" : "展开报告 ↓"}
-              </button>
-            </div>
-            <p className="bw-handoff-banner-sub">
-              {current.handoff.state === "withdrawn"
-                ? "云端交接副本已撤回，历史回答保留。"
-                : `第 ${current.handoff.manifest.origin.revision} 版固定副本 · ${current.handoff.manifest.files.length} 个文件，可直接展开阅读或继续追问。`}
-            </p>
-            {handoffExpanded && <div className="bw-handoff-banner-body">
-              <CloudHandoffPanel readOnly={legacyReader}
-                handoff={current.handoff}
-                onWithdraw={() => {
-                  if (current.handoff) onHandoffStateChangeRef.current?.({ ...current.handoff, state: "withdrawn" }, { cached: false });
-                  refresh(v => v + 1);
-                }}
-              />
-              {current.handoff.state === "published" && !legacyReader && !archived && <button
-                type="button"
-                className="bw-handoff-ask"
-                onClick={() => {
-                  if (!text.trim()) setText(`基于桌面交接报告《${current.handoff!.manifest.title}》，请帮我继续分析：`);
-                  followUp();
-                }}
-              >针对此报告追问</button>}
-            </div>}
-          </section> : <CloudHandoffPanel readOnly={legacyReader} handoff={current.handoff} onWithdraw={() => {
-            if (current.handoff) onHandoffStateChangeRef.current?.({ ...current.handoff, state: "withdrawn" }, { cached: false });
-            refresh(v => v + 1);
-          }}/>)}
-          {turns.length === 0 && !displayedPending && !current?.handoff && (selected && known ? <p className="cloud-agents-empty" role="status">正在读取对话…</p> :
+          {turns.length === 0 && !displayedPending && (selected && known ? <p className="cloud-agents-empty" role="status">正在读取对话…</p> :
             <div className="cloud-agents-empty">
               {mobile && <span className="cloud-agents-empty-icon"><Sparkles size={27}/></span>}
               <h2>{mobile ? "从一个问题开始" : "新对话"}</h2>
@@ -1419,7 +1305,7 @@ export default function CloudAgents({
             const turnDuration = turn.progress?.startedAt && turn.progress?.finishedAt
               ? `${Math.max(1, Math.round((turn.progress.finishedAt - turn.progress.startedAt) / 1000))}s`
               : "";
-            const turnModelLabel = personal ? providerLabel(connection?.provider) + " · " + modelLabel(turn.selection?.model || model) : turn.selection?.model ? `VPS Codex · ${modelLabel(turn.selection.model)}` : "VPS Codex";
+            const turnModelLabel = providerLabel(connection?.provider) + " · " + modelLabel(turn.selection?.model || model);
             return <article key={turn.id} className="cloud-agents-turn">
               <div className="cloud-agents-user-message">
                 {(!mobile && desktopEmbedded) && turn.created && <div className="cloud-agents-metadata"><span>你</span><time dateTime={new Date(turn.created).toISOString()}>{stamp(turn.created)}</time></div>}
@@ -1434,24 +1320,24 @@ export default function CloudAgents({
                 {mobile && <div className="bw-answer-head">
                   <span className="bw-answer-brand"><span className="bw-answer-mark"><Sparkles size={12}/></span><span>{turnModelLabel}</span></span>
                   <span className="bw-answer-meta">
-                    {parsedTurnMaterials ? (parsedTurnMaterials.mode === "auto-rag" ? `自动召回 ${parsedTurnMaterials.items.length} 篇` : `手动指定 ${parsedTurnMaterials.items.length} 篇`) : personal ? "个人 API" : "个人云端"}
+                    {parsedTurnMaterials ? (parsedTurnMaterials.mode === "auto-rag" ? `自动召回 ${parsedTurnMaterials.items.length} 篇` : `手动指定 ${parsedTurnMaterials.items.length} 篇`) : "个人 API"}
                     {turnDuration ? ` · ${turnDuration}` : ""}
                   </span>
                 </div>}
                 {mobile ? <InlineRunProgress
                   turn={turn}
-                  waitingToStop={waitingToStop === (personal ? turn.attempt : turn.id) && Boolean(active(turn))}
+                  waitingToStop={waitingToStop === (turn.attempt) && Boolean(active(turn))}
                   expanded={Boolean(cotExpanded[turn.id])}
                   onToggle={() => setCotExpanded(prev => ({ ...prev, [turn.id]: !prev[turn.id] }))}
-                /> : (desktopEmbedded && (active(turn) || (turn.progress?.summary?.length ?? 0) > 0 || (turn.progress?.updates?.length ?? 0) > 0)) && <RunProgress turn={turn} waitingToStop={waitingToStop === (personal ? turn.attempt : turn.id) && Boolean(active(turn))}/>}
-                {turn.answer ? markdown(turn.answer) : !mobile && !desktopEmbedded && active(turn) && <p className="cloud-agents-answer-state" role="status">{waitingToStop === (personal ? turn.attempt : turn.id) ? statusText.stopping : statusText[turn.status]}</p>}
+                /> : (desktopEmbedded && (active(turn) || (turn.progress?.summary?.length ?? 0) > 0 || (turn.progress?.updates?.length ?? 0) > 0)) && <RunProgress turn={turn} waitingToStop={waitingToStop === (turn.attempt) && Boolean(active(turn))}/>}
+                {turn.answer ? markdown(turn.answer) : !mobile && !desktopEmbedded && active(turn) && <p className="cloud-agents-answer-state" role="status">{waitingToStop === (turn.attempt) ? statusText.stopping : statusText[turn.status]}</p>}
                 {mobile && parsedTurnMaterials && turn.answer && <div className="bw-citation-row">
                   {parsedTurnMaterials.items.map((item, idx) => <button type="button" key={`${item.title}-${idx}`} className="bw-citation-pill" onClick={() => setPreview(item)}>
                     <b>[{idx + 1}]</b> {item.source} · {item.title.length > 14 ? `${item.title.slice(0, 14)}…` : item.title}
                   </button>)}
                 </div>}
                 {!active(turn) && turn.status !== "completed" && <p className="cloud-agents-answer-state" role="status">{turn.error || statusText[turn.status]}</p>}
-                {personal && !archived && !pending && turn.id === last?.id && (turn.status === "failed" || turn.status === "stopped") &&
+                {!archived && !pending && turn.id === last?.id && (turn.status === "failed" || turn.status === "stopped") &&
                   <button type="button" disabled={updating} onClick={() => void retryModelTurn(turn)}>重新请求本轮模型</button>}
                 {turn.answer && !active(turn) && answerActions(turn)}
               </div>
@@ -1471,16 +1357,16 @@ export default function CloudAgents({
               <p className={mobile ? `bw-outbox-status${deliveryPhase === "rejected" ? " is-rejected" : ""}` : undefined} role="status">
                 {(deliveryPhase === "sending" || deliveryPhase === "accepted") && <LoaderCircle size={14} className="cloud-agents-spinner"/>}
                 {deliveryPhase === "sending" ? displayedPending.attachments.length ? "正在上传附件…" : "正在发送…" :
-                  deliveryPhase === "accepted" ? (personal ? "本机已接收，正在请求模型" : statusText.queued) :
-                  currentDelivery?.phase === "rejected" ? currentDelivery.error || (personal ? "模型请求未提交。" : "个人云端未接收这条消息。") :
+                  deliveryPhase === "accepted" ? ("本机已接收，正在请求模型") :
+                  currentDelivery?.phase === "rejected" ? currentDelivery.error || ("模型请求未提交。") :
                   deliveryPhase === "prepared" ? "已保存本机，尚未发送" :
                   network ? "暂存本机发件箱 · 联网后将自动核对" : "正在确认是否送达 · 消息已保存在此设备"}
               </p>
-              {!legacyReader && (canPutBack || deliveryPhase === "checking") && !busy && <div className={mobile ? "bw-outbox-actions" : "cloud-agents-pending"}>
+              {(canPutBack || deliveryPhase === "checking") && !busy && <div className={mobile ? "bw-outbox-actions" : "cloud-agents-pending"}>
                 {deliveryPhase === "checking" && <button type="button" onClick={() => refresh(value => value + 1)}>查询原结果</button>}
-                {deliveryPhase !== "prepared" && <button type="button" disabled={legacyReader} onClick={() => void send(undefined, true)}>用原编号重试</button>}
+                {deliveryPhase !== "prepared" && <button type="button" onClick={() => void send(undefined, true)}>用原编号重试</button>}
                 <button type="button" className={mobile && !canPutBack ? "is-danger" : undefined} onClick={() => {
-                  if (canPutBack || window.confirm("移除本机的重试记录？云端可能已接收这条消息。")) void releasePending();
+                  if (canPutBack || window.confirm("移除本机的重试记录？模型服务可能已接收这条消息。")) void releasePending();
                 }}>{canPutBack ? "放回输入框" : "移除本机重试"}</button>
               </div>}
             </div>
@@ -1489,7 +1375,7 @@ export default function CloudAgents({
         {mobile && view === "materials" && <div className="cloud-agents-panel" aria-label="会话材料">
           {(attachments.length > 0 || materials.length > 0) && <section className="cloud-agents-panel-card"><h2>待发送</h2>{materials.map(item => <div key={item.id}>{materialButton(item)}</div>)}{draftFiles(attachments)}</section>}
           {displayedPending && (displayedPending.attachments.length > 0 || displayedPending.material) &&
-            <section className="cloud-agents-panel-card"><h2>{deliveryPhase === "accepted" ? (personal ? "本机已接收" : "云端已接收") : "待确认"}</h2>{displayedPending.material && materialButton(displayedPending.material)}{draftFiles(displayedPending.attachments)}</section>}
+            <section className="cloud-agents-panel-card"><h2>{deliveryPhase === "accepted" ? ("本机已接收") : "待确认"}</h2>{displayedPending.material && materialButton(displayedPending.material)}{draftFiles(displayedPending.attachments)}</section>}
           {turns.filter(turn => turn.material || turn.attachments.length).map(turn => <section className="cloud-agents-panel-card" key={turn.id}>
             <h2>{turn.text.slice(0, 48) || "附件"}{turn.created && <time>{stamp(turn.created)}</time>}</h2>
             {turn.material && materialButton(turn.material)}
@@ -1501,11 +1387,10 @@ export default function CloudAgents({
           {(before === undefined ? current?.before : before) && <button type="button" disabled={loadingEarlier} onClick={() => void loadEarlier()}>查看更早材料</button>}
         </div>}
         {mobile && view === "results" && <div className="cloud-agents-panel" aria-label="会话成果">
-          {current?.handoff&&<CloudHandoffPanel readOnly={legacyReader} handoff={current.handoff} onWithdraw={()=>{if(current.handoff)onHandoffStateChangeRef.current?.({...current.handoff,state:"withdrawn"},{cached:false});refresh(v=>v+1);}}/>}
           {turns.filter(turn => turn.status === "completed" && turn.answer).reverse().map(turn => <article className="cloud-agents-panel-card cloud-agents-answer" key={turn.id}>
             <h2>{turn.text.slice(0, 48) || title}{turn.created && <time>{stamp(turn.created)}</time>}</h2>{markdown(turn.answer)}{answerActions(turn)}
           </article>)}
-          {!current?.handoff&&!turns.some(turn => turn.status === "completed" && turn.answer) && <div className="cloud-agents-empty"><FileText size={27}/><h2>完成的回答会留在这里</h2><button type="button" onClick={() => changeView("chat")}>回到对话</button></div>}
+          {!turns.some(turn => turn.status === "completed" && turn.answer) && <div className="cloud-agents-empty"><FileText size={27}/><h2>完成的回答会留在这里</h2><button type="button" onClick={() => changeView("chat")}>回到对话</button></div>}
           {(before === undefined ? current?.before : before) && <button type="button" disabled={loadingEarlier} onClick={() => void loadEarlier()}>查看更早成果</button>}
         </div>}
         {view === "chat" && (!mobile || !archived) && <form className={`cloud-agents-compose${mobile ? " bw-composer-dock" : ""}`} onSubmit={event => void send(event)}>
@@ -1563,16 +1448,15 @@ export default function CloudAgents({
           {attachments.some(file => file.seconds != null) && <small>将发送带时间戳的关键帧，短暂变化可能漏掉。</small>}
           {recalling && <small role="status">正在本机检索相关资料…</small>}
           {mobile ? <div className="bw-composer-row">
-            <textarea ref={textarea} value={text} onChange={event => setText(event.target.value)} readOnly={legacyReader} disabled={!legacyReader && (attachDisabled || recalling)} maxLength={20000} placeholder={handoffWithdrawn ? "交接已撤回，可新建其他对话" : contextMode === "auto-rag" ? (personal ? "提问后自动检索相关笔记，随问题发送给模型…" : "直接问关于你笔记的问题，自动检索发往云端…") : contextMode === "manual" ? "结合已选资料或照片提问…" : personal ? `向 ${providerLabel(connection?.provider)} 提问…` : "输入问题发往个人云端…"} aria-label="消息" rows={1}/>
-            {activeTurn ? <button type="button" className="cloud-agents-primary" aria-label="停止生成" disabled={legacyReader || stopPending} onClick={() => void stop(activeTurn)}><Square size={16}/></button> :
+            <textarea ref={textarea} value={text} onChange={event => setText(event.target.value)} disabled={(attachDisabled || recalling)} maxLength={20000} placeholder={contextMode === "auto-rag" ? ("提问后自动检索相关笔记，随问题发送给模型…") : contextMode === "manual" ? "结合已选资料或照片提问…" : `向 ${providerLabel(connection?.provider)} 提问…`} aria-label="消息" rows={1}/>
+            {activeTurn ? <button type="button" className="cloud-agents-primary" aria-label="停止生成" disabled={stopPending} onClick={() => void stop(activeTurn)}><Square size={16}/></button> :
               <button type="submit" className="cloud-agents-primary" aria-label="发送" title={pending ? "请先确认上一条消息" : undefined} disabled={attachDisabled || Boolean(pending) || recalling || !canSendNow}><ArrowUp size={19}/></button>}
           </div> : <>
-            <textarea ref={textarea} value={text} onChange={event => setText(event.target.value)} disabled={attachDisabled} maxLength={20000} placeholder={handoffWithdrawn?"交接已撤回，可新建其他对话":archived ? "恢复会话后可继续提问" : "问一个问题，或接着聊…"} aria-label="消息" rows={2}/>
+            <textarea ref={textarea} value={text} onChange={event => setText(event.target.value)} disabled={attachDisabled} maxLength={20000} placeholder={archived ? "恢复会话后可继续提问" : "问一个问题，或接着聊…"} aria-label="消息" rows={2}/>
             <div className="cloud-agents-tools">
               {attachmentControls(false)}
-              {desktopEmbedded && modelCatalog && <button type="button" aria-label="选择云端模型" aria-haspopup="dialog" className="cloud-agents-model" onClick={() => setSheet("model")}><span>{model}{effectiveSelection?.effort ? ` · ${effortLabel(effectiveSelection.effort)}` : ""}</span><ChevronRight size={14}/></button>}
               {preparing && <small role="status">正在处理附件…</small>}
-              {activeTurn ? <button type="button" className="cloud-agents-primary" aria-label="停止生成" disabled={legacyReader || stopPending} onClick={() => void stop(activeTurn)}><Square size={17}/></button> :
+              {activeTurn ? <button type="button" className="cloud-agents-primary" aria-label="停止生成" disabled={stopPending} onClick={() => void stop(activeTurn)}><Square size={17}/></button> :
                 <button type="submit" className="cloud-agents-primary" aria-label="发送" disabled={attachDisabled || !canSendNow}><ArrowUp size={21}/></button>}
             </div>
           </>}

@@ -182,7 +182,7 @@ function AppContent() {
   const mobileBrowseExpanded = useMemo(() => browseExpansion ?? new Set(firstBrowseLibrary ? [firstBrowseLibrary] : []), [browseExpansion, firstBrowseLibrary]);
   const [mobileAgentsOpen, setMobileAgentsOpen] = useState(false);
   const [showConnectionSheet,setShowConnectionSheet]=useState(false);
-  const [linkStatus,setLinkStatus]=useState<MobileLinkStatus>({oss:false,vps:false});
+  const [linkStatus,setLinkStatus]=useState<MobileLinkStatus>({oss:false,modelApi:false});
   useMobileConnectionStatus(isMobileLayout, setLinkStatus);
   const [mobileConnectionsOpen, setMobileConnectionsOpen] = useState(false);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);

@@ -132,21 +132,8 @@ it("a missing provider catalog blocks saving without overwriting the active prov
   expect(invoke.mock.calls.some(call => runtimeAction(call) === "save")).toBe(false);
 });
 
-it("expands the desktop VPS row and reads real usage without changing the saved connection", async () => {
-  const fallback = invoke.getMockImplementation()!;
-  invoke.mockImplementation(async (command, request) => {
-    if (command === "get_hub_mcp_launcher_status") return null;
-    if (command === "cloud_agents") {
-      if (request.action.op === "config") return { endpoint: "https://agents.example.invalid" };
-      if (request.action.op === "list") return { account: { limits: [{ usedPercent: 27, windowDurationMins: 300 }] } };
-    }
-    if (request.args?.action === "credentialStatus") return { deepseekConfigured: true };
-    return fallback(command, request);
-  });
-  await act(async () => root.render(<CodexSuiteSettings revealVps />));
-  expect(host.querySelector('input[type="url"]')?.getAttribute("value")).toBe("https://agents.example.invalid");
-  expect(host.querySelector("progress")?.value).toBe(27);
-  expect(host.textContent).toContain("密钥已安全保存");
-  expect(invoke).toHaveBeenCalledWith("cloud_agents", { action: { op: "list", query: "", readOnly: true } });
-  expect(invoke.mock.calls.some(([command, request]) => command === "cloud_agents" && request.action.op === "connect")).toBe(false);
+it("reads model settings without querying a retired gateway", async () => {
+  await act(async () => root.render(<CodexSuiteSettings />));
+  expect(host.textContent).toContain("DeepSeek");
+  expect(invoke.mock.calls.some(([command]) => command === "cloud_agents")).toBe(false);
 });

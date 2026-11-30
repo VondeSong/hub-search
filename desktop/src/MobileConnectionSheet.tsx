@@ -18,15 +18,15 @@ export type QuickJournalReceiptSummary = {
 export type MobileConnectionSnapshot = {
   status: MobileLinkStatus;
   ossText: string;
-  vpsText: string;
+  modelApiText: string;
   receiptsText: string;
   journalSummary: QuickJournalReceiptSummary | null;
 };
 
 let latestSnapshot: MobileConnectionSnapshot = {
-  status: { oss: false, vps: false, pendingUpload: 0 },
+  status: { oss: false, modelApi: false, pendingUpload: 0 },
   ossText: "读取中",
-  vpsText: "核对中",
+  modelApiText: "核对中",
   receiptsText: "",
   journalSummary: null,
 };
@@ -91,10 +91,10 @@ export function probeMobileConnections(force = false): Promise<MobileConnectionS
     const config = await personalCall<PersonalConnection | null>("config");
     if (activeProbeEpoch !== ticket) return;
     const label = config ? providerLabel(config.provider) + " 已配置" : "未配置";
-    publishSnapshot({ vpsText: label, statusPatch: { vps: Boolean(config), vpsLabel: label } });
+    publishSnapshot({ modelApiText: label, statusPatch: { modelApi: Boolean(config), modelApiLabel: label } });
   })().catch(() => {
     if (activeProbeEpoch === ticket) {
-      publishSnapshot({ vpsText: "连接不可用", statusPatch: { vps: false, vpsLabel: "连接不可用" } });
+      publishSnapshot({ modelApiText: "连接不可用", statusPatch: { modelApi: false, modelApiLabel: "连接不可用" } });
     }
   });
 
@@ -151,7 +151,7 @@ export function MobileConnectionSheet({onClose,onAgents,onContent,onStatus}: Pro
         </button>
         <button onClick={onAgents}>
           <strong>2. 助手（DeepSeek / OpenAI API）</strong>
-          <b className={`bw-receipt-pill ${snap.status.vps ? "is-cloud" : "is-local"}`}>{snap.vpsText}</b>
+          <b className={`bw-receipt-pill ${snap.status.modelApi ? "is-cloud" : "is-local"}`}>{snap.modelApiText}</b>
           <small>手机使用自己的 API Key 直接请求模型 · 点击打开助手</small>
         </button>
       </div>

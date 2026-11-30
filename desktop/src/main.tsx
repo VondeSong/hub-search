@@ -1,4 +1,5 @@
 import { checkpointPreviewEdits, startPreviewSync } from "./PreviewEditSync";
+import { clearRetiredGatewayStorage } from "./RetiredGatewayStorage";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -83,6 +84,10 @@ async function start() {
       if (pending.requestId) { exitRequestId = pending.requestId; void finishRequestedExit(); }
     }
     await initializeUserProfileStorage();
+    if (!quickAssistant && "__TAURI_INTERNALS__" in window) {
+      try { clearRetiredGatewayStorage(); }
+      catch { console.warn("旧网关的浏览器缓存清理将在下次启动时重试。"); }
+    }
     if (!quickAssistant) startPreviewSync();
     renderApplication();
   } catch (error) {

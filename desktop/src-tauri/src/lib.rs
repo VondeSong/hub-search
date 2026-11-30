@@ -34852,6 +34852,9 @@ pub fn run() {
             agent_acceptance::prepare(app.handle())?;
             if let Some(root) = database.parent() {
                 data_management::process_pending(root)?;
+                if let Err(error) = cloud_agents::clear_retired_vps(app.handle(), root) {
+                    eprintln!("清理旧 VPS 数据失败：{error}");
+                }
                 local_database_maintenance::process_pending(
                     root,
                     std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
