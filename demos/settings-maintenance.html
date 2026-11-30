@@ -1,0 +1,36 @@
+﻿<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>axis 设置 · 同步维护与清理</title>
+<style>
+:root{color-scheme:light;font:14px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",Inter,"Microsoft YaHei UI",sans-serif;color:#18181b;font-variant-numeric:tabular-nums;--line:rgba(15,23,42,.075);--blue:#007aff}*{box-sizing:border-box}body{margin:0}main{display:grid;grid-template-columns:162px minmax(440px,1fr);min-width:602px;max-width:1080px;margin:auto}aside{padding:24px 12px;background:rgba(246,247,249,.82);backdrop-filter:blur(28px) saturate(180%);border-right:.5px solid var(--line)}aside strong{display:block;padding:0 10px 24px;font-size:18px}button,summary{font:inherit;cursor:pointer}button{background:#f4f5f7;border:0;border-radius:999px;padding:6px 13px;color:inherit}button:disabled{color:#8a8f98;cursor:default}button:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline-offset:3px}nav button{width:100%;text-align:left;margin-bottom:4px;padding:9px;border-radius:8px;background:transparent}nav [aria-current]{color:#005fc6;background:rgba(0,122,255,.085);font-weight:600}.foot{margin:38px 8px 0;color:#52525b;font-size:12px}.foot button{padding:3px;background:none;text-decoration:underline}.pane{padding:24px clamp(16px,3vw,38px) 32px;background:#f5f6f8;min-height:520px}h1{margin:0;font-size:23px}h2{margin:23px 0 8px;font-size:14px;color:#52525b}p{margin:3px 0;color:#52525b}article{background:#fff;border-radius:12px;box-shadow:0 1px 2px rgba(15,23,42,.035),0 8px 24px -8px rgba(15,23,42,.055);overflow:clip}.row,summary{padding:15px 16px}.row{display:flex;align-items:center;justify-content:space-between;gap:12px}.row+*,details+details{border-top:.5px solid var(--line)}small{display:block;color:#52525b;margin-top:3px}.primary{background:#18181b;color:white}.link{color:#0069d9;background:none;padding-inline:4px}.meter{font:12px/1.7 "SF Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}.result{color:#1e8052}.warn{color:#945b08}details p{padding:0 16px 14px;max-width:68ch;line-height:1.75}summary{color:#52525b}dialog{color:#18181b;width:min(450px,90%);border:.5px solid rgba(15,23,42,.13);border-radius:16px;padding:24px}dialog::backdrop{background:#18181b42}dialog h2{margin:0 0 12px;color:inherit;font-size:19px}dialog p{white-space:pre-line;line-height:1.75}footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}[hidden]{display:none!important}
+</style><main><aside><strong>axis 设置</strong><nav aria-label="设置分类"><button data-page="cloud" aria-current="page">跨设备云同步</button><button data-page="data">数据与备份</button><button data-page="source">资料库与来源</button></nav><div class="foot">桌面交互演示<br><button id="reset">重置示例</button></div></aside>
+<section class="pane"><section id="cloud"><h1>跨设备云同步</h1><h2>同步修复与云端整理</h2><article>
+<div class="row"><div><b>从云端补回同步记录</b><small>合并到本机，保留尚未同步的修改。</small></div><button data-op="restore">预览恢复</button></div>
+<div class="row"><div><b>整理云端历史</b><small>仅清理已被检查点覆盖的旧记录。</small></div><button data-op="history">检查范围</button></div>
+<details><summary>查看分项记录 · <span class="meter">2,703 项</span></summary><p class="meter">资料库副本　728<br>设备记录　　　5<br>闪卡　　　　 36<br>附件清单　1,091<br>阅读记录　　843</p></details></article>
+<h2>本机维护暂存</h2><article><div class="row"><div><b id="stage"></b><small>用于续跑当前维护批次。</small></div><button data-op="release">释放暂存</button></div></article></section>
+<section id="data" hidden><h1>数据与备份</h1><h2>本机阅读缓存</h2><article><div class="row"><div><b id="cache"></b><small>本设备 · 按文件去重</small></div><button data-op="cache" class="primary">预览清理</button></div><div class="row"><div><b>固定离线的附件</b><small>8 个文件 · 96 MB · 清理时保留</small></div></div></article></section>
+<section id="source" hidden><h1>资料库与来源</h1><h2>滴答清单 · 稍后读</h2><article><div class="row"><div><b>归档后删除滴答原文</b><small id="policy"></small></div><button data-op="policy"></button></div><details><summary>查看删除条件</summary><p>正文、完整附件列表及所有附件均须在本机与云端通过校验。还需验证原设备的恢复凭证，并在删除前复核滴答内容。任一项无法确认，保留原文。</p></details></article></section>
+<p role="status" id="receipt"></p></section></main>
+<dialog id="preview" aria-labelledby="title"><h2 id="title"></h2><p id="description"></p><footer><button id="cancel">取消</button><button class="primary" id="apply"></button></footer></dialog>
+<script>
+const $=id=>document.getElementById(id);
+const initial={restore:false,history:false,release:false,cache:false,policy:false};
+let state={...initial}, action;
+const plans={
+restore:['恢复范围','云端已核验 2,703 项，示例中本机缺少 12 条记录。\n将合并这 12 条，保留本机未同步的修改。','合并 12 条','已补回 12 条同步记录'],
+history:['已核验检查点','2 台示例设备已确认。可清理 36 条检查点已覆盖的旧历史。\n保留删除记录、复习事实、并发新增对象和附件。','清理 36 条','已清理 36 条已覆盖历史'],
+release:['释放本机维护暂存','释放 24 MB，本批次将无法续跑。下次维护须重新读取云记录。\n云端记录、阅读内容及附件保留。','释放 24 MB','已释放 24 MB 维护暂存'],
+cache:['本机缓存清理预览','可清理 12 个未固定文件，共 48 MB。\n8 个固定离线附件保留。清理后可按需重新下载。','清理 48 MB','已释放 48 MB，固定附件已保留'],
+policy:['开启滴答原文自动删除','作用范围为本设备采集的“稍后读”。本机和云端归档、原设备恢复凭证及删除前复核全部通过后，才会删除滴答中的原内容。','开启自动删除','已开启滴答原文自动删除']
+};
+function render(){
+$('stage').textContent=state.release?'0 MB · 无暂存':'24 MB · 可继续上次批次';
+$('cache').textContent=state.cache?'96 MB · 已全部固定':'144 MB · 48 MB 可清理';
+$('policy').textContent=state.policy?'已开启 · 校验不完整时保留原文':'已关闭 · 原文保留在滴答';
+for(const b of document.querySelectorAll('[data-op]')){const k=b.dataset.op;b.disabled=k!=='policy'&&state[k];if(k==='policy')b.textContent=state.policy?'关闭':'设置删除策略';if(b.disabled)b.textContent={restore:'已恢复',history:'已整理',release:'无暂存',cache:'无可清理文件'}[k];else if(k!=='policy')b.textContent={restore:'预览恢复',history:'检查范围',release:'释放暂存',cache:'预览清理'}[k]}}
+document.querySelector('nav').onclick=e=>{const id=e.target.dataset.page;if(!id)return;for(const b of document.querySelectorAll('[data-page]')){const active=b.dataset.page===id;$(b.dataset.page).hidden=!active;if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}$('receipt').textContent=''};
+for(const b of document.querySelectorAll('[data-op]'))b.onclick=()=>{action=b.dataset.op;if(action==='policy'&&state.policy){state.policy=false;render();$('receipt').textContent='已关闭，后续归档保留滴答原文';return}const [title,body,label]=plans[action];$('title').textContent=title;$('description').textContent=body;$('apply').textContent=label;$('preview').showModal();$('cancel').focus()};
+$('cancel').onclick=()=>$('preview').close();
+$('apply').onclick=()=>{state[action]=true;$('preview').close();render();$('receipt').textContent=plans[action][3]};
+$('reset').onclick=()=>{state={...initial};render();document.querySelectorAll('details[open]').forEach(d=>d.open=false);$('receipt').textContent='演示已重置'};
+render();
+</script></html>
