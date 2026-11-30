@@ -239,7 +239,7 @@ export function MobileBrowse({
     void invoke<SearchResult[]>("recent_documents", {
       spaceId: location.id, folderId: location.folder || null, pageLimit: count, taskLimit: count,
     }).then(results => {
-      if (active) setDirectoryExcerpts(new Map(results.map(result => [result.documentId, cleanSearchSnippet(result.snippet || "")])));
+      if (active) setDirectoryExcerpts(new Map(results.map(result => [result.documentId, cleanSearchSnippet((result.snippet || "").replace(/^\uFEFF?---[^\S\r\n]*\r?\n[\s\S]*?(?:\r?\n---(?:\r?\n|$)|$)/, "").replace(/!?\[\[[^\]]*$/, ""))])));
     }).catch(() => {});
     return () => { active = false; };
   }, [location.id, location.folder, librarySync, limit]);

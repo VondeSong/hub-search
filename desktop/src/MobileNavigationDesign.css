@@ -180,7 +180,7 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .result-favori
 .bw-library-heading small { color: var(--mobile-secondary); font-size: 11px; }
 .bw-library-subhead .bw-subhead-action { display: inline-flex; align-items: center; gap: 4px; }
 
-html[data-runtime-platform="android"] .bw-library-subhead .bw-subhead-action {
+html[data-runtime-platform="android"] .app-shell .mobile-hub-header .bw-library-subhead button.bw-subhead-action {
   min-height: 40px; padding: 0 12px; border: 1px solid var(--mobile-separator);
   border-radius: 999px; background: var(--mobile-selected); color: var(--mobile-accent);
 }
