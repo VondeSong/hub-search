@@ -36,6 +36,39 @@ function BackupSummary({ backup }: { backup: DataBackupSummary }) {
   </>;
 }
 
+function MigrationFiles({ external, local, disabled, onRelocate }: {
+  external: DataDependency[]; local: DataDependency[]; disabled: boolean;
+  onRelocate: (file: DataDependency) => void;
+}) {
+  const [selectedId, select] = useState<string>();
+  return <div className="migration-files">
+    {[
+      { title: "单独迁移", hint: "在新电脑上准备这些目录，再连接到 Hub。", files: external },
+      { title: "随 Hub 复制", hint: "完全退出 Hub 后，复制整个数据目录即可。", files: local },
+    ].map(({ title, hint, files }) => {
+      const selected = files.find(file => file.id === selectedId);
+      return <section key={title}>
+        <header><h4>{title}</h4><span>{files.length} 项</span></header>
+        {files.length ? <>
+          <p>{hint}</p>
+          <div className="migration-choices">{files.map(file =>
+            <button key={file.id} type="button" aria-expanded={selected?.id === file.id}
+              onClick={() => select(selected?.id === file.id ? undefined : file.id)}>
+              {file.name}{!file.available && <small>位置不可用</small>}
+            </button>)}</div>
+          {selected && <div className="migration-location">
+            <div><span>{selected.available ? "当前位置" : "上次记录的位置"}</span>
+              <code>{formatDataPath(selected.sourcePath)}</code>
+              {selected.description && selected.description !== "来源路径可用" && <p>{selected.description}</p>}
+            </div>
+            {selected.canRelocate && <button type="button" className="settings-inset-pill" disabled={disabled} onClick={() => onRelocate(selected)}>重新定位</button>}
+          </div>}
+        </> : <p>暂无此类文件。</p>}
+      </section>;
+    })}
+  </div>;
+}
+
 export function DataPortabilitySettings({ blocked = false, onBusyChange, insetExtras }: {
   blocked?: boolean; onBusyChange?: (busy: boolean) => void; insetExtras?: ReactNode;
 }) {
@@ -162,16 +195,8 @@ export function DataPortabilitySettings({ blocked = false, onBusyChange, insetEx
       <details className="data-inset-details backup-scope">
         <summary>换电脑前核对文件范围</summary>
         <div className="settings-inset-drawer data-portability">
-          {status ? <>
-            <section><h4>数据目录之外 · {externalDependencies.length} 项</h4>
-              <p>换电脑前逐项核对位置。Obsidian 原库需单独复制，再在新电脑上连接。</p>
-              {externalDependencies.length > 0 && <Dependencies values={externalDependencies} currentRoot={status.root} disabled={locked} onRelocate={dependency => void state.relocateDependency(dependency)} />}
-            </section>
-            <section><h4>随数据目录复制 · {localDependencies.length} 项</h4>
-              <p>完全退出 Hub 后，复制整个数据文件夹即可带走以下原件。</p>
-              {localDependencies.length > 0 && <Dependencies values={localDependencies} currentRoot={status.root} disabled={locked} onRelocate={dependency => void state.relocateDependency(dependency)} />}
-            </section>
-          </> : <p role="status">{state.error || "正在读取文件范围…"}</p>}
+          {status ? <MigrationFiles external={externalDependencies} local={localDependencies} disabled={locked}
+            onRelocate={file => void state.relocateDependency(file)} /> : <p role="status">{state.error || "正在读取文件范围…"}</p>}
         </div>
       </details>
       {insetExtras}

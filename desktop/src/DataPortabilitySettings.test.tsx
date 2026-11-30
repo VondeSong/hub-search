@@ -164,6 +164,25 @@ it("relocates the selected dependency through its stable identity", async () => 
   expect(container.textContent).toContain("请同时核对第二份备份");
 });
 
+it("shows unavailable files immediately and reveals only the selected desktop path", async () => {
+  mocks.invoke.mockResolvedValue({ ...status, dependencies: [dependency,
+    { ...dependency, id: "craft", name: "Craft", sourcePath: "D:/Hub Data/craft", available: true, canRelocate: false }] });
+  await act(async () => root.render(<DataPortabilitySettings insetExtras={null} />));
+  const scope = container.querySelector(".backup-scope")!;
+  const choices = scope.querySelectorAll<HTMLButtonElement>(".migration-choices button");
+  expect(choices[0].textContent).toContain("位置不可用");
+  expect(scope.querySelector("code")).toBeNull();
+  await act(async () => choices[0].click());
+  expect(scope.querySelector("code")?.textContent).toContain("notes");
+  expect(scope.querySelector(".migration-location button")).not.toBeNull();
+  await act(async () => choices[1].click());
+  expect(scope.querySelectorAll("code")).toHaveLength(1);
+  expect(scope.querySelector("code")?.textContent).toContain("craft");
+  expect(scope.querySelector(".migration-location button")).toBeNull();
+  await act(async () => choices[1].click());
+  expect(scope.querySelector("code")).toBeNull();
+});
+
 it("distinguishes already collected Craft originals from independently managed vaults", async () => {
   const nativeRoot = String.raw`\\?\C:\Hub Data`;
   const craft = ["xv", "Car", "Main"].map(name => ({ id: `craft:${name}`, kind: "craftBackup" as const, name: `${name} - Craft`, sourcePath: `${nativeRoot}\\external-sources\\${name}`, included: true, archivePath: "owned", available: true }));
