@@ -1,0 +1,1013 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>axis 设置 · 精简版 Demo</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: var(--foreground, #1c2027);
+      --muted-text: var(--muted-foreground, #5b6472);
+      --sidebar: var(--secondary, #eff2f6);
+      --surface: var(--background, #f6f7f9);
+      --paper: var(--card, #fff);
+      --field: var(--secondary, #f0f2f5);
+      --line: var(--border, #dfe4eb);
+      --blue: color-mix(in srgb, var(--info, #285fcb) 76%, var(--ink));
+      --blue-wash: #e8efff;
+      --green: color-mix(in srgb, var(--success, #226b4b) 58%, var(--ink));
+      --amber: color-mix(in srgb, var(--warning, #8c5308) 58%, var(--ink));
+      --primary-fill: var(--primary, #242830);
+      --primary-text: var(--primary-foreground, #fff);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--ink);
+      accent-color: var(--blue);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    h1, h2, h3, p, dl, dd { margin: 0; }
+    button, select, input { font: inherit; color: inherit; }
+    button, summary, select, input[type="checkbox"] { cursor: pointer; }
+    button { border: 0; }
+    button:disabled { cursor: default; opacity: .48; }
+    :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+    ::selection { background: var(--blue-wash); color: #1c3980; }
+    .icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .quiet { font-size: 12px; color: var(--muted-text); }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .ok { color: var(--green); }
+    .pending { color: var(--amber); }
+
+    .settings { display: grid; grid-template-columns: minmax(154px, 21%) minmax(0, 1fr); }
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      padding: 22px 12px 12px;
+      background: var(--sidebar);
+      border-inline-end: 1px solid var(--line);
+    }
+    .brand { display: flex; align-items: center; gap: 7px; margin: 0 9px 24px; font-weight: 670; white-space: nowrap; }
+    .brand img { display: block; width: 23px; height: 23px; }
+    .brand span { color: var(--muted-text); font-size: 13px; font-weight: 550; }
+    .nav { display: grid; align-content: start; gap: 4px; }
+    .nav button {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 38px;
+      padding: 6px 9px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted-text);
+      text-align: start;
+      white-space: nowrap;
+    }
+    .nav button:hover { color: var(--ink); background: color-mix(in srgb, var(--paper) 55%, transparent); }
+    .nav button[aria-current] { color: var(--ink); font-weight: 650; background: var(--paper); border-color: var(--line); }
+    .nav button[aria-current] .icon { color: var(--blue); }
+    .demo-note {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      margin-top: auto;
+      padding: 14px 9px 0;
+      font-size: 12px;
+      color: var(--muted-text);
+    }
+    .workspace { min-width: 0; padding: 25px 29px 30px; background: var(--surface); }
+    .page-heading { margin: 0 0 23px; }
+    .page-heading h1 { font-size: 24px; font-weight: 680; line-height: 1.3; letter-spacing: -.025em; }
+    .page-heading p { margin-top: 5px; color: var(--muted-text); }
+    .group + .group { margin-top: 19px; }
+    .group-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 28px; margin: 0 2px 4px; }
+    .group-heading h2 { font-size: 13px; font-weight: 650; color: var(--muted-text); }
+    .panel { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
+    .panel > * + *, .subpanel > .row + .row { border-block-start: 1px solid var(--line); }
+
+    .row, .disclosure {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 56px;
+      padding: 10px 14px;
+    }
+    .row-copy { min-width: 0; display: grid; gap: 2px; }
+    .row-title { font-weight: 630; }
+    .row-lead { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .row-lead > .icon { color: var(--blue); }
+    .row-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 8px; }
+    .row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 9px; }
+    .row-meta > :is(.plain, .quiet) { min-height: 21px; }
+    .disclosure { list-style: none; }
+    .disclosure::-webkit-details-marker { display: none; }
+    .disclosure:hover { background: color-mix(in srgb, var(--field) 52%, transparent); }
+    .disclosure:focus-visible { outline-offset: -3px; }
+    .disclosure > .icon { color: var(--muted-text); width: 16px; height: 16px; }
+    details[open] > .disclosure > .icon { transform: rotate(90deg); }
+    details:first-child > .disclosure { border-start-start-radius: 12px; border-start-end-radius: 12px; }
+    details:last-child:not([open]) > .disclosure { border-end-start-radius: 12px; border-end-end-radius: 12px; }
+    .subpanel { padding: 11px 14px; background: color-mix(in srgb, var(--field) 52%, var(--paper)); border-block-start: 1px solid var(--line); }
+    .panel > .subpanel:last-child, .panel > details:last-child > .subpanel { border-end-start-radius: 11px; border-end-end-radius: 11px; }
+    .subpanel > .row { padding-inline: 0; min-height: 49px; }
+    .subpanel > p + *, .detail-fields + *, .stack > * + * { margin-top: 9px; }
+    .detail-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+    .detail-fields label { display: flex; align-items: center; gap: 6px; }
+    .detail-fields input[type="number"] { width: 70px; }
+    code { font-size: 12px; overflow-wrap: anywhere; }
+
+    .button, .plain, .segment button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 32px;
+      border-radius: 7px;
+      padding: 4px 10px;
+      font-size: 13px;
+      font-weight: 560;
+      white-space: nowrap;
+    }
+    .button { background: var(--field); }
+    .button:hover:not(:disabled) { background: color-mix(in srgb, var(--field) 86%, var(--ink)); }
+    .primary { color: var(--primary-text); background: var(--primary-fill); }
+    .primary:hover:not(:disabled) { background: color-mix(in srgb, var(--primary-fill) 85%, var(--primary-text)); }
+    .button .icon, .plain .icon { width: 15px; height: 15px; }
+    .plain { background: transparent; color: var(--blue); padding: 2px; min-height: 28px; }
+    .plain:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+    .plain.subtle { color: var(--muted-text); font-size: 12px; }
+    .segment { display: inline-flex; gap: 2px; min-width: 0; }
+    .segment button { min-height: 31px; padding: 4px 8px; background: transparent; color: var(--muted-text); font-size: 12px; }
+    .segment button:hover { background: var(--field); color: var(--ink); }
+    .segment button[aria-pressed="true"] { background: color-mix(in srgb, var(--blue) 11%, var(--paper)); color: var(--blue); font-weight: 660; }
+    .switch {
+      position: relative;
+      flex: none;
+      width: 34px;
+      height: 20px;
+      background: #8b95a3;
+      border-radius: 20px;
+      padding: 0;
+      transition: background-color 150ms ease;
+    }
+    .switch::before { content: ""; position: absolute; width: 14px; height: 14px; top: 3px; left: 3px; border-radius: 50%; background: #fff; transition: transform 150ms ease; }
+    .switch[aria-checked="true"] { background: var(--blue); }
+    .switch[aria-checked="true"]::before { transform: translateX(14px); }
+    .switch:hover:not(:disabled) { filter: brightness(.9); }
+    .switch:disabled { opacity: .52; }
+    select, input[type="number"] { min-height: 32px; max-width: 100%; padding: 4px 8px; background: var(--paper); border: 1px solid var(--line); border-radius: 7px; font-size: 13px; }
+    select:hover, input[type="number"]:hover { border-color: var(--muted-text); }
+    input[type="checkbox"] { width: 16px; height: 16px; margin: 0; flex: none; }
+
+    .connection-row { min-height: 68px; }
+    .cloud-symbol { width: 36px; height: 36px; display: grid; place-items: center; background: var(--blue-wash); color: #285fcb; border-radius: 9px; flex: none; }
+    .cloud-symbol .icon { width: 21px; height: 21px; }
+    .connection-title { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; }
+    .status { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 630; }
+    .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .attachment-row .row-copy { flex: 1; }
+    .activity-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 8px; }
+    .save-line { min-height: 34px; display: flex; align-items: center; gap: 5px; padding: 4px 14px; }
+    .save-line .icon { width: 13px; height: 13px; color: var(--green); }
+    .account-actions { min-width: 70px; }
+    .space { padding: 14px; }
+    .space-top { min-height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .space-total { font-size: 25px; line-height: 1.15; font-weight: 680; letter-spacing: -.025em; }
+    .usage-bar { display: flex; gap: 2px; height: 8px; margin: 12px 0; border-radius: 4px; overflow: hidden; }
+    .part[data-category="sources"] { --part: #5278b2; }
+    .part[data-category="attachments"] { --part: #809dc9; }
+    .part[data-category="reading"] { --part: #a6bcdf; }
+    .part[data-category="indexes"] { --part: #919da9; }
+    .part[data-category="copies"] { --part: #b0ac9c; }
+    .part[data-category="other"] { --part: #c9cfd8; }
+    .usage-bar .part { background: var(--part); }
+    .legend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; }
+    .legend > div { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; }
+    .legend dt { display: inline-flex; align-items: baseline; gap: 5px; }
+    .legend dt::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--part); flex: none; }
+    .legend dd { color: var(--ink); white-space: nowrap; }
+    .files { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; }
+    .files th, .files td { text-align: start; padding: 5px 0; }
+    .files th { color: var(--muted-text); font-weight: 550; }
+    .files :is(td, th):last-child { text-align: end; width: 75px; }
+    .files td:first-child { overflow-wrap: anywhere; }
+    .files tbody td { border-top: 1px solid var(--line); }
+
+    dialog {
+      width: min(460px, calc(100% - 22px));
+      min-width: 0;
+      max-height: min(560px, calc(100% - 16px));
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--paper);
+      color: var(--ink);
+    }
+    dialog::backdrop { background: #1e293852; }
+    dialog h2 { font-size: 18px; font-weight: 670; margin-bottom: 5px; }
+    .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px 10px; margin-top: 16px; }
+    .dialog-actions .quiet { margin-inline-end: auto; }
+    .check-list { margin-top: 12px; border-top: 1px solid var(--line); }
+    .check-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+    .toast { position: fixed; inset: auto 12px 12px auto; max-width: calc(100% - 24px); padding: 8px 12px; border-radius: 8px; color: var(--primary-text); background: var(--primary-fill); font-size: 13px; box-shadow: 0 4px 12px #1b25362a; }
+
+    @media (min-width: 900px) {
+      .settings { width: min(1020px, calc(100% - 72px)); min-height: 640px; margin: 32px auto; border: 1px solid var(--line); border-radius: 15px; }
+      .sidebar { padding: 24px 14px 15px; border-start-start-radius: 14px; border-end-start-radius: 14px; }
+      .workspace { padding: 29px 35px 35px; border-start-end-radius: 14px; border-end-end-radius: 14px; }
+    }
+    @media (max-width: 710px) {
+      .workspace { padding-inline: 21px; }
+      .attachment-row { flex-wrap: wrap; }
+      .attachment-row .row-copy { flex-basis: 100%; }
+      .legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 570px) {
+      .settings { display: block; }
+      .sidebar { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 10px; border-inline-end: 0; border-block-end: 1px solid var(--line); }
+      .brand { margin: 0 2px; }
+      .nav { grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+      .nav button { justify-content: center; font-size: 12px; padding-inline: 2px; min-height: 36px; }
+      .nav .icon { display: none; }
+      .demo-note { padding: 0; margin: 0; }
+      .workspace { padding: 16px 10px 20px; }
+      .page-heading { margin-bottom: 13px; }
+      .page-heading h1 { font-size: 22px; }
+      .row, .disclosure { gap: 7px; padding-inline: 10px; }
+      .row-lead { gap: 7px; }
+      .row select { max-width: 46%; }
+      .space, .subpanel { padding-inline: 10px; }
+      .cloud-symbol { display: none; }
+      .device-row { flex-wrap: wrap; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M6.5 18a4.5 4.5 0 1 1 .8-8.9 6 6 0 0 1 11.4 2.4A3.3 3.3 0 1 1 19 18Z"/></symbol>
+    <symbol id="i-ai" viewBox="0 0 24 24"><path d="M11 2.5 13.3 9 20 11.2l-6.7 2.2L11 20l-2.3-6.6L2 11.2 8.7 9 11 2.5Zm8 12v6m-3-3h6"/></symbol>
+    <symbol id="i-data" viewBox="0 0 24 24"><path d="M3 13.5 6.5 6h11l3.5 7.5V19H3Zm0 0h18M7 16.3h.1m2.7 0h.1"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5 9a7.5 7.5 0 0 1 12.5-2.9L20 11M4 13l2.5 4.9A7.5 7.5 0 0 0 19 15"/></symbol>
+    <symbol id="i-card" viewBox="0 0 24 24"><rect x="5" y="6" width="15" height="12" rx="2"/><path d="M2 14V6a3 3 0 0 1 3-3h10M9 10h7m-7 4h4"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6a6 6 0 0 0-4-1.5H3v13h5a6 6 0 0 1 4 1.5 6 6 0 0 1 4-1.5h5v-13h-5A6 6 0 0 0 12 6Zm0 0v13"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="m4 16 11-11a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Zm9.5-9.5 3 3M12 20h8"/></symbol>
+    <symbol id="i-skill" viewBox="0 0 24 24"><path d="m8 4 2 2-4 4-2-2m16 0-2 2-4-4 2-2M4 16l2-2 4 4-2 2m8 0-2-2 4-4 2 2M9.5 12h5m-2.5-2.5v5"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  </svg>
+
+  <main class="settings" aria-label="axis 设置演示">
+    <aside class="sidebar">
+      <p class="brand"><img src="data:image/png;base64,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" alt="" width="23" height="23">axis <span>设置</span></p>
+      <nav class="nav" aria-label="设置分类">
+        <button type="button" data-page="sync" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg>跨设备云同步</button>
+        <button type="button" data-page="ai"><svg class="icon" aria-hidden="true"><use href="#i-ai"/></svg>AI 与扩展</button>
+        <button type="button" data-page="data"><svg class="icon" aria-hidden="true"><use href="#i-data"/></svg>数据与备份</button>
+      </nav>
+      <div class="demo-note">
+        <span>演示数据</span>
+        <button class="plain subtle" type="button" data-action="reset">重置演示</button>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <section class="page" id="page-sync" aria-labelledby="sync-heading">
+        <header class="page-heading">
+          <h1 id="sync-heading">跨设备云同步</h1>
+          <p>管理此设备参与同步的内容。</p>
+        </header>
+
+        <section class="group" aria-labelledby="cloud-heading">
+          <div class="group-heading">
+            <h2 id="cloud-heading">云连接</h2>
+            <div class="row-actions">
+              <button class="plain subtle" type="button" aria-controls="cloud-connection" aria-expanded="false">连接设置</button>
+              <button class="plain subtle" type="button" aria-controls="sync-activity" aria-expanded="false">同步记录</button>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="row connection-row">
+              <div class="row-lead">
+                <span class="cloud-symbol"><svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg></span>
+                <div class="row-copy">
+                  <div class="connection-title"><span class="row-title">我的 Hub 云空间</span><span class="status ok" id="cloud-status">已连接</span></div>
+                  <span class="quiet tabular" id="sync-caption">阿里云 OSS · 上次同步 09:42</span>
+                </div>
+              </div>
+              <button class="button primary" type="button" data-action="sync" id="sync-now"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>立即同步</span></button>
+            </div>
+            <div class="row device-row">
+              <span class="row-title">本设备同步方式</span>
+              <div class="segment" role="group" aria-label="本设备同步方式">
+                <button type="button" data-setting="syncMode" data-value="auto" aria-pressed="true">自动同步</button>
+                <button type="button" data-setting="syncMode" data-value="manual" aria-pressed="false">仅手动</button>
+                <button type="button" data-setting="syncMode" data-value="paused" aria-pressed="false">暂停本机</button>
+              </div>
+            </div>
+            <div class="subpanel stack" id="cloud-connection" hidden>
+              <p class="quiet"><code>hub-demo · cn-hangzhou</code> · 使用示例云空间</p>
+              <div class="detail-fields">
+                <button class="button" id="check-connection" type="button" data-action="checkConnection">检查连接</button>
+                <button class="button" id="toggle-connection" type="button" data-action="toggleConnection">断开演示连接</button>
+              </div>
+            </div>
+            <div class="subpanel" id="sync-activity" hidden>
+              <p class="activity-line quiet tabular"><span id="sync-run-result">09:42 · 闪卡、速记同步完成</span><span id="sync-run-pending" class="pending">阅读还有 2 项待同步</span></p>
+            </div>
+          </div>
+        </section>
+
+        <section class="group" aria-labelledby="modules-heading">
+          <div class="group-heading"><h2 id="modules-heading">同步内容</h2></div>
+          <div class="panel">
+            <div class="row">
+              <div class="row-lead">
+                <svg class="icon" aria-hidden="true"><use href="#i-card"/></svg>
+                <div class="row-copy"><span class="row-title">闪卡</span><span class="quiet tabular" data-module-status="flashcards">248 张 · 09:42 已同步</span></div>
+              </div>
+              <button class="switch" type="button" role="switch" aria-label="同步闪卡" aria-checked="true" data-toggle="flashcards"></button>
+            </div>
+            <div class="row">
+              <div class="row-lead">
+                <svg class="icon" aria-hidden="true"><use href="#i-book"/></svg>
+                <div class="row-copy">
+                  <span class="row-title">阅读</span>
+                  <div class="row-meta">
+                    <span class="quiet pending tabular" data-module-status="reading">2 项待同步</span>
+                    <button class="plain" id="network-toggle" type="button" aria-controls="reading-network" aria-expanded="false">传输网络</button>
+                  </div>
+                </div>
+              </div>
+              <button class="switch" type="button" role="switch" aria-label="同步阅读" aria-checked="true" data-toggle="reading"></button>
+            </div>
+            <div class="subpanel" id="reading-network" hidden>
+              <div class="detail-fields">
+                <label>阅读传输网络
+                  <select id="network-select" data-field="network">
+                    <option value="any">不限制网络</option>
+                    <option value="unmetered">仅非计费网络</option>
+                    <option value="wifi">仅非计费 Wi-Fi</option>
+                  </select>
+                </label>
+                <span class="quiet">适用于阅读正文、附件和副本记录。</span>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-lead">
+                <svg class="icon" aria-hidden="true"><use href="#i-pen"/></svg>
+                <div class="row-copy"><span class="row-title">速记</span><span class="quiet tabular" data-module-status="quick">今天已写入 12 条</span></div>
+              </div>
+              <button class="switch" type="button" role="switch" aria-label="同步速记" aria-checked="true" data-toggle="quick"></button>
+            </div>
+            <div class="row">
+              <div class="row-lead">
+                <svg class="icon" aria-hidden="true"><use href="#i-skill"/></svg>
+                <div class="row-copy"><span class="row-title">技能</span><span class="quiet tabular" data-module-status="skills">6 个技能 · 仅手动同步</span></div>
+              </div>
+              <button class="switch" type="button" role="switch" aria-label="同步技能" aria-checked="true" data-toggle="skills"></button>
+            </div>
+          </div>
+        </section>
+
+        <section class="group" aria-labelledby="attachment-heading">
+          <div class="group-heading"><h2 id="attachment-heading">附件</h2><button class="plain subtle" type="button" data-page="data" data-focus="storage-heading">查看本机占用</button></div>
+          <div class="panel">
+            <div class="row attachment-row">
+              <div class="row-copy"><span class="row-title">附件同步方案</span><span class="quiet" id="preset-description">图片与 PDF 自动上传，大文件按需下载。</span></div>
+              <div class="segment" role="group" aria-label="附件同步方案">
+                <button type="button" data-setting="preset" data-value="balanced" aria-pressed="true">平衡</button>
+                <button type="button" data-setting="preset" data-value="text" aria-pressed="false">仅正文</button>
+                <button type="button" data-setting="preset" data-value="offline" aria-pressed="false">全量离线</button>
+                <button type="button" data-setting="preset" data-value="custom" aria-controls="attachment-custom" aria-expanded="false" aria-pressed="false">自定义</button>
+              </div>
+            </div>
+            <div class="subpanel stack" id="attachment-custom" hidden>
+              <div class="segment" role="group" aria-label="附件传输方向">
+                <button type="button" data-setting="direction" data-value="upload" aria-pressed="true">上传到云端</button>
+                <button type="button" data-setting="direction" data-value="download" aria-pressed="false">下载到本机</button>
+              </div>
+              <div class="detail-fields" role="group" aria-label="自动传输的附件类型">
+                <label><input type="checkbox" data-type="image">图片</label>
+                <label><input type="checkbox" data-type="pdf">PDF</label>
+                <label><input type="checkbox" data-type="video">视频</label>
+                <label><input type="checkbox" data-type="other">其他文件</label>
+                <label>单文件上限 <input id="attachment-limit" type="number" min="1" max="250" aria-label="单文件上限（MB）">MB</label>
+              </div>
+              <p class="quiet">超过上限或未勾选的类型按需传输。</p>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <section class="page" id="page-ai" aria-labelledby="ai-heading" hidden>
+        <header class="page-heading">
+          <h1 id="ai-heading">AI 与扩展</h1>
+          <p>设定助手默认模型，管理连接与工具权限。</p>
+        </header>
+        <section class="group" aria-labelledby="model-heading">
+          <div class="group-heading"><h2 id="model-heading">默认运行策略</h2></div>
+          <div class="panel">
+            <div class="row">
+              <label class="row-copy" for="model"><span class="row-title">默认模型</span><span class="quiet">用于新对话及标签综述等内置任务。</span></label>
+              <select id="model" data-field="model">
+                <optgroup label="Codex">
+                  <option value="sol">Codex · GPT-6.2 Sol</option>
+                  <option value="astra">Codex · GPT-6.2 Astra</option>
+                </optgroup>
+                <optgroup label="DeepSeek"><option value="deepseek">DeepSeek · Chat</option></optgroup>
+              </select>
+            </div>
+            <div class="row">
+              <label class="row-title" for="effort">推理强度</label>
+              <select id="effort" data-field="effort">
+                <option value="default">默认</option>
+                <option value="low">轻度</option>
+                <option value="medium" selected>中等</option>
+                <option value="high">高</option>
+                <option value="xhigh">极高</option>
+                <option value="max">最大</option>
+                <option value="ultra">Ultra</option>
+              </select>
+            </div>
+            <p class="save-line quiet">
+              <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+              <span id="model-save-state">模型和推理强度自动保存</span>
+            </p>
+          </div>
+        </section>
+        <section class="group" aria-labelledby="extensions-heading">
+          <div class="group-heading"><h2 id="extensions-heading">连接与扩展</h2></div>
+          <div class="panel">
+            <details>
+              <summary class="disclosure">
+                <span class="row-copy"><span class="row-title">账号与连接</span><span class="quiet" id="accounts-summary">Codex、DeepSeek 已连接</span></span>
+                <svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>
+              </summary>
+              <div class="subpanel">
+                <div class="row">
+                  <div class="row-copy"><span class="row-title">Codex</span><span class="quiet">本机 CLI 账号</span></div>
+                  <div class="row-actions account-actions"><span class="quiet" data-account-status="codex"></span><button class="button" type="button" data-account="codex" aria-label="切换 Codex 演示连接"></button></div>
+                </div>
+                <div class="row">
+                  <div class="row-copy"><span class="row-title">DeepSeek</span><span class="quiet">直连 API</span></div>
+                  <div class="row-actions account-actions"><span class="quiet" data-account-status="deepseek"></span><button class="button" type="button" data-account="deepseek" aria-label="切换 DeepSeek 演示连接"></button></div>
+                </div>
+                <div class="row">
+                  <div class="row-copy"><span class="row-title">云端助手</span><span class="quiet">个人 VPS</span></div>
+                  <div class="row-actions account-actions"><span class="quiet" data-account-status="vps"></span><button class="button" type="button" data-account="vps" aria-label="切换 VPS 演示连接"></button></div>
+                </div>
+              </div>
+            </details>
+            <div class="row">
+              <div class="row-copy"><span class="row-title">共享记忆</span><span class="quiet">新对话默认使用，可在单次对话调整。</span></div>
+              <button class="switch" type="button" role="switch" aria-label="共享记忆" aria-checked="true" data-toggle="memory"></button>
+            </div>
+            <details>
+              <summary class="disclosure">
+                <span class="row-copy"><span class="row-title">MCP 工具授权</span><span class="quiet tabular" id="mcp-summary">2 个已连接 · 当前对话授权 1 个</span></span>
+                <svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>
+              </summary>
+              <div class="subpanel">
+                <div class="row">
+                  <div class="row-copy"><span class="row-title">Hub 资料库</span><span class="quiet">已连接 · 搜索已接入的资料库</span></div>
+                  <button class="switch" type="button" role="switch" aria-checked="true" aria-label="授权当前对话使用 Hub 资料库" data-toggle="mcpHub"></button>
+                </div>
+                <div class="row">
+                  <div class="row-copy"><span class="row-title">网页剪藏</span><span class="quiet">已连接 · 读取剪藏内容</span></div>
+                  <button class="switch" type="button" role="switch" aria-checked="false" aria-label="授权当前对话使用网页剪藏" data-toggle="mcpWeb"></button>
+                </div>
+              </div>
+            </details>
+            <details>
+              <summary class="disclosure">
+                <span class="row-title">高级运行设置</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>
+              </summary>
+              <div class="subpanel">
+                <div class="row" id="speed-row">
+                  <label class="row-title" for="speed">Codex 速度</label>
+                  <select id="speed" data-field="speed"><option value="standard">标准</option><option value="fast">快速</option></select>
+                </div>
+                <div class="row">
+                  <label class="row-title" for="parallel">同时运行上限</label>
+                  <select id="parallel" data-field="parallel"><option value="1">1 个任务</option><option value="2">2 个任务</option><option value="3">3 个任务</option><option value="4">4 个任务</option></select>
+                </div>
+              </div>
+            </details>
+          </div>
+        </section>
+      </section>
+
+      <section class="page" id="page-data" aria-labelledby="data-heading" hidden>
+        <header class="page-heading">
+          <h1 id="data-heading">数据与备份</h1>
+          <p>查看磁盘占用、备份状态和恢复方式。</p>
+        </header>
+
+        <section class="group" aria-labelledby="storage-heading">
+          <div class="group-heading"><h2 id="storage-heading" tabindex="-1">本机空间</h2><button class="plain subtle" type="button" aria-controls="storage-location" aria-expanded="false">数据位置</button></div>
+          <div class="panel">
+            <div class="space">
+              <div class="space-top">
+                <div class="row-copy"><strong class="space-total tabular" id="space-total">10.4 GB</strong><span class="quiet">Hub 数据占用</span></div>
+                <button class="plain" type="button" aria-controls="large-files" aria-expanded="false">查看大文件<svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
+              </div>
+              <div class="usage-bar" aria-hidden="true">
+                <div class="part" data-category="sources"></div><div class="part" data-category="attachments"></div><div class="part" data-category="reading"></div><div class="part" data-category="indexes"></div><div class="part" data-category="copies"></div><div class="part" data-category="other"></div>
+              </div>
+              <dl class="legend quiet tabular" aria-label="分类空间占用">
+                <div class="part" data-category="sources"><dt>来源文件</dt><dd>3.8 GB</dd></div>
+                <div class="part" data-category="attachments"><dt>文档附件</dt><dd>2.5 GB</dd></div>
+                <div class="part" data-category="reading"><dt>阅读附件</dt><dd>0.6 GB</dd></div>
+                <div class="part" data-category="indexes"><dt>搜索索引</dt><dd>0.8 GB</dd></div>
+                <div class="part" data-category="copies"><dt>备份与副本</dt><dd>0.5 GB</dd></div>
+                <div class="part" data-category="other"><dt>其他文件</dt><dd>2.2 GB</dd></div>
+              </dl>
+            </div>
+            <div class="subpanel quiet" id="storage-location" hidden><code>D:\Hub\axis-data</code><p>换机时可在「恢复与换机」中选用已有目录。</p></div>
+            <div class="subpanel" id="large-files" hidden>
+              <table class="files tabular" aria-label="大文件示例">
+                <thead><tr><th scope="col">文件</th><th scope="col">分类</th><th scope="col">大小</th></tr></thead>
+                <tbody>
+                  <tr><td>资料库快照.zip</td><td>来源文件</td><td>1.2 GB</td></tr>
+                  <tr><td>课程录像.mp4</td><td>文档附件</td><td>680 MB</td></tr>
+                  <tr><td>建模指南.pdf</td><td>文档附件</td><td>254 MB</td></tr>
+                  <tr><td>阅读专题离线包.zip</td><td>阅读附件</td><td>206 MB</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="row">
+              <div class="row-copy"><span class="row-title">空间清理</span><span class="quiet tabular" id="cleanup-summary">先检查可清理项目，再选择要处理的类别。</span></div>
+              <button class="button" type="button" data-action="previewCleanup">检查可释放空间</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="group" aria-labelledby="backup-heading">
+          <div class="group-heading"><h2 id="backup-heading">备份与恢复</h2></div>
+          <div class="panel">
+            <div class="row">
+              <div class="row-copy">
+                <span class="row-title">最近备份</span>
+                <span class="quiet tabular" id="last-backup">11 月 29 日 08:30 · 备份成功</span>
+                <span class="quiet"><code>D:\Hub\Backups</code></span>
+              </div>
+              <button class="button primary" type="button" id="backup-now" data-confirm="backup">立即备份</button>
+            </div>
+            <div class="row">
+              <div class="row-copy"><span class="row-title">自动备份</span><span class="quiet tabular" id="schedule-summary">关闭 · 每 24 小时 · 保留 7 份</span></div>
+              <div class="row-actions">
+                <button class="plain" type="button" aria-controls="backup-plan" aria-expanded="false">调整</button>
+                <button class="switch" type="button" role="switch" aria-label="自动备份" aria-checked="false" data-toggle="autoBackup"></button>
+              </div>
+            </div>
+            <div class="subpanel stack" id="backup-plan" hidden>
+              <div class="detail-fields">
+                <label>间隔<select data-field="interval"><option value="12">12 小时</option><option value="24">24 小时</option><option value="168">每周</option></select></label>
+                <label>保留<select data-field="copies"><option value="3">3 份</option><option value="7">7 份</option><option value="14">14 份</option></select></label>
+              </div>
+              <p class="quiet">备份位置 <code>D:\Hub\Backups</code></p>
+            </div>
+            <details>
+              <summary class="disclosure">
+                <span class="row-title">恢复与换机</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>
+              </summary>
+              <div class="subpanel">
+                <div class="row">
+                  <div class="row-copy"><span class="row-title">从备份恢复</span><span class="quiet">预览文件内容和恢复目标。</span></div>
+                  <button class="button" type="button" data-confirm="restore">预览恢复</button>
+                </div>
+                <div class="row">
+                  <div class="row-copy"><span class="row-title">已有数据目录</span><span class="quiet">复制 Hub 数据目录后，在新设备上选用。</span></div>
+                  <button class="button" type="button" data-confirm="location">选用目录</button>
+                </div>
+                <div class="row">
+                  <div class="row-copy"><span class="row-title">加密授权副本</span><span class="quiet" id="account-copy-state">需要迁移账号授权时准备。</span></div>
+                  <button class="button" type="button" data-confirm="accountCopy">准备副本</button>
+                </div>
+                <p class="quiet">Obsidian 原库等外部目录需另外迁移。Craft 原始快照和闪卡专项备份在各模块管理。</p>
+              </div>
+            </details>
+            <details>
+              <summary class="disclosure">
+                <span class="row-title">高级维护</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>
+              </summary>
+              <div class="subpanel">
+                <div class="row">
+                  <div class="row-copy"><span class="row-title">数据库压实</span><span class="quiet" id="compact-state">整理数据库内部空间，保留恢复副本。</span></div>
+                  <button class="button" type="button" data-confirm="compact">检查压实</button>
+                </div>
+                <div class="row">
+                  <div class="row-copy"><span class="row-title">索引诊断</span><span class="quiet" id="index-state">查看搜索索引状态。</span></div>
+                  <button class="button" type="button" data-action="checkIndex">检查索引</button>
+                </div>
+              </div>
+            </details>
+          </div>
+        </section>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="cleanup-dialog" aria-labelledby="cleanup-heading" aria-describedby="cleanup-description">
+    <form method="dialog">
+      <h2 id="cleanup-heading">检查可释放空间</h2>
+      <p class="quiet" id="cleanup-description">选择要清理的项目。这里使用演示文件。</p>
+      <div class="check-list" id="cleanup-list">
+        <label class="check-row" data-cleanup-row="cache">
+          <input type="checkbox" value="cache" name="cleanup">
+          <span class="row-copy"><span class="row-title">阅读离线缓存</span><span class="quiet">清理后可以重新下载。</span></span>
+          <span class="quiet tabular">192 MB</span>
+        </label>
+        <label class="check-row" data-cleanup-row="temporary">
+          <input type="checkbox" value="temporary" name="cleanup">
+          <span class="row-copy"><span class="row-title">过期临时副本</span><span class="quiet">保留近期备份及仍在使用的副本。</span></span>
+          <span class="quiet tabular">126 MB</span>
+        </label>
+        <label class="check-row" data-cleanup-row="orphan">
+          <input type="checkbox" value="orphan" name="cleanup">
+          <span class="row-copy"><span class="row-title">孤立附件缓存</span><span class="quiet">清理已无文档引用的缓存。</span></span>
+          <span class="quiet tabular">86 MB</span>
+        </label>
+      </div>
+      <div class="dialog-actions">
+        <output class="quiet tabular" id="cleanup-estimate">已选 0 MB</output>
+        <button class="button" value="cancel" autofocus>取消</button>
+        <button class="button primary" id="cleanup-apply" value="apply" disabled>清理所选</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-description">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-description" class="quiet"></p>
+      <div class="dialog-actions">
+        <button class="button" value="cancel" autofocus>取消</button>
+        <button class="button primary" id="confirm-apply" value="apply"></button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script>
+    const storageKey = "axis.settings-simplified-demo.v1";
+    const initialState = {
+      cloud: true, syncMode: "auto", syncedAt: "", syncedModules: [],
+      flashcards: true, reading: true, quick: true, skills: true, network: "any",
+      preset: "balanced", direction: "upload",
+      attachments: {
+        upload: { types: ["image", "pdf"], limit: 50 },
+        download: { types: ["image", "pdf"], limit: 30 },
+      },
+      model: "sol", effort: "medium", speed: "standard", parallel: "2",
+      accounts: { codex: true, deepseek: true, vps: false }, memory: true, mcpHub: true, mcpWeb: false,
+      autoBackup: false, interval: "24", copies: "7", backedUpAt: "",
+      cleaned: [], accountCopy: false, compactScheduled: false, indexChecked: false,
+    };
+    const modules = {
+      flashcards: ["闪卡", "248 张 · 09:42 已同步"],
+      reading: ["阅读", "2 项待同步"],
+      quick: ["速记", "今天已写入 12 条"],
+      skills: ["技能", "6 个技能 · 仅手动同步"],
+    };
+    const presets = {
+      balanced: "图片与 PDF 自动上传，大文件按需下载。",
+      text: "自动同步正文，附件按需传输。",
+      offline: "自动上传并下载所有受支持的附件。",
+      custom: "分别设置上传和下载的文件类型及大小上限。",
+    };
+    const networkLabels = { any: "传输网络", unmetered: "仅非计费网络", wifi: "仅非计费 Wi-Fi" };
+    const accountNames = { codex: "Codex", deepseek: "DeepSeek", vps: "云端助手" };
+    const categorySizes = { sources: 3891, attachments: 2560, reading: 615, indexes: 819, copies: 512, other: 2253 };
+    const cleanup = {
+      cache: { category: "reading", size: 192 },
+      temporary: { category: "copies", size: 126 },
+      orphan: { category: "attachments", size: 86 },
+    };
+    const previews = {
+      backup: ["备份预览", "备份 Hub 数据、Craft 原件和附件到 D:\\Hub\\Backups。Obsidian 原库等外部文件需单独迁移。", "模拟备份"],
+      restore: ["恢复预览", "读取示例文件 Hub备份-11-29.hubbackup，恢复到独立目录 D:\\Hub\\Restored。", "模拟恢复"],
+      location: ["选用已有目录", "已识别示例目录 D:\\Hub\\MigratedData。选用后从该目录读取 Hub 数据。", "模拟选用"],
+      accountCopy: ["准备加密授权副本", "换机时可按需导入账号授权。演示使用示例凭据。", "模拟准备"],
+      compact: ["压实数据库", "预计可回收 118 MB。安排后在下次启动时执行，并保留恢复副本。", "模拟安排"],
+    };
+    const byId = (id) => document.getElementById(id);
+    const setText = (id, value) => { byId(id).textContent = value; };
+    const clock = () => new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+    const spaceSize = (size) => size >= 512 ? `${(size / 1024).toFixed(1)} GB` : `${size} MB`;
+    const modelFields = new Set(["model", "effort", "speed", "parallel"]);
+    let state = structuredClone(initialState);
+    let syncTimer = 0;
+    let backupTimer = 0;
+    let toastTimer = 0;
+    let confirmAction = "";
+
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey));
+      if (saved && typeof saved === "object") state = { ...state, ...saved };
+    } catch {
+      // Some embedded previews allow only in-memory interactions.
+    }
+
+    function save() {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(state));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function announce(message) {
+      const toast = byId("toast");
+      clearTimeout(toastTimer);
+      toast.hidden = false;
+      toast.textContent = message;
+      toastTimer = setTimeout(() => { toast.hidden = true; }, 3200);
+    }
+
+    function showPage(page, focusId) {
+      for (const section of document.querySelectorAll(".page")) section.hidden = section.id !== `page-${page}`;
+      for (const button of document.querySelectorAll(".nav [data-page]")) {
+        if (button.dataset.page === page) button.setAttribute("aria-current", "page");
+        else button.removeAttribute("aria-current");
+      }
+      window.scrollTo(0, 0);
+      if (focusId) byId(focusId).focus();
+    }
+
+    function renderSync() {
+      const status = byId("cloud-status");
+      status.textContent = state.cloud ? "已连接" : "未连接";
+      status.classList.toggle("ok", state.cloud);
+      const caption = !state.cloud ? "连接云空间后可开始同步" : state.syncMode === "paused"
+        ? "阿里云 OSS · 本设备已暂停" : `阿里云 OSS · 上次同步 ${state.syncedAt || "09:42"}`;
+      setText("sync-caption", caption);
+      const syncButton = byId("sync-now");
+      const anyModule = Object.keys(modules).some((key) => state[key]);
+      syncButton.disabled = !!syncTimer || !state.cloud || state.syncMode === "paused" || !anyModule;
+      syncButton.querySelector("span").textContent = syncTimer ? "同步中…" : "立即同步";
+      byId("check-connection").disabled = !state.cloud;
+      byId("toggle-connection").disabled = !!syncTimer;
+      setText("toggle-connection", state.cloud ? "断开演示连接" : "连接示例云空间");
+
+      const readingPending = state.reading && !state.syncedModules.includes("reading");
+      for (const entry of document.querySelectorAll("[data-module-status]")) {
+        const key = entry.dataset.moduleStatus;
+        const didSync = state.syncedModules.includes(key);
+        let label = modules[key][1];
+        if (!state[key]) label = "已关闭";
+        else if (state.syncMode === "paused") label = "本设备已暂停";
+        else if (didSync && key === "skills") label = `6 个技能 · ${state.syncedAt} 手动同步`;
+        else if (didSync && key !== "quick") label = `${state.syncedAt} 已同步`;
+        entry.textContent = label;
+        entry.classList.toggle("pending", key === "reading" && readingPending && state.syncMode !== "paused");
+        entry.classList.toggle("ok", didSync && state[key] && state.syncMode !== "paused");
+      }
+      setText("sync-run-result", state.syncedAt
+        ? `${state.syncedAt} · ${state.syncedModules.map((key) => modules[key][0]).join("、")}同步完成`
+        : "09:42 · 闪卡、速记同步完成");
+      byId("sync-run-pending").hidden = !readingPending;
+      setText("network-toggle", networkLabels[state.network]);
+      byId("network-toggle").setAttribute("aria-label", `阅读传输网络，${state.network === "any" ? "不限制网络" : networkLabels[state.network]}`);
+      setText("preset-description", presets[state.preset]);
+      byId("attachment-custom").hidden = state.preset !== "custom";
+      document.querySelector('[data-value="custom"]').setAttribute("aria-expanded", String(state.preset === "custom"));
+      const rules = state.attachments[state.direction];
+      for (const field of document.querySelectorAll("[data-type]")) field.checked = rules.types.includes(field.dataset.type);
+      byId("attachment-limit").value = rules.limit;
+    }
+
+    function renderAI() {
+      const connected = Object.keys(accountNames).filter((name) => state.accounts[name]);
+      setText("accounts-summary", connected.length ? `${connected.map((key) => accountNames[key]).join("、")}已连接` : "暂无连接");
+      for (const button of document.querySelectorAll("[data-account]")) {
+        const name = button.dataset.account;
+        const isConnected = state.accounts[name];
+        const status = document.querySelector(`[data-account-status="${name}"]`);
+        status.textContent = isConnected ? "已连接" : "未连接";
+        status.classList.toggle("ok", isConnected);
+        button.textContent = isConnected ? "断开" : "连接";
+        button.setAttribute("aria-label", `${isConnected ? "断开" : "连接"} ${accountNames[name]} 演示连接`);
+      }
+      const isCodex = state.model !== "deepseek";
+      byId("speed-row").hidden = !isCodex;
+      byId("effort").disabled = !isCodex;
+      byId("effort").value = isCodex ? state.effort : "default";
+      setText("mcp-summary", `2 个已连接 · 当前对话授权 ${Number(state.mcpHub) + Number(state.mcpWeb)} 个`);
+    }
+
+    function renderData() {
+      const sizes = { ...categorySizes };
+      let freed = 0;
+      for (const key of state.cleaned) {
+        sizes[cleanup[key].category] -= cleanup[key].size;
+        freed += cleanup[key].size;
+      }
+      const total = Object.values(sizes).reduce((sum, size) => sum + size, 0);
+      setText("space-total", spaceSize(total));
+      for (const segment of document.querySelectorAll(".usage-bar .part")) segment.style.flexGrow = sizes[segment.dataset.category];
+      for (const row of document.querySelectorAll(".legend .part")) row.querySelector("dd").textContent = spaceSize(sizes[row.dataset.category]);
+      setText("cleanup-summary", freed ? `演示已释放 ${freed} MB` : "先检查可清理项目，再选择要处理的类别。");
+      const schedule = state.interval === "168" ? "每周" : `每 ${state.interval} 小时`;
+      setText("schedule-summary", `${state.autoBackup ? "开启" : "关闭"} · ${schedule} · 保留 ${state.copies} 份`);
+      setText("last-backup", backupTimer ? "正在创建演示备份…" : `${state.backedUpAt || "11 月 29 日 08:30"} · 备份成功`);
+      byId("backup-now").disabled = !!backupTimer;
+      setText("account-copy-state", state.accountCopy ? "演示副本已准备" : "需要迁移账号授权时准备。");
+      setText("compact-state", state.compactScheduled ? "已安排在演示环境下次启动时执行。" : "整理数据库内部空间，保留恢复副本。");
+      setText("index-state", state.indexChecked ? "示例索引正常 · 无待重建任务" : "查看搜索索引状态。");
+    }
+
+    function render() {
+      for (const button of document.querySelectorAll("[data-toggle]")) button.setAttribute("aria-checked", String(state[button.dataset.toggle]));
+      for (const button of document.querySelectorAll("[data-setting]")) button.setAttribute("aria-pressed", String(state[button.dataset.setting] === button.dataset.value));
+      for (const control of document.querySelectorAll("[data-field]")) control.value = state[control.dataset.field];
+      renderSync();
+      renderAI();
+      renderData();
+    }
+
+    function setDisclosure(button, show) {
+      byId(button.getAttribute("aria-controls")).hidden = !show;
+      button.setAttribute("aria-expanded", String(show));
+    }
+
+    function sync() {
+      if (byId("sync-now").disabled) return;
+      const selected = Object.keys(modules).filter((key) => state[key]);
+      syncTimer = setTimeout(() => {
+        syncTimer = 0;
+        state.syncedAt = clock();
+        state.syncedModules = selected;
+        save();
+        render();
+        announce("演示同步完成");
+      }, 680);
+      render();
+    }
+
+    function updateEstimate() {
+      const checked = cleanupSelection();
+      const size = checked.reduce((sum, key) => sum + cleanup[key].size, 0);
+      setText("cleanup-estimate", `已选 ${size} MB`);
+      byId("cleanup-apply").disabled = !size;
+    }
+
+    function cleanupSelection() {
+      return [...document.querySelectorAll('#cleanup-dialog input[name="cleanup"]:checked')].map((field) => field.value);
+    }
+
+    function previewCleanup() {
+      for (const row of document.querySelectorAll("[data-cleanup-row]")) {
+        row.hidden = state.cleaned.includes(row.dataset.cleanupRow);
+        row.querySelector("input").checked = false;
+      }
+      const hasItems = state.cleaned.length < Object.keys(cleanup).length;
+      byId("cleanup-list").hidden = !hasItems;
+      setText("cleanup-description", hasItems ? "选择要清理的项目。这里使用演示文件。" : "暂无可清理的演示文件。");
+      updateEstimate();
+      byId("cleanup-dialog").returnValue = "cancel";
+      byId("cleanup-dialog").showModal();
+    }
+
+    byId("cleanup-dialog").addEventListener("close", (event) => {
+      if (event.currentTarget.returnValue !== "apply") return;
+      const checked = cleanupSelection();
+      const freed = checked.reduce((sum, key) => sum + cleanup[key].size, 0);
+      state.cleaned.push(...checked);
+      save();
+      render();
+      announce(`演示已释放 ${freed} MB`);
+    });
+
+    function openConfirmation(action) {
+      const [title, description, label] = previews[action];
+      confirmAction = action;
+      setText("confirm-title", title);
+      setText("confirm-description", description);
+      setText("confirm-apply", label);
+      byId("confirm-dialog").returnValue = "cancel";
+      byId("confirm-dialog").showModal();
+    }
+
+    byId("confirm-dialog").addEventListener("close", (event) => {
+      if (event.currentTarget.returnValue !== "apply") return;
+      switch (confirmAction) {
+        case "backup":
+          backupTimer = setTimeout(() => {
+            backupTimer = 0;
+            state.backedUpAt = `今天 ${clock()}`;
+            save();
+            render();
+            announce("演示备份已完成");
+          }, 680);
+          break;
+        case "restore":
+          announce("恢复预览已确认，演示恢复完成");
+          break;
+        case "location":
+          announce("已模拟选用已有数据目录");
+          break;
+        case "accountCopy":
+          state.accountCopy = true;
+          announce("演示授权副本已准备");
+          break;
+        case "compact":
+          state.compactScheduled = true;
+          announce("演示压实已安排");
+          break;
+      }
+      save();
+      render();
+    });
+
+    function reset() {
+      clearTimeout(syncTimer);
+      clearTimeout(backupTimer);
+      syncTimer = 0;
+      backupTimer = 0;
+      state = structuredClone(initialState);
+      for (const details of document.querySelectorAll("details[open]")) details.open = false;
+      for (const button of document.querySelectorAll('[aria-expanded="true"][aria-controls]')) setDisclosure(button, false);
+      setText("model-save-state", "模型和推理强度自动保存");
+      save();
+      render();
+      announce("已重置演示数据");
+    }
+
+    const actions = {
+      sync, reset, previewCleanup,
+      checkConnection: () => announce("示例 OSS 连接正常"),
+      toggleConnection: () => {
+        state.cloud = !state.cloud;
+        save();
+        render();
+      },
+      checkIndex: () => {
+        state.indexChecked = true;
+        save();
+        render();
+      },
+    };
+
+    document.addEventListener("click", (event) => {
+      const button = event.target.closest('button[type="button"]');
+      if (!button) return;
+      const { page, focus, setting, value, toggle, action, confirm, account } = button.dataset;
+      if (page) showPage(page, focus);
+      else if (confirm) openConfirmation(confirm);
+      else if (action) actions[action]();
+      else if (setting || toggle || account) {
+        if (setting) state[setting] = value;
+        if (toggle) state[toggle] = !state[toggle];
+        if (account) state.accounts[account] = !state.accounts[account];
+        save();
+        render();
+      } else if (button.hasAttribute("aria-controls")) {
+        setDisclosure(button, button.getAttribute("aria-expanded") !== "true");
+      }
+    });
+
+    document.addEventListener("change", (event) => {
+      const field = event.target;
+      const key = field.dataset.field;
+      const rules = state.attachments[state.direction];
+      if (field.name === "cleanup") {
+        updateEstimate();
+        return;
+      }
+      if (key) state[key] = field.value;
+      else if (field.dataset.type) {
+        const type = field.dataset.type;
+        rules.types = field.checked ? [...rules.types, type] : rules.types.filter((selected) => selected !== type);
+      } else if (field.id === "attachment-limit") {
+        if (!field.reportValidity() || !field.value) {
+          field.value = rules.limit;
+          announce("附件上限需在 1–250 MB，已保留原值");
+          return;
+        }
+        rules.limit = field.valueAsNumber;
+      } else return;
+      const saved = save();
+      if (modelFields.has(key)) setText("model-save-state", saved ? "已保存 · 新对话立即生效" : "已应用到本次演示");
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>
