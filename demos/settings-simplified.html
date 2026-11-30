@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>axis 设置 · 精简版 Demo</title>
+  <title>axis 桌面设置 · 精简版 Demo</title>
   <style>
     :root {
       color-scheme: light;
@@ -44,7 +44,8 @@
     .ok { color: var(--green); }
     .pending { color: var(--amber); }
 
-    .settings { display: grid; grid-template-columns: minmax(154px, 21%) minmax(0, 1fr); }
+    .settings { display: grid; grid-template-columns: minmax(154px, 21%) minmax(526px, 1fr); overflow-x: auto; }
+    .viewport-hint { display: none; }
     .sidebar {
       display: flex;
       flex-direction: column;
@@ -230,23 +231,8 @@
       .attachment-row .row-copy { flex-basis: 100%; }
       .legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
-    @media (max-width: 570px) {
-      .settings { display: block; }
-      .sidebar { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 10px; border-inline-end: 0; border-block-end: 1px solid var(--line); }
-      .brand { margin: 0 2px; }
-      .nav { grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
-      .nav button { justify-content: center; font-size: 12px; padding-inline: 2px; min-height: 36px; }
-      .nav .icon { display: none; }
-      .demo-note { padding: 0; margin: 0; }
-      .workspace { padding: 16px 10px 20px; }
-      .page-heading { margin-bottom: 13px; }
-      .page-heading h1 { font-size: 22px; }
-      .row, .disclosure { gap: 7px; padding-inline: 10px; }
-      .row-lead { gap: 7px; }
-      .row select { max-width: 46%; }
-      .space, .subpanel { padding-inline: 10px; }
-      .cloud-symbol { display: none; }
-      .device-row { flex-wrap: wrap; }
+    @media (max-width: 695px) {
+      .viewport-hint { display: block; padding: 7px 12px; color: var(--muted-text); font-size: 12px; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { transition: none !important; }
@@ -267,7 +253,8 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
   </svg>
 
-  <main class="settings" aria-label="axis 设置演示">
+  <p class="viewport-hint">左右滚动查看桌面布局</p>
+  <main class="settings" aria-label="axis 桌面设置演示">
     <aside class="sidebar">
       <p class="brand"><img src="data:image/png;base64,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" alt="" width="23" height="23">axis <span>设置</span></p>
       <nav class="nav" aria-label="设置分类">
