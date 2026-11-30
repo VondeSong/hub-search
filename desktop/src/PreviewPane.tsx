@@ -211,8 +211,8 @@ export const PreviewPane = memo(function PreviewPane({
   const canOpenSource = canOpenResultSource(selected, spaces, runtimeCapabilities.platform);
   const supportsFavorites = Boolean(selected && selected.provider !== "hub");
   const showMoreMenu = Boolean(journalDate || moreMenuItems || (runtimeCapabilities.platform !== "android" && onTogglePreviewFocus));
-  const titleContent = selected && <>
-    <PreviewTitle agentSource={{result:selected}} key={selected.id} text={resultDisplayTitle(selected)} className={taskPreview ? "preview-dida-heading" : undefined}>
+  const titleContent = (actions?: ReactNode) => selected && <>
+    <PreviewTitle agentSource={{result:selected}} key={selected.id} text={resultDisplayTitle(selected)} className={taskPreview ? "preview-dida-heading" : undefined} actions={actions}>
       {taskPreview && <SharedTaskPreviewStatus result={selected} fallbackStatus={didaStatus}/>}
       {selected.provider === "dida365" && /\[[^\]]+\]\([^)]+\)/.test(didaTitle)
         ? <Suspense fallback={<HighlightedText text={resultDisplayTitle(selected)} terms={selectedMatchTerms} navigable />}>
@@ -227,6 +227,7 @@ export const PreviewPane = memo(function PreviewPane({
       </div>
     )}
   </>;
+  const libraryHeader = (editAction?: ReactNode) => <>{titleContent(editAction)}{contentBefore}</>;
   const libraryUpdated = libraryPaper && formatDate(selected?.modifiedAt);
   const previewHeading = selected ? (
     <PreviewHeading provider={selected.provider} source={<>
@@ -250,7 +251,7 @@ export const PreviewPane = memo(function PreviewPane({
           <button title="上一个预览（Alt+←）" aria-label="上一个预览" disabled={!canGoBack} onClick={() => onNavigatePreviewHistory(-1)}><ArrowLeft size={16} /></button>
           <button title="下一个预览（Alt+→）" aria-label="下一个预览" disabled={!canGoForward} onClick={() => onNavigatePreviewHistory(1)}><ArrowRight size={16} /></button>
           {onTogglePreviewPinned && <button className={`preview-pin ${previewPinned ? "active" : ""}`} title={previewPinned ? "解除固定预览" : "固定预览"} aria-label={previewPinned ? "解除固定预览" : "固定预览"} aria-pressed={previewPinned} onClick={onTogglePreviewPinned}>{previewPinned ? <PinOff size={16} /> : <Pin size={16} />}</button>}
-          {runtimeCapabilities.platform !== "android" && !citation && !isPdfContent(selected.contentType) && (
+          {!libraryPaper && runtimeCapabilities.platform !== "android" && !citation && !isPdfContent(selected.contentType) && (
             <PreviewTocPopover contentRef={contentRef} contentKey={`${selected.id}:${previewMarkdown?.length ?? 0}`} />
           )}
           {runtimeCapabilities.platform !== "android" && onTogglePreviewFocus && (
@@ -309,7 +310,7 @@ export const PreviewPane = memo(function PreviewPane({
             </div>
           </details>}
     </PreviewToolbar>}>
-      {!libraryPaper && titleContent}
+      {!libraryPaper && titleContent()}
     </PreviewHeading>
   ) : null;
   const scrollTopButton = !citation && showScrollTop && (
@@ -336,9 +337,8 @@ export const PreviewPane = memo(function PreviewPane({
                 <span>{selected.libraryName || selected.spaceName || providerName(selected.provider)}</span>
                 {libraryUpdated && <span>更新于 {libraryUpdated}</span>}
               </div>}
-              {libraryPaper && titleContent}
-              {contentBefore}
-              {editTarget ? <PreviewEditableBody key={JSON.stringify(editTarget)} target={editTarget} result={selected} onOpenOriginal={result => openSelectedResult(result, "preview")}>
+              {libraryPaper ? !editTarget && libraryHeader() : contentBefore}
+              {editTarget ? <PreviewEditableBody key={JSON.stringify(editTarget)} target={editTarget} result={selected} renderHeader={libraryPaper ? libraryHeader : undefined} onOpenOriginal={result => openSelectedResult(result, "preview")}>
                 {previewLoading ? <div className="preview-loading"><LoaderCircle className="spin" />正在加载预览…</div> : renderedPreviewMarkdown}
               </PreviewEditableBody> : isPdfContent(selected.contentType) ? <PdfPreviewPanel key={selected.sourceItemId ?? selected.id} selected={selected} query={pdfQuery} page={pdfPreviewPage ?? pdfPreview?.pageNumber ?? selected.pageNumber ?? 1} preview={pdfPreview} loading={previewLoading} error={previewMarkdown} terms={selectedMatchTerms} onPageChange={setPdfPreviewPage}/> : previewLoading ? (
                 <div className="preview-loading"><LoaderCircle className="spin" />正在加载预览…</div>

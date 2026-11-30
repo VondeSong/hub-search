@@ -2,8 +2,9 @@ import { memo, useMemo, useState } from "react";
 import { renderableCraftMarkdown } from "./CraftDisplayMarkdown";
 import { decodeCraftCollection } from "./CraftCollectionData";
 import { CraftCollectionView } from "./CraftCollectionView";
+import { LibraryPreviewDocument } from "./LibraryPreviewDocument";
 export { renderableCraftMarkdown } from "./CraftDisplayMarkdown";
-import { CalendarDays, Check, Copy, FileSpreadsheet, FileText, WrapText } from "lucide-react";
+import { CalendarDays, Check, Copy, FileSpreadsheet, FileSymlink, FileText, WrapText } from "lucide-react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -358,6 +359,7 @@ export type PreviewRendererProps = {
   markdown: string;
   matchTerms: string[];
   hasSectionContext: boolean;
+  libraryLayout?: boolean;
   onOpenLink: (href?: string, title?: string) => void;
 };
 
@@ -369,6 +371,7 @@ export function previewRendererPropsEqual(left: PreviewRendererProps, right: Pre
   return left.markdown === right.markdown
     && sameMatchTerms(left.matchTerms, right.matchTerms)
     && left.hasSectionContext === right.hasSectionContext
+    && left.libraryLayout === right.libraryLayout
     && left.onOpenLink === right.onOpenLink
     && left.selected.provider === right.selected.provider
     && left.selected.spaceId === right.selected.spaceId
@@ -515,7 +518,7 @@ function DidaMetadata({ items }: { items: DidaPreviewMetadata[] }) {
   </header>;
 }
 
-function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionContext, onOpenLink }: PreviewRendererProps) {
+function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionContext, libraryLayout, onOpenLink }: PreviewRendererProps) {
   const selectedProvider = selected.provider;
   const selectedSpaceId = selected.spaceId;
   const selectedDocumentId = selected.documentId;
@@ -587,7 +590,7 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
       }
       if (href?.startsWith("#craft-subpage=")) {
         return <a className="preview-subpage-card" href={href} onClick={(event) => { event.preventDefault(); onOpenLink(href, label); }}>
-          <CraftPageIcon size={22} /><strong>{children}</strong>
+          {libraryLayout ? <FileSymlink className="preview-page-icon" size={22} aria-hidden="true" /> : <CraftPageIcon size={22} />}<strong>{children}</strong>
         </a>;
       }
       return selectedProvider!=="hub" && href && ATTACHMENT_EXTENSIONS.has(extension)
@@ -608,7 +611,7 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
       spaceId={selectedSpaceId}
       documentId={selectedDocumentId}
     />,
-  }), [hasSectionContext, matchTerms, onOpenLink, selectedDocumentId, selectedDocumentTitle, selectedProvider, selectedSpaceId]);
+  }), [hasSectionContext, libraryLayout, matchTerms, onOpenLink, selectedDocumentId, selectedDocumentTitle, selectedProvider, selectedSpaceId]);
 
   const frontmatter = useMemo(() => selectedProvider === "obsidian" ? obsidianFrontmatter(markdown) : null, [markdown, selectedProvider]);
   const didaContent = useMemo(
@@ -619,10 +622,10 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
     () => renderablePreviewMarkdown(selectedProvider, didaContent?.body ?? frontmatter?.body ?? markdown),
     [didaContent, frontmatter, markdown, selectedProvider],
   );
-  const headings = useMemo(() => previewHeadings(content), [content]);
-  return <div className={`preview-document preview-document-${selectedProvider}`}>
+  const headings = useMemo(() => libraryLayout ? [] : previewHeadings(content), [content, libraryLayout]);
+  const body = <div className={`preview-document preview-document-${selectedProvider}`}>
     {didaContent && <DidaMetadata items={didaContent.metadata} />}
-    <PreviewOutline headings={headings} title={selectedDocumentTitle || selected.title} />
+    {!libraryLayout && <PreviewOutline headings={headings} title={selectedDocumentTitle || selected.title} />}
     {frontmatter?.metadata && <details key={selectedDocumentId} className="preview-properties" open={matchTerms.some(term => term.trim() && frontmatter.metadata.toLocaleLowerCase().includes(term.toLocaleLowerCase())) ? true : undefined}><summary>文档属性</summary><ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={REHYPE_PLUGINS} components={components} urlTransform={previewUrlTransform}>{frontmatter.metadata}</ReactMarkdown></details>}
     <ReactMarkdown
     remarkPlugins={remarkPlugins}
@@ -631,6 +634,7 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
     urlTransform={previewUrlTransform}
   >{content}</ReactMarkdown>
   </div>;
+  return libraryLayout ? <LibraryPreviewDocument title={selectedDocumentTitle || selected.title} onOpenSubpage={onOpenLink}>{body}</LibraryPreviewDocument> : body;
 }
 
 export const PreviewRenderer = memo(PreviewRendererComponent, previewRendererPropsEqual);

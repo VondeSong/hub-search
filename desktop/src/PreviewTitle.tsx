@@ -4,11 +4,12 @@ import { writeClipboardText } from "./usePreviewController";
 import "./PreviewTitle.css";
 
 /** Keep the title selectable; copying is a separate action from opening a title link. */
-export function PreviewTitle({ text, children, className, agentSource }: {
+export function PreviewTitle({ text, children, className, agentSource, actions }: {
   text: string;
   agentSource?: object;
   children?: ReactNode;
   className?: string;
+  actions?: ReactNode;
 }) {
   const [state, setState] = useState<"idle" | "copying" | "copied" | "error">("idle");
   const generation = useRef(0);
@@ -38,6 +39,7 @@ export function PreviewTitle({ text, children, className, agentSource }: {
         disabled={!text.trim() || state === "copying"} onClick={() => void copy()}>
         {state === "copied" ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
       </button>
+      {actions}
     </div>
     <span className="preview-title-feedback" role="status" aria-live="polite">
       {state === "copied" ? "标题已复制" : state === "error" ? "复制失败，请重试或选中标题复制。" : ""}

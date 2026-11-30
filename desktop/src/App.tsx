@@ -625,11 +625,11 @@ const { results, searching, resultsCurrent, selectedIndex, setSelectedIndex } = 
     rememberViewedResult(result);
     setLibraryPreview(result);
   }, [rememberViewedResult]);
-  const openLibraryPreviewLink = (href?: string, title?: string) => {
+  const openLibraryPreviewLink = useCallback((href?: string, title?: string) => {
     const subpage = browseSubpage(browsingPreview, href, title);
     if (subpage) previewLibraryResult(subpage);
     else openMarkdownLink(href, title);
-  };
+  }, [browsingPreview, previewLibraryResult, openMarkdownLink]);
 
 
 useEffect(() => {
@@ -832,10 +832,11 @@ useEffect(() => {
         markdown={preview}
         matchTerms={selectedMatchTerms}
         hasSectionContext={selectedHasSectionContext}
-        onOpenLink={openMarkdownLink}
+        libraryLayout={librariesActive}
+        onOpenLink={librariesActive ? openLibraryPreviewLink : openMarkdownLink}
       />
     </Suspense>;
-  }, [openMarkdownLink, preview, previewSelected, selectedHasSectionContext, selectedMatchTerms]);
+  }, [librariesActive, openLibraryPreviewLink, openMarkdownLink, preview, previewSelected, selectedHasSectionContext, selectedMatchTerms]);
 
   const previewJournalDate = desktopSidebarView === "journals" ? journalDateKey(previewSelected) : "";
   const journalPreviewRequest = useRef(0);

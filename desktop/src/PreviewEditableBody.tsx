@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState, useEffect, type ReactNode } from "react";
+import { Pencil } from "lucide-react";
+import { lazy, Suspense, useState, useEffect, useRef, type ReactNode } from "react";
 import { readSource, pendingDraft, type Target } from "./PreviewEditSync";
 import type { SearchResult } from "./SearchTypes";
 
@@ -32,14 +33,17 @@ export function PreviewEditableBody({
   result,
   target,
   onOpenOriginal,
+  renderHeader,
   children,
 }: {
   result: SearchResult;
   target: Target;
   onOpenOriginal: (result: SearchResult) => void;
+  renderHeader?: (editAction?: ReactNode) => ReactNode;
   children: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
+  const editButton = useRef<HTMLButtonElement>(null);
   const { provider, libraryId, documentId, pageId } = target;
   useEffect(() => {
     if (editing) return;
@@ -91,24 +95,32 @@ export function PreviewEditableBody({
   if (!editing)
     return (
       <>
-        <button onClick={() => setEditing(true)}>编辑正文块</button>
+        {renderHeader ? renderHeader(<button ref={editButton} type="button" className="library-paper-edit" title="编辑正文块" aria-label="编辑正文块" onClick={() => setEditing(true)}>
+          <Pencil size={16} aria-hidden="true" />
+        </button>) : <button onClick={() => setEditing(true)}>编辑正文块</button>}
         {children}
       </>
     );
   return (
-    <Suspense fallback={<p>正在打开编辑器…</p>}>
-      <Editor
-        {...target}
-        onOpenOriginal={() =>
-          onOpenOriginal({
-            ...result,
-            libraryId: result.libraryId || result.spaceId,
-            pageId,
-            blockId: pageId,
-          })
-        }
-        onClose={() => setEditing(false)}
-      />
-    </Suspense>
+    <>
+      {renderHeader?.()}
+      <Suspense fallback={<p>正在打开编辑器…</p>}>
+        <Editor
+          {...target}
+          onOpenOriginal={() =>
+            onOpenOriginal({
+              ...result,
+              libraryId: result.libraryId || result.spaceId,
+              pageId,
+              blockId: pageId,
+            })
+          }
+          onClose={() => {
+            setEditing(false);
+            if (renderHeader) requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }));
+          }}
+        />
+      </Suspense>
+    </>
   );
 }
