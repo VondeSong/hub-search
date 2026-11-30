@@ -12,9 +12,10 @@ function panelMaximum(available: number, docked: boolean) {
 // Both edge handles use the same drag lifecycle; resizing never starts an investigation.
 export function useAgentPanelResize(open: boolean, panel: RefObject<HTMLElement | null>, axis: "width" | "height" = "width", extra = false, docked = false) {
   const vertical = axis === "height";
+  const viewportHeight = () => window.innerHeight - (document.querySelector<HTMLElement>(".desktop-app-shell > .footer-bar")?.offsetHeight ?? 0);
   const defaultSize = vertical
-    ? Math.max(320, extra ? Math.round(window.innerHeight / 2) : window.innerHeight - VIEWPORT_GAP)
-    : extra ? 440 : docked && window.innerWidth >= 1024 ? 510 : 460;
+    ? Math.max(320, extra ? Math.round(viewportHeight() / 2) : viewportHeight() - VIEWPORT_GAP)
+    : extra ? 440 : docked ? 492 : 460;
   const storageKey = `hub.agent.${extra ? "extra-" : ""}panel.${axis}.v1`;
   const cssProperty = `--agent-${extra ? "extra-" : ""}panel-${axis}`;
   const readSize = () => {
@@ -26,14 +27,14 @@ export function useAgentPanelResize(open: boolean, panel: RefObject<HTMLElement 
     return null;
   };
   const [preferredWidth, setPreferredWidth] = useState<number | null>(readSize);
-  const [availableSize, setAvailableSize] = useState(() => vertical ? window.innerHeight : window.innerWidth);
+  const [availableSize, setAvailableSize] = useState(() => vertical ? viewportHeight() : window.innerWidth);
   const maximum = panelMaximum(availableSize, docked && !vertical);
   const finishDrag = useRef<(() => void) | null>(null);
   const minimum = vertical ? Math.min(320, maximum) : MIN_WIDTH;
   const width = clamp(preferredWidth ?? defaultSize, maximum, minimum);
   const dock = () => panel.current?.ownerDocument.body;
   const availableWidth = (element: HTMLElement) => {
-    if (vertical) return window.innerHeight;
+    if (vertical) return viewportHeight();
     const style = getComputedStyle(element);
     return element.clientWidth - (parseFloat(style.paddingInlineStart) || 0) - (parseFloat(style.paddingInlineEnd) || 0);
   };

@@ -462,14 +462,14 @@ details[open] > summary > .agent-detail-caret { transform:rotate(180deg); }
 
 /* v142 reference shell, conversation and composer. */
 @font-face {
-  font-family: Inter;
+  font-family: "Agent Inter";
   src: url("./assets/fonts/inter-latin.woff2") format("woff2");
   font-style: normal;
   font-weight: 400 700;
   font-display: swap;
 }
 @font-face {
-  font-family: "JetBrains Mono";
+  font-family: "Agent JetBrains Mono";
   src: url("./assets/fonts/jetbrains-mono-latin.woff2") format("woff2");
   font-style: normal;
   font-weight: 400 500;
@@ -486,8 +486,8 @@ details[open] > summary > .agent-detail-caret { transform:rotate(180deg); }
   --agent-chat-border: #e7e6e2;
   --agent-chat-amber: #a44b09;
   --agent-chat-rose: #a51234;
-  --agent-chat-font: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --agent-chat-mono: "JetBrains Mono", "SF Mono", ui-monospace, monospace;
+  --agent-chat-font: "Agent Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --agent-chat-mono: "Agent JetBrains Mono", "SF Mono", ui-monospace, monospace;
   --agent-chat-popover-shadow: 0 12px 32px -4px rgba(26,25,24,.11), 0 0 0 1px rgba(26,25,24,.06);
   --agent-chat-window-shadow: 0 20px 50px -10px rgba(26,25,24,.16), 0 0 0 1px rgba(26,25,24,.07);
   background: var(--agent-chat-canvas);
@@ -495,12 +495,30 @@ details[open] > summary > .agent-detail-caret { transform:rotate(180deg); }
   border-radius: 16px;
   box-shadow: var(--agent-chat-window-shadow);
 }
+html:not([data-runtime-platform="android"]) .agent-panel {
+  --agent-chat-canvas: var(--hub-paper);
+  --agent-chat-subtle: #f4f5f7;
+  --agent-chat-hover: #eff1f4;
+  --agent-chat-ink: var(--hub-text-primary);
+  --agent-chat-secondary: var(--hub-text-secondary);
+  --agent-chat-muted: var(--hub-text-tertiary);
+  --agent-chat-border: #e6e8ee;
+  --agent-chat-font: var(--hub-font-sans);
+  --agent-chat-mono: var(--hub-font-mono);
+}
 .agent-panel .agent-panel-header {
   grid-template-columns: max-content minmax(0, 1fr) max-content;
   min-height: 48px; padding: 0 12px; gap: 8px;
   border-block-end: 1px solid var(--agent-chat-border);
   background: color-mix(in srgb, var(--agent-chat-canvas) 90%, transparent);
   backdrop-filter: blur(18px) saturate(160%);
+}
+html:not([data-runtime-platform="android"]) .agent-panel .agent-panel-header {
+  min-height: 44px;
+  height: 44px;
+  padding: 0 12px;
+  border-block-end: 0.5px solid rgba(15, 23, 42, .08);
+  background: rgba(255, 255, 255, .92);
 }
 .agent-panel-header :is(.agent-header-start,.agent-header-end) > button,
 .agent-header-start > .agent-dialogue-details > summary {
@@ -522,6 +540,9 @@ details[open] > summary > .agent-detail-caret { transform:rotate(180deg); }
   justify-self: center; border-radius: 8px; background: transparent; font-size: 12px;
 }
 .agent-panel button.agent-chat-title { display: block; max-width: 80%; font-weight: 600; }
+html:not([data-runtime-platform="android"]) .agent-panel button.agent-chat-title {
+  max-width: 100%; min-height: 0; padding: 4px 8px; border: 0; font-size: 13px;
+}
 .agent-panel .agent-chat-title > span { display: block; overflow: hidden; text-overflow: ellipsis; }
 .agent-panel button.agent-chat-title:hover:not(:disabled) { background: var(--agent-chat-hover); }
 .agent-panel input.agent-chat-title { border-color: color-mix(in srgb, var(--agent-chat-ink) 25%, transparent); background: var(--agent-chat-surface); }
@@ -723,6 +744,10 @@ details[open] > summary > .agent-detail-caret { transform:rotate(180deg); }
   box-shadow: 0 8px 28px -6px rgba(28,25,23,.07), 0 2px 6px -1px rgba(28,25,23,.035), 0 0 0 1px rgba(28,25,23,.06);
 }
 .agent-panel .agent-body .agent-composer:focus-within { border-color: color-mix(in srgb, var(--agent-chat-ink) 25%, transparent); }
+html:not([data-runtime-platform="android"]) .agent-panel .agent-body .agent-composer {
+  border-width: 0.5px;
+  box-shadow: 0 2px 12px -2px rgba(15, 23, 42, .05), 0 0 0 .5px rgba(15, 23, 42, .08);
+}
 .agent-panel .agent-composer .agent-composer-materials:not(:empty) { margin: 0; padding: 10px 12px 8px; border-block-end: 1px solid var(--agent-chat-border); }
 .agent-composer-alert {
   display: flex; flex: none; align-items: start; justify-content: space-between; gap: 8px; margin-block-end: 8px;
@@ -741,6 +766,9 @@ details[open] > summary > .agent-detail-caret { transform:rotate(180deg); }
 .agent-panel .agent-composer .agent-question { margin: 0; padding: 10px 14px 4px; }
 .agent-panel .agent-composer .agent-question:has(> textarea) { display: block; line-height: 24px; }
 .agent-panel .agent-composer .agent-question textarea { min-height: 0; padding: 0; resize: none; background: transparent; font-size: 13.5px; line-height: 1.625; }
+html:not([data-runtime-platform="android"]) .agent-panel .agent-question textarea {
+  border: 0; border-radius: 0; color: var(--agent-chat-ink); font: 13.5px/1.625 var(--agent-chat-font);
+}
 .agent-panel .agent-composer .agent-question textarea::placeholder { color: var(--agent-chat-muted); opacity: 1; }
 .agent-composer-tag-tools {
   display:flex; align-items:flex-start; flex-wrap:wrap; gap:4px 8px; min-width:0; padding:8px 12px 5px;
@@ -860,6 +888,9 @@ details[open] > summary > .agent-detail-caret { transform:rotate(180deg); }
 }
 .agent-panel .agent-composer :is(.agent-scope-trigger,.agent-memory-trigger,.agent-model-controls > details > summary) { height: 28px; min-height: 28px; border-radius: 8px; font-size: 11.5px; }
 .agent-panel .agent-composer :is(.agent-add-menu > summary,.agent-skill-shortcut,.agent-scope-trigger,.agent-memory-trigger) { color: var(--agent-chat-secondary); }
+html:not([data-runtime-platform="android"]) .agent-panel .agent-composer :is(.agent-add-menu > summary,.agent-skill-shortcut,.agent-memory-trigger) {
+  height: 28px; min-height: 28px;
+}
 .agent-panel .agent-composer .agent-memory-trigger > span { font-size: inherit; }
 .agent-panel .agent-composer .agent-memory-trigger > svg { width: 14px; height: 14px; }
 .agent-panel .agent-model-controls img.agent-model-brand { flex: none; width: 14px; height: 14px; border-radius: 3px; }
@@ -872,6 +903,9 @@ details[open] > summary > .agent-detail-caret { transform:rotate(180deg); }
   background: var(--agent-chat-ink); color: var(--agent-chat-surface);
 }
 .agent-panel .agent-composer .agent-send:disabled { opacity: .25; }
+html:not([data-runtime-platform="android"]) .agent-panel .agent-composer .agent-send:disabled {
+  opacity: 1; border-radius: 9999px; background: var(--agent-chat-subtle); color: var(--agent-chat-muted);
+}
 .agent-panel .agent-composer .agent-send:hover:not(:disabled) { opacity: .9; }
 .agent-scope-backdrop { position: absolute; inset: 0; z-index: 20; background: rgba(0,0,0,.25); backdrop-filter: blur(18px) saturate(160%); }
 .agent-panel .agent-composer .agent-add-content.agent-add-materials {

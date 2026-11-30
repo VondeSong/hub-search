@@ -176,19 +176,19 @@ describe("Phase 1 preview & split integration", () => {
       left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700, x: 0, y: 0, toJSON: () => ({}),
     });
     resizer.getBoundingClientRect = () => ({
-      left: 454, top: 0, right: 460, bottom: 700, width: 6, height: 700, x: 454, y: 0, toJSON: () => ({}),
+      left: 300, top: 0, right: 305, bottom: 700, width: 5, height: 700, x: 300, y: 0, toJSON: () => ({}),
     });
     expect(resizer).not.toBeNull();
-    expect(resizer.getAttribute("aria-valuenow")).toBe("54");
+    expect(resizer.getAttribute("aria-valuenow")).toBe("70");
 
-    // Real pointer drag moves reader width from 54% to 62%
+    // Drag from the divider's trailing edge, reserving its 5px hit area.
     await act(async () => {
-      resizer.dispatchEvent(new MouseEvent("pointerdown", { clientX: 456, bubbles: true }));
-      window.dispatchEvent(new MouseEvent("pointermove", { clientX: 376, bubbles: true }));
-      window.dispatchEvent(new MouseEvent("pointerup", { clientX: 376, bubbles: true }));
+      resizer.dispatchEvent(new MouseEvent("pointerdown", { clientX: 302, bubbles: true }));
+      window.dispatchEvent(new MouseEvent("pointermove", { clientX: 382, bubbles: true }));
+      window.dispatchEvent(new MouseEvent("pointerup", { clientX: 382, bubbles: true }));
     });
     expect(resizer.getAttribute("aria-valuenow")).toBe("62");
-    expect(window.localStorage.getItem("hub.library-browse.reader-percent.v1")).toBe("62");
+    expect(window.localStorage.getItem("hub.library-browse.reader-percent.v1")).toBe("61.5");
 
     // Off-center single click inside the 6px hit zone must NOT shift width
     resizer.getBoundingClientRect = () => ({
@@ -199,27 +199,27 @@ describe("Phase 1 preview & split integration", () => {
       window.dispatchEvent(new MouseEvent("pointerup", { clientX: 375, bubbles: true }));
     });
     expect(resizer.getAttribute("aria-valuenow")).toBe("62");
-    expect(window.localStorage.getItem("hub.library-browse.reader-percent.v1")).toBe("62");
+    expect(window.localStorage.getItem("hub.library-browse.reader-percent.v1")).toBe("61.5");
 
-    // Off-center double click resets back to default 54%
+    // Off-center double click resets the balance to the prototype default.
     await act(async () => {
       resizer.dispatchEvent(new MouseEvent("pointerdown", { clientX: 375, bubbles: true }));
       window.dispatchEvent(new MouseEvent("pointerup", { clientX: 375, bubbles: true }));
       resizer.dispatchEvent(new MouseEvent("dblclick", { clientX: 375, bubbles: true }));
     });
-    expect(resizer.getAttribute("aria-valuenow")).toBe("54");
-    expect(window.localStorage.getItem("hub.library-browse.reader-percent.v1")).toBe("54");
+    expect(resizer.getAttribute("aria-valuenow")).toBe("70");
+    expect(window.localStorage.getItem("hub.library-browse.reader-percent.v1")).toBe("70");
 
     await act(async () => {
       resizer.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
     });
-    expect(resizer.getAttribute("aria-valuenow")).toBe("56");
-    expect(window.localStorage.getItem("hub.library-browse.reader-percent.v1")).toBe("56");
+    expect(resizer.getAttribute("aria-valuenow")).toBe("72");
+    expect(window.localStorage.getItem("hub.library-browse.reader-percent.v1")).toBe("72");
 
     await act(async () => {
       resizer.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     });
-    expect(resizer.getAttribute("aria-valuenow")).toBe("54");
+    expect(resizer.getAttribute("aria-valuenow")).toBe("70");
 
     await act(async () => {
       browser.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

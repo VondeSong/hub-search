@@ -167,7 +167,7 @@ export function DesktopAppLayout(props: AppLayoutProps) {
             readingNavigation: readingLayout && readingPanelExpanded ? <aside className="reading-context-navigation" id="reading-context-navigation"><CollectionNavigation libraries={desktopSidebarProps.spaces} /></aside> : undefined,
             onToggleReadingNavigation: readingLayout ? toggleReadingPanel : undefined,
             readingNavigationExpanded: readingLayout ? readingPanelExpanded : undefined,
-            navigationResizer: librariesLayout || (readingLayout && readingPanelExpanded && panelExpanded) ? <div className="context-sidebar-resizer" role="separator"
+            navigationResizer: librariesLayout || (readingLayout && readingPanelExpanded) ? <div className="context-sidebar-resizer" role="separator"
               aria-label={readingLayout ? "调整阅读导航宽度" : "调整资料库导航宽度"} aria-orientation="vertical" tabIndex={0}
               aria-valuemin={sidebarWidthMin} aria-valuemax={sidebarWidthMax} aria-valuenow={sidebarWidth}
               title={readingLayout ? "拖动调整阅读导航宽度；双击恢复默认" : "拖动调整资料库导航宽度；双击恢复默认"}

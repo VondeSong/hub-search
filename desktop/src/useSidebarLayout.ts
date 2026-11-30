@@ -49,6 +49,8 @@ export function useSidebarLayout(view?: string) {
   const dockLayout = useSyncExternalStore(subscribeToAgentDockLayout, readAgentDockLayout);
   const agentDocked = dockLayout !== "undocked";
   const [dockOverride, setDockOverride] = useState(false);
+  const [readingOpen, setReadingOpen] = useState(true);
+  const [readingDockOpen, setReadingDockOpen] = useState(false);
   const autoCollapsed = !dockOverride && agentDocked && (dockLayout === "narrow" || MULTI_COLUMN_VIEWS.has(view ?? ""));
   const mode = autoCollapsed ? "focus" : savedMode;
   const [narrow, setNarrow] = useState(() => window.matchMedia?.("(max-width: 1000px)").matches ?? false);
@@ -116,7 +118,12 @@ export function useSidebarLayout(view?: string) {
     } else changeMode(mode === "focus" ? "standard" : "focus");
   }, [agentDocked, changeMode, mode, narrow]);
   const togglePanel = useCallback(() => toggleNavigation("global"), [toggleNavigation]);
-  const toggleReadingPanel = useCallback(() => toggleNavigation("reading"), [toggleNavigation]);
+  const toggleReadingPanel = useCallback(() => {
+    if (narrow) toggleNavigation("reading");
+    else if (agentDocked) setReadingDockOpen(open => !open);
+    else setReadingOpen(open => !open);
+  }, [agentDocked, narrow, toggleNavigation]);
+  useEffect(() => { if (!agentDocked) setReadingDockOpen(false); }, [agentDocked]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === "\\") {
@@ -163,7 +170,7 @@ export function useSidebarLayout(view?: string) {
   return {
     mode, drawerOpen: drawer === "global", togglePanel,
     panelExpanded: narrow ? drawer === "global" : mode !== "focus",
-    readingPanelExpanded: narrow ? drawer === "reading" : mode !== "focus",
+    readingPanelExpanded: narrow ? drawer === "reading" : agentDocked ? readingDockOpen : readingOpen,
     toggleReadingPanel,
     collapsePanel: () => narrow ? setDrawer(null) : changeMode("focus"),
     sidebarWidth,

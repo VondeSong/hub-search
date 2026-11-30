@@ -11,7 +11,7 @@ export type LibraryTopic = { id: string; name: string; items: LibraryReference[]
 export type LibraryBrowseState = {
   position?: { libraryId: string; folderId: string; documentId?: string };
   preview?: SearchResult;
-  mode?: "tree" | "columns";
+  mode?: "tree" | "cards" | "columns";
   readerOpen?: boolean;
   navigationOpen?: boolean;
   expansion?: Record<string, boolean>;
@@ -75,7 +75,7 @@ export function loadLibraryBrowseState(): LibraryBrowseState {
     position: object(value.position) && typeof value.position.libraryId === "string" && typeof value.position.folderId === "string"
       ? { libraryId: value.position.libraryId, folderId: value.position.folderId, documentId: typeof value.position.documentId === "string" ? value.position.documentId : undefined } : undefined,
     preview: isBrowseResult(value.preview) ? value.preview : undefined,
-    mode: value.mode === "columns" ? "columns" : "tree",
+    mode: value.mode === "columns" || value.mode === "cards" ? value.mode : "tree",
     readerOpen: value.readerOpen !== false, navigationOpen: value.navigationOpen !== false,
     expansion: booleans(value.expansion), openRoots: booleans(value.openRoots), positions: strings(value.positions), previews,
     scroll: object(value.scroll) ? Object.fromEntries(Object.entries(value.scroll).flatMap(([key, v]) =>

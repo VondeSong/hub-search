@@ -123,7 +123,7 @@ export function DesktopSearchFilters({
   >
     <div className="search-filter-heading">
       <strong id="desktop-search-filter-title">筛选条件</strong>
-      {filtered ? <button type="button" className="search-filter-reset" onClick={reset}>重置全部</button> : <kbd>Ctrl+Shift+F</kbd>}
+      {filtered ? <button type="button" className="search-filter-reset" onClick={reset}>重置全部</button> : <span className="search-filter-shortcut">Ctrl+Shift+F</span>}
     </div>
     <div className="search-filter-section" role="group" aria-label="匹配范围">
       <span>匹配范围</span>

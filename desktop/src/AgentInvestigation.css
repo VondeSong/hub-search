@@ -577,6 +577,45 @@ body > .agent-panel-resizer[data-agent-docked=true] { top:0; bottom:0; right:cal
 .agent-panel-height-resizer::before { content:""; position:absolute; inset:3px calc(50% - 24px); height:2px; border-radius:2px; background:transparent; }
 .agent-panel-height-resizer:is(:hover,:focus-visible)::before, body.resizing-agent-panel-height .agent-panel-height-resizer::before { background:var(--hub-accent); }
 .agent-panel-height-resizer:focus-visible { outline:2px solid var(--hub-accent); outline-offset:2px; }
+html:not([data-runtime-platform="android"]) body {
+  --agent-statusbar-height: 26px;
+}
+html:not([data-runtime-platform="android"]) body:has(> .agent-panel[data-agent-docked=true]:not([hidden])) {
+  background: var(--hub-canvas);
+}
+html:not([data-runtime-platform="android"]) body:has(> .agent-panel[data-agent-docked=true]:not([hidden])) .desktop-app-shell > .footer-bar {
+  position: fixed;
+  inset: auto 0 0;
+}
+html:not([data-runtime-platform="android"]) body > .agent-panel.agent-investigation {
+  border: 0.5px solid var(--hub-hairline-strong);
+  background: var(--hub-paper);
+  box-shadow: var(--hub-modal-shadow);
+}
+html:not([data-runtime-platform="android"]) body > .agent-panel:not([data-agent-docked=true]) {
+  bottom: calc(12px + var(--agent-statusbar-height));
+  max-height: calc(100dvh - 24px - var(--agent-statusbar-height));
+}
+html:not([data-runtime-platform="android"]) body > .agent-panel[data-agent-docked=true] {
+  inset: 8px calc(var(--agent-slot-offset) + 10px) calc(8px + var(--agent-statusbar-height)) auto;
+  width: max(0px, calc(var(--agent-slot-width) - 14px));
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .035), 0 8px 24px -8px rgba(15, 23, 42, .06);
+}
+html:not([data-runtime-platform="android"]) body > .agent-panel-resizer:not([data-agent-docked=true], [hidden]) {
+  top: calc(100dvh - var(--agent-slot-height) - var(--agent-statusbar-height) + 4px);
+  bottom: calc(28px + var(--agent-statusbar-height));
+}
+html:not([data-runtime-platform="android"]) body > .agent-panel-height-resizer:not([hidden]) {
+  top: calc(100dvh - var(--agent-slot-height) - var(--agent-statusbar-height) - 16px);
+}
+@media (max-width: 920px) {
+  html:not([data-runtime-platform="android"]) body:has(> .agent-panel[data-agent-docked=true]:not([hidden])) > #root { width: 100%; }
+  html:not([data-runtime-platform="android"]) body > .agent-panel[data-agent-docked=true]:not([data-agent-extra]) {
+    right: 8px;
+    width: max(0px, calc(var(--agent-slot-width) - 16px));
+  }
+}
 body.resizing-agent-panel-height * { cursor:row-resize !important; user-select:none !important; }
 .agent-panel .agent-conversation-wrap { min-height:0; }
 .agent-panel .agent-body { overflow:visible; }

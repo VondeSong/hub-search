@@ -3,16 +3,17 @@ import type { MouseEventHandler, ReactNode, Ref } from "react";
 export { PreviewTitle } from "./PreviewTitle";
 
 /** Shared reading surface for search, tasks, and collected items. */
-export function PreviewFrame({ children, className = "", label, cardRef, onMouseDown, empty }: {
+export function PreviewFrame({ children, className = "", label, cardRef, onMouseDown, empty, toolbar }: {
   children?: ReactNode;
   className?: string;
   label?: string;
   cardRef?: Ref<HTMLElement>;
   onMouseDown?: MouseEventHandler<HTMLElement>;
   empty?: ReactNode;
+  toolbar?: ReactNode;
 }) {
   return <aside className={`preview-pane ${className}`} aria-label={label} onMouseDown={onMouseDown}>
-    {empty ?? <article className="preview-card" ref={cardRef}>{children}</article>}
+    {empty ?? <>{toolbar}<article className="preview-card" ref={cardRef}>{children}</article></>}
   </aside>;
 }
 

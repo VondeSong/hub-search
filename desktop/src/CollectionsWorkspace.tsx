@@ -81,7 +81,6 @@ const MIN_READING_PANEL = 300;
 const MAX_PREVIEW_WIDTH = 1600;
 const PREVIEW_DIVIDER_WIDTH = 10;
 const DEFAULT_BROWSE_WIDTH = 356;
-const READING_STAGE_PADDING = 20;
 const readingStatusShortcuts: Record<string,string> = { "1": "unread", "2": "in_progress", "3": "read" };
 const readingLayouts = [
   { id: "list", label: "精简阅读流（双栏分屏）", icon: LayoutList },
@@ -195,9 +194,9 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   const previewWidthRef=useRef(previewWidth);
   const resizeCleanup=useRef<(()=>void)|null>(null);
   const compactControls=runtimeCapabilities.mobile||(bodyWidth>0&&bodyWidth<700);
-  const compactPreview=runtimeCapabilities.mobile||(bodyWidth>0&&bodyWidth<MIN_READING_PANEL*2+PREVIEW_DIVIDER_WIDTH+READING_STAGE_PADDING);
-  const maximumPreviewWidth=bodyWidth>0?Math.min(MAX_PREVIEW_WIDTH,Math.max(MIN_READING_PANEL,bodyWidth-READING_STAGE_PADDING-MIN_READING_PANEL-PREVIEW_DIVIDER_WIDTH)):MAX_PREVIEW_WIDTH;
-  const defaultReaderWidth=bodyWidth>0?bodyWidth-READING_STAGE_PADDING-DEFAULT_BROWSE_WIDTH-PREVIEW_DIVIDER_WIDTH:DEFAULT_PREVIEW_WIDTH;
+  const compactPreview=runtimeCapabilities.mobile||(bodyWidth>0&&bodyWidth<MIN_READING_PANEL*2+PREVIEW_DIVIDER_WIDTH);
+  const maximumPreviewWidth=bodyWidth>0?Math.min(MAX_PREVIEW_WIDTH,Math.max(MIN_READING_PANEL,bodyWidth-MIN_READING_PANEL-PREVIEW_DIVIDER_WIDTH)):MAX_PREVIEW_WIDTH;
+  const defaultReaderWidth=bodyWidth>0?bodyWidth-DEFAULT_BROWSE_WIDTH-PREVIEW_DIVIDER_WIDTH:DEFAULT_PREVIEW_WIDTH;
   const effectivePreviewWidth=Math.min(maximumPreviewWidth,Math.max(MIN_READING_PANEL,previewWidth||defaultReaderWidth));
   const useSplitReading=!compactPreview&&view.layout==="list"&&!view.attentionOnly;
   useEffect(()=>{
@@ -880,7 +879,12 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
     <header className="task-workspace-header collection-header" onMouseDown={e=>{if(!(e.target as HTMLElement).closest("button, input, select, textarea, a, summary, details, [role=button]"))shellHeader?.onMouseDown(e);}}>
       <div className="task-source-chips" role="group" aria-label="阅读来源">
         {!runtimeCapabilities.mobile&&toggleReadingNavigation&&<button className="task-icon-button workspace-panel-toggle" aria-label="切换侧边栏" aria-expanded={shellHeader?.readingNavigationExpanded} onClick={toggleReadingNavigation}><PanelLeft size={16}/></button>}
-        <strong className="reading-window-title">阅读</strong>
+        {shellHeader?.readingNavigationExpanded === false ? <div className="reading-inline-scopes" role="group" aria-label="阅读状态">
+          {([["all", "全部"], ["unread", "待读"], ["in_progress", "进行中"], ["read", "已读"]] as const).map(([scope, label]) => (
+            <button type="button" key={scope} aria-pressed={activeEntry.kind === "builtin" && activeEntry.id === scope}
+              onClick={() => selectView(scope)}>{label}</button>
+          ))}
+        </div> : <strong className="reading-window-title">阅读</strong>}
         <div className="reading-source-segment">
         <button className={`task-source-chip ${view.source==="all"?"active":""}`} aria-pressed={view.source==="all"} onClick={()=>changeView({source:"all"})}><Layers size={12}/><span>全部</span><strong>{pageState ? activeTotal.toLocaleString("en-US") : "…"}</strong></button>
         {sources.map(s=>{const Icon=readingSourceIcons[s.id];return <button key={s.id} className={`task-source-chip collection-chip-${s.id} ${view.source===s.id?"active":""}`} aria-pressed={view.source===s.id} onClick={()=>changeView({source:s.id})}><Icon size={12}/><span>{readingSourceLabel(s.id)}</span><strong>{pageState?.sources ? s.count.toLocaleString("en-US") : "…"}</strong></button>;})}

@@ -56,6 +56,7 @@ function loadPreviewWideText(): boolean {
 }
 
 export type PreviewPaneProps = {
+  libraryLayout?: boolean;
   className?: string;
   label?: string;
   onClose?: () => void;
@@ -105,6 +106,7 @@ export type PreviewPaneProps = {
 };
 
 export const PreviewPane = memo(function PreviewPane({
+  libraryLayout = false,
   className,
   label,
   onClose,
@@ -197,108 +199,115 @@ export const PreviewPane = memo(function PreviewPane({
   const themedDocument = runtimeCapabilities.platform !== "android" && !isPdfContent(selected?.contentType) && !pdfPreview && !ocrImagePreview && !taskPreview && !!renderedPreviewMarkdown;
   const canOpenSource = canOpenResultSource(selected, spaces, runtimeCapabilities.platform);
   const supportsFavorites = Boolean(selected && selected.provider !== "hub");
+  const libraryPaper = libraryLayout && runtimeCapabilities.desktop;
   const showMoreMenu = Boolean(journalDate || moreMenuItems || (runtimeCapabilities.platform !== "android" && onTogglePreviewFocus));
+  const titleContent = selected && <>
+    <PreviewTitle agentSource={{result:selected}} key={selected.id} text={resultDisplayTitle(selected)} className={taskPreview ? "preview-dida-heading" : undefined}>
+      {taskPreview && <SharedTaskPreviewStatus result={selected} fallbackStatus={didaStatus}/>}
+      {selected.provider === "dida365" && /\[[^\]]+\]\([^)]+\)/.test(didaTitle)
+        ? <Suspense fallback={<HighlightedText text={resultDisplayTitle(selected)} terms={selectedMatchTerms} navigable />}>
+          <LazyPreviewTaskTitle markdown={didaTitle} terms={selectedMatchTerms} onOpenLink={onOpenLink} />
+        </Suspense>
+        : <HighlightedText text={resultDisplayTitle(selected)} terms={selectedMatchTerms} navigable />}
+    </PreviewTitle>
+    {selectedSectionTitle && (
+      <div className="preview-section-title">
+        <span>{resultSectionLabel(selected)}</span>
+        <HighlightedText text={selectedSectionTitle} terms={selectedMatchTerms} navigable />
+      </div>
+    )}
+  </>;
+  const previewHeading = selected ? (
+    <PreviewHeading provider={selected.provider} source={<>
+          <span className={`provider-badge ${selected.provider}`}>{providerName(selected.provider)}</span>
+          <span className="preview-path">{selected.spaceName} / {selected.path}{selected.sourceTitle && <span> / {selected.sourceTitle}</span>}{(isPdfContent(selected.contentType)?pdfPreviewPage??pdfPreview?.pageNumber??selected.pageNumber:selected.pageNumber) && <span> / 第 {isPdfContent(selected.contentType)?pdfPreviewPage??pdfPreview?.pageNumber??selected.pageNumber:selected.pageNumber} 页</span>}</span>
+    </>} actions={<PreviewToolbar
+      copied={copiedResultId === selected.id} onCopy={copySelectedLink}
+      copyTitle={isPdfContent(selected.contentType)?"复制本机 PDF 当前页链接":selected.provider==="hub"?"复制内容":undefined}
+      onClose={onClose}
+      openTitle={selected.provider==="hub"?`在${selected.contentType==="reading"?"阅读":"闪卡"}中打开`:runtimeCapabilities.platform === "android" && selected.provider === "craft" ? "在浏览器中打开 Craft" : `在 ${providerName(selected.provider)} 中打开`}
+      openDisabled={!canOpenSource} onOpen={() => openSelectedResult(selected, "preview")}
+    >
+          <button className="mobile-preview-back" title="返回结果列表" onClick={onCloseMobilePreview}><ChevronLeft size={20} /><span>返回</span></button>
+          {runtimeCapabilities.mobile && mobileDock && <span className="mobile-reader-location"><strong>{selected.libraryName || selected.spaceName}</strong><small title={selected.path}>{selected.path}</small></span>}
+          {runtimeCapabilities.mobile && mobileDock && <MobileReaderFontButton/>}
+          {previewMatchCount > 0 && <>
+            <span className="match-counter" aria-label={`第 ${previewMatchIndex + 1} 个命中，共 ${previewMatchCount} 个`}>{previewMatchIndex + 1}/{previewMatchCount}</span>
+            <button title="上一个命中" aria-label="上一个命中" onClick={() => navigatePreviewMatch(-1)}><ChevronUp size={16} /></button>
+            <button title="下一个命中" aria-label="下一个命中" onClick={() => navigatePreviewMatch(1)}><ChevronDown size={16} /></button>
+          </>}
+          <button title="上一个预览（Alt+←）" aria-label="上一个预览" disabled={!canGoBack} onClick={() => onNavigatePreviewHistory(-1)}><ArrowLeft size={16} /></button>
+          <button title="下一个预览（Alt+→）" aria-label="下一个预览" disabled={!canGoForward} onClick={() => onNavigatePreviewHistory(1)}><ArrowRight size={16} /></button>
+          {onTogglePreviewPinned && <button className={`preview-pin ${previewPinned ? "active" : ""}`} title={previewPinned ? "解除固定预览" : "固定预览"} aria-label={previewPinned ? "解除固定预览" : "固定预览"} aria-pressed={previewPinned} onClick={onTogglePreviewPinned}>{previewPinned ? <PinOff size={16} /> : <Pin size={16} />}</button>}
+          {runtimeCapabilities.platform !== "android" && !citation && !isPdfContent(selected.contentType) && (
+            <PreviewTocPopover contentRef={contentRef} contentKey={`${selected.id}:${previewMarkdown?.length ?? 0}`} />
+          )}
+          {runtimeCapabilities.platform !== "android" && onTogglePreviewFocus && (
+            <button
+              type="button"
+              className={`preview-focus-btn${previewFocusMode ? " active" : ""}`}
+              title={previewFocusMode ? "退出专注阅读（Esc）" : "全宽专注阅读"}
+              aria-label={previewFocusMode ? "退出专注阅读" : "全宽专注阅读"}
+              aria-pressed={previewFocusMode}
+              onClick={onTogglePreviewFocus}
+            >
+              {previewFocusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+            </button>
+          )}
+          {supportsFavorites && onToggleFavorite && (
+            <button
+              type="button"
+              className={`preview-favorite-btn${isFavorite ? " active" : ""}`}
+              title={isFavorite ? "取消收藏本页" : "收藏本页"}
+              aria-label={isFavorite ? "取消收藏本页" : "收藏本页"}
+              aria-pressed={isFavorite}
+              onClick={() => {
+                try {
+                  onToggleFavorite(selected);
+                } catch (reason) {
+                  const detail = reason instanceof Error ? reason.message : String(reason);
+                  onNotify?.(`收藏操作失败：${detail}`, "error");
+                }
+              }}
+            >
+              <Star size={15} fill={isFavorite ? "currentColor" : "none"} />
+            </button>
+          )}
+          {toolbarActions}
+          {runtimeCapabilities.desktop && selected.provider !== "hub" && <Suspense fallback={null}><LazyAgentInvestigation result={selected} compact onPreviewCitation={showCitation} /></Suspense>}
+          {showMoreMenu && <details className="preview-more-menu" onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector("summary")?.focus();
+            }
+          }}>
+            <summary title="更多预览操作" aria-label="更多预览操作"><MoreHorizontal size={18} /></summary>
+            <div>
+              {journalDate && <>
+                <button disabled={!canNavigateJournalOlder} onClick={() => onNavigateJournalDate?.(1)}><ChevronLeft size={16} /><span>较早的日志</span></button>
+                <button disabled={!canNavigateJournalNewer} onClick={() => onNavigateJournalDate?.(-1)}><ChevronRight size={16} /><span>较新的日志</span><small>{journalDate}</small></button>
+              </>}
+              {moreMenuItems}
+              {runtimeCapabilities.platform !== "android" && onTogglePreviewFocus && (
+                <button type="button" aria-pressed={wideText} onClick={toggleWideText}>
+                  {wideText ? <Check size={14} /> : null}
+                  <span>宽松行宽</span>
+                </button>
+              )}
+            </div>
+          </details>}
+    </PreviewToolbar>}>
+      {!libraryPaper && titleContent}
+    </PreviewHeading>
+  ) : null;
   return (
-    <PreviewFrame className={`${className || ""}${citation ? " preview-citation-active" : ""}${themedDocument && previewTheme.theme === "craft" ? " preview-theme-craft" : ""}${runtimeCapabilities.platform !== "android" && wideText ? " preview-wide-text" : ""}`} label={label} cardRef={previewCard} empty={!selected ? <div className="preview-placeholder">选择一个结果以预览完整页面</div> : undefined} onMouseDown={(event) => {
+    <PreviewFrame toolbar={libraryPaper ? previewHeading : undefined} className={`${className || ""}${citation ? " preview-citation-active" : ""}${themedDocument && previewTheme.theme === "craft" ? " preview-theme-craft" : ""}${runtimeCapabilities.platform !== "android" && wideText ? " preview-wide-text" : ""}${libraryPaper ? " preview-library-paper" : ""}`} label={label} cardRef={previewCard} empty={!selected ? <div className="preview-placeholder">选择一个结果以预览完整页面</div> : undefined} onMouseDown={(event) => {
       if (event.target === event.currentTarget) startWindowDrag(event);
     }}>
       {selected && (
         <>
-            <PreviewHeading provider={selected.provider} source={<>
-                  <span className={`provider-badge ${selected.provider}`}>{providerName(selected.provider)}</span>
-                  <span className="preview-path">{selected.spaceName} / {selected.path}{selected.sourceTitle && <span> / {selected.sourceTitle}</span>}{(isPdfContent(selected.contentType)?pdfPreviewPage??pdfPreview?.pageNumber??selected.pageNumber:selected.pageNumber) && <span> / 第 {isPdfContent(selected.contentType)?pdfPreviewPage??pdfPreview?.pageNumber??selected.pageNumber:selected.pageNumber} 页</span>}</span>
-            </>} actions={<PreviewToolbar
-              copied={copiedResultId === selected.id} onCopy={copySelectedLink}
-              copyTitle={isPdfContent(selected.contentType)?"复制本机 PDF 当前页链接":selected.provider==="hub"?"复制内容":undefined}
-              onClose={onClose}
-              openTitle={selected.provider==="hub"?`在${selected.contentType==="reading"?"阅读":"闪卡"}中打开`:runtimeCapabilities.platform === "android" && selected.provider === "craft" ? "在浏览器中打开 Craft" : `在 ${providerName(selected.provider)} 中打开`}
-              openDisabled={!canOpenSource} onOpen={() => openSelectedResult(selected, "preview")}
-            >
-                  <button className="mobile-preview-back" title="返回结果列表" onClick={onCloseMobilePreview}><ChevronLeft size={20} /><span>返回</span></button>
-                  {runtimeCapabilities.mobile && mobileDock && <span className="mobile-reader-location"><strong>{selected.libraryName || selected.spaceName}</strong><small title={selected.path}>{selected.path}</small></span>}
-                  {runtimeCapabilities.mobile && mobileDock && <MobileReaderFontButton/>}
-                  {previewMatchCount > 0 && <>
-                    <span className="match-counter" aria-label={`第 ${previewMatchIndex + 1} 个命中，共 ${previewMatchCount} 个`}>{previewMatchIndex + 1}/{previewMatchCount}</span>
-                    <button title="上一个命中" aria-label="上一个命中" onClick={() => navigatePreviewMatch(-1)}><ChevronUp size={16} /></button>
-                    <button title="下一个命中" aria-label="下一个命中" onClick={() => navigatePreviewMatch(1)}><ChevronDown size={16} /></button>
-                  </>}
-                  <button title="上一个预览（Alt+←）" aria-label="上一个预览" disabled={!canGoBack} onClick={() => onNavigatePreviewHistory(-1)}><ArrowLeft size={16} /></button>
-                  <button title="下一个预览（Alt+→）" aria-label="下一个预览" disabled={!canGoForward} onClick={() => onNavigatePreviewHistory(1)}><ArrowRight size={16} /></button>
-                  {onTogglePreviewPinned && <button className={`preview-pin ${previewPinned ? "active" : ""}`} title={previewPinned ? "解除固定预览" : "固定预览"} aria-label={previewPinned ? "解除固定预览" : "固定预览"} aria-pressed={previewPinned} onClick={onTogglePreviewPinned}>{previewPinned ? <PinOff size={16} /> : <Pin size={16} />}</button>}
-                  {runtimeCapabilities.platform !== "android" && !citation && !isPdfContent(selected.contentType) && (
-                    <PreviewTocPopover contentRef={contentRef} contentKey={`${selected.id}:${previewMarkdown?.length ?? 0}`} />
-                  )}
-                  {runtimeCapabilities.platform !== "android" && onTogglePreviewFocus && (
-                    <button
-                      type="button"
-                      className={`preview-focus-btn${previewFocusMode ? " active" : ""}`}
-                      title={previewFocusMode ? "退出专注阅读（Esc）" : "全宽专注阅读"}
-                      aria-label={previewFocusMode ? "退出专注阅读" : "全宽专注阅读"}
-                      aria-pressed={previewFocusMode}
-                      onClick={onTogglePreviewFocus}
-                    >
-                      {previewFocusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-                    </button>
-                  )}
-                  {supportsFavorites && onToggleFavorite && (
-                    <button
-                      type="button"
-                      className={`preview-favorite-btn${isFavorite ? " active" : ""}`}
-                      title={isFavorite ? "取消收藏本页" : "收藏本页"}
-                      aria-label={isFavorite ? "取消收藏本页" : "收藏本页"}
-                      aria-pressed={isFavorite}
-                      onClick={() => {
-                        try {
-                          onToggleFavorite(selected);
-                        } catch (reason) {
-                          const detail = reason instanceof Error ? reason.message : String(reason);
-                          onNotify?.(`收藏操作失败：${detail}`, "error");
-                        }
-                      }}
-                    >
-                      <Star size={15} fill={isFavorite ? "currentColor" : "none"} />
-                    </button>
-                  )}
-                  {toolbarActions}
-                  {runtimeCapabilities.desktop && selected.provider !== "hub" && <Suspense fallback={null}><LazyAgentInvestigation result={selected} compact onPreviewCitation={showCitation} /></Suspense>}
-                  {showMoreMenu && <details className="preview-more-menu" onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      event.stopPropagation();
-                      event.currentTarget.open = false;
-                      event.currentTarget.querySelector("summary")?.focus();
-                    }
-                  }}>
-                    <summary title="更多预览操作" aria-label="更多预览操作"><MoreHorizontal size={18} /></summary>
-                    <div>
-                      {journalDate && <>
-                        <button disabled={!canNavigateJournalOlder} onClick={() => onNavigateJournalDate?.(1)}><ChevronLeft size={16} /><span>较早的日志</span></button>
-                        <button disabled={!canNavigateJournalNewer} onClick={() => onNavigateJournalDate?.(-1)}><ChevronRight size={16} /><span>较新的日志</span><small>{journalDate}</small></button>
-                      </>}
-                      {moreMenuItems}
-                      {runtimeCapabilities.platform !== "android" && onTogglePreviewFocus && (
-                        <button type="button" aria-pressed={wideText} onClick={toggleWideText}>
-                          {wideText ? <Check size={14} /> : null}
-                          <span>宽松行宽</span>
-                        </button>
-                      )}
-                    </div>
-                  </details>}
-            </PreviewToolbar>}>
-              <PreviewTitle agentSource={{result:selected}} key={selected.id} text={resultDisplayTitle(selected)} className={taskPreview ? "preview-dida-heading" : undefined}>
-                {taskPreview && <SharedTaskPreviewStatus result={selected} fallbackStatus={didaStatus}/>}
-                {selected.provider === "dida365" && /\[[^\]]+\]\([^)]+\)/.test(didaTitle)
-                  ? <Suspense fallback={<HighlightedText text={resultDisplayTitle(selected)} terms={selectedMatchTerms} navigable />}>
-                    <LazyPreviewTaskTitle markdown={didaTitle} terms={selectedMatchTerms} onOpenLink={onOpenLink} />
-                  </Suspense>
-                  : <HighlightedText text={resultDisplayTitle(selected)} terms={selectedMatchTerms} navigable />}
-              </PreviewTitle>
-              {selectedSectionTitle && (
-                <div className="preview-section-title">
-                  <span>{resultSectionLabel(selected)}</span>
-                  <HighlightedText text={selectedSectionTitle} terms={selectedMatchTerms} navigable />
-                </div>
-              )}
-            </PreviewHeading>
+            {!libraryPaper && previewHeading}
             {themedDocument && !citation && <PreviewThemePicker {...previewTheme} sourceLayout={selected.provider === "craft"} />}
             <div className="preview-content" ref={contentRef} onScroll={(event) => {
               const content = event.currentTarget;
@@ -306,6 +315,7 @@ export const PreviewPane = memo(function PreviewPane({
             }}>
               {citation && <AgentCitationPreview value={{...citation,onReturn:()=>{showCitation(null);citation.onReturn();}}}/> }
               <div hidden={!!citation}>
+              {libraryPaper && titleContent}
               {contentBefore}
               {editTarget ? <PreviewEditableBody key={JSON.stringify(editTarget)} target={editTarget} result={selected} onOpenOriginal={result => openSelectedResult(result, "preview")}>
                 {previewLoading ? <div className="preview-loading"><LoaderCircle className="spin" />正在加载预览…</div> : renderedPreviewMarkdown}

@@ -1169,16 +1169,16 @@ it("remembers a dragged reading preview width and keeps both panels within the a
   try {
     await mount(); await act(async () => container.querySelector<HTMLElement>(".collection-row")!.click());
     const divider = container.querySelector<HTMLElement>('[aria-label="调整阅读预览宽度"]')!;
-    expect(divider.getAttribute("aria-valuenow")).toBe("714");
+    expect(divider.getAttribute("aria-valuenow")).toBe("734");
     await act(async () => divider.dispatchEvent(readingPointer("pointerdown", 600)));
     await act(async () => window.dispatchEvent(readingPointer("pointermove", 500)));
-    expect(divider.getAttribute("aria-valuenow")).toBe("770");
+    expect(divider.getAttribute("aria-valuenow")).toBe("790");
     await act(async () => window.dispatchEvent(readingPointer("pointerup", 500)));
-    expect(localStorage.getItem("hub.collection.preview-width-v1")).toBe("770");
+    expect(localStorage.getItem("hub.collection.preview-width-v1")).toBe("790");
     expect(document.body.classList.contains("resizing-reading-preview")).toBe(false);
     await act(async () => root.render(null)); await mount();
     await act(async () => container.querySelector<HTMLElement>(".collection-row")!.click());
-    expect(container.querySelector('[aria-label="调整阅读预览宽度"]')?.getAttribute("aria-valuenow")).toBe("770");
+    expect(container.querySelector('[aria-label="调整阅读预览宽度"]')?.getAttribute("aria-valuenow")).toBe("790");
   } finally { measure.mockRestore(); }
 });
 it("adjusts the reading divider with the keyboard and clamps an oversized saved width", async () => {
@@ -1189,12 +1189,12 @@ it("adjusts the reading divider with the keyboard and clamps an oversized saved 
     await mount(); await act(async () => container.querySelector<HTMLElement>(".collection-row")!.click());
     const divider = container.querySelector<HTMLElement>('[aria-label="调整阅读预览宽度"]')!;
     const key = async (key: string, shiftKey = false) => act(async () => divider.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true })));
-    expect(divider.getAttribute("aria-valuenow")).toBe("670");
+    expect(divider.getAttribute("aria-valuenow")).toBe("690");
     await key("Home"); expect(divider.getAttribute("aria-valuenow")).toBe("300");
     await key("ArrowLeft"); expect(divider.getAttribute("aria-valuenow")).toBe("316");
     await key("ArrowLeft", true); expect(divider.getAttribute("aria-valuenow")).toBe("356");
-    await key("End"); expect(divider.getAttribute("aria-valuenow")).toBe("670");
-    await key("Enter"); expect(divider.getAttribute("aria-valuenow")).toBe("614");
+    await key("End"); expect(divider.getAttribute("aria-valuenow")).toBe("690");
+    await key("Enter"); expect(divider.getAttribute("aria-valuenow")).toBe("634");
     expect(localStorage.getItem("hub.collection.preview-width-v1")).toBeNull();
   } finally { measure.mockRestore(); }
 });

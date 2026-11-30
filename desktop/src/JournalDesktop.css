@@ -278,6 +278,7 @@ html:not([data-theme="dark"],[data-theme="black"],[data-theme="sage"]) .journal-
 .desktop-app-shell .journal-desktop .journal-toolbar-shell {
   border-bottom: 0;
   background: var(--hub-titlebar-vibrancy);
+  font-size: 13.5px;
 }
 html:not([data-runtime-platform="android"]) .desktop-app-shell .journal-desktop .journal-toolbar-top {
   height: 37.125px;

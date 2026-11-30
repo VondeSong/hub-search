@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowLeft, ArrowUp, BookOpen, ChevronDown, ChevronRight, Columns3, FileText, Folder, FolderTree, Layers, PanelLeft, PanelRight, Plus, RotateCw, Search, Star, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, BookOpen, ChevronDown, ChevronRight, Columns3, FileText, Folder, FolderTree, Layers, MoreHorizontal, PanelLeft, PanelRight, Plus, RotateCw, Search, Star, X } from "lucide-react";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { LibraryIcon } from "./LibraryIcon";
 import { providerName } from "./ProviderLabels";
@@ -165,7 +165,7 @@ export function LibraryBrowse({
   const [openRoots, setOpenRoots] = useState<Record<string, boolean>>(savedView.openRoots ?? {});
   const [navigationOpen, setNavigationOpen] = useState(savedView.navigationOpen ?? true);
   const [readerOpen, setReaderOpen] = useState(savedView.readerOpen ?? true);
-  const [mode, setMode] = useState<"tree" | "columns">(savedView.mode ?? "tree");
+  const [mode, setMode] = useState<NonNullable<LibraryBrowseState["mode"]>>(savedView.mode ?? "tree");
   const [showFavorites, setShowFavorites] = useState(false);
   const [topics, setTopics] = useState<LibraryTopic[]>(loadLibraryTopics);
   const [activeTopicId, setActiveTopicId] = useState("");
@@ -184,7 +184,7 @@ export function LibraryBrowse({
   const bodyRef = useRef<HTMLDivElement>(null);
   const readerSplit = useSplitPanePercent({
     storageKey: "hub.library-browse.reader-percent.v1",
-    defaultPercent: 54,
+    defaultPercent: 70,
     minPercent: 30,
     maxPercent: 72,
     containerRef: bodyRef,
@@ -363,7 +363,7 @@ export function LibraryBrowse({
     <div>{topics.map(topic => <button key={topic.id} className="library-browser-text-button"
       aria-pressed={topic.items.some(item => referenceKey(item) === referenceKey(entry))}
       onClick={() => toggleTopic(topic.id, entry)}>{topic.name}</button>)}
-      <button className="library-browser-text-button" onClick={() => { setTopicEditor({ name: "" }); setTopicError(""); }}><Plus size={13} />新建专题</button>
+      <button className="library-browser-text-button" onClick={() => { setNavigationOpen(true); setTopicEditor({ name: "" }); setTopicError(""); }}><Plus size={13} />新建专题</button>
     </div>
   </details>;
   const folderActions = (item: LibrarySummary, folder: FolderNode) => {
@@ -446,6 +446,21 @@ export function LibraryBrowse({
       : topicActions({ kind: "document", result })}
     </div>;
 
+  const directoryRowMenu = (label: string, actions: ReactNode) => <details className="library-browser-row-menu"
+    onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+    }}
+    onKeyDown={event => {
+      if (event.key !== "Escape" || !event.currentTarget.open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.open = false;
+      event.currentTarget.querySelector("summary")?.focus();
+    }}>
+    <summary aria-label={`更多操作 ${label}`} title="更多操作"><MoreHorizontal size={13.5} /></summary>
+    {actions}
+  </details>;
+
   function folderRows(parent: string, nextFolder?: string) {
     if (!tree || !library) return null;
     const folders = tree.children.get(parent) ?? [];
@@ -455,18 +470,18 @@ export function LibraryBrowse({
     const folderKey = JSON.stringify(["folders", library.id, parent]);
     const folderLimit = limits[folderKey] ?? 100;
     return <>
-      {folders.filter((folder,index) => index < folderLimit || folder.id === nextFolder).map(folder => <div key={folder.id}><button className="library-browser-row" title={folder.name}
+      {folders.filter((folder,index) => index < folderLimit || folder.id === nextFolder).map(folder => <div className={inColumns ? undefined : "library-browser-directory-item"} key={folder.id}><button className="library-browser-row" title={folder.name}
         aria-current={folder.id === nextFolder ? "location" : undefined} onClick={() => enterFolder(library.id, folder.id)}>
-        {loaded?.contents?.pageFolders?.[folder.id] ? <FileText size={17} /> : <Folder size={17} />}<span>{folder.name}</span><ChevronRight size={14} />
-      </button>{!inColumns && folderActions(library, folder)}</div>)}
+        {loaded?.contents?.pageFolders?.[folder.id] ? <FileText size={17} /> : <Folder size={17} />}<span>{folder.name}{mode === "cards" && <small>目录</small>}</span><ChevronRight size={14} />
+      </button>{!inColumns && directoryRowMenu(folder.name, folderActions(library, folder))}</div>)}
       {folders.length > folderLimit && <button className="library-browser-text-button" onClick={() => setLimits(current => ({ ...current, [folderKey]: folderLimit + 100 }))}>显示更多目录</button>}
       {documents.filter((document, index) => index < limit || (selected?.libraryId === library.id && resultLocationKey(selected) === document.id)).map(document =>
-        <div className={inColumns ? undefined : "library-browser-result"} key={JSON.stringify([document.nodeId, document.id])}>
+        <div className={inColumns ? undefined : "library-browser-result library-browser-directory-item"} key={JSON.stringify([document.nodeId, document.id])}>
         <button className="library-browser-row" title={document.path}
           aria-current={selected?.libraryId === library.id && resultLocationKey(selected) === document.id && (!document.nodeId || selected.entityKey === rootResult(library, document).entityKey) ? "true" : undefined}
           onClick={() => openPreview(rootResult(library, document))}>
-          <FileText size={17} /><span>{document.title}<small>{document.folderId && !tree.nodes.has(document.folderId) ? "目录位置未知" : document.path}</small></span>
-        </button>{!inColumns && documentActions(rootResult(library, document))}</div>)}
+          <FileText size={17} /><span>{document.title}{document.folderId && !tree.nodes.has(document.folderId) ? <small>目录位置未知</small> : mode === "cards" && <small>{document.path}</small>}</span>
+        </button>{!inColumns && directoryRowMenu(document.title, documentActions(rootResult(library, document)))}</div>)}
       {documents.length > limit && <button className="library-browser-text-button" onClick={() => setLimits(current => ({ ...current, [key]: limit + 100 }))}>显示更多文档</button>}
       {!folders.length && !documents.length && !loaded?.contents?.folderNotices?.[parent] && <p className="library-browser-hint" role="status">此目录暂时没有可浏览的内容。</p>}
       {loaded?.contents?.folderNotices?.[parent] && <p className="library-browser-hint" role="status">{loaded.contents.folderNotices[parent]}</p>}
@@ -496,7 +511,31 @@ export function LibraryBrowse({
     : library && tree ? (tree.children.get(folderId)?.length ?? 0) + (tree.pages.get(folderId)?.length ?? 0) + (!folderId ? tree.unresolved.length : 0)
       : library ? undefined : allDocuments.length;
 
-  return <div className={`library-browser${focusMode && preview && readerOpen ? " library-focus-mode" : ""}`} data-hub-keyboard-scope onKeyDown={event => {
+  const isAndroid = typeof document !== "undefined" && document.documentElement.dataset.runtimePlatform === "android";
+  const compactDirectory = Boolean(!isAndroid && library && !navigationOpen && mode !== "columns" && !showFavorites && !activeTopic);
+  const directorySearch = <form className="library-browser-field library-browser-search" onSubmit={event => {
+    event.preventDefault();
+    setQuery(input.trim());
+  }}>
+    <Search size={16} /><input aria-label={library ? "在当前目录搜索" : "搜索全部库"} placeholder={library ? "搜索当前范围…" : "搜索全部库…"}
+      value={input} onChange={event => {
+        setShowFavorites(false);
+        setActiveTopicId("");
+        setInput(event.target.value);
+        if (!event.target.value.trim()) setQuery("");
+      }} />
+    {input && <button type="button" className="library-browser-icon" aria-label="清除目录搜索" onClick={clearSearch}><X size={15} /></button>}
+  </form>;
+  const navigationToggle = <button className="library-browser-icon library-browser-nav-toggle" aria-expanded={navigationOpen}
+    aria-label={navigationOpen ? "收起库结构" : "展开库结构"} title={navigationOpen ? "收起库结构" : "展开库结构"}
+    onClick={() => setNavigationOpen(value => !value)}><PanelLeft size={17} /></button>;
+  const scopePicker = library && <select aria-label="搜索范围" value={scope} onChange={event => setScope(event.target.value as typeof scope)}>
+    <option value="library">当前库</option>
+    <option value="subtree">当前位置及下级</option>
+    <option value="folder">仅当前位置</option>
+  </select>;
+
+  return <div className={`library-browser${compactDirectory ? " library-compact-directory" : ""}${mode === "cards" ? " library-card-view" : ""}${focusMode && preview && readerOpen ? " library-focus-mode" : ""}`} data-hub-keyboard-scope onKeyDown={event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
       event.preventDefault(); event.stopPropagation();
       event.currentTarget.querySelector<HTMLInputElement>(".library-browser-search input")?.focus();
@@ -595,23 +634,11 @@ export function LibraryBrowse({
     </aside>}
     {navigationOpen && header?.navigationResizer}
     <div className="library-browser-main">
+      {!compactDirectory && <>
       <header className="library-browser-header" onMouseDown={header?.onMouseDown}>
-        <button className="library-browser-icon library-browser-nav-toggle" aria-expanded={navigationOpen}
-          aria-label={navigationOpen ? "收起库结构" : "展开库结构"} title={navigationOpen ? "收起库结构" : "展开库结构"}
-          onClick={() => setNavigationOpen(value => !value)}><PanelLeft size={17} /></button>
+        {navigationToggle}
         <div className="library-browser-title"><strong>资料库</strong><ChevronRight size={13} /><span title={library?.name}>{library?.name ?? "全部库"}</span></div>
-        <form className="library-browser-field library-browser-search" onSubmit={event => {
-          event.preventDefault(); setQuery(input.trim());
-        }}>
-          <Search size={16} /><input aria-label={library ? "在当前目录搜索" : "搜索全部库"} placeholder={library ? "搜索当前范围…" : "搜索全部库…"}
-            value={input} onChange={event => {
-              setShowFavorites(false);
-              setActiveTopicId("");
-              setInput(event.target.value);
-              if (!event.target.value.trim()) setQuery("");
-            }} />
-          {input && <button type="button" className="library-browser-icon" aria-label="清除目录搜索" onClick={clearSearch}><X size={15} /></button>}
-        </form>
+        {directorySearch}
         {onExit && <button className="library-browser-exit" onClick={onExit} aria-label="返回全部内容" title="返回全部内容"><ArrowLeft size={15} /><span>返回全部内容</span></button>}
         {header?.actions}
       </header>
@@ -623,22 +650,19 @@ export function LibraryBrowse({
             <button title={folder.name} onClick={() => library && move(library.id, folder.id)}>{folder.name}</button>
           </span>)}
         </nav>
-        {library && <label>搜索范围<select aria-label="搜索范围" value={scope}
-          onChange={event => setScope(event.target.value as typeof scope)}>
-          <option value="library">当前库</option>
-          <option value="subtree">当前位置及下级</option>
-          <option value="folder">仅当前位置</option>
-        </select></label>}
+        {scopePicker && <label>搜索范围{scopePicker}</label>}
       </div>
       <div className="library-browser-toolbar">
         <div role="group" aria-label="浏览方式">
           <button aria-pressed={mode === "tree"} onClick={() => setMode("tree")}><FolderTree size={15} />目录树</button>
+          {!isAndroid && <button aria-pressed={mode === "cards"} onClick={() => setMode("cards")}>卡片</button>}
           <button aria-pressed={mode === "columns"} onClick={() => setMode("columns")}><Columns3 size={15} />分栏浏览</button>
         </div>
         {rootDocument && subpageLibrary && <button className="library-browser-text-button" onClick={() => onPreview(rootResult(subpageLibrary, rootDocument))}>返回文档首页</button>}
         {inColumns && <button className="library-browser-icon" aria-label={readerOpen ? "收起阅读区" : "显示阅读区"}
           aria-pressed={readerOpen} onClick={() => setReaderOpen(value => !value)}><PanelRight size={16} /></button>}
       </div>
+      </>}
       <div
         ref={bodyRef}
         className={`library-browser-body${inColumns ? " library-browser-column-mode" : ""}${preview && readerOpen ? " library-browser-reading" : ""}`}
@@ -655,13 +679,38 @@ export function LibraryBrowse({
               {folderRows(folder.id, trail[index]?.id)}
             </section>)}
         </div> : <section className="library-browser-list" aria-label="当前目录内容" ref={listPane} onScroll={event => rememberScroll("list", event.currentTarget.scrollTop)}>
-          <header><div><h2 title={locationName}>{query ? "搜索结果" : activeTopic?.name ?? (showFavorites ? "收藏" : locationName)}</h2>
+          {compactDirectory ? <header className="library-compact-directory-head" onMouseDown={event => {
+            if (!(event.target as Element).closest("details")) header?.onMouseDown(event);
+          }}>
+            <div>
+              {navigationToggle}
+              <h2 title={locationName}>{query ? "搜索结果" : locationName}</h2>
+              {count !== undefined && <span className="library-compact-directory-count">{count}</span>}
+              <div className="library-compact-directory-layout" role="group" aria-label="浏览方式">
+                <button type="button" onClick={() => setMode("tree")} aria-pressed={mode === "tree"}>层级</button>
+                <button type="button" onClick={() => setMode("cards")} aria-pressed={mode === "cards"}>卡片</button>
+                <button type="button" onClick={() => setMode("columns")} aria-pressed="false">分栏</button>
+              </div>
+              <details className="library-compact-directory-menu">
+                <summary aria-label="目录浏览选项"><MoreHorizontal size={13.5} /></summary>
+                <div>
+                  <label>搜索范围{scopePicker}</label>
+                  <button type="button" onClick={up}>返回上级</button>
+                  <button type="button" onClick={() => setReaderOpen(value => !value)}>{readerOpen ? "收起阅读区" : "显示阅读区"}</button>
+                  {rootDocument && subpageLibrary && <button type="button" onClick={() => onPreview(rootResult(subpageLibrary, rootDocument))}>返回文档首页</button>}
+                  {onExit && <button type="button" onClick={onExit}>返回全部内容</button>}
+                  {header?.actions}
+                </div>
+              </details>
+            </div>
+            {directorySearch}
+          </header> : <header><div><h2 title={locationName}>{query ? "搜索结果" : activeTopic?.name ?? (showFavorites ? "收藏" : locationName)}</h2>
             {count !== undefined && <p>{count}{query && count === 100 ? "+" : ""} 项内容</p>}</div>
             <button className="library-browser-icon" aria-label={readerOpen ? "收起阅读区" : "显示阅读区"}
               aria-pressed={readerOpen} onClick={() => setReaderOpen(value => !value)}><PanelRight size={16} /></button>
-          </header>
+          </header>}
           {activeTopic && <button className="library-browser-text-button" onClick={() => setTopicEditor({id: activeTopic.id, name: activeTopic.name})}>重命名专题</button>}
-          {library && !query && !showFavorites && <button className="library-browser-up" onClick={up}><ArrowUp size={14} />返回上级</button>}
+          {library && !compactDirectory && !query && !showFavorites && <button className="library-browser-up" onClick={up}><ArrowUp size={14} />返回上级</button>}
           {locationStatus}
           <div className="library-browser-list-items">
             {query ? <>
@@ -701,7 +750,7 @@ export function LibraryBrowse({
           />
         )}
         <section className="library-browser-reader desktop-workspace" aria-label="阅读区" hidden={!readerOpen}>
-          <div className="library-browser-reader-toolbar"><BookOpen size={15} /><span>{selected?.title || "文档预览"}</span></div>
+          <div className="library-browser-reader-toolbar"><BookOpen size={13.5} /><span>{selected?.title || "文档预览"}</span></div>
           {(selected && libraryIds.includes(selected.libraryId) ? preview : undefined) ?? <div className="library-browser-reader-empty">
             <BookOpen size={25} /><h2>尚未选择文档</h2><p>从{inColumns ? "分栏" : "列表"}中选一篇文档，在这里预览。</p>
           </div>}

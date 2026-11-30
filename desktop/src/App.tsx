@@ -1648,7 +1648,7 @@ useEffect(() => {
       onExit={() => selectDesktopSidebarView("home")}
       focusMode={previewFocusMode}
       onExitFocusMode={() => setPreviewFocusMode(false)}
-      preview={browsingPreview && <PreviewPane {...workspaceProps.previewPaneProps} label="文档预览" onClose={() => setLibraryPreview(undefined)} />}
+      preview={browsingPreview && <PreviewPane {...workspaceProps.previewPaneProps} libraryLayout label="文档预览" onClose={() => setLibraryPreview(undefined)} />}
     /> : insightsActive ? <Suspense fallback={<div className="workspace-lazy-loading">正在打开洞察…</div>}>{isMobileLayout && !advancedInsights ? <LazyMobileInsights advanced={()=>pushMobileRoute("insight-tools")} openTask={id=>{window.history.pushState({hubMobileRoute:"tasks",hubInsightTask:id},"");applyMobileRoute("tasks");}}/> : <LazyInsightsWorkspace
       libraries={spaces}
       initialInsightId={pendingInsightId || undefined}

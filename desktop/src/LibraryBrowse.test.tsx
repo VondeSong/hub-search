@@ -380,11 +380,17 @@ it("persists a real topic reference and view state without writing to any source
   const button=(label:string)=>Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(item=>item.getAttribute("aria-label")===label || item.textContent===label)!;
   try {
     await act(async()=>root.render(<LibraryBrowse libraries={[library]} position={{libraryId:"vault",folderId:""}} onPosition={vi.fn()} onPreview={vi.fn()} onClosePreview={vi.fn()}/>));
+    await act(async()=>button("卡片").click());
+    expect(container.querySelector(".library-card-view .library-browser-result button small")?.textContent).toBeTruthy();
+    await act(async()=>button("目录树").click());
     await act(async()=>button("新建专题").click());
     const input=container.querySelector<HTMLInputElement>('[aria-label="专题名称"]')!;
     await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"验收资料");input.dispatchEvent(new Event("input",{bubbles:true}));});
     await act(async()=>container.querySelector(".library-browser-topic-editor")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
-    const add=Array.from(container.querySelectorAll<HTMLButtonElement>(".library-browser-result .library-browser-topic-menu button")).find(item=>item.textContent==="验收资料")!;
+    const row = container.querySelector(".library-browser-directory-item.library-browser-result")!;
+    await act(async()=>row.querySelector<HTMLElement>(".library-browser-row-menu > summary")!.click());
+    await act(async()=>row.querySelector<HTMLElement>(".library-browser-topic-menu > summary")!.click());
+    const add=Array.from(row.querySelectorAll<HTMLButtonElement>(".library-browser-topic-menu button")).find(item=>item.textContent==="验收资料")!;
     await act(async()=>add.click());
     const saved=JSON.parse(profile.get(LIBRARY_TOPICS_KEY)!);
     expect(saved[0].items[0]).toEqual(expect.objectContaining({kind:"document",result:expect.objectContaining({libraryId:"vault"})}));
