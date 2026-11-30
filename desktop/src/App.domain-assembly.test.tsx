@@ -256,8 +256,11 @@ it("keeps search focused when starting a query from mobile history", async () =>
     const history = [...host.querySelectorAll<HTMLButtonElement>(".bw-three button")].find(button => button.textContent?.includes("最近"))!;
     await act(async () => history.click()); await advance(400);
     const input = host.querySelector<HTMLInputElement>(".mobile-top-area .search-box input")!;
+    const fullHeight = window.innerHeight;
     await act(async () => {
       input.focus();
+      vi.stubGlobal("innerHeight", fullHeight - 300);
+      window.dispatchEvent(new Event("resize"));
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "history search");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
@@ -265,7 +268,13 @@ it("keeps search focused when starting a query from mobile history", async () =>
     const searchInput = host.querySelector<HTMLInputElement>(".mobile-search-results .search-box input");
     expect(searchInput?.value).toBe("history search");
     expect(document.activeElement).toBe(searchInput);
-    expect(searchInput?.closest(".search-box")?.getAttribute("data-keyboard-open")).toBe("true");
+    const shell = host.querySelector(".mobile-app-shell")!;
+    expect(shell.classList.contains("mobile-keyboard-open")).toBe(true);
+    await act(async () => {
+      vi.stubGlobal("innerHeight", fullHeight);
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(shell.classList.contains("mobile-keyboard-open")).toBe(false);
   } finally {
     Object.assign(runtimeCapabilities, original);
   }
