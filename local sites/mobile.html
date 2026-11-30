@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Hub 移动端原型 · Base White Mobile</title>
+  <title>axis 移动端原型 · Base White Mobile</title>
   <link rel="stylesheet" href="tailwind-local.css" />
   <script>
     const iconScript = document.createElement("script");
@@ -21,9 +21,9 @@
     <button type="button" id="exit-fullscreen" class="studio-link-btn">退出满屏</button>
     <header class="studio-topbar">
       <div class="studio-brand">
-        <span style="display:inline-flex;width:24px;height:24px;border-radius:7px;background:#0F172A;color:#FFF;align-items:center;justify-content:center;font-size:12px;font-weight:700;">H</span>
-        <span>Hub 移动端交互原型</span>
-        <span class="studio-badge">Base White Mobile v5 · 跨端续办</span>
+        <span style="display:inline-flex;width:24px;height:24px;border-radius:7px;background:#0F172A;color:#FFF;align-items:center;justify-content:center;font-size:12px;font-weight:700;">A</span>
+        <span>axis 移动端交互原型</span>
+        <span class="studio-badge">Base White Mobile v5 · 个人 API 直连</span>
       </div>
       <div style="display:flex;align-items:center;gap:10px;">
         <button id="btn-toggle-frame" class="studio-link-btn" title="在手机外壳画布与 1:1 满屏真机视口之间切换">
@@ -157,8 +157,8 @@
             <span style="font-size:11px;color:#64748B;">随时捕捉</span>
           </button>
           <button type="button" class="inspector-scenario-btn" data-scenario="agents-cot">
-            <span>🤖 云端助手对话 + 可折叠思维链时间线</span>
-            <span style="font-size:11px;color:#1D4ED8;">VPS 在线</span>
+            <span>🤖 助手 · 个人 API 直连与模型设置</span>
+            <span style="font-size:11px;color:#1D4ED8;">直连 API</span>
           </button>
           <button type="button" class="inspector-scenario-btn" data-scenario="doc-context">
             <span>📄 文档阅读详情 + 底部四合一上下文动作坞</span>
@@ -170,16 +170,22 @@
           </button>
         </div>
 
-        <!-- Live Link Status Simulator -->
+        <!-- Live Link Status Simulator (Independent OSS & Personal Model API) -->
         <div>
-          <div class="inspector-group-title">3. 双链路连接状态模拟（OSS + VPS）</div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-            <button type="button" class="inspector-scenario-btn" id="sim-oss-btn" style="margin:0;">
-              <span>☁️ OSS：已写入 OS</span>
-            </button>
-            <button type="button" class="inspector-scenario-btn" id="sim-vps-btn" style="margin:0;">
-              <span>⚡ VPS：在线可用</span>
-            </button>
+          <div class="inspector-group-title">3. 双链路状态预演（OSS 与个人 API 独立）</div>
+          <div style="font-size:11px;color:#64748B;margin-bottom:4px;">内容同步（阿里云 OSS）</div>
+          <div class="inspector-sim-row">
+            <button type="button" class="inspector-sim-chip" data-sim-oss="os">已写入 OS</button>
+            <button type="button" class="inspector-sim-chip" data-sim-oss="pending">待上传</button>
+            <button type="button" class="inspector-sim-chip" data-sim-oss="failed">同步失败</button>
+          </div>
+          <div style="font-size:11px;color:#64748B;margin:6px 0 4px;">个人模型 API（DeepSeek / OpenAI）</div>
+          <div class="inspector-sim-row" style="margin-bottom:0;">
+            <button type="button" class="inspector-sim-chip" data-sim-api="unconfigured">未配置</button>
+            <button type="button" class="inspector-sim-chip" data-sim-api="ready">正常</button>
+            <button type="button" class="inspector-sim-chip" data-sim-api="offline">离线</button>
+            <button type="button" class="inspector-sim-chip" data-sim-api="timeout">超时</button>
+            <button type="button" class="inspector-sim-chip" data-sim-api="401">401</button>
           </div>
         </div>
       </aside>
@@ -189,7 +195,7 @@
 
   <script>
     /* ========================================================================
-       Hub Mobile Prototype · Unified Data & Interactive State Engine
+       axis Mobile Prototype · Unified Data & Interactive State Engine
        ======================================================================== */
 
     const LIBRARIES = [
@@ -563,13 +569,13 @@
       expandedJournals: {},
       readingLargeFont: false,
 
-      // Agents State (Local RAG + Single-Stream VPS Codex Architecture)
+      // Agents State (Personal API Direct Connection + Preserved Legacy Handoff Record)
       agentContextMode: "auto-rag", // 'auto-rag' | 'manual' | 'cloud-only'
-      activeSessionId: "sess-1",
+      activeSessionId: "sess-2",
       agentSessions: [
-        { id: "sess-1", title: "多模态检索架构复盘", updated: "刚刚", archived: false, hasHandoff: true },
-        { id: "sess-2", title: "飞书 Q4 检索延迟压测对比", updated: "昨天 21:10", archived: false, hasHandoff: false },
-        { id: "sess-3", title: "LongMemEval 长期记忆冲突消解", updated: "11-20", archived: true, hasHandoff: false }
+        { id: "sess-2", title: "飞书 Q4 检索延迟压测对比", updated: "昨天 21:10", archived: false, hasHandoff: false, legacyHandoff: false },
+        { id: "sess-1", title: "多模态检索架构复盘", updated: "11-22", archived: false, hasHandoff: true, legacyHandoff: true, originLabel: "历史旧交接 · 只读保留" },
+        { id: "sess-3", title: "LongMemEval 长期记忆冲突消解", updated: "11-20", archived: true, hasHandoff: false, legacyHandoff: false }
       ],
       handoffExpanded: false,
       handoffCached: false,
@@ -577,8 +583,12 @@
       attachedMaterialIds: ["doc-1", "doc-2"],
       attachedPhotos: [],
       activeSkill: null, // e.g. { name: "arch-review", title: "架构一致性审查", files: 2 }
-      agentModel: "GPT-5.4 Sol",
-      agentEffort: "高 (High)",
+      personalApi: {
+        active: null, // null = 未配置(首配); or { provider, modelId, modelName, speed, keyMasked, demoKeyValue }
+        profiles: {}, // { deepseek?: {...}, openai?: {...} }
+        invalidatedKeys: {} // { deepseek?: "demo-ds-valid", ... } when 401 simulated
+      },
+      apiFault: "ready", // 'ready' | 'offline' | 'timeout' | '401'
       agentOfflineMode: false,
       savedNoteMsgIds: {},
       convertedTaskMsgIds: {},
@@ -594,6 +604,7 @@
         {
           id: "m-2",
           role: "assistant",
+          legacyOrigin: "历史旧交接 · 原 VPS / Codex 记录",
           localRagSummary: "本机 SQLite 召回 2 篇 (12ms)",
           cotSteps: [
             { time: "12ms", text: "📱 手机本机 FTS5 索引自动检索命中《混合检索架构 v4》《VPS 云端 Agents 规范》Top-2 片段 (14.2 KB)" },
@@ -632,23 +643,201 @@
       captureFiles: [],
       captureDate: "",
 
-      // Connection Status Simulator
-      ossStatus: "os",   // 'os' (已写入 OS) | 'pending' (待上传 2 条)
-      vpsStatus: "online" // 'online' (VPS 在线) | 'busy' (执行端推理中)
+      // Connection Status Simulator (Independent OSS & Personal Model API)
+      ossStatus: "os"   // 'os' (已写入 OS) | 'pending' (待上传) | 'failed' (同步失败)
     };
+
+    /* ========================================================================
+       Personal Model API Catalog & Independent Link Helpers (Demo Only)
+       ======================================================================== */
+    const PERSONAL_PROVIDERS = {
+      deepseek: {
+        id: "deepseek",
+        label: "DeepSeek",
+        demoKeys: ["demo-ds-valid", "demo-ds-next"],
+        defaultDemoKey: "demo-ds-valid",
+        rotateDemoKey: "demo-ds-next",
+        models: [
+          { id: "deepseek-reasoner", name: "DeepSeek Reasoner", fast: true },
+          { id: "deepseek-chat", name: "DeepSeek Chat", fast: false }
+        ]
+      },
+      openai: {
+        id: "openai",
+        label: "OpenAI",
+        demoKeys: ["demo-oa-valid", "demo-oa-next"],
+        defaultDemoKey: "demo-oa-valid",
+        rotateDemoKey: "demo-oa-next",
+        models: [
+          { id: "gpt-5.4", name: "GPT-5.4", fast: true },
+          { id: "gpt-5.4-mini", name: "GPT-5.4 Mini", fast: true },
+          { id: "gpt-4.1", name: "GPT-4.1", fast: false }
+        ]
+      }
+    };
+
+    function providerLabel(value) {
+      return value === "openai" ? "OpenAI" : "DeepSeek";
+    }
+
+    function maskDemoKey(raw = "") {
+      const s = String(raw).trim();
+      if (!s) return "";
+      if (s.length <= 8) return "••••" + s.slice(-2);
+      return s.slice(0, 5) + "••••" + s.slice(-4);
+    }
+
+    function speedLabel(provider, speed) {
+      if (speed === "fast") return provider === "openai" ? "Fast" : "快速";
+      return "标准";
+    }
+
+    function speedHintText(provider, speed) {
+      if (provider === "openai") {
+        return speed === "fast" ? "使用 OpenAI Fast，费用高于标准速度。" : "使用 OpenAI 标准费率。";
+      }
+      return speed === "fast" ? "关闭 DeepSeek 思考，以更快获得回复。" : "沿用 DeepSeek 模型的默认思考模式。";
+    }
+
+    function getJournalReceiptSummary() {
+      const today = JOURNALS.filter(item => item.date === localDay()).length;
+      const applied = JOURNALS.filter(item => item.receipt === "os").length;
+      const uploadedOnly = JOURNALS.filter(item => item.receipt === "cloud").length;
+      const failed = JOURNALS.filter(item => item.receipt === "failed").length;
+      const localOnly = JOURNALS.length - applied - uploadedOnly;
+      const text = JOURNALS.length
+        ? `本机 ${localOnly} 条 · 已上传 ${uploadedOnly} 条 · 桌面已写入 ${applied} 条`
+        : "暂无速记回执";
+      return { today, localOnly, uploadedOnly, applied, failed, text };
+    }
+
+    function getOssStatusMeta() {
+      if (state.ossStatus === "failed") {
+        return { dot: "m-dot-red", pillClass: "m-receipt-error", short: "OSS 失败", label: "同步失败" };
+      }
+      if (state.ossStatus === "pending") {
+        return { dot: "m-dot-amber", pillClass: "m-receipt-local", short: "待上传", label: "待上传" };
+      }
+      return { dot: "m-dot-green", pillClass: "m-receipt-os", short: "已写入 OS", label: "已配置 OSS" };
+    }
+
+    function getApiStatusMeta() {
+      const active = state.personalApi?.active;
+      if (!active) {
+        return { dot: "m-dot-amber", pillClass: "m-receipt-local", short: "未配 API", label: "未配置" };
+      }
+      if (state.apiFault === "401") {
+        return { dot: "m-dot-red", pillClass: "m-receipt-error", short: "API 401", label: `${providerLabel(active.provider)} · 401 失效` };
+      }
+      if (state.apiFault === "timeout") {
+        return { dot: "m-dot-amber", pillClass: "m-receipt-local", short: "API 超时", label: `${providerLabel(active.provider)} · 网络超时` };
+      }
+      if (state.apiFault === "offline" || state.agentOfflineMode) {
+        return { dot: "m-dot-amber", pillClass: "m-receipt-local", short: "助手离线", label: `${providerLabel(active.provider)} · 离线暂存` };
+      }
+      return { dot: "m-dot-blue", pillClass: "m-receipt-cloud", short: "连接", label: `${providerLabel(active.provider)} 已配置` };
+    }
+
+    // Independent OSS actions (never mutate Personal API or Desktop Tasks queue)
+    function setOssSimStatus(next) {
+      state.ossStatus = next;
+      if (next === "os") {
+        JOURNALS.forEach(j => {
+          if (j.receipt === "failed") {
+            j.receipt = "cloud";
+            j.receiptText = "已重试上传 · 等待桌面写入";
+          }
+        });
+      }
+      renderAll();
+    }
+
+    function retryOssSync() {
+      let retried = 0;
+      JOURNALS.forEach(j => {
+        if (j.receipt === "failed") {
+          j.receipt = "cloud";
+          j.receiptText = "已重试上传 · 等待桌面写入";
+          retried++;
+        }
+      });
+      state.ossStatus = "os";
+      showToast(retried ? `OSS 已重试 ${retried} 条失败速记（不影响模型 API 与任务队列）` : "OSS 内容同步已恢复（不影响模型 API 与任务队列）");
+      renderAll();
+    }
+
+    // Independent Personal Model API actions (never mutate OSS or Desktop Tasks queue)
+    function ensureDemoActiveApi(provider = "deepseek") {
+      if (state.personalApi.active) return state.personalApi.active;
+      const spec = PERSONAL_PROVIDERS[provider] || PERSONAL_PROVIDERS.deepseek;
+      const saved = state.personalApi.profiles[spec.id];
+      const model = spec.models.find(m => m.id === saved?.modelId) || spec.models[0];
+      const demoKey = saved?.demoKeyValue || spec.defaultDemoKey;
+      const cfg = {
+        provider: spec.id,
+        modelId: model.id,
+        modelName: model.name,
+        speed: model.fast && saved?.speed ? saved.speed : "standard",
+        keyMasked: maskDemoKey(demoKey),
+        demoKeyValue: demoKey
+      };
+      state.personalApi.profiles[spec.id] = { ...cfg };
+      state.personalApi.active = cfg;
+      return cfg;
+    }
+
+    function setApiSimState(mode) {
+      if (mode === "unconfigured") {
+        state.personalApi.active = null;
+        state.apiFault = "ready";
+        state.agentOfflineMode = false;
+        showToast("已切换为未配置（可体验首配流程，保留草稿）");
+      } else if (mode === "ready") {
+        ensureDemoActiveApi("deepseek");
+        state.apiFault = "ready";
+        state.agentOfflineMode = false;
+        state.personalApi.invalidatedKeys = {};
+        showToast("个人模型 API 已恢复正常（不影响 OSS 与任务队列）");
+      } else if (mode === "offline") {
+        ensureDemoActiveApi("deepseek");
+        state.apiFault = "offline";
+        state.agentOfflineMode = true;
+        showToast("已模拟模型 API 离线（新消息将暂存本机，可撤回）");
+      } else if (mode === "timeout") {
+        ensureDemoActiveApi("deepseek");
+        state.apiFault = "timeout";
+        state.agentOfflineMode = false;
+        showToast("已模拟模型 API 网络超时（发送后可重试原轮）");
+      } else if (mode === "401") {
+        const cfg = ensureDemoActiveApi("deepseek");
+        state.apiFault = "401";
+        state.agentOfflineMode = false;
+        state.personalApi.invalidatedKeys[cfg.provider] = cfg.demoKeyValue;
+        showToast("已模拟 401 密钥失效（更换演示密钥后可重试原轮）");
+      }
+      renderAll();
+    }
 
     /* ========================================================================
        Utility Helpers
        ======================================================================== */
     const storeKey = "hub.mobile.prototype.v5";
     const draftKeys = ["captureDraft", "captureQuote", "captureTags", "captureSegments", "captureFiles", "captureDate"];
-    const durableKeys = [...draftKeys, "recentDocs", "readingLargeFont", "reviewRatings", "inboxCards", "agentSessions", "activeSessionId", "agentOfflineMode"];
+    const durableKeys = [...draftKeys, "recentDocs", "readingLargeFont", "reviewRatings", "inboxCards", "agentSessions", "activeSessionId", "agentOfflineMode", "personalApi", "apiFault", "ossStatus"];
     const sessionKeys = ["agentMessages", "attachedMaterialIds", "attachedPhotos", "activeSkill", "agentContextMode", "savedNoteMsgIds", "convertedTaskMsgIds", "cotExpandedMap", "handoffExpanded", "handoffCached", "promptDraft"];
     state.promptDraft = "";
     const emptySession = { agentMessages: [], attachedMaterialIds: [], attachedPhotos: [], activeSkill: null,
       agentContextMode: "auto-rag", savedNoteMsgIds: {}, convertedTaskMsgIds: {}, cotExpandedMap: {},
       handoffExpanded: false, handoffCached: false, promptDraft: "" };
-    state.agentSessions[0].data = Object.fromEntries(sessionKeys.map(key => [key, state[key]]));
+    const legacySeedSession = state.agentSessions.find(s => s.id === "sess-1");
+    if (legacySeedSession) {
+      legacySeedSession.data = Object.fromEntries(sessionKeys.map(key => [key, state[key]]));
+    }
+    const defaultApiSession = state.agentSessions.find(s => s.id === "sess-2");
+    if (defaultApiSession && !defaultApiSession.data) {
+      defaultApiSession.data = structuredClone(emptySession);
+      defaultApiSession.data.attachedMaterialIds = ["doc-4"];
+    }
     function sessionData(session) {
       return session.data || (session.data = structuredClone(emptySession));
     }
@@ -687,6 +876,32 @@
           if (Array.isArray(stored[key])) items.splice(0, items.length, ...stored[key]);
         }
         if (Array.isArray(stored.favorites)) DOCUMENTS.forEach(d => { d.favorite = stored.favorites.includes(d.id); });
+        // Migrate legacy stored state safely without losing existing non-model data
+        if (!state.personalApi || typeof state.personalApi !== "object") {
+          state.personalApi = { active: null, profiles: {}, invalidatedKeys: {} };
+        }
+        if (!state.personalApi.profiles) state.personalApi.profiles = {};
+        if (!state.personalApi.invalidatedKeys) state.personalApi.invalidatedKeys = {};
+        if (!["ready", "offline", "timeout", "401"].includes(state.apiFault)) {
+          state.apiFault = state.agentOfflineMode ? "offline" : "ready";
+        }
+        state.agentOfflineMode = state.apiFault === "offline";
+        if (!["os", "pending", "failed"].includes(state.ossStatus)) state.ossStatus = "os";
+        state.agentSessions.forEach(s => {
+          if (s.hasHandoff && s.legacyHandoff === undefined) {
+            s.legacyHandoff = true;
+            s.originLabel = "历史旧交接 · 只读保留";
+          }
+          for (const message of s.data?.agentMessages || []) {
+            if (message.requestId) continue;
+            if (message.role === "assistant" && !message.legacyOrigin) {
+              message.legacyOrigin = s.legacyHandoff ? "历史旧交接 · 原 VPS / Codex 记录" : "历史助手 · 原 VPS / Codex 记录";
+            } else if (message.role === "user" && (message.pendingOffline || message.deliveryState === "offline")) {
+              message.deliveryState = "legacyPending";
+              message.pendingOffline = false;
+            }
+          }
+        });
       } catch { showToast("无法读取上次本机记录"); }
     }
 
@@ -772,7 +987,18 @@
       renderMainTab();
       renderTabBar();
       renderPushLayer();
+      syncInspectorChips();
       if (window.lucide) window.lucide.createIcons();
+    }
+
+    function syncInspectorChips() {
+      document.querySelectorAll("[data-sim-oss]").forEach(btn => {
+        btn.classList.toggle("is-active", btn.getAttribute("data-sim-oss") === state.ossStatus);
+      });
+      const apiKey = !state.personalApi?.active ? "unconfigured" : state.apiFault;
+      document.querySelectorAll("[data-sim-api]").forEach(btn => {
+        btn.classList.toggle("is-active", btn.getAttribute("data-sim-api") === apiKey);
+      });
     }
 
     function renderHeader() {
@@ -782,7 +1008,7 @@
       const titles = {
         search: { title: "搜索", sub: "6 大资料库 · 3,223 篇本地索引" },
         browse: { title: "浏览", sub: "日志 · 资料库目录树 · 阅读 · 洞察" },
-        agents: { title: "云端助手", sub: "Linux VPS · Codex 执行端" },
+        agents: { title: "助手", sub: "个人 API 直连 · DeepSeek / OpenAI" },
         tasks: { title: "任务", sub: "跨来源行动与本机待办" },
         review: { title: "复习", sub: `今日待复习 ${ dueCards().length } 张` }
       };
@@ -794,14 +1020,20 @@
         </div>
       `;
 
-      const ossDot = state.ossStatus === "os" ? "m-dot-green" : "m-dot-amber";
-      const vpsDot = state.vpsStatus === "online" ? "m-dot-blue" : "m-dot-amber";
-      const connLabel = state.agentOfflineMode ? "助手离线" : state.ossStatus === "pending" ? "待上传" : state.vpsStatus === "busy" ? "助手运行中" : "连接";
+      const ossMeta = getOssStatusMeta();
+      const apiMeta = getApiStatusMeta();
+      const connLabel = state.apiFault !== "ready"
+        ? apiMeta.short
+        : state.ossStatus !== "os"
+        ? ossMeta.short
+        : !state.personalApi?.active
+        ? apiMeta.short
+        : "连接";
 
       actions.innerHTML = `
-        <button type="button" class="m-conn-pill" id="btn-open-conn-sheet" title="查看阿里云 OSS 内容同步与 VPS 助手独立连接状态">
-          <span class="m-dot ${ossDot}"></span>
-          <span class="m-dot ${vpsDot}"></span>
+        <button type="button" class="m-conn-pill" id="btn-open-conn-sheet" title="查看阿里云 OSS 内容同步与个人模型 API 独立连接状态">
+          <span class="m-dot ${ossMeta.dot}"></span>
+          <span class="m-dot ${apiMeta.dot}"></span>
           <span>${connLabel}</span>
         </button>
         <button type="button" class="m-icon-btn" id="btn-open-space-menu" aria-label="快捷空间菜单" title="打开快捷菜单与外观设置">
@@ -1178,9 +1410,9 @@
        TAB 2: BROWSE (浏览目录 + 双轨「我的资料库」原位文件夹树与真层级钻取)
        ======================================================================== */
     function renderBrowseTab(container) {
-      const ossBadge = state.ossStatus === "os"
-        ? `<span class="m-receipt-pill m-receipt-os">已写入 OS</span>`
-        : `<span class="m-receipt-pill m-receipt-local">待上传 2 条</span>`;
+      const ossMeta = getOssStatusMeta();
+      const apiMeta = getApiStatusMeta();
+      const ossBadge = `<span class="m-receipt-pill ${ossMeta.pillClass}">${escapeHtml(ossMeta.short)}</span>`;
 
       container.innerHTML = `
         <!-- Section 1: High-Frequency Creation & Personal Collections -->
@@ -1333,8 +1565,8 @@
                   <i data-lucide="activity" style="width:17px;height:17px;"></i>
                 </span>
                 <div>
-                  <div style="font-size:14px;font-weight:600;color:var(--m-ink);">连接总览 · 内容同步与云端助手</div>
-                  <div style="font-size:11.5px;color:var(--m-ink-3);margin-top:1px;">阿里云 OSS（${state.ossStatus === "os" ? "已写入 OS" : "待上传 2 条"}）· Linux VPS（${state.agentOfflineMode ? "离线" : state.vpsStatus === "busy" ? "运行中" : "在线"}）</div>
+                  <div style="font-size:14px;font-weight:600;color:var(--m-ink);">连接总览 · 内容同步与个人模型 API</div>
+                  <div style="font-size:11.5px;color:var(--m-ink-3);margin-top:1px;">阿里云 OSS（${escapeHtml(ossMeta.label)}）· 模型 API（${escapeHtml(apiMeta.label)}）</div>
                 </div>
               </div>
               <i data-lucide="chevron-right" style="width:16px;height:16px;color:var(--m-ink-3);"></i>
@@ -1417,29 +1649,199 @@
       return top.length ? top : [DOCUMENTS[0], DOCUMENTS[3]];
     }
 
+    function completeApiTurn(session, userMsg) {
+      if (!session || session.archived || session.legacyHandoff || !userMsg?.requestId || !userMsg.lockedConfig || userMsg.replyId) return false;
+      const messages = sessionData(session).agentMessages;
+      const cfg = userMsg.lockedConfig;
+      const pLabel = providerLabel(cfg.provider);
+      const sLabel = speedLabel(cfg.provider, cfg.speed);
+      const turnDocs = (userMsg.recalledDocIds || []).map(id => DOCUMENTS.find(d => d.id === id)).filter(Boolean);
+      const kbTotal = userMsg.recalledKb || "0.0 KB";
+      const isDeepSeekFast = cfg.provider === "deepseek" && cfg.speed === "fast";
+      const isOpenAiFast = cfg.provider === "openai" && cfg.speed === "fast";
+      const replyId = "a-" + userMsg.requestId;
+
+      userMsg.deliveryState = "sent";
+      userMsg.pendingOffline = false;
+      userMsg.errorDetail = "";
+      userMsg.replyId = replyId;
+
+      const step1Text = userMsg.contextMode === "auto-rag"
+        ? `📱 手机本机 FTS5 召回 ${turnDocs.length} 篇片段 (${kbTotal})：${turnDocs.map(d => `《${d.title.slice(0, 10)}..》`).join("、")}`
+        : userMsg.contextMode === "manual"
+        ? `📎 附带已锁定的 ${turnDocs.length} 篇本机材料 (${kbTotal})`
+        : `🌐 纯直连对话：未附带本机资料片段`;
+
+      const cotSteps = isDeepSeekFast ? null : [
+        { time: "11ms", text: step1Text },
+        {
+          time: isOpenAiFast ? "0.4s" : "0.9s",
+          text: isOpenAiFast
+            ? `⚡ 个人 API 直连 ${pLabel} (${cfg.modelName} · Fast 更高费率) 完成响应`
+            : `✦ 个人 API 直连 ${pLabel} (${cfg.modelName} · ${sLabel}) 完成思考与推理`
+        }
+      ];
+
+      if (cotSteps) sessionData(session).cotExpandedMap[replyId] = false;
+
+      const retriedNote = userMsg.retryCount > 0
+        ? `（已按原请求 ${userMsg.requestId} 重试完成，沿用原轮固定配置：${pLabel} · ${cfg.modelName} · ${sLabel}，未重复发送）\n\n`
+        : "";
+
+      const modeBody = turnDocs.length
+        ? `手机端已通过 **${userMsg.contextMode === "auto-rag" ? "本机 SQLite 召回" : "手动指定材料"}** 随本轮附带 ${turnDocs.length} 篇片段（${kbTotal}），使用个人 API 直连 **${pLabel} · ${cfg.modelName}**。`
+        : `已通过个人 API 直连 **${pLabel} · ${cfg.modelName}**（不依赖桌面开机）。`;
+
+      const speedBody = isDeepSeekFast
+        ? "本轮使用 DeepSeek 快速回复，已关闭思考过程以更快返回。"
+        : isOpenAiFast
+        ? "本轮使用 OpenAI Fast（费率高于标准速度）。"
+        : "本轮沿用标准速度。";
+
+      messages.push({
+        id: replyId,
+        role: "assistant",
+        requestId: userMsg.requestId,
+        provider: cfg.provider,
+        modelId: cfg.modelId,
+        modelName: cfg.modelName,
+        speed: cfg.speed,
+        thinkingDisabled: isDeepSeekFast,
+        localRagSummary: userMsg.contextMode === "auto-rag" ? `本机召回 ${turnDocs.length} 篇` : userMsg.contextMode === "manual" ? `指定材料 ${turnDocs.length} 篇` : "纯直连对话",
+        cotSteps,
+        cotDuration: isDeepSeekFast ? "0.4s" : isOpenAiFast ? "0.5s" : "1.1s",
+        text: `${retriedNote}针对您的提问「**${userMsg.text}**」：\n${modeBody}\n${speedBody}`,
+        citations: turnDocs.map(d => d.id)
+      });
+      return true;
+    }
+
+    function canRetry401Turn(msg) {
+      if (!msg || msg.deliveryState !== "auth401" || msg.replyId) return false;
+      const provider = msg.lockedConfig?.provider;
+      const profile = provider ? state.personalApi?.profiles?.[provider] : null;
+      if (!profile || !profile.demoKeyValue) return false;
+      const invalidated = state.personalApi?.invalidatedKeys?.[provider];
+      if (invalidated && profile.demoKeyValue === invalidated) return false;
+      return state.apiFault !== "401" || profile.demoKeyValue !== msg.failedKeyValue;
+    }
+
+    function sendOriginalApiTurn(session, message) {
+      if (!message?.requestId || !message.lockedConfig || message.replyId || session.archived || session.legacyHandoff) return;
+      if (state.agentOfflineMode || state.apiFault === "offline") {
+        showToast("请先恢复模型 API 网络，再手动送达这条消息");
+        return;
+      }
+      const provider = message.lockedConfig.provider;
+      const profile = state.personalApi.profiles[provider];
+      const invalidated = state.personalApi.invalidatedKeys[provider];
+      if (!profile?.demoKeyValue || profile.demoKeyValue === invalidated ||
+          (message.deliveryState === "auth401" && !canRetry401Turn(message))) {
+        showToast("请验证原服务商的有效演示密钥，再重试这条消息");
+        openPersonalModelSheet({ targetProvider: provider, returnToAgents: true });
+        return;
+      }
+      if (state.apiFault === "timeout") state.apiFault = "ready";
+      message.retryCount = (message.retryCount || 0) + 1;
+      if (completeApiTurn(session, message)) {
+        showToast(`原请求 ${message.requestId} 已完成`);
+        renderAll();
+      }
+    }
+
     function renderAgentsTab(container) {
       const attachedDocs = DOCUMENTS.filter(d => state.attachedMaterialIds.includes(d.id));
       const totalManualKb = attachedDocs.reduce((sum, d) => sum + parseFloat(getDocKb(d)), 0).toFixed(1);
-      const activeSess = state.agentSessions.find(s => s.id === state.activeSessionId) || state.agentSessions[0];
+      const activeSess = activeSession();
+      const isLegacy = Boolean(activeSess.legacyHandoff);
+      const isReadOnly = Boolean(activeSess.archived || isLegacy);
+      const activeApi = state.personalApi?.active;
+      const apiMeta = getApiStatusMeta();
+
+      const modelPillText = !activeApi
+        ? "未配置 API"
+        : state.apiFault === "401"
+        ? `${providerLabel(activeApi.provider)} · 401`
+        : state.apiFault === "timeout"
+        ? `${providerLabel(activeApi.provider)} · 超时`
+        : state.apiFault === "offline"
+        ? `${providerLabel(activeApi.provider)} · 离线`
+        : `${activeApi.modelName} · ${speedLabel(activeApi.provider, activeApi.speed)}`;
+
+      const legacyDraft = isLegacy ? state.promptDraft : "";
+      const statusBannerHtml = isLegacy ? `
+        <div class="m-api-banner">
+          <div class="m-api-banner-body">
+            <div class="m-api-banner-title">历史旧交接（已退役）· 只读保留</div>
+            <div class="m-api-banner-sub">历史消息与原始归属保留在这里。</div>
+            ${legacyDraft ? `<div class="m-api-banner-sub" style="overflow-wrap:anywhere;">未发草稿：${escapeHtml(legacyDraft)}</div>` : ""}
+          </div>
+          <div class="m-api-banner-actions">
+            <button type="button" id="btn-new-api-from-legacy" class="m-scope-trigger is-filtered" style="height:30px;font-size:11.5px;">${legacyDraft ? "带草稿开新会话" : "新建个人 API 会话"}</button>
+          </div>
+        </div>
+      ` : !activeApi ? `
+        <div class="m-api-banner is-warn" id="api-setup-banner">
+          <div class="m-api-banner-body">
+            <div class="m-api-banner-title">尚未配置个人模型 API</div>
+            <div class="m-api-banner-sub">配置 DeepSeek 或 OpenAI 演示密钥后即可直连对话，不依赖桌面开机；首配保存后保留当前草稿不自动发出。</div>
+          </div>
+          <div class="m-api-banner-actions">
+            <button type="button" id="btn-first-setup-api" class="m-scope-trigger is-filtered" style="height:30px;font-size:11.5px;">去配置模型 API</button>
+          </div>
+        </div>
+      ` : state.apiFault === "401" ? `
+        <div class="m-api-banner is-error" id="api-fault-banner">
+          <div class="m-api-banner-body">
+            <div class="m-api-banner-title">401 鉴权失败 · ${escapeHtml(providerLabel(activeApi.provider))} 演示密钥无效或已失效</div>
+            <div class="m-api-banner-sub">请更换有效演示密钥后重试失败轮次；不影响 OSS 内容同步。</div>
+          </div>
+          <div class="m-api-banner-actions">
+            <button type="button" id="btn-banner-replace-key" class="m-scope-trigger is-filtered" style="height:30px;font-size:11.5px;">更换密钥</button>
+          </div>
+        </div>
+      ` : state.apiFault === "timeout" ? `
+        <div class="m-api-banner is-warn" id="api-fault-banner">
+          <div class="m-api-banner-body">
+            <div class="m-api-banner-title">网络超时 · 直连 ${escapeHtml(providerLabel(activeApi.provider))} 响应超时</div>
+            <div class="m-api-banner-sub">已发送失败的轮次会固定原服务商、模型、速度与材料，恢复后可直接重试原轮。</div>
+          </div>
+          <div class="m-api-banner-actions">
+            <button type="button" id="btn-banner-recover-timeout" class="m-scope-trigger is-filtered" style="height:30px;font-size:11.5px;">恢复 API 连接</button>
+          </div>
+        </div>
+      ` : state.apiFault === "offline" ? `
+        <div class="m-api-banner is-warn" id="api-fault-banner">
+          <div class="m-api-banner-body">
+            <div class="m-api-banner-title">当前处于模型 API 离线状态</div>
+            <div class="m-api-banner-sub">新发送的消息会暂存本机（可撤回），恢复网络后按原请求 ID 送达，不影响 OSS 同步。</div>
+          </div>
+          <div class="m-api-banner-actions">
+            <button type="button" id="btn-banner-recover-offline" class="m-scope-trigger is-filtered" style="height:30px;font-size:11.5px;">恢复网络</button>
+          </div>
+        </div>
+      ` : "";
 
       container.innerHTML = `
-        <!-- Top Bar: Session Switcher Pill + Right VPS Model/Quota Status Trigger -->
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:10px;">
-          <button type="button" id="btn-agent-session-sheet" class="m-scope-trigger" style="height:32px;padding:0 10px;font-size:12.5px;max-width:58%;">
+        <!-- Top Bar: Session Switcher Pill + Personal Model Settings Trigger -->
+        <div class="m-agent-topbar" style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:10px;">
+          <button type="button" id="btn-agent-session-sheet" class="m-scope-trigger" style="height:32px;padding:0 10px;font-size:12.5px;max-width:54%;min-width:0;">
             <i data-lucide="message-square" style="width:13px;height:13px;color:var(--m-accent);flex-shrink:0;"></i>
             <span class="m-truncate">${escapeHtml(activeSess.title)}</span>
-            ${activeSess.hasHandoff ? `<span style="font-size:10px;padding:1px 5px;border-radius:4px;background:var(--m-accent-soft);color:var(--m-accent-ink);flex-shrink:0;">桌面接力</span>` : ""}
+            ${isLegacy ? `<span class="m-legacy-badge">历史交接</span>` : ""}
             <i data-lucide="chevron-down" style="width:13px;height:13px;flex-shrink:0;"></i>
           </button>
 
-          <div style="display:flex;align-items:center;gap:5px;">
-            <button type="button" id="btn-open-vps-model-sheet" class="m-scope-trigger" style="height:32px;padding:0 9px;font-size:11px;" title="配置 VPS 模型、推理强度、ChatGPT 订阅用量与弱网模拟">
-              <span class="m-dot ${state.agentOfflineMode ? "m-dot-amber" : "m-dot-green"}"></span>
-              <span>${state.agentOfflineMode ? "离线暂存中" : `${escapeHtml(state.agentModel)} · ${escapeHtml(state.agentEffort.split(" ")[0])}`}</span>
-              <i data-lucide="sliders-horizontal" style="width:11px;height:11px;"></i>
+          <div style="display:flex;align-items:center;gap:5px;min-width:0;max-width:46%;">
+            <button type="button" id="btn-open-model-sheet" class="m-scope-trigger" style="height:32px;padding:0 9px;font-size:11px;min-width:0;max-width:100%;" title="个人模型设置（DeepSeek / OpenAI 演示密钥、模型与回复速度）">
+              <span class="m-dot ${apiMeta.dot}" style="flex-shrink:0;"></span>
+              <span class="m-truncate">${escapeHtml(modelPillText)}</span>
+              <i data-lucide="sliders-horizontal" style="width:11px;height:11px;flex-shrink:0;"></i>
             </button>
           </div>
         </div>
+
+        ${statusBannerHtml}
 
         <!-- archived banner if archived -->
         ${activeSess.archived ? `
@@ -1449,12 +1851,12 @@
           </div>
         ` : ""}
 
-        <!-- Desktop Handoff Inline Pinned Card (桌面接力置顶成果卡，无需切换独立的成果 Tab!) -->
+        <!-- Preserved Historical Desktop Handoff Card (Read-only attribution, never impersonates Personal API) -->
         ${activeSess.hasHandoff ? `
           <div class="m-handoff-banner">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
               <div style="display:flex;align-items:center;gap:7px;min-width:0;">
-                <span style="font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;background:var(--m-accent);color:#FFF;flex-shrink:0;">💻 桌面接力</span>
+                <span class="m-legacy-badge">历史桌面接力 · 已退役</span>
                 <span class="m-truncate" style="font-size:12.5px;font-weight:700;color:var(--m-ink);">《2026 Q4 检索压测与架构演进报告》</span>
               </div>
               <button type="button" id="btn-toggle-handoff" style="background:none;border:none;color:var(--m-accent-ink);font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap;">
@@ -1462,7 +1864,7 @@
               </button>
             </div>
             <div style="font-size:11.5px;color:var(--m-ink-2);margin-top:4px;">
-              桌面端推送的固定成果快照（含 1 份 18.4 KB Markdown 报告 + 1 张压测图表），手机端可直接阅读并针对报告继续向 VPS 追问。
+              旧版桌面推送的固定成果快照（含 1 份 18.4 KB Markdown 报告 + 1 张压测图表），仅保留本机阅读与原归属。
             </div>
             ${state.handoffExpanded ? `
               <div style="margin-top:9px;padding:9px 11px;border-radius:10px;background:var(--m-surface);border:0.5px solid var(--m-hairline-strong);font-size:12px;line-height:1.6;color:var(--m-ink);">
@@ -1473,7 +1875,7 @@
                     <span>${state.handoffCached ? "✓ 附件已缓存本机 (SHA-256 已核对)" : "缓存报告与图表附件 (438 KB)"}</span>
                   </button>
                   <button type="button" id="btn-handoff-ask" class="m-scope-trigger" style="height:26px;font-size:11px;">
-                    💬 针对此报告追问
+                    💬 基于此报告新建个人 API 对话
                   </button>
                 </div>
               </div>
@@ -1481,20 +1883,25 @@
           </div>
         ` : ""}
 
-        <!-- Single-Stream Conversation Messages (材料胶囊 + 提问气泡 + 思维链 + 回答 + 一键原地成果回执) -->
+        <!-- Single-Stream Conversation Messages -->
         <div style="display:flex;flex-direction:column;gap:14px;padding-bottom:16px;">
-          ${state.agentMessages.length ? "" : '<p class="flow-empty">此会话暂无消息</p>'}
+          ${state.agentMessages.length ? "" : '<p class="flow-empty">此会话暂无消息，可输入问题并选择自动召回、手动指定材料或纯直连对话。</p>'}
           ${state.agentMessages.map(msg => {
             if (msg.role === "user") {
               const turnDocs = (msg.recalledDocIds || []).map(id => DOCUMENTS.find(d => d.id === id)).filter(Boolean);
               const modeBadge = msg.contextMode === "auto-rag"
-                ? `🔍 本机自动召回 ${turnDocs.length} 篇 (${msg.recalledKb || "14.2 KB"})`
+                ? `🔍 本机自动召回 ${turnDocs.length} 篇 (${msg.recalledKb || "0.0 KB"})`
                 : msg.contextMode === "manual"
-                ? `📎 手动指定 ${turnDocs.length} 篇 (${msg.recalledKb || "14.2 KB"})`
-                : `🌐 纯云端提问 (未附本机资料)`;
+                ? `📎 手动指定 ${turnDocs.length} 篇 (${msg.recalledKb || "0.0 KB"})`
+                : `🌐 纯直连提问 (未附本机资料)`;
+              const locked = msg.lockedConfig;
+              const lockedSummary = locked
+                ? `${providerLabel(locked.provider)} · ${locked.modelName} · ${speedLabel(locked.provider, locked.speed)} · ${turnDocs.length} 篇材料`
+                : "";
+              const readyToRetry401 = canRetry401Turn(msg);
+
               return `
                 <div style="display:flex;flex-direction:column;align-items:flex-end;">
-                  <!-- Compact Context / Material Pills attached to this turn -->
                   <div class="m-turn-context-strip">
                     <span class="m-turn-context-pill" style="color:var(--m-accent-ink);background:var(--m-accent-soft);border-color:var(--m-accent-border);">
                       ${escapeHtml(modeBadge)}
@@ -1507,10 +1914,35 @@
                     `).join("")}
                   </div>
                   <div class="m-chat-bubble-user">${escapeHtml(msg.text)}</div>
-                  ${msg.pendingOffline ? `
-                    <div style="display:flex;align-items:center;gap:8px;margin-top:5px;font-size:11px;color:#D97706;">
-                      <span>⏳ 离线暂存本机发件箱 (UUID 已锁定) · 联网后自动送达</span>
-                      <button type="button" data-withdraw-offline="${msg.id}" style="background:none;border:none;color:var(--m-red);font-weight:700;font-size:11px;cursor:pointer;">撤回</button>
+                  ${msg.deliveryState === "legacyPending" || (!msg.requestId && msg.pendingOffline) ? `
+                    <div class="m-turn-status is-warn">历史暂存 · 保留原文</div>
+                  ` : isReadOnly ? "" : msg.deliveryState === "offline" || msg.pendingOffline ? `
+                    <div class="m-turn-status is-warn">
+                      <div>⏳ 离线暂存本机 · 联网后按原请求送达</div>
+                      <div class="m-turn-meta">请求 ${escapeHtml(msg.requestId || "local")} · ${escapeHtml(lockedSummary)}</div>
+                      <div class="m-turn-actions">
+                        <button type="button" class="m-scope-trigger is-filtered" style="height:28px;font-size:11px;" data-recover-offline="${msg.id}" ${state.agentOfflineMode ? "disabled" : ""}>送达本条</button>
+                        <button type="button" class="m-scope-trigger" style="height:28px;font-size:11px;color:var(--m-red);" data-withdraw-offline="${msg.id}">撤回</button>
+                      </div>
+                    </div>
+                  ` : msg.deliveryState === "timeout" ? `
+                    <div class="m-turn-status is-warn">
+                      <div>⚠️ 网络超时 · 原轮参数与材料已固定</div>
+                      <div class="m-turn-meta">请求 ${escapeHtml(msg.requestId || "")} · ${escapeHtml(lockedSummary)}</div>
+                      <div class="m-turn-actions">
+                        <button type="button" class="m-scope-trigger is-filtered" style="height:28px;font-size:11px;" data-retry-turn="${msg.id}">重试原轮</button>
+                        <button type="button" class="m-scope-trigger" style="height:28px;font-size:11px;" data-open-api-settings="1">模型设置</button>
+                      </div>
+                    </div>
+                  ` : msg.deliveryState === "auth401" ? `
+                    <div class="m-turn-status ${readyToRetry401 ? "is-ready" : "is-error"}">
+                      <div>${readyToRetry401 ? "✓ 密钥已更新 · 可按原请求重试本轮（不重发）" : "🔒 401 鉴权失败 · 密钥无效或已过期"}</div>
+                      <div class="m-turn-meta">请求 ${escapeHtml(msg.requestId || "")} · 固定 ${escapeHtml(lockedSummary)}</div>
+                      <div class="m-turn-actions">
+                        ${readyToRetry401
+                          ? `<button type="button" class="m-scope-trigger is-filtered" style="height:28px;font-size:11px;" data-retry-turn="${msg.id}">重试原轮</button>`
+                          : `<button type="button" class="m-scope-trigger is-filtered" style="height:28px;font-size:11px;" data-fix-401-turn="${msg.id}">更换 ${escapeHtml(providerLabel(locked?.provider))} 密钥</button>`}
+                      </div>
                     </div>
                   ` : ""}
                 </div>
@@ -1520,24 +1952,31 @@
             const isCotOpen = Boolean(state.cotExpandedMap[msg.id]);
             const isSavedNote = Boolean(state.savedNoteMsgIds[msg.id]);
             const isConvertedTask = Boolean(state.convertedTaskMsgIds[msg.id]);
+            const senderTitle = msg.legacyOrigin
+              ? msg.legacyOrigin
+              : !msg.requestId || !msg.provider ? "历史助手 · 原 VPS / Codex 记录"
+              : `${providerLabel(msg.provider)} · ${msg.modelName || "个人 API"}${msg.speed === "fast" ? ` · ${speedLabel(msg.provider, msg.speed)}` : ""}`;
 
             return `
               <div class="m-card m-card-padded">
-                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-                  <span style="font-size:12px;font-weight:700;color:var(--m-ink);display:flex;align-items:center;gap:6px;">
-                    <span style="width:20px;height:20px;border-radius:6px;background:var(--m-accent-soft);color:var(--m-accent-ink);display:inline-flex;align-items:center;justify-content:center;font-size:11px;">✦</span>
-                    <span>VPS Codex · ${escapeHtml(state.agentModel)}</span>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
+                  <span style="font-size:12px;font-weight:700;color:var(--m-ink);display:flex;align-items:center;gap:6px;min-width:0;">
+                    <span style="width:20px;height:20px;border-radius:6px;background:var(--m-accent-soft);color:var(--m-accent-ink);display:inline-flex;align-items:center;justify-content:center;font-size:11px;flex-shrink:0;">✦</span>
+                    <span class="m-truncate">${escapeHtml(senderTitle)}</span>
                   </span>
-                  <span style="font-size:10.5px;color:var(--m-ink-3);font-family:var(--m-font-mono);">${escapeHtml(msg.localRagSummary || "本机协同")} · ${msg.cotDuration || "1.8s"}</span>
+                  <span style="font-size:10.5px;color:var(--m-ink-3);font-family:var(--m-font-mono);flex-shrink:0;">${escapeHtml(msg.localRagSummary || (msg.requestId ? "个人 API" : "历史会话"))} · ${msg.cotDuration || "1.1s"}</span>
                 </div>
 
-                <!-- Compact 1-Line Collapsible Local RAG + VPS Reasoning Timeline -->
-                ${msg.cotSteps ? `
+                ${msg.thinkingDisabled ? `
+                  <div class="m-fast-note">
+                    <span>⚡ DeepSeek 快速回复 · 本轮已关闭思考</span>
+                  </div>
+                ` : msg.cotSteps ? `
                   <div class="m-cot-card">
                     <button type="button" class="m-cot-header" data-toggle-cot="${msg.id}">
                       <span style="display:flex;align-items:center;gap:6px;min-width:0;">
                         <i data-lucide="cpu" style="width:13px;height:13px;color:var(--m-accent);flex-shrink:0;"></i>
-                        <span class="m-truncate">${isCotOpen ? `检索与推理过程明细（${msg.cotSteps.length} 步 · ${msg.cotDuration}）` : `${escapeHtml(msg.cotSteps[0].text.slice(0, 28))}... (${msg.cotDuration})`}</span>
+                        <span class="m-truncate">${isCotOpen ? `检索与思考过程（${msg.cotSteps.length} 步 · ${msg.cotDuration}）` : `${escapeHtml(msg.cotSteps[0].text.slice(0, 28))}... (${msg.cotDuration})`}</span>
                       </span>
                       <i data-lucide="${isCotOpen ? "chevron-up" : "chevron-down"}" style="width:14px;height:14px;flex-shrink:0;"></i>
                     </button>
@@ -1574,7 +2013,7 @@
                   </div>
                 ` : ""}
 
-                <!-- 1-Tap Inline Outcome Receipt Bar (一键即存 + 原地变绿回执，无需切去独立的成果 Tab!) -->
+                <!-- 1-Tap Inline Outcome Receipt Bar -->
                 <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px;padding-top:9px;border-top:0.5px solid var(--m-hairline);">
                   <button type="button" class="m-inline-receipt-btn ${isSavedNote ? "is-done" : ""}" data-agent-save-note="${msg.id}">
                     <i data-lucide="${isSavedNote ? "check-circle-2" : "pen-line"}" style="width:12px;height:12px;"></i>
@@ -1594,9 +2033,8 @@
           }).join("")}
         </div>
 
-        <!-- Sticky Bottom Composer Dock: 3-Mode Context Switcher (自动本机检索 / 手动指定 / 纯云端) -->
+        <!-- Sticky Bottom Composer Dock: 3-Mode Context Switcher -->
         <div style="position:sticky;bottom:0;background:var(--m-glass-heavy);backdrop-filter:blur(18px);padding:9px 10px;border-radius:16px;border:0.5px solid var(--m-hairline-strong);box-shadow:var(--m-shadow-float);">
-          <!-- 3-Mode Context Bar -->
           <div class="m-rag-mode-bar" role="tablist" aria-label="上下文协同模式">
             <button type="button" class="m-rag-mode-btn ${state.agentContextMode === "auto-rag" ? "is-active" : ""}" data-rag-mode="auto-rag">
               <span>🔍 自动关联本机资料</span>
@@ -1605,15 +2043,14 @@
               <span>📎 手动指定 (${attachedDocs.length})</span>
             </button>
             <button type="button" class="m-rag-mode-btn ${state.agentContextMode === "cloud-only" ? "is-active" : ""}" data-rag-mode="cloud-only">
-              <span>🌐 纯云端对话</span>
+              <span>🌐 纯直连对话</span>
             </button>
           </div>
 
-          <!-- Context Mode Status & Quick Attachment Strip -->
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:7px;font-size:11px;color:var(--m-ink-2);">
             ${state.agentContextMode === "auto-rag" ? `
               <span class="m-truncate" style="color:var(--m-ink-2);">
-                ⚡ 提问时自动在手机本机检索 Top-K 片段发给 VPS（当前范围：<strong>${escapeHtml(getScopeSummaryLabel())}</strong>）
+                ⚡ 提问时在本机召回片段并直连个人 API（范围：<strong>${escapeHtml(getScopeSummaryLabel())}</strong>）
               </span>
               <button type="button" id="btn-open-material-picker" class="m-scope-trigger" style="height:23px;font-size:10.5px;padding:0 7px;">
                 + 照片/技能
@@ -1632,7 +2069,7 @@
               </div>
             ` : `
               <span class="m-truncate" style="color:var(--m-ink-3);">
-                🌐 不检索本机资料库，直接与个人 VPS Codex 纯云端对话
+                🌐 不检索本机资料，直接使用个人 API（${activeApi ? escapeHtml(providerLabel(activeApi.provider)) : "DeepSeek / OpenAI"}）对话
               </span>
               <button type="button" id="btn-open-material-picker" class="m-scope-trigger" style="height:23px;font-size:10.5px;padding:0 7px;">
                 + 照片/技能
@@ -1652,11 +2089,11 @@
               type="text"
               id="input-agent-prompt" value="${escapeHtml(state.promptDraft)}"
               class="m-search-input"
-              placeholder="${activeSess.archived ? "已归档只读会话，点击上方恢复后可继续提问..." : state.agentContextMode === "auto-rag" ? "直接问任何关于你笔记的问题，手机自动检索喂给 VPS..." : "输入问题发往 VPS Codex..."}"
-              ${activeSess.archived ? "disabled" : ""}
+              placeholder="${isLegacy ? "历史旧交接只读保留，请点击上方新建个人 API 会话..." : activeSess.archived ? "已归档只读会话，点击上方恢复后可继续提问..." : !activeApi ? "可先输入草稿，发送前完成模型 API 首配（草稿不会丢失）..." : state.agentContextMode === "auto-rag" ? "输入问题，手机本机召回片段并直连个人 API..." : "输入问题直连个人模型 API..."}"
+              ${isReadOnly ? "disabled" : ""}
               style="background:var(--m-surface-subtle);padding:8px 11px;border-radius:11px;font-size:13px;"
             />
-            <button type="submit" ${activeSess.archived ? "disabled" : ""} style="width:36px;height:36px;border-radius:11px;border:none;background:var(--m-accent);color:#FFF;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;" aria-label="发送消息">
+            <button type="submit" ${isReadOnly ? "disabled" : ""} style="width:36px;height:36px;border-radius:11px;border:none;background:var(--m-accent);color:#FFF;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;" aria-label="发送消息">
               <i data-lucide="arrow-up" style="width:16px;height:16px;"></i>
             </button>
           </form>
@@ -1675,11 +2112,54 @@
         };
       });
 
+      const newFromLegacyBtn = document.getElementById("btn-new-api-from-legacy");
+      if (newFromLegacyBtn) {
+        newFromLegacyBtn.onclick = () => {
+          const newId = "sess-" + Date.now();
+          const data = structuredClone(emptySession);
+          if (legacyDraft) {
+            const previous = sessionData(activeSess);
+            for (const key of ["promptDraft", "attachedMaterialIds", "attachedPhotos", "activeSkill", "agentContextMode"]) {
+              data[key] = structuredClone(previous[key] ?? data[key]);
+            }
+          }
+          state.agentSessions.unshift({ id: newId, title: "新会话", updated: "刚刚", archived: false, hasHandoff: false, legacyHandoff: false, data });
+          state.activeSessionId = newId;
+          showToast(legacyDraft ? "草稿已带入新会话，等待你确认发送" : "已新建个人 API 会话");
+          renderAll();
+        };
+      }
+
+      const firstSetupBtn = document.getElementById("btn-first-setup-api");
+      if (firstSetupBtn) firstSetupBtn.onclick = () => openPersonalModelSheet({ returnToAgents: true });
+
+      const bannerReplaceKey = document.getElementById("btn-banner-replace-key");
+      if (bannerReplaceKey) bannerReplaceKey.onclick = () => openPersonalModelSheet({ targetProvider: activeApi?.provider, returnToAgents: true });
+
+      const bannerRecoverTimeout = document.getElementById("btn-banner-recover-timeout");
+      if (bannerRecoverTimeout) {
+        bannerRecoverTimeout.onclick = () => {
+          state.apiFault = "ready";
+          showToast("模型 API 连接已恢复，可点击失败轮次的「重试原轮」");
+          renderAll();
+        };
+      }
+
+      const bannerRecoverOffline = document.getElementById("btn-banner-recover-offline");
+      if (bannerRecoverOffline) {
+        bannerRecoverOffline.onclick = () => {
+          state.apiFault = "ready";
+          state.agentOfflineMode = false;
+          showToast("模型 API 网络已恢复，可逐条手动送达暂存消息");
+          renderAll();
+        };
+      }
+
       const restoreBtn = document.getElementById("btn-restore-archived-sess");
       if (restoreBtn) {
         restoreBtn.onclick = () => {
           activeSess.archived = false;
-          showToast("已恢复云端会话，可继续提问");
+          showToast("已恢复会话，可继续提问");
           renderAll();
         };
       }
@@ -1696,7 +2176,7 @@
       if (handoffCacheBtn) {
         handoffCacheBtn.onclick = () => {
           state.handoffCached = true;
-          showToast("已缓存桌面接力报告与图表副本（SHA-256 校验通过）");
+          showToast("已缓存历史报告与图表副本（SHA-256 校验通过）");
           renderAll();
         };
       }
@@ -1704,11 +2184,13 @@
       const handoffAskBtn = document.getElementById("btn-handoff-ask");
       if (handoffAskBtn) {
         handoffAskBtn.onclick = () => {
-          const input = document.getElementById("input-agent-prompt");
-          if (input) {
-            state.promptDraft = input.value = "基于桌面接力的《Q4 检索压测报告》，移动端单文件夹裁剪还能怎么优化？";
-            input.focus();
-          }
+          const newId = "sess-" + Date.now();
+          state.agentSessions.unshift({ id: newId, title: "检索压测报告跟进", updated: "刚刚", archived: false, hasHandoff: false, legacyHandoff: false });
+          state.activeSessionId = newId;
+          state.attachedMaterialIds = ["doc-1", "doc-4"];
+          state.promptDraft = "基于历史《Q4 检索压测报告》，移动端单文件夹裁剪还能怎么优化？";
+          showToast("已新建个人 API 会话并带入草稿（未自动发出）");
+          renderAll();
         };
       }
 
@@ -1732,7 +2214,6 @@
         btn.onclick = () => openPushView("doc-detail", btn.getAttribute("data-cite-doc"));
       });
 
-      // 1-Tap Inline Save to Journal Receipt (First click saves immediately and turns green; second click opens Journal view)
       container.querySelectorAll("[data-agent-save-note]").forEach(btn => {
         btn.onclick = () => {
           const msgId = btn.getAttribute("data-agent-save-note");
@@ -1742,14 +2223,16 @@
           }
           const msg = state.agentMessages.find(m => m.id === msgId);
           state.savedNoteMsgIds[msgId] = crypto.randomUUID();
+          const originTag = msg?.legacyOrigin ? "#历史交接成果" : "#助手成果";
+          const prefix = msg?.legacyOrigin ? "【历史交接记录】" : `【${providerLabel(msg?.provider)} · ${msg?.modelName || "个人 API"}】`;
           JOURNALS.unshift({
             id: state.savedNoteMsgIds[msgId],
             date: localDay(),
             time: "刚刚",
             receipt: "local",
             receiptText: "已存本机 · 待上传",
-            tags: ["#VPS助手成果", "#架构思考"],
-            text: `【VPS Codex 归纳】${msg ? msg.text.replace(/\*\*/g, "") : ""}`,
+            tags: [originTag, "#架构思考"],
+            text: `${prefix}${msg ? msg.text.replace(/\*\*/g, "") : ""}`,
             voice: null,
             attachments: []
           });
@@ -1758,7 +2241,6 @@
         };
       });
 
-      // 1-Tap Inline Convert to Task Receipt (First click creates task and turns green; second click jumps to Tasks tab)
       container.querySelectorAll("[data-agent-to-task]").forEach(btn => {
         btn.onclick = () => {
           const msgId = btn.getAttribute("data-agent-to-task");
@@ -1775,7 +2257,7 @@
             due: "今天",
             priority: "高优",
             sourceType: "agent",
-            sourceLabel: `来自：VPS 会话《${activeSess.title}》`,
+            sourceLabel: `来自：助手会话《${activeSess.title}》`,
             docId: message?.citations?.[0] || null,
             isLocal: true
           });
@@ -1788,25 +2270,65 @@
         btn.onclick = () => showToast("已复制回答正文与引用出处");
       });
 
+      // Withdraw pending offline turn back to composer draft
       container.querySelectorAll("[data-withdraw-offline]").forEach(btn => {
         btn.onclick = () => {
           const id = btn.getAttribute("data-withdraw-offline");
           const target = state.agentMessages.find(m => m.id === id);
-          state.agentMessages = state.agentMessages.filter(m => m.id !== id);
-          renderAll();
-          if (target) {
-            const input = document.getElementById("input-agent-prompt");
-            if (input) { state.promptDraft = input.value = target.text; persist(); }
+          if (!target || target.replyId) return;
+          if (state.promptDraft && state.promptDraft !== target.text) {
+            showToast("请先处理输入框里的草稿，再撤回这条待发消息");
+            return;
           }
-          showToast("已从本机发件箱撤回，文字已放回输入框");
+          state.agentMessages = state.agentMessages.filter(m => m.id !== id);
+          state.promptDraft = target.text;
+          renderAll();
+          const input = document.getElementById("input-agent-prompt");
+          if (input) input.focus();
+          showToast("已撤回离线暂存消息，文字已放回输入框");
         };
+      });
+
+      // Deliver one queued request after the user restores connectivity.
+      container.querySelectorAll("[data-recover-offline]").forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.getAttribute("data-recover-offline");
+          const target = state.agentMessages.find(m => m.id === id);
+          sendOriginalApiTurn(activeSess, target);
+        };
+      });
+
+      // Open key replacement for a 401-failed turn
+      container.querySelectorAll("[data-fix-401-turn]").forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.getAttribute("data-fix-401-turn");
+          const target = state.agentMessages.find(m => m.id === id);
+          openPersonalModelSheet({
+            targetProvider: target?.lockedConfig?.provider || activeApi?.provider || "deepseek",
+            returnToAgents: true,
+            retryTurnId: id
+          });
+        };
+      });
+
+      // Retry original failed turn (same requestId, fixed provider/model/speed/materials, never double-send)
+      container.querySelectorAll("[data-retry-turn]").forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.getAttribute("data-retry-turn");
+          const target = state.agentMessages.find(m => m.id === id);
+          sendOriginalApiTurn(activeSess, target);
+        };
+      });
+
+      container.querySelectorAll("[data-open-api-settings]").forEach(btn => {
+        btn.onclick = () => openPersonalModelSheet({ returnToAgents: true });
       });
 
       const matPickerBtn = document.getElementById("btn-open-material-picker");
       if (matPickerBtn) matPickerBtn.onclick = () => openMaterialPickerSheet();
 
-      const vpsModelBtn = document.getElementById("btn-open-vps-model-sheet");
-      if (vpsModelBtn) vpsModelBtn.onclick = () => openVpsModelAndQuotaSheet();
+      const modelBtn = document.getElementById("btn-open-model-sheet");
+      if (modelBtn) modelBtn.onclick = () => openPersonalModelSheet({ returnToAgents: true });
 
       const sessionBtn = document.getElementById("btn-agent-session-sheet");
       if (sessionBtn) sessionBtn.onclick = () => openAgentSessionSheet();
@@ -1818,7 +2340,17 @@
           e.preventDefault();
           const input = document.getElementById("input-agent-prompt");
           const val = input.value.trim();
-          if (!val || activeSess.archived) return;
+          if (!val || isReadOnly) return;
+
+          // First-time setup guard: keep draft intact and open model settings without sending!
+          if (!state.personalApi?.active) {
+            state.promptDraft = val;
+            persist();
+            showToast("请先完成个人模型 API 配置，草稿已保留");
+            openPersonalModelSheet({ returnToAgents: true });
+            return;
+          }
+
           state.promptDraft = "";
           if (activeSess.title === "新会话") activeSess.title = val.slice(0, 24);
           activeSess.updated = "刚刚";
@@ -1831,51 +2363,59 @@
           }
           const kbTotal = turnDocs.reduce((s, d) => s + parseFloat(getDocKb(d)), 0).toFixed(1);
           const userMsgId = "u-" + Date.now();
+          const requestId = "req-" + crypto.randomUUID().slice(0, 8);
+          const lockedConfig = {
+            provider: state.personalApi.active.provider,
+            modelId: state.personalApi.active.modelId,
+            modelName: state.personalApi.active.modelName,
+            speed: state.personalApi.active.speed
+          };
 
-          if (state.agentOfflineMode) {
-            state.agentMessages.push({
-              id: userMsgId,
-              role: "user",
-              contextMode: state.agentContextMode,
-              recalledDocIds: turnDocs.map(d => d.id),
-              recalledKb: `${kbTotal} KB`,
-              text: val,
-              pendingOffline: true
-            });
-            showToast("当前处于弱网离线模拟：消息已存入本机发件箱，恢复网络后自动送达");
+          const userMsg = {
+            id: userMsgId,
+            role: "user",
+            requestId,
+            contextMode: state.agentContextMode,
+            recalledDocIds: turnDocs.map(d => d.id),
+            recalledKb: `${kbTotal} KB`,
+            text: val,
+            lockedConfig,
+            deliveryState: "sent",
+            pendingOffline: false,
+            retryCount: 0,
+            replyId: null
+          };
+
+          if (state.apiFault === "offline" || state.agentOfflineMode) {
+            userMsg.deliveryState = "offline";
+            userMsg.pendingOffline = true;
+            state.agentMessages.push(userMsg);
+            showToast("当前模型 API 离线：消息已暂存本机（可撤回）");
             renderAll();
             return;
           }
 
-          const replyId = "a-" + Date.now();
-          state.cotExpandedMap[replyId] = false;
-          state.agentMessages.push({
-            id: userMsgId,
-            role: "user",
-            contextMode: state.agentContextMode,
-            recalledDocIds: turnDocs.map(d => d.id),
-            recalledKb: `${kbTotal} KB`,
-            text: val
-          });
+          if (state.apiFault === "timeout") {
+            userMsg.deliveryState = "timeout";
+            userMsg.errorDetail = "请求超时";
+            state.agentMessages.push(userMsg);
+            showToast("模型 API 网络超时：已固定本轮配置与材料，可重试原轮");
+            renderAll();
+            return;
+          }
 
-          const step1Text = state.agentContextMode === "auto-rag"
-            ? `📱 手机本机 FTS5 自动检索命中 ${turnDocs.length} 篇相关笔记 (${kbTotal} KB)：${turnDocs.map(d => `《${d.title.slice(0, 10)}..》`).join("、")}`
-            : state.agentContextMode === "manual"
-            ? `📎 附带用户手动勾选的 ${turnDocs.length} 篇资料快照 (${kbTotal} KB)`
-            : `🌐 纯云端模式：未附带本机资料片段，直接发往个人 Linux VPS`;
+          if (state.apiFault === "401") {
+            userMsg.deliveryState = "auth401";
+            userMsg.failedKeyValue = state.personalApi.active.demoKeyValue;
+            userMsg.errorDetail = "401 鉴权失败";
+            state.agentMessages.push(userMsg);
+            showToast("401 鉴权失败：更换演示密钥后可重试原轮");
+            renderAll();
+            return;
+          }
 
-          state.agentMessages.push({
-            id: replyId,
-            role: "assistant",
-            localRagSummary: state.agentContextMode === "auto-rag" ? `本机自动召回 ${turnDocs.length} 篇 (11ms)` : state.agentContextMode === "manual" ? `手动指定 ${turnDocs.length} 篇` : "纯云端推理",
-            cotSteps: [
-              { time: "11ms", text: step1Text },
-              { time: "0.9s", text: `☁️ VPS Codex (${state.agentModel} · ${state.agentEffort}) 结合上下文完成推理` }
-            ],
-            cotDuration: "1.1s",
-            text: `针对您的提问「**${val}**」：\n${turnDocs.length ? `手机端已通过 **${state.agentContextMode === "auto-rag" ? "本机 SQLite 自动检索" : "手动多选"}** 提取了 ${turnDocs.length} 篇相关片段（合计 ${kbTotal} KB）发往 VPS Codex。` : "已由个人 VPS Codex 直接完成云端推理。"}\n\n您可以直接点击下方 **[存为日志]** 或 **[转为任务]**，一键原地生成绿色回执，无需经过繁琐的多步确认弹窗。`,
-            citations: turnDocs.map(d => d.id)
-          });
+          state.agentMessages.push(userMsg);
+          completeApiTurn(activeSess, userMsg);
           renderAll();
         };
       }
@@ -3223,39 +3763,100 @@
 
     function openConnectionSheet() {
       openSheet((box) => {
-        box.innerHTML = `
-          <div style="padding:10px 16px;border-bottom:0.5px solid var(--m-hairline);display:flex;align-items:center;justify-content:space-between;">
-            <div>
-              <div style="font-size:15.5px;font-weight:700;color:var(--m-ink);">连接总览 · 双链路独立状态</div>
-              <div style="font-size:11px;color:var(--m-ink-3);">内容同步（OSS）与云端助手（VPS）互不阻塞</div>
-            </div>
-            <button type="button" id="conn-close" style="background:none;border:none;color:var(--m-ink-2);font-weight:600;cursor:pointer;">完成</button>
-          </div>
-          <div style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;">
-            <div class="m-card m-card-padded">
-              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-                <span style="font-size:13.5px;font-weight:700;color:var(--m-ink);">1. 内容同步（阿里云 OSS ↔ 桌面 OS）</span>
-                <span class="m-receipt-pill ${state.ossStatus === "os" ? "m-receipt-os" : "m-receipt-local"}">
-                  ${state.ossStatus === "os" ? "模拟桌面已写入" : "模拟待上传"}
-                </span>
-              </div>
-              <div style="font-size:12px;color:var(--m-ink-2);line-height:1.55;">
-                负责将手机端速记、语音附件、闪卡复习进度加密传输至桌面端。即使桌面电脑暂时关机，速记也会先保存在本机与 OSS 队列中。
-              </div>
-            </div>
+        function renderConnSheet() {
+          const ossMeta = getOssStatusMeta();
+          const apiMeta = getApiStatusMeta();
+          const summary = getJournalReceiptSummary();
+          const activeApi = state.personalApi?.active;
+          const apiDetail = activeApi
+            ? `当前：${providerLabel(activeApi.provider)} · ${activeApi.modelName}（${speedLabel(activeApi.provider, activeApi.speed)}）· 手机使用个人 API Key 直连模型，不依赖桌面开机；实时余额以服务商控制台为准。`
+            : "手机使用自己的 API Key 直接请求 DeepSeek / OpenAI，不依赖桌面开机。";
 
-            <div class="m-card m-card-padded">
-              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-                <span style="font-size:13.5px;font-weight:700;color:var(--m-ink);">2. 云端助手（个人 Linux VPS · Codex）</span>
-                <span class="m-receipt-pill m-receipt-cloud">${state.agentOfflineMode ? "模拟离线" : state.vpsStatus === "busy" ? "模拟运行中" : "模拟在线"}</span>
+          box.innerHTML = `
+            <div style="padding:10px 16px;border-bottom:0.5px solid var(--m-hairline);display:flex;align-items:center;justify-content:space-between;">
+              <div>
+                <div style="font-size:15.5px;font-weight:700;color:var(--m-ink);">连接总览 · 双链路独立状态</div>
+                <div style="font-size:11px;color:var(--m-ink-3);">内容同步（OSS）与个人模型 API 互不阻塞</div>
               </div>
-              <div style="font-size:12px;color:var(--m-ink-2);line-height:1.55;">
-                手机直连个人 VPS 上的官方 Codex app-server。<strong>Windows 桌面电脑关机不影响手机发起新的云端助手会话</strong>。
+              <button type="button" id="conn-close" style="background:none;border:none;color:var(--m-ink-2);font-weight:600;cursor:pointer;">完成</button>
+            </div>
+            <div style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;">
+              <div class="m-card m-card-padded">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+                  <span style="font-size:13.5px;font-weight:700;color:var(--m-ink);">1. 内容同步（阿里云 OSS ↔ 桌面 OS）</span>
+                  <span class="m-receipt-pill ${ossMeta.pillClass}">${escapeHtml(ossMeta.label)}</span>
+                </div>
+                <div style="font-size:12px;color:var(--m-ink-2);line-height:1.55;">
+                  ${escapeHtml(summary.text)}。桌面关机时速记仍安全保存在本机与 OSS 队列中。
+                </div>
+                <div class="m-conn-actions">
+                  <button type="button" id="conn-open-journals" class="m-scope-trigger" style="height:30px;font-size:11.5px;">查看日志回执</button>
+                  ${state.ossStatus !== "os"
+                    ? `<button type="button" id="conn-retry-oss" class="m-scope-trigger is-filtered" style="height:30px;font-size:11.5px;">重试 OSS 同步</button>`
+                    : `<button type="button" id="conn-sim-oss-fail" class="m-scope-trigger" style="height:30px;font-size:11.5px;">模拟 OSS 失败</button>`}
+                </div>
+              </div>
+
+              <div class="m-card m-card-padded">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+                  <span style="font-size:13.5px;font-weight:700;color:var(--m-ink);">2. 助手（DeepSeek / OpenAI API）</span>
+                  <span class="m-receipt-pill ${apiMeta.pillClass}">${escapeHtml(apiMeta.label)}</span>
+                </div>
+                <div style="font-size:12px;color:var(--m-ink-2);line-height:1.55;">
+                  ${escapeHtml(apiDetail)}
+                </div>
+                <div class="m-conn-actions">
+                  <button type="button" id="conn-open-agents" class="m-scope-trigger" style="height:30px;font-size:11.5px;">打开助手</button>
+                  <button type="button" id="conn-open-model-settings" class="m-scope-trigger is-filtered" style="height:30px;font-size:11.5px;">${activeApi ? "模型设置" : "配置 API"}</button>
+                  ${state.apiFault === "offline" || state.apiFault === "timeout"
+                    ? `<button type="button" id="conn-recover-api" class="m-scope-trigger" style="height:30px;font-size:11.5px;">恢复 API 连接</button>`
+                    : ""}
+                </div>
               </div>
             </div>
-          </div>
-        `;
-        box.querySelector("#conn-close").onclick = () => closeSheet();
+          `;
+
+          box.querySelector("#conn-close").onclick = () => closeSheet();
+          box.querySelector("#conn-open-journals").onclick = () => {
+            closeSheet();
+            openPushView("journals", null);
+          };
+          const retryOssBtn = box.querySelector("#conn-retry-oss");
+          if (retryOssBtn) {
+            retryOssBtn.onclick = () => {
+              retryOssSync();
+              renderConnSheet();
+            };
+          }
+          const simOssFailBtn = box.querySelector("#conn-sim-oss-fail");
+          if (simOssFailBtn) {
+            simOssFailBtn.onclick = () => {
+              setOssSimStatus("failed");
+              showToast("已模拟 OSS 同步失败（模型 API 不受影响）");
+              renderConnSheet();
+            };
+          }
+          box.querySelector("#conn-open-agents").onclick = () => {
+            closeSheet();
+            state.pushStack = [];
+            state.activeTab = "agents";
+            renderAll();
+          };
+          box.querySelector("#conn-open-model-settings").onclick = () => {
+            openPersonalModelSheet({ returnToAgents: state.activeTab === "agents" });
+          };
+          const recoverApiBtn = box.querySelector("#conn-recover-api");
+          if (recoverApiBtn) {
+            recoverApiBtn.onclick = () => {
+              state.apiFault = "ready";
+              state.agentOfflineMode = false;
+              showToast("模型 API 状态已恢复（未改动 OSS 与任务队列）");
+              renderAll();
+              renderConnSheet();
+            };
+          }
+        }
+        renderConnSheet();
       });
     }
 
@@ -3375,120 +3976,341 @@
       });
     }
 
-    // 4b. VPS NODE, MODEL, REASONING EFFORT, QUOTA & SEAMLESS OFFLINE OUTBOX SHEET
-    function openVpsModelAndQuotaSheet() {
+    // 4b. PERSONAL MODEL SETTINGS SHEET (DeepSeek / OpenAI Direct API · Demo Only)
+    function openPersonalModelSheet(opts = {}) {
+      const initialProvider = opts.targetProvider || state.personalApi?.active?.provider || "deepseek";
+      let provider = PERSONAL_PROVIDERS[initialProvider] ? initialProvider : "deepseek";
+      let keyInput = "";
+      let showKey = false;
+      let models = null; // null until verified!
+      let modelId = "";
+      let speed = "standard";
+      let busy = false;
+      let error = "";
+      let infoNote = "";
+      let verifyToken = 0;
+      let verifyTimer = null;
+
+      function cancelInFlight(reason = "") {
+        verifyToken++;
+        if (verifyTimer) {
+          clearTimeout(verifyTimer);
+          verifyTimer = null;
+        }
+        if (busy) {
+          busy = false;
+          if (reason) infoNote = reason;
+        }
+      }
+
       openSheet((box) => {
-        function renderVpsSheet() {
+        function renderForm() {
+          const spec = PERSONAL_PROVIDERS[provider];
+          const saved = state.personalApi?.profiles?.[provider] || null;
+          const invalidated = state.personalApi?.invalidatedKeys?.[provider];
+          const selected = models ? models.find(m => m.id === modelId) : null;
+          const verified = Boolean(selected);
+          const canVerify = Boolean(keyInput.trim() || saved);
+          const suggestedDemoKey = (invalidated && invalidated === spec.defaultDemoKey) ? spec.rotateDemoKey : spec.defaultDemoKey;
+
           box.innerHTML = `
             <div style="padding:10px 16px;border-bottom:0.5px solid var(--m-hairline);display:flex;align-items:center;justify-content:space-between;">
               <div>
-                <div style="font-size:15px;font-weight:700;">个人 VPS Codex · 模型与额度</div>
-                <div style="font-size:11px;color:var(--m-ink-3);">ChatGPT Pro 订阅留存执行端 · Windows 关机不影响</div>
+                <div style="font-size:15px;font-weight:700;color:var(--m-ink);">个人模型设置</div>
+                <div style="font-size:11px;color:var(--m-ink-3);">直连 DeepSeek / OpenAI 个人 API · 演示模式不连接真实服务</div>
               </div>
-              <button type="button" id="vps-sheet-close" style="background:none;border:none;color:var(--m-accent-ink);font-weight:700;cursor:pointer;">完成</button>
+              <button type="button" id="pm-top-cancel" style="background:none;border:none;color:var(--m-ink-2);font-weight:600;cursor:pointer;">取消</button>
             </div>
-            <div style="padding:12px 16px;display:flex;flex-direction:column;gap:12px;overflow-y:auto;max-height:66vh;">
-              <!-- Model Choice -->
-              <div>
-                <div style="font-size:11.5px;font-weight:600;color:var(--m-ink-3);margin-bottom:6px;">1. 执行端模型选择（用于下一条消息）</div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                  ${["GPT-5.4 Sol", "GPT-5.4 Mini"].map(m => `
-                    <button type="button" data-pick-model="${m}" class="m-scope-trigger ${state.agentModel === m ? "is-filtered" : ""}" style="height:34px;justify-content:center;">
-                      ${m} ${m.includes("Sol") ? "· 默认" : "· 极速"}
-                    </button>
-                  `).join("")}
+            <form class="pm-form" id="pm-form" aria-label="个人模型设置" aria-busy="${busy ? "true" : "false"}">
+              ${verified ? `
+                <div class="pm-verified">
+                  <span class="pm-verified-left">
+                    <span class="m-dot m-dot-green" aria-hidden="true"></span>
+                    <strong>${escapeHtml(spec.label)}</strong>
+                    <span>密钥已验证</span>
+                  </span>
+                  <button type="button" class="pm-quiet" id="pm-edit-key" ${busy ? "disabled" : ""}>更换密钥</button>
                 </div>
-              </div>
 
-              <!-- Reasoning Effort -->
-              <div>
-                <div style="font-size:11.5px;font-weight:600;color:var(--m-ink-3);margin-bottom:6px;">2. 推理强度 (Reasoning Effort)</div>
-                <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;">
-                  ${["低 (Low)", "中 (Medium)", "高 (High)", "极高 (xHigh)"].map(ef => `
-                    <button type="button" data-pick-effort="${ef}" class="m-scope-trigger ${state.agentEffort === ef ? "is-filtered" : ""}" style="height:32px;justify-content:center;font-size:11px;">
-                      ${ef.split(" ")[0]}
-                    </button>
-                  `).join("")}
-                </div>
-              </div>
-
-              <!-- Subscription Usage Window -->
-              <div class="m-card m-card-padded">
-                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-                  <span style="font-size:12.5px;font-weight:700;">3. ChatGPT Pro 订阅额度周期读数</span>
-                  <span class="m-receipt-pill m-receipt-os">状态正常</span>
-                </div>
-                <div style="font-size:11.5px;color:var(--m-ink-2);display:flex;justify-content:space-between;margin-bottom:3px;">
-                  <span>本周已用（7 天统计窗口）</span>
-                  <strong style="font-family:var(--m-font-mono);">24%</strong>
-                </div>
-                <div class="m-budget-bar" style="margin-bottom:6px;"><div class="m-budget-fill" style="width:24%;"></div></div>
-                <div style="font-size:11px;color:var(--m-ink-3);">注：此处显示额度统计周期，额度耗尽或登录失效时不自动切换账号或转按量 API。</div>
-              </div>
-
-              <!-- WeChat-Style Seamless Offline Outbox Simulator -->
-              <div class="m-card m-card-padded">
-                <div style="display:flex;align-items:center;justify-content:space-between;">
-                  <div>
-                    <div style="font-size:12.5px;font-weight:700;">4. 弱网离线发件箱无感自动续传</div>
-                    <div style="font-size:11px;color:var(--m-ink-3);margin-top:2px;">隐藏底层工程重试按钮，断网暂存本机、恢复网络按原 UUID 自动送达</div>
+                <div class="pm-card">
+                  <div class="pm-row">
+                    <span class="pm-label">模型</span>
+                    <details class="pm-picker" id="pm-model-picker">
+                      <summary>
+                        <span style="text-align:right;">
+                          <span>${escapeHtml(selected.name)}</span>
+                          ${selected.id !== selected.name ? `<small>${escapeHtml(selected.id)}</small>` : ""}
+                        </span>
+                        <i data-lucide="chevron-right" style="width:15px;height:15px;color:var(--m-ink-3);"></i>
+                      </summary>
+                      <div class="pm-options">
+                        ${models.map(m => `
+                          <button type="button" data-pm-model="${escapeHtml(m.id)}" aria-pressed="${m.id === modelId ? "true" : "false"}">
+                            <span>
+                              <span>${escapeHtml(m.name)}</span>
+                              ${m.id !== m.name ? `<small>${escapeHtml(m.id)}</small>` : ""}
+                            </span>
+                            ${m.id === modelId ? `<i data-lucide="check" style="width:14px;height:14px;"></i>` : ""}
+                          </button>
+                        `).join("")}
+                      </div>
+                    </details>
                   </div>
-                  <button type="button" id="btn-toggle-offline-sim" class="m-scope-trigger ${state.agentOfflineMode ? "is-filtered" : ""}">
-                    ${state.agentOfflineMode ? "📡 恢复联网自动续传" : "模拟进电梯断网"}
-                  </button>
+
+                  <div class="pm-row" role="group" aria-label="回复速度">
+                    <span class="pm-label">回复速度</span>
+                    <div class="pm-segment">
+                      <label class="${speed === "standard" ? "is-checked" : ""}">
+                        <input type="radio" name="pm-speed" value="standard" ${speed === "standard" ? "checked" : ""} />标准
+                      </label>
+                      ${selected.fast ? `
+                        <label class="${speed === "fast" ? "is-checked" : ""}">
+                          <input type="radio" name="pm-speed" value="fast" ${speed === "fast" ? "checked" : ""} />快速
+                        </label>
+                      ` : ""}
+                    </div>
+                  </div>
                 </div>
+                <p class="pm-note">${escapeHtml(speedHintText(provider, speed))}</p>
+              ` : `
+                <div class="pm-card">
+                  <div class="pm-row" role="group" aria-label="提供商">
+                    <span class="pm-label">提供商</span>
+                    <div class="pm-segment">
+                      ${["deepseek", "openai"].map(p => `
+                        <button type="button" data-pm-provider="${p}" aria-pressed="${provider === p ? "true" : "false"}">${escapeHtml(providerLabel(p))}</button>
+                      `).join("")}
+                    </div>
+                  </div>
+                  <div class="pm-row pm-row-key">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                      <label class="pm-label" for="pm-key-input">演示 API 密钥</label>
+                      ${saved ? `<span style="font-size:11px;color:var(--m-ink-3);font-family:var(--m-font-mono);">已存 ${escapeHtml(saved.keyMasked)}</span>` : ""}
+                    </div>
+                    <div class="pm-key-wrap">
+                      <input
+                        id="pm-key-input"
+                        class="pm-key-input"
+                        type="${showKey ? "text" : "password"}"
+                        value="${escapeHtml(keyInput)}"
+                        autocomplete="off"
+                        autocapitalize="none"
+                        spellcheck="false"
+                        placeholder="${saved ? "已保存，留空沿用或输入新演示值" : `输入演示值（如 ${spec.defaultDemoKey}）`}"
+                      />
+                      <button type="button" class="pm-quiet" id="pm-toggle-mask" aria-label="${showKey ? "遮挡密钥" : "显示密钥"}">${showKey ? "遮挡" : "显示"}</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="pm-demo-bar">
+                  <p class="pm-note" style="flex:1;min-width:160px;">
+                    验证后显示可选模型与支持速度。演示校验仅接受 <code>${escapeHtml(spec.demoKeys.join(" / "))}</code>，请勿输入真实密钥。
+                  </p>
+                  <button type="button" class="pm-quiet" id="pm-fill-demo" style="min-height:30px;font-size:11px;">填入演示值</button>
+                </div>
+              `}
+
+              ${infoNote ? `<p class="pm-note" style="color:var(--m-accent-ink);">${escapeHtml(infoNote)}</p>` : ""}
+              ${error ? `<p class="pm-error" role="alert">${escapeHtml(error)}</p>` : ""}
+
+              <div class="pm-actions">
+                <button type="button" class="pm-quiet" id="pm-cancel">取消</button>
+                <button type="submit" class="pm-primary" id="pm-submit" ${(!verified && !canVerify) ? "disabled" : ""}>
+                  ${busy ? "正在读取模型…" : verified ? "保存配置" : "验证密钥"}
+                </button>
               </div>
-            </div>
+              ${verified ? `<p class="pm-note">发送消息时，对话和所选材料会直接发给 ${escapeHtml(spec.label)}。本机不展示实时余额数字。</p>` : ""}
+            </form>
           `;
 
-          box.querySelector("#vps-sheet-close").onclick = () => closeSheet();
-          box.querySelectorAll("[data-pick-model]").forEach(btn => {
-            btn.onclick = () => {
-              state.agentModel = btn.getAttribute("data-pick-model");
-              renderVpsSheet();
-              renderAll();
-            };
-          });
-          box.querySelectorAll("[data-pick-effort]").forEach(btn => {
-            btn.onclick = () => {
-              state.agentEffort = btn.getAttribute("data-pick-effort");
-              renderVpsSheet();
-              renderAll();
-            };
-          });
-          box.querySelector("#btn-toggle-offline-sim").onclick = () => {
-            state.agentOfflineMode = !state.agentOfflineMode;
-            if (!state.agentOfflineMode) {
-              // Automatically flush any pending offline messages using their original turn ID!
-              const pendingMsgs = state.agentSessions.flatMap(session => {
-                const messages = sessionData(session).agentMessages;
-                return messages.filter(m => m.pendingOffline).map(pm => ({ messages, pm }));
-              });
-              pendingMsgs.forEach(({ messages, pm }) => {
-                pm.pendingOffline = false;
-                const replyId = "reply-" + pm.id;
-                messages.push({
-                  id: replyId,
-                  role: "assistant",
-                  localRagSummary: "断线恢复 · 原 UUID 续传完成",
-                  cotSteps: [
-                    { time: "10ms", text: "📡 网络已恢复，使用原请求 UUID 自动送达 VPS，未重复生成" },
-                    { time: "0.9s", text: `☁️ VPS Codex (${state.agentModel}) 返回完整结论` }
-                  ],
-                  cotDuration: "0.9s",
-                  text: `【网络恢复自动送达】已针对您离线暂存的提问「**${pm.text}**」完成云端推理，全程零手动工程重试干扰。`,
-                  citations: pm.recalledDocIds || []
-                });
-              });
-              showToast(pendingMsgs.length ? "网络已恢复 · 离线暂存消息已按原 UUID 自动送达！" : "已恢复在线状态");
-            } else {
-              showToast("已开启断网模拟：现在发送消息将进入无感离线暂存队列");
+          if (window.lucide) window.lucide.createIcons();
+
+          const closeAndDiscard = () => {
+            cancelInFlight();
+            closeSheet();
+          };
+          box.querySelector("#pm-top-cancel").onclick = closeAndDiscard;
+          box.querySelector("#pm-cancel").onclick = closeAndDiscard;
+
+          if (!verified) {
+            box.querySelectorAll("[data-pm-provider]").forEach(btn => {
+              btn.onclick = () => {
+                const next = btn.getAttribute("data-pm-provider");
+                if (next === provider) return;
+                cancelInFlight("已切换提供商，原验证已取消");
+                provider = next;
+                keyInput = "";
+                error = "";
+                renderForm();
+              };
+            });
+
+            const inputEl = box.querySelector("#pm-key-input");
+            if (inputEl) {
+              inputEl.oninput = (e) => {
+                keyInput = e.target.value;
+                error = "";
+                if (busy) {
+                  cancelInFlight("输入已变更，进行中的验证已失效");
+                  const submitBtn = box.querySelector("#pm-submit");
+                  if (submitBtn) {
+                    submitBtn.textContent = "验证密钥";
+                    submitBtn.disabled = !Boolean(keyInput.trim() || saved);
+                  }
+                  const formEl = box.querySelector("#pm-form");
+                  if (formEl) formEl.setAttribute("aria-busy", "false");
+                  // Re-render note without losing cursor position
+                  const pos = inputEl.selectionStart;
+                  renderForm();
+                  const nextInput = box.querySelector("#pm-key-input");
+                  if (nextInput) {
+                    nextInput.focus();
+                    if (typeof pos === "number") nextInput.setSelectionRange(pos, pos);
+                  }
+                } else {
+                  infoNote = "";
+                  const submitBtn = box.querySelector("#pm-submit");
+                  if (submitBtn) submitBtn.disabled = !Boolean(keyInput.trim() || saved);
+                }
+              };
             }
-            renderVpsSheet();
+
+            const maskBtn = box.querySelector("#pm-toggle-mask");
+            if (maskBtn) {
+              maskBtn.onclick = () => {
+                showKey = !showKey;
+                renderForm();
+              };
+            }
+
+            const fillBtn = box.querySelector("#pm-fill-demo");
+            if (fillBtn) {
+              fillBtn.onclick = () => {
+                cancelInFlight("输入已变更，进行中的验证已失效");
+                keyInput = suggestedDemoKey;
+                error = "";
+                infoNote = `已填入 ${spec.label} 演示值`;
+                renderForm();
+              };
+            }
+          } else {
+            box.querySelector("#pm-edit-key").onclick = () => {
+              cancelInFlight();
+              models = null;
+              error = "";
+              infoNote = "";
+              renderForm();
+            };
+
+            box.querySelectorAll("[data-pm-model]").forEach(btn => {
+              btn.onclick = () => {
+                const nextId = btn.getAttribute("data-pm-model");
+                if (nextId !== modelId) {
+                  modelId = nextId;
+                  speed = "standard";
+                  error = "";
+                }
+                renderForm();
+              };
+            });
+
+            box.querySelectorAll('input[name="pm-speed"]').forEach(radio => {
+              radio.onchange = () => {
+                speed = radio.value;
+                renderForm();
+              };
+            });
+          }
+
+          box.querySelector("#pm-form").onsubmit = (e) => {
+            e.preventDefault();
+            if (!verified) {
+              if (busy) return;
+              const effectiveKey = keyInput.trim() || saved?.demoKeyValue || "";
+              if (!effectiveKey) return;
+              busy = true;
+              error = "";
+              infoNote = "";
+              const myToken = ++verifyToken;
+              const verifyingSheetId = sheetId;
+              renderForm();
+
+              verifyTimer = setTimeout(() => {
+                verifyTimer = null;
+                if (myToken !== verifyToken || sheetId !== verifyingSheetId) return;
+                busy = false;
+
+                if (!spec.demoKeys.includes(effectiveKey)) {
+                  error = `401 密钥校验失败：${spec.label} 仅接受演示值（${spec.demoKeys.join(" / ")}），不接受其他或真实密钥。`;
+                  renderForm();
+                  return;
+                }
+                if (effectiveKey === state.personalApi.invalidatedKeys[provider]) {
+                  error = `401 已保存的演示密钥（${maskDemoKey(effectiveKey)}）处于失效状态，请输入新演示值（如 ${spec.rotateDemoKey}）完成更换。`;
+                  renderForm();
+                  return;
+                }
+
+                models = spec.models.map(m => ({ ...m }));
+                const preferred = models.find(m => m.id === saved?.modelId) || models[0];
+                modelId = preferred.id;
+                speed = preferred.fast && preferred.id === saved?.modelId ? (saved.speed || "standard") : "standard";
+                infoNote = "";
+                renderForm();
+              }, 380);
+              return;
+            }
+
+            // Explicit Save
+            const chosen = models.find(m => m.id === modelId) || models[0];
+            const finalKey = keyInput.trim() || saved?.demoKeyValue || "";
+            if (!spec.demoKeys.includes(finalKey) || finalKey === state.personalApi.invalidatedKeys[provider]) {
+              models = null;
+              error = "该密钥已变化或失效，请重新验证后保存。";
+              renderForm();
+              return;
+            }
+            const savedProfile = {
+              provider,
+              modelId: chosen.id,
+              modelName: chosen.name,
+              speed: chosen.fast ? speed : "standard",
+              keyMasked: maskDemoKey(finalKey),
+              demoKeyValue: finalKey
+            };
+
+            const previousApi = structuredClone(state.personalApi);
+            const previousFault = state.apiFault;
+            state.personalApi.profiles[provider] = { ...savedProfile };
+            state.personalApi.active = { ...savedProfile };
+            if (state.personalApi.invalidatedKeys?.[provider] && state.personalApi.invalidatedKeys[provider] !== finalKey) {
+              delete state.personalApi.invalidatedKeys[provider];
+            }
+            if (state.apiFault === "401") {
+              state.apiFault = "ready";
+            }
+
+            if (!persist()) {
+              state.personalApi = previousApi;
+              state.apiFault = previousFault;
+              error = "暂时无法保存，新配置尚未生效。请重试。";
+              renderForm();
+              return;
+            }
+            cancelInFlight();
+            closeSheet();
+            if (opts.returnToAgents) {
+              state.pushStack = [];
+              state.activeTab = "agents";
+            }
+            const hasDraft = Boolean(state.promptDraft && state.promptDraft.trim());
+            showToast(hasDraft
+              ? `已保存 ${spec.label} · ${chosen.name}（草稿保留在输入框中，未自动发出）`
+              : `已保存 ${spec.label} · ${chosen.name} 配置`);
             renderAll();
           };
         }
-        renderVpsSheet();
+        renderForm();
       });
     }
 
@@ -3523,7 +4345,7 @@
           box.innerHTML = `
             <div style="padding:10px 16px;border-bottom:0.5px solid var(--m-hairline);display:flex;align-items:center;justify-content:space-between;">
               <div>
-                <div style="font-size:15px;font-weight:700;">云端助手会话列表 (${state.agentSessions.length})</div>
+                <div style="font-size:15px;font-weight:700;">助手会话列表 (${state.agentSessions.length})</div>
                 <div style="font-size:11px;color:var(--m-ink-3);">归档只收起会话，不删除消息、材料与成果</div>
               </div>
               <button type="button" id="sess-new-btn" class="m-scope-trigger is-filtered">+ 新会话</button>
@@ -3534,6 +4356,7 @@
                   <button type="button" data-select-sess="${s.id}" style="background:none;border:none;text-align:left;padding:0;flex:1;min-width:0;cursor:pointer;color:inherit;">
                     <div style="font-size:13.5px;font-weight:600;color:var(--m-ink);display:flex;align-items:center;gap:6px;">
                       <span class="m-truncate">${escapeHtml(s.title)}</span>
+                      ${s.legacyHandoff ? `<span class="m-legacy-badge">历史交接</span>` : ""}
                       ${s.archived ? `<span class="m-source-badge">已归档</span>` : ""}
                     </div>
                     <div style="font-size:11px;color:var(--m-ink-3);margin-top:2px;">更新于 ${escapeHtml(s.updated)}</div>
@@ -3547,10 +4370,10 @@
           `;
           box.querySelector("#sess-new-btn").onclick = () => {
             const newId = "sess-" + Date.now();
-            state.agentSessions.unshift({ id: newId, title: "新会话", updated: "刚刚", archived: false });
+            state.agentSessions.unshift({ id: newId, title: "新会话", updated: "刚刚", archived: false, hasHandoff: false, legacyHandoff: false });
             state.activeSessionId = newId;
             closeSheet();
-            showToast("已新建云端助手会话");
+            showToast("已新建个人 API 会话");
             renderAll();
           };
           box.querySelectorAll("[data-select-sess]").forEach(btn => {
@@ -3674,8 +4497,6 @@
           openQuickCaptureSheet();
         } else if (sc === "agents-cot") {
           state.activeTab = "agents";
-          state.agentSubTab = "chat";
-          state.cotExpandedMap["m-2"] = true;
           renderAll();
         } else if (sc === "doc-context") {
           openPushView("doc-detail", "doc-1");
@@ -3702,17 +4523,20 @@
       }
     });
 
-    document.getElementById("sim-oss-btn").onclick = (e) => {
-      state.ossStatus = state.ossStatus === "os" ? "pending" : "os";
-      e.currentTarget.querySelector("span").textContent = state.ossStatus === "os" ? "☁️ OSS：已写入 OS" : "☁️ OSS：待上传 2 条";
-      renderAll();
-    };
+    document.querySelectorAll("[data-sim-oss]").forEach(btn => {
+      btn.onclick = () => {
+        const next = btn.getAttribute("data-sim-oss");
+        setOssSimStatus(next);
+        const labels = { os: "OSS 已写入 OS", pending: "OSS 待上传", failed: "OSS 同步失败" };
+        showToast(`已切换 ${labels[next] || next}（不影响个人模型 API）`);
+      };
+    });
 
-    document.getElementById("sim-vps-btn").onclick = (e) => {
-      state.vpsStatus = state.vpsStatus === "online" ? "busy" : "online";
-      e.currentTarget.querySelector("span").textContent = state.vpsStatus === "online" ? "⚡ VPS：在线可用" : "⚡ VPS：推理运行中";
-      renderAll();
-    };
+    document.querySelectorAll("[data-sim-api]").forEach(btn => {
+      btn.onclick = () => {
+        setApiSimState(btn.getAttribute("data-sim-api"));
+      };
+    });
 
     document.getElementById("exit-fullscreen").onclick = () => document.getElementById("btn-toggle-frame").click();
     restoreData();
