@@ -16,7 +16,7 @@ window.AxisReviewData = (() => {
   const keys = [...verified, "reviewTransfer", "reviewViews", "reviewTreeOpen", "reviewEditorDraft", "reviewRound", "inboxCards"];
   const array = value => Array.isArray(value) ? value : [];
   const record = value => value && typeof value==="object" && !Array.isArray(value);
-  const initialView = () => ({name:"列表", layout:"list", density:"comfortable", showAll:true, subdecks:false, hidden:[], colorRules:[]});
+  const initialView = () => ({name:"列表", layout:"list", density:"comfortable", showAll:true, subdecks:false, hidden:["explanation","deck","source","sourcePath","confidence","media"], colorRules:[]});
   const sortName = (a,b) => a.name.localeCompare(b.name, "zh-CN");
   const searchText = value => String(value ?? "").normalize("NFKC").trim().replace(/\s+/g," ").toLocaleLowerCase();
   const contains = (text, query) => searchText(query).split(" ").every(term=>searchText(text).includes(term));
@@ -114,16 +114,131 @@ window.AxisReviewData = (() => {
     }
     if (fresh) {
       const parentId = nameIds.get(commonDeck);
+      const archId = nameIds.get("Hub 核心架构与规范") || state.reviewDecks[0]?.id;
+      const syncId = nameIds.get("跨端同步与容灾") || archId;
+      const vpsId = nameIds.get("VPS 云端助手架构") || archId;
       const childId = "demo-review-types";
-      state.reviewDecks.push({id:childId,name:"题型示例",parentId,folderId:"",updatedAt:0});
+      const higId = "demo-hig-deck";
+      const paperId = "demo-papers-deck";
+
+      state.reviewFolders.push(
+        {id:"folder-eng",name:"核心工程",pinned:true,updatedAt:date-5*dayMs},
+        {id:"folder-design",name:"设计方法",pinned:false,updatedAt:date-4*dayMs}
+      );
+      for (const d of state.reviewDecks) {
+        if (d.id===archId) { d.pinned=true; d.folderId="folder-eng"; }
+        else if (d.id===syncId || d.id===vpsId) { d.folderId="folder-eng"; }
+        else if (d.id===parentId) { d.folderId="folder-design"; }
+      }
+      state.reviewDecks.push(
+        {id:childId,name:"题型示例",parentId:"",folderId:"folder-design",updatedAt:date-3*dayMs},
+        {id:higId,name:"Apple HIG 材质与层级",parentId:"",folderId:"folder-design",updatedAt:date-2*dayMs},
+        {id:paperId,name:"检索与长期记忆论文",parentId:"",folderId:"folder-eng",updatedAt:date-dayMs}
+      );
+
+      const mkMem = (s, d) => ({stability:s, difficulty:d});
       const examples = [
-        {id:"demo-cloze",front:"复习前先{{c1::主动回想}}，再翻面核对。",back:"主动回想",cardType:"cloze"},
-        {id:"demo-typed",front:"Hub 使用哪种算法计算闪卡下次复习间隔？",back:"FSRS",cardType:"typed_answer"},
-        {id:"demo-image",front:"观察工位照片，遮住的是检查区的哪个位置？",back:"工位照片左上方的设备区。",cardType:"image_occlusion",
+        {id:"demo-cloze",front:"复习前先{{c1::主动回想}}，再翻面核对，记忆保持率显著高于被动重读。",back:"主动回想",cardType:"cloze",deck:"题型示例",deckId:childId,source:"Axis 本地题型示例",tags:["#学习方法"],dueAt:date-3600000,repetitions:2,intervalDays:4,lastReviewedAt:date-4*dayMs,memory:mkMem(5.2,4.6),confidence:0.94},
+        {id:"demo-typed",front:"Hub 使用哪种间隔重复算法计算闪卡下次复习时间？",back:"FSRS",cardType:"typed_answer",deck:"题型示例",deckId:childId,source:"Axis 本地题型示例",tags:["#FSRS"],dueAt:date-1800000,repetitions:3,intervalDays:9,lastReviewedAt:date-9*dayMs,memory:mkMem(11.4,4.1),confidence:0.98},
+        {id:"demo-image",front:"观察工位照片，遮住的是检查区的哪个位置？",back:"工位照片左上方的设备区。",cardType:"image_occlusion",deck:"题型示例",deckId:childId,source:"Axis 本地题型示例",tags:["#视觉定位"],
           cardData:{occlusions:[{x:.04,y:.08,width:.38,height:.29,label:"设备区"}]},
-          media:[{url:"media/journal/test-bench.jpg",title:"工位示例照片",mimeType:"image/jpeg",placement:"question"}]}
+          media:[{url:"media/journal/test-bench.jpg",title:"工位示例照片",mimeType:"image/jpeg",placement:"question"}],dueAt:date},
+        {id:"demo-arch-2",front:"SQLite 检索层如何将单文件夹查询扫描开销裁剪 92%？",back:"结合 path_prefix 前缀索引与分库位图过滤，直接跳过非目标文件夹的数据块。",explanation:"压测环境为 6 大资料库 124,800 个语义块，P99 延迟稳定低于 38ms。",cardType:"qa",deck:"Hub 核心架构与规范",deckId:archId,docId:"doc-4",source:"飞书知识库 / Q4 检索延迟压测报告",tags:["#SQLite","#性能压测"],dueAt:date-7200000,repetitions:4,lapses:2,intervalDays:6,lastReviewedAt:date-6*dayMs,memory:mkMem(6.8,6.9),confidence:0.91},
+        {id:"demo-arch-3",front:"双轨资料库模型中，点击资料库行主体与点击右侧 ▸ 分别执行什么操作？",back:"点击行主体推入完整文件夹与文档视图；点击右侧 ▸ 原位展开子文件夹树，均不修改全局搜索范围。",cardType:"qa",deck:"Hub 核心架构与规范",deckId:archId,docId:"doc-1",source:"Car · Craft / 混合检索架构 v4",tags:["#架构思考","#移动端"],dueAt:date+dayMs,repetitions:5,intervalDays:14,lastReviewedAt:date-13*dayMs,memory:mkMem(15.2,4.3),confidence:0.95},
+        {id:"demo-arch-4",front:"移动端 WebView 首屏 20 条检索结果的渲染耗时优化目标是多少？",back:"通过防抖与增量分片渲染，稳定控制在 12ms 以内。",cardType:"qa",deck:"Hub 核心架构与规范",deckId:archId,docId:"doc-4",source:"飞书知识库 / Q4 检索延迟压测报告",tags:["#性能压测"],dueAt:date+3*dayMs,repetitions:6,intervalDays:28,lastReviewedAt:date-25*dayMs,memory:mkMem(31.5,3.6),confidence:0.89},
+        {id:"demo-sync-2",front:"本地文件交换合并时，遇到同一 ID 冲突和已删除条目分别如何裁决？",back:"按 updatedAt 时间戳较新者胜出，并保留删除标记（tombstone）防止旧备份复活已删卡片；进行中的复习与编辑草稿以本机优先。",cardType:"qa",deck:"跨端同步与容灾",deckId:syncId,docId:"doc-3",source:"OS · Obsidian / 01_DailyNotes",tags:["#跨端同步"],dueAt:date-900000,repetitions:2,lapses:2,intervalDays:3,lastReviewedAt:date-3*dayMs,memory:mkMem(3.9,7.2),confidence:0.87},
+        {id:"demo-sync-3",front:"单条速记最多支持附加多少个本地媒体附件？",back:"9 个附件（浏览器离线原型单张闪卡上限为 8 个附件，单文件 2 MB）。",cardType:"qa",deck:"跨端同步与容灾",deckId:syncId,docId:"doc-3",source:"OS · Obsidian / 01_DailyNotes",tags:["#速记"],dueAt:date+2*dayMs,repetitions:5,intervalDays:24,lastReviewedAt:date-22*dayMs,memory:mkMem(26.4,3.8),confidence:0.92},
+        {id:"demo-vps-2",front:"移动端向云端 Agents 发送上下文时，单次自动召回片段的体积上限是多少？",back:"≤ 32 KB 的 Top-K 笔记片段，绝不自动上传整库。",cardType:"typed_answer",deck:"VPS 云端助手架构",deckId:vpsId,docId:"doc-2",source:"Car · Craft / VPS 云端 Agents 接入规范",tags:["#Agents","#隐私边界"],dueAt:date+dayMs,repetitions:3,intervalDays:11,lastReviewedAt:date-10*dayMs,memory:mkMem(12.8,4.5),confidence:0.96},
+        {id:"demo-vps-3",front:"移动端默认如何展示云端助手的思维链（Reasoning Timeline）？",back:"默认折叠，仅展示当前执行步骤与耗时，点击后展开检索词、命中文档与工具明细。",cardType:"qa",deck:"VPS 云端助手架构",deckId:vpsId,docId:"doc-2",source:"Car · Craft / VPS 云端 Agents 接入规范",tags:["#Agents","#交互规范"],dueAt:date+4*dayMs,repetitions:4,intervalDays:22,lastReviewedAt:date-18*dayMs,memory:mkMem(24.0,4.0),confidence:0.93},
+        {id:"demo-hig-1",front:"在 Base White Mobile 规范中，毛玻璃（backdrop-filter）仅允许用于哪些层级？",back:"仅用于顶部轻导航、底部 5 Tab 与悬浮操作坞等操控层（Chrome），正文与列表卡片坚持高对比度纯白/暖纸实体表面。",cardType:"qa",deck:"Apple HIG 材质与层级",deckId:higId,docId:"doc-5",source:"X 书签 / Apple Liquid Glass 复盘",tags:["#UI设计","#AppleHIG"],dueAt:date-600000,repetitions:3,intervalDays:7,lastReviewedAt:date-7*dayMs,memory:mkMem(8.4,4.4),confidence:0.97},
+        {id:"demo-hig-2",front:"移动端单手大拇指最舒适的触达热区位于屏幕的哪个范围？",back:"屏幕下半部约 45% 区域，核心主操作与底部评分坞应优先落在此范围内。",cardType:"cloze",deck:"Apple HIG 材质与层级",deckId:higId,docId:"doc-5",source:"X 书签 / Apple Liquid Glass 复盘",tags:["#UI设计","#单手交互"],dueAt:date+2*dayMs,repetitions:4,intervalDays:16,lastReviewedAt:date-14*dayMs,memory:mkMem(17.6,3.9),confidence:0.90},
+        {id:"demo-hig-3",front:"列表卡片选中态为何应避免在已有阴影卡片左侧再加粗竖条？",back:"双重强调造成视觉噪音，纯白/暖纸层级配合 0.5px 发丝边框与轻量底色已足够清晰。",cardType:"qa",deck:"UI 视觉与 Craft 交互细节",deckId:parentId,source:"UI 视觉评审记录",tags:["#UI设计"],status:"suspended",dueAt:date+10*dayMs,repetitions:1,intervalDays:5,lastReviewedAt:date-5*dayMs,memory:mkMem(5.0,5.1),confidence:0.55},
+        {id:"demo-paper-1",front:"长期记忆系统合并相似洞察卡片时，必须保留哪两项可追溯元数据？",back:"原始时间戳（Timestamp）与依据文档链接（Evidence Link），支持一键回溯原文。",cardType:"qa",deck:"检索与长期记忆论文",deckId:paperId,docId:"doc-6",source:"Telegram 收藏 / LongMemEval 论文精读",tags:["#论文笔记","#Memory"],dueAt:date+5*dayMs,repetitions:5,intervalDays:30,lastReviewedAt:date-25*dayMs,memory:mkMem(34.2,3.4),confidence:0.95},
+        {id:"demo-paper-2",front:"LongMemEval 评估个人长期记忆系统的哪两个核心挑战？",back:"跨多年笔记的高精度检索召回，以及新旧结论冲突时的版本演化消解。",cardType:"qa",deck:"检索与长期记忆论文",deckId:paperId,docId:"doc-6",source:"Telegram 收藏 / LongMemEval 论文精读",tags:["#论文笔记"],dueAt:date+6*dayMs,repetitions:2,intervalDays:8,lastReviewedAt:date-2*dayMs,memory:mkMem(9.1,4.8),confidence:0.88}
       ];
-      cards.push(...examples.map(card=>cleanCard({...card,deck:"题型示例",deckId:childId,source:"Axis 本地题型示例",createdAt:0,dueAt:date})));
+      cards.push(...examples.map(card=>cleanCard({...card,createdAt:card.createdAt ?? date-15*dayMs,updatedAt:card.lastReviewedAt ?? date-2*dayMs})));
+
+      // Rich 30-day review history so trends, retention, memory curve, heatmap and ETA work immediately
+      const histCards = cards.filter(c=>c.repetitions>0);
+      const dailyPattern = [3,0,4,2,5,1,3,0,2,6,4,3,0,5,2,4,3,1,5,4,0,3,6,2,4,5,3,2,4,3];
+      const ratingsPool = [3,3,4,3,2,3,4,3,1,3,3,4];
+      let evIdx = 0;
+      for (let dOff = 29; dOff >= 0; dOff--) {
+        const cnt = dailyPattern[29 - dOff];
+        for (let k = 0; k < cnt; k++) {
+          const target = histCards[evIdx % histCards.length];
+          const at = date - dOff * dayMs - (k + 1) * 420000;
+          const rating = ratingsPool[(evIdx * 5 + k) % ratingsPool.length];
+          state.reviewEvents.push({
+            id: "demo-ev-" + evIdx,
+            cardId: target.id,
+            rating,
+            at,
+            elapsedMs: 11000 + ((evIdx * 3700) % 19000),
+            newCard: dOff > 20 && k === 0,
+            updatedAt: at
+          });
+          evIdx++;
+        }
+      }
+
+      // Add one more structured inbox draft (cloze) so inbox showcases multi-type candidates
+      state.inboxCards.push(cleanCard({
+        id: "ib-4",
+        cardType: "cloze",
+        front: "移动端检索范围筛选通过{{c1::弹簧半屏抽屉}}进行多库限定，且绝不等同于向云端 Agents 授权上传整库。",
+        back: "弹簧半屏抽屉",
+        explanation: "搜索范围仅作用于本机 SQLite 索引过滤。",
+        source: "Car · Craft / 混合检索架构 v4",
+        docId: "doc-1",
+        tags: ["#检索性能"],
+        confidence: 0.92,
+        generation: { source: "document", ruleVersion: date - 2 * dayMs },
+        createdAt: date - 3600000,
+        updatedAt: date - 3600000
+      }, true));
+
+      // Seed quality rules, feedback & history so Quality workbench feels alive
+      state.reviewQuality.push(
+        {
+          id: "q-rule-1", kind: "rule", title: "单卡只问一个核心概念",
+          text: "拆分复合问题，确保每张闪卡可在 15 秒内完成主动回想；答案不超过 3 条要点。",
+          scopeType: "global", scopeValue: "", learningGoal: "高召回率与短时专注",
+          exceptions: "三阶段流程排序题可保留完整步骤", positiveExample: "", negativeExample: "",
+          enabled: true, updatedAt: date - 5 * dayMs
+        },
+        {
+          id: "q-rule-2", kind: "rule", title: "架构卡必须附带性能或边界约束",
+          text: "涉及索引、同步与云端助手的卡片需注明具体上限或触发条件（如 32 KB、P99 < 38ms）。",
+          scopeType: "deck", scopeValue: archId, learningGoal: "工程参数精确记忆",
+          exceptions: "", positiveExample: "", negativeExample: "",
+          enabled: true, updatedAt: date - 2 * dayMs
+        },
+        {
+          id: "q-fb-1", kind: "feedback", cardId: "demo-sync-2", draft: false,
+          reason: "compound", comment: "同时问了冲突裁决和删除标记两个点，建议后续拆分为两张卡。",
+          action: "record", status: "open", excludeTarget: false,
+          snapshot: structuredClone(cards.find(c=>c.id==="demo-sync-2")),
+          createdAt: date - 2 * dayMs, updatedAt: date - 2 * dayMs
+        },
+        {
+          id: "q-fb-2", kind: "feedback", cardId: "demo-hig-1", draft: false,
+          reason: "positive", comment: "边界清晰，和实际设计规范完全一致。",
+          action: "record", status: "resolved", excludeTarget: false,
+          snapshot: structuredClone(cards.find(c=>c.id==="demo-hig-1")),
+          createdAt: date - 6 * dayMs, updatedAt: date - 6 * dayMs
+        },
+        {
+          id: "q-hist-1", kind: "history", cardId: "demo-arch-2",
+          title: "采用卡片改写",
+          before: "SQLite 如何优化单文件夹查询？\n用索引裁剪扫描。",
+          after: "SQLite 检索层如何将单文件夹查询扫描开销裁剪 92%？\n结合 path_prefix 前缀索引与分库位图过滤，直接跳过非目标文件夹的数据块。",
+          updatedAt: date - 3 * dayMs
+        }
+      );
+
+      // Expand the first folder by default so hierarchy is immediately scannable
+      state.reviewTreeOpen = ["folder:folder-eng", "folder:folder-design"];
     }
     state.inboxCards = array(state.inboxCards).map(item=>cleanCard(item,true));
     const round = state.reviewRound;

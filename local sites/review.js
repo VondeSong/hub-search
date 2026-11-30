@@ -1,13 +1,37 @@
 /* Axis mobile review. No network or build step is required to load this module. */
 window.createAxisReview = function (options) {
   "use strict";
-  const {state,cards,documents,escapeHtml:esc,renderAll,persist,showToast,openPushView,rememberRoute}=options;
+  const {state,cards,documents,escapeHtml:esc,renderAll,persist,showToast,openPushView,rememberRoute,demo=false}=options;
   const data=window.AxisReviewData, {types,ratings,stages}=data;
   const nameOf = id => data.deckPath(state.reviewDecks,id);
   const deckOf = id => state.reviewDecks.find(item=>item.id===id);
   const cardOf = id => cards.find(item=>item.id===id);
   const draftOf = id => state.inboxCards.find(item=>item.id===id);
   const sourceOf = card => documents.find(doc=>doc.id===card.docId);
+  function suggestDeck(card) {
+    const manual = draftTargetDeck.get(card.id);
+    if (manual && deckOf(manual)) return deckOf(manual);
+    const hay = data.searchText([card.source, card.front, card.back, ...(card.tags || [])].join(" "));
+    const decks = state.reviewDecks.toSorted(deckSort);
+    if (!decks.length) return null;
+    const direct = decks.find(d => hay.includes(data.searchText(d.name)));
+    if (direct) return direct;
+    const rules = [
+      { keys: ["liquid glass", "craft", "毛玻璃", "ui", "视觉", "交互"], match: "craft" },
+      { keys: ["sqlite", "检索", "path_prefix", "架构", "范围", "longmemeval", "记忆"], match: "核心架构" },
+      { keys: ["vps", "codex", "助手", "agent"], match: "vps" },
+      { keys: ["oss", "同步", "速记", "容灾", "obsidian"], match: "同步" }
+    ];
+    for (const rule of rules) {
+      if (rule.keys.some(k => hay.includes(k))) {
+        const hit = decks.find(d => data.searchText(d.name).includes(rule.match));
+        if (hit) return hit;
+      }
+    }
+    if (lastUsedDeckId && deckOf(lastUsedDeckId)) return deckOf(lastUsedDeckId);
+    return decks[0];
+  }
+
   const nextStamp = item => Math.max(Date.now(), (item?.updatedAt ?? 0)+1);
   const dueCount = () => data.plan(state,cards).eligible;
   const label = (name, content) => '<label class="rv-field"><span>'+esc(name)+'</span>'+
@@ -50,8 +74,8 @@ window.createAxisReview = function (options) {
     state.reviewTreeOpen=[...expanded];
     persist();
   }
-  let statsRange=7, deckUndo=null, modalRoot=null, modalReturn=null, modalBeforeClose=null, transferBusy=null;
-  let studyMore=false, detailsOpen=new Set(), peekedDrafts=new Set();
+  let statsRange=7, heatmapScroll=null, deckUndo=null, modalRoot=null, modalReturn=null, modalBeforeClose=null, transferBusy=null;
+  let studyMore=false, detailsOpen=new Set(), peekedDrafts=new Set(), draftTargetDeck=new Map(), lastUsedDeckId="", inboxUndo=null;
 
   function transaction(change,{message="",touch=true,redraw=true}={}) {
     const before=structuredClone(Object.fromEntries(data.keys.map(key=>[key,state[key]])));
@@ -80,7 +104,7 @@ window.createAxisReview = function (options) {
     document.body.append(modalRoot);
     modalRoot.addEventListener("cancel",event=>{event.preventDefault(); dismissModal(false);});
     modalRoot.addEventListener("click",event=>{
-      if (event.target.closest("[data-rv-dialog-close]")) dismissModal(false);
+      if (event.target.closest("[data-rv-dialog-close]") || (event.target===modalRoot && !modalRoot.classList.contains("rv-dialog-editor"))) dismissModal(false);
     });
     return modalRoot;
   }
@@ -90,10 +114,16 @@ window.createAxisReview = function (options) {
     if (!root.open) modalReturn=document.activeElement;
     modalBeforeClose=beforeClose;
     root.classList.toggle("rv-dialog-editor",Boolean(options.editor));
-    root.innerHTML='<div class="rv-dialog-head"><h2 id="rv-dialog-title">'+esc(title)+'</h2>'+
-      (options.save ? '<button class="rv-btn rv-primary" type="submit" form="rv-editor">保存</button>' : '')+
-      '<button class="rv-btn" type="button" data-rv-dialog-close aria-label="关闭">关闭</button></div>'+
-      '<div class="rv-dialog-body">'+content+'</div>';
+    root.classList.toggle("rv-dialog-fixed",Boolean(options.fixed));
+    root.innerHTML=options.editor
+      ? '<div class="rv-dialog-head"><button class="rv-btn rv-ghost rv-sm" type="button" data-rv-dialog-close aria-label="取消">取消</button>'+
+        '<h2 id="rv-dialog-title">'+esc(title)+'</h2>'+
+        (options.save ? '<button class="rv-btn rv-primary rv-sm" type="submit" form="rv-editor">保存</button>' : '<span></span>')+'</div>'+
+        '<div class="rv-dialog-body">'+content+'</div>'
+      : '<div class="rv-dialog-head"><h2 id="rv-dialog-title">'+esc(title)+'</h2>'+
+        (options.save ? '<button class="rv-btn rv-primary rv-sm" type="submit" form="rv-editor">保存</button>' : '')+
+        '<button class="rv-btn rv-ghost rv-sm" type="button" data-rv-dialog-close aria-label="关闭">关闭</button></div>'+
+        '<div class="rv-dialog-body">'+content+'</div>';
     if (!root.open) root.showModal();
     setup?.(root.querySelector(".rv-dialog-body"));
     return root;
@@ -108,6 +138,18 @@ window.createAxisReview = function (options) {
     if (restoreFocus && modalReturn?.isConnected) modalReturn.focus({preventScroll:true});
     modalReturn=null;
     return true;
+  }
+
+  function confirmPanel(title, message, onConfirm, {confirmText="确认", danger=false}={}) {
+    panel(title, info(message)+toolbar('<span class="rv-toolbar-spacer"></span>'+
+      '<button type="button" class="rv-btn rv-ghost rv-sm" data-rv-dialog-close>取消</button>'+
+      '<button type="button" class="rv-btn rv-sm'+(danger?' rv-danger':' rv-primary')+'" data-rv-confirm-ok>'+esc(confirmText)+'</button>'),
+      root=>{
+        root.querySelector("[data-rv-confirm-ok]").onclick=()=>{
+          dismissModal(true);
+          onConfirm();
+        };
+      });
   }
 
   function openCardSource(card) {
@@ -233,8 +275,8 @@ window.createAxisReview = function (options) {
     const existing=state.reviewRound;
     if (existing?.queue.length && !replace) {
       if (deck && (existing.deck!==deck || existing.includeSubdecks!==children)) {
-        if (!window.confirm("结束当前未完成的一轮并复习所选牌组？已保存的评分会保留。")) return;
-        replace=true;
+        confirmPanel("切换复习范围","结束当前未完成的一轮并复习所选牌组？已保存的评分会保留。",()=>begin(deck,children,true),{confirmText:"开始新一轮"});
+        return;
       }
     }
     if (!existing?.queue.length || replace) {
@@ -302,12 +344,30 @@ window.createAxisReview = function (options) {
     },{message:"已撤销上一次评分"});
   }
 
-  function preferenceControls() {
+  function preferencesPanel() {
     const prefs=state.reviewPrefs;
-    return '<details class="rv-disclosure" data-rv-open="preferences"'+(detailsOpen.has("preferences")?" open":"")+'><summary>复习偏好</summary><div class="rv-form-grid">'+
-      label("本次复习张数",'<select data-rv-pref="session">'+[10,20,50,100,0].map(n=>option(n,n?n+" 张":"全部",prefs.session)).join("")+'</select>')+
-      label("每日新卡额度",'<select data-rv-pref="limit">'+[0,5,10,20,50].map(n=>option(n,n?n+" 张":"不限",prefs.limit)).join("")+'</select>')+
-      '</div></details>';
+    const draw=()=>{
+      const cur=state.reviewPrefs;
+      panel("复习偏好",
+        '<div class="rv-pref-group"><span class="rv-eyebrow">单轮复习张数</span><div class="rv-pref-pills">'+
+        [10,20,50,100,0].map(n=>'<button type="button" class="rv-btn" data-rv-set-pref="session" data-val="'+n+'" aria-pressed="'+(cur.session===n)+'">'+(n?n+" 张":"全部")+'</button>').join("")+
+        '</div></div>'+
+        '<div class="rv-pref-group"><span class="rv-eyebrow">每日新卡额度</span><div class="rv-pref-pills">'+
+        [0,5,10,20,50].map(n=>'<button type="button" class="rv-btn" data-rv-set-pref="limit" data-val="'+n+'" aria-pressed="'+(cur.limit===n)+'">'+(n?n+" 张":"不限")+'</button>').join("")+
+        '</div></div>'+
+        note("修改后立即生效；若当日存在等候新卡，可在今日计划中临时追加本机额度（单次最多 5 张）。"),
+        root=>{
+          root.querySelectorAll("[data-rv-set-pref]").forEach(btn=>btn.onclick=()=>{
+            const key=btn.dataset.rvSetPref, val=Number(btn.dataset.val);
+            if (transaction(()=>{state.reviewPrefs[key]=val;state.reviewPrefs.updatedAt=nextStamp(state.reviewPrefs);},
+              {touch:key==="limit",message:"复习偏好已更新",redraw:false})) {
+              renderAll();
+              draw();
+            }
+          });
+        });
+    };
+    draw();
   }
 
   function previewRound(deck,children) {
@@ -317,28 +377,61 @@ window.createAxisReview = function (options) {
     let index=0, reveal=false;
     const draw=()=>{
       const card=candidates[index];
-      panel("预览本轮",note((index+1)+" / "+candidates.length+" · 预览不会提交评分")+
-        cardContent(card,{answer:reveal})+group(action("preview-prev","上一张",{disabled:index===0})+
-        action("preview-answer",reveal?"收起答案":"查看答案")+action("preview-next","下一张",{disabled:index>=candidates.length-1})),
+      panel("预览本轮 · "+(index+1)+" / "+candidates.length,
+        '<div class="rv-preview-scroll">'+note("预览模式不会提交评分或改变调度")+
+        cardContent(card,{answer:reveal})+'</div>'+
+        '<div class="rv-preview-dock">'+
+          action("preview-prev","上一张",{disabled:index===0,sm:true})+
+          action("preview-answer",reveal?"收起答案":"查看答案",{primary:!reveal,sm:true})+
+          action("preview-next","下一张",{disabled:index>=candidates.length-1,sm:true})+
+        '</div>',
         root=>{
           root.querySelector('[data-rv="preview-prev"]').onclick=()=>{index--;reveal=false;draw();};
           root.querySelector('[data-rv="preview-next"]').onclick=()=>{index++;reveal=false;draw();};
           root.querySelector('[data-rv="preview-answer"]').onclick=()=>{reveal=!reveal;draw();};
-        });
+        },null,{fixed:true});
     };
     draw();
   }
 
-  function planDetails(plan,stats,round,deck="",children=false) {
-    const length=round?.queue.length || plan.cards.length;
-    const time=stats.meanMs && length ? '本轮约 '+Math.max(1,Math.ceil(stats.meanMs*length/60000))+' 分钟' :
-      '计时样本不足，至少完成 5 次有效计时后显示预计用时。';
-    return preferenceControls()+
-      '<details class="rv-disclosure" data-rv-open="plan"'+(detailsOpen.has("plan")?" open":"")+'><summary>今日学习计划</summary>'+
-      note('待复习 '+plan.mature+' 张 · 可学新卡 '+plan.newAvailable+' 张 · 未进入额度 '+plan.newWaiting+' 张')+
-      note(time)+group(action("preview","预览本轮",{disabled:!length,id:deck})+
-        (plan.newWaiting && !round?.queue.length ? action("extra","今日临时增加 "+Math.min(5,plan.newWaiting)+" 张新卡额度",{id:deck}) : ""))+
-      (plan.newWaiting ? note("临时额度仅对本机今日有效。") : "")+'</details>';
+  function futureDays(stats) {
+    const rows=Array.from({length:7},(_,index)=>{
+      const d=dateAt(index), date=data.day(d), count=stats.future.get(date) ?? 0;
+      const wd=index===0?"今":index===1?"明":["日","一","二","三","四","五","六"][d.getDay()];
+      return {date,count,wd,isToday:index===0};
+    });
+    const max=Math.max(1,...rows.map(r=>r.count));
+    const W=280, H=54, topY=18, baseY=48;
+    const pts=rows.map((r,i)=>({
+      x: Math.round((i + 0.5) * (W / 7) * 10) / 10,
+      y: Math.round((baseY - (r.count / max) * (baseY - topY)) * 10) / 10,
+      ...r
+    }));
+    const smooth=pts.reduce((d,p,i,a)=>{
+      if (i===0) return `M ${p.x} ${p.y}`;
+      const prev=a[i-1], cx=(prev.x+p.x)/2;
+      return `${d} C ${cx} ${prev.y}, ${cx} ${p.y}, ${p.x} ${p.y}`;
+    },"");
+    const area=`${smooth} L ${pts.at(-1).x} ${baseY} L ${pts[0].x} ${baseY} Z`;
+    const gid="rv-wk-grad";
+    return '<div class="rv-week-spark" role="img" aria-label="未来 7 天到期卡片走势">'+
+      '<div class="rv-week-plot">'+
+        '<svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none">'+
+          '<defs><linearGradient id="'+gid+'" x1="0" y1="0" x2="0" y2="1">'+
+            '<stop offset="0%" stop-color="var(--m-accent)" stop-opacity="0.16"/>'+
+            '<stop offset="100%" stop-color="var(--m-accent)" stop-opacity="0.0"/>'+
+          '</linearGradient></defs>'+
+          '<line x1="12" y1="'+baseY+'" x2="'+(W-12)+'" y2="'+baseY+'" stroke="var(--rv-hairline)" stroke-width="1" vector-effect="non-scaling-stroke"/>'+
+          '<path d="'+area+'" fill="url(#'+gid+')"/>'+
+          '<path d="'+smooth+'" fill="none" stroke="var(--m-accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>'+
+        '</svg>'+
+        '<div class="rv-week-pts">'+pts.map(p=>
+          '<div class="rv-week-pt'+(p.count?'':' is-zero')+'" style="--y:'+(p.y/H*100).toFixed(2)+'%" title="'+p.date+' · '+p.count+' 张">'+
+            '<span class="rv-week-pt-val">'+p.count+'</span>'+
+            '<span class="rv-week-pt-dot"></span></div>'
+        ).join("")+'</div>'+
+      '</div>'+
+      '<div class="rv-week-axis">'+pts.map(p=>'<span class="'+(p.isToday?'is-today':'')+'">'+esc(p.wd)+'</span>').join("")+'</div></div>';
   }
 
   function today() {
@@ -349,29 +442,35 @@ window.createAxisReview = function (options) {
     const roundPct=hasRound && round.total ? Math.round((round.total-round.queue.length)/round.total*100) : 0;
     const undoCard=rateUndoAvailable() ? cardOf(state.reviewRound?.last?.id) : null;
     const length=round?.queue.length || plan.cards.length;
-    return '<section class="rv-paper rv-today rv-today-hero">'+
+    const est=stats.meanMs && length ? " · 约 "+Math.max(1,Math.ceil(stats.meanMs*length/60000))+" 分钟" : "";
+    const summaryLine=hasRound
+      ? roundLabel(round)+" · 已评 "+round.ratedCount+" / "+round.total+" · 剩余 "+round.queue.length+" 张"+est
+      : "旧卡 "+plan.mature+" · 新卡 "+plan.newAvailable+(plan.newWaiting?" · 等候 "+plan.newWaiting:"")+est;
+    const inboxCount = state.inboxCards.length;
+    const inboxBanner = inboxCount
+      ? '<button type="button" class="rv-inbox-banner" data-rv="inbox">'+
+        '<span class="rv-inbox-banner-left"><span class="rv-inbox-banner-dot" aria-hidden="true"></span>'+
+        '<span><strong class="rv-mono">'+inboxCount+'</strong> 张 AI 候选卡待确认</span></span>'+
+        '<span class="rv-inbox-banner-cta">去审核 ›</span></button>'
+      : "";
+    const weekTotal = Array.from({length:7},(_,i)=>stats.future.get(data.day(dateAt(i))) ?? 0).reduce((a,b)=>a+b,0);
+    return inboxBanner+'<section class="rv-paper rv-today rv-today-hero">'+
       '<div class="rv-eyebrow-row"><span class="rv-eyebrow">'+esc(new Intl.DateTimeFormat("zh-CN",{month:"long",day:"numeric",weekday:"long"}).format(new Date()))+'</span>'+
-      '<span class="rv-status-dot'+(hasRound?' is-active':'')+'">'+(hasRound?'复习中':'今日计划')+'</span></div>'+
+      action("prefs","偏好",{ghost:true,sm:true})+'</div>'+
       '<div class="rv-today-count"><strong>'+plan.eligible+'</strong><span>张待复习</span></div>'+
-      (hasRound
-        ? note(roundLabel(round)+" · 已评 "+round.ratedCount+" / "+round.total+" · 剩余 "+round.queue.length+" 张")+
-          '<div class="rv-progress-track" aria-hidden="true"><div class="rv-progress-fill" style="width:'+roundPct+'%"></div></div>'
-        : note("本轮 "+plan.cards.length+" 张 · 今日已评 "+stats.todayReviews+" 次"))+
+      note(summaryLine)+
+      (hasRound?'<div class="rv-progress-track" aria-hidden="true"><div class="rv-progress-fill" style="width:'+roundPct+'%"></div></div>':"")+
       toolbar(action(actionKey,labelText,{primary:true})+
         (length?action("preview","预览",{ghost:true,sm:true}):"")+
-        action("stats","统计",{ghost:true,sm:true})+
+        (plan.newWaiting && !hasRound ? action("extra","+"+Math.min(5,plan.newWaiting)+" 新卡",{ghost:true,sm:true}) : "")+
         '<span class="rv-toolbar-spacer"></span>'+
-        (hasRound?action("end","结束本轮",{ghost:true,danger:true,sm:true}):""))+
+        (hasRound?action("end","结束",{ghost:true,danger:true,sm:true}):""))+
       (undoCard?'<div class="rv-undo-bar"><span>上次评分 · '+esc(undoCard.front.slice(0,22))+'</span>'+action("undo","撤销",{ghost:true,sm:true})+'</div>':"")+
       '<div class="rv-stat-strip">'+
         '<div class="rv-stat-cell"><strong>'+esc(plan.studied+(plan.dailyLimit?"/"+plan.dailyLimit:""))+'</strong><small>今日新卡</small></div>'+
         '<div class="rv-stat-cell"><strong>'+esc(stats.todayReviews)+'</strong><small>今日评分</small></div>'+
         '<div class="rv-stat-cell"><strong>'+esc(timeText(stats.nextDue))+'</strong><small>下一批到期</small></div>'+
       '</div></section>'+
-      '<section class="rv-inset-list">'+
-      planDetails(plan,stats,round)+
-      '<details class="rv-disclosure" data-rv-open="rhythm"'+(detailsOpen.has("rhythm")?" open":"")+'><summary>未来 7 天复习节奏</summary>'+futureDays(stats)+'</details>'+
-      '</section>'+
       (dueDecks.length?'<section class="rv-group"><div class="rv-section-label"><span>按牌组复习</span><span class="rv-mono">'+dueDecks.length+'</span></div>'+
         '<div class="rv-inset-list">'+dueDecks.map(deck=>{
           const count=todayPlan(deck.id).eligible;
@@ -381,15 +480,8 @@ window.createAxisReview = function (options) {
             '<span class="rv-inset-row-sub">待复习 '+count+' 张</span></button>'+
             action("direct-deck",(hasRound&&round.deck===deck.id?"继续":"开始"),{id:deck.id,sm:true,primary:hasRound&&round.deck===deck.id})+'</div>';
         }).join("")+'</div></section>':"")+
-      reviewUtility();
-  }
-
-  function futureDays(stats) {
-    return '<div class="rv-future">'+Array.from({length:7},(_,index)=>{
-      const d=dateAt(index), date=data.day(d), count=stats.future.get(date) ?? 0;
-      return '<details><summary>'+esc(index===0?"今天":date.slice(5))+' · '+count+' 张</summary>'+
-        note(count ? "预计 "+count+" 张已学卡片到期" : "没有已安排的已学卡片到期")+'</details>';
-    }).join("")+'</div>';
+      '<section class="rv-paper rv-week-card"><div class="rv-head"><h3>未来 7 天节奏</h3><small class="rv-mono">预计 '+weekTotal+' 张</small></div>'+
+      futureDays(stats)+'</section>';
   }
 
   function answerUI(card,round) {
@@ -474,42 +566,74 @@ window.createAxisReview = function (options) {
 
   function deckRows() {
     const query=browse.deckQuery;
-    const children=new Map();
+    const byFolder=new Map();
+    const byParent=new Map();
+    const deckIds=new Set(state.reviewDecks.map(deck=>deck.id));
+    const folderIds=new Set(state.reviewFolders.map(folder=>folder.id));
+    const expanded=expandedTree();
     for (const deck of state.reviewDecks) {
-      const parent=deckOf(deck.parentId) ? "deck:"+deck.parentId : "folder:"+deck.folderId;
-      if (!children.has(parent)) children.set(parent,[]);
-      children.get(parent).push(deck);
+      const hasParent=deck.parentId!==deck.id && deckIds.has(deck.parentId);
+      const group=hasParent ? byParent : byFolder;
+      const key=hasParent ? deck.parentId : folderIds.has(deck.folderId) ? deck.folderId : "";
+      if (!group.has(key)) group.set(key,[]);
+      group.get(key).push(deck);
     }
-    for (const siblings of children.values()) siblings.sort(deckSort);
-    const branch=deck=>{
-      const nested=children.get("deck:"+deck.id) ?? [];
-      const matches=!query || data.contains(nameOf(deck.id),query);
-      const filtered=query ? nested.map(branch).filter(Boolean) : [];
-      if (!matches && !filtered.length) return "";
+    for (const group of [byFolder,byParent]) {
+      for (const siblings of group.values()) siblings.sort(deckSort);
+    }
+
+    const folderClosedIcon='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
+    const folderOpenIcon='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>';
+    const deckIcon='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="14" height="12" rx="2.5"/><path d="M7 7V5.5A2.5 2.5 0 0 1 9.5 3h9A2.5 2.5 0 0 1 21 5.5v9A2.5 2.5 0 0 1 18.5 17H17"/></svg>';
+
+    const renderDeck = (deck, indent=false, showAll=false) => {
+      const children=byParent.get(deck.id) ?? [];
+      const key="deck:"+deck.id;
+      const isOpen=Boolean(query)||expanded.has(key);
+      const matches=showAll || !query || data.contains(deck.name,query);
+      const nested=isOpen ? children.map(child=>renderDeck(child,false,matches)).filter(Boolean) : [];
+      if (!matches && !nested.length) return "";
       const count=data.scopedCards(state,cards,deck.id).length;
       const due=todayPlan(deck.id).eligible;
-      const row='<div class="rv-deck-row">'+
-        '<button type="button" class="rv-inset-row-btn" data-deck="'+attr(deck.id)+'">'+
-        '<span class="rv-inset-row-title">'+(deck.pinned?'📌 ':'')+esc(deck.name)+'</span>'+
-        '<span class="rv-inset-row-sub">'+count+' 张 · '+due+' 待复习</span></button>'+
-        action("deck-menu","⋯",{id:deck.id,ghost:true,sm:true,label:deck.name+"的更多操作"})+'</div>';
-      if (!nested.length) return row;
-      const key="deck:"+deck.id, expanded=Boolean(query)||expandedTree().has(key);
-      return '<div class="rv-deck-branch">'+row+'<details data-rv-tree="'+attr(key)+'"'+(expanded?' open':'')+'><summary>'+nested.length+
-        ' 个子牌组</summary><div class="rv-tree">'+(query?filtered.join(""):nested.map(branch).join(""))+'</div></details></div>';
+      const toggle=children.length
+        ? '<button type="button" class="rv-tree-chevron rv-tree-toggle" data-rv="toggle-folder" data-rv-id="'+attr(key)+
+          '" aria-label="'+attr((isOpen?"收起 ":"展开 ")+deck.name+"的子牌组")+'" aria-expanded="'+isOpen+'">›</button>'
+        : "";
+      return '<div class="rv-deck-branch"><div class="rv-tree-row'+(indent?' rv-tree-root-indent':'')+'">'+toggle+
+        '<button type="button" class="rv-tree-btn" data-deck="'+attr(deck.id)+'">'+
+          '<span class="rv-tree-icon">'+deckIcon+'</span>'+
+          '<span class="rv-tree-label">'+(deck.pinned?'📌 ':'')+esc(deck.name)+'</span>'+
+          (due?'<span class="rv-tree-due" title="待复习 '+due+' 张">'+due+'</span>':'')+
+          '<span class="rv-tree-count">'+count+'</span>'+
+        '</button>'+
+        action("deck-menu","⋯",{id:deck.id,ghost:true,sm:true,label:deck.name+"的更多操作"})+'</div>'+
+        (nested.length?'<div class="rv-tree-children">'+nested.join("")+'</div>':"")+'</div>';
     };
-    const roots=(children.get("folder:") ?? []).map(deck=>branch(deck)).filter(Boolean);
-    const folders=state.reviewFolders.toSorted(deckSort).map(folder=>{
-      const listed=children.get("folder:"+folder.id) ?? [], matching=listed.map(deck=>branch(deck)).filter(Boolean);
-      if (query && !data.contains(folder.name,query) && !matching.length) return "";
-      const key="folder:"+folder.id;
-      return '<section class="rv-inset-list"><div class="rv-deck-folder-head"><h3>'+esc(folder.name)+'</h3>'+
-        action("folder-menu","⋯",{id:folder.id,ghost:true,sm:true,label:folder.name+"的更多操作"})+'</div><details class="rv-disclosure" data-rv-tree="'+attr(key)+'"'+
-        (query || expandedTree().has(key)?' open':'')+'><summary>'+listed.length+' 个牌组</summary><div>'+
-        (matching.join("") || empty("文件夹中暂无牌组"))+'</div></details></section>';
+
+    const folders = state.reviewFolders.toSorted(deckSort).map(folder=>{
+      const listed = byFolder.get(folder.id) ?? [];
+      const folderHit = query && data.contains(folder.name, query);
+      const matching = listed.map(deck=>renderDeck(deck,false,folderHit)).filter(Boolean);
+      if (query && !folderHit && !matching.length) return "";
+      const key="folder:"+folder.id, isOpen=Boolean(query) || expandedTree().has(key);
+      const totalCards = listed.reduce((total,deck)=>total+data.scopedCards(state,cards,deck.id,true).length,0);
+      return '<div class="rv-tree-folder">'+
+        '<div class="rv-tree-row">'+
+          '<button type="button" class="rv-tree-btn" data-rv="toggle-folder" data-rv-id="'+attr(key)+'" aria-expanded="'+isOpen+'">'+
+            '<span class="rv-tree-chevron">›</span>'+
+            '<span class="rv-tree-icon">'+(isOpen?folderOpenIcon:folderClosedIcon)+'</span>'+
+            '<span class="rv-tree-label is-folder">'+esc(folder.name)+'</span>'+
+            '<span class="rv-tree-count">'+totalCards+'</span>'+
+          '</button>'+
+          action("folder-menu","⋯",{id:folder.id,ghost:true,sm:true,label:folder.name+"的更多操作"})+
+        '</div>'+
+        (isOpen ? '<div class="rv-tree-children">'+(matching.join("") || empty("文件夹中暂无牌组"))+'</div>' : '')+
+      '</div>';
     }).join("");
-    const rootBlock=roots.length?'<div class="rv-inset-list">'+roots.join("")+'</div>':"";
-    return folders+rootBlock || empty(query?"没有符合条件的牌组":"还没有牌组");
+
+    const loose = (byFolder.get("") ?? []).map(d=>renderDeck(d,true)).filter(Boolean).join("");
+    const content = folders + loose;
+    return content ? '<div class="rv-lib-tree">'+content+'</div>' : empty(query?"没有符合条件的牌组":"还没有牌组");
   }
 
   function library() {
@@ -519,8 +643,7 @@ window.createAxisReview = function (options) {
         '<span class="rv-toolbar-spacer"></span>'+action("new-folder","新建文件夹",{ghost:true,sm:true}))+
       (deckUndo?'<div class="rv-undo-bar"><span>已移动「'+esc(deckOf(deckUndo.id)?.name || "")+'」</span>'+action("deck-undo","撤销",{ghost:true,sm:true})+'</div>':"")+
       '<input class="rv-search-input" type="search" aria-label="搜索牌组" data-rv-filter="deckQuery" data-rv-focus="deck-query" value="'+attr(browse.deckQuery)+'" placeholder="搜索牌组名称或父级"></section>'+
-      '<div class="rv-group" data-rv-deck-rows aria-label="牌组与文件夹">'+deckRows()+'</div>'+
-      reviewUtility(action("quality","质量与制卡偏好",{ghost:true,sm:true}));
+      '<div class="rv-group" data-rv-deck-rows aria-label="牌组与文件夹">'+deckRows()+'</div>';
   }
 
   function changeRoute(next,deck="",draft="",sourceId="") {
@@ -537,10 +660,10 @@ window.createAxisReview = function (options) {
     const isDeck=kind==="deck", item=(isDeck?state.reviewDecks:state.reviewFolders).find(item=>item.id===id);
     if (!item) return;
     panel(item.name,group((isDeck?action("h-open","打开牌组",{id}):"")+
-      action("h-new",isDeck?"新建子牌组":"在此新建牌组",{id})+action("h-edit","重命名与移动",{id})+
+      (isDeck?action("h-new","新建子牌组",{id}):action("h-new","在此新建牌组",{id}))+action("h-edit","重命名与移动",{id})+
       action("h-pin",item.pinned?"取消置顶":"置顶",{id})+action("h-delete",isDeck?"删除牌组":"删除文件夹",{danger:true,id})),root=>{
       root.querySelector('[data-rv="h-open"]')?.addEventListener("click",()=>{dismissModal(true);changeRoute("deck",id);});
-      root.querySelector('[data-rv="h-new"]').onclick=()=>hierarchyEditor("deck","",isDeck?id:"",isDeck?"":id);
+      root.querySelector('[data-rv="h-new"]')?.addEventListener("click",()=>hierarchyEditor("deck","",isDeck?id:"",isDeck?item.folderId:id));
       root.querySelector('[data-rv="h-edit"]').onclick=()=>hierarchyEditor(kind,id);
       root.querySelector('[data-rv="h-pin"]').onclick=()=>{
         if (transaction(()=>{item.pinned=!item.pinned;item.updatedAt=nextStamp(item);},{message:item.pinned?"已取消置顶":"已置顶"})) dismissModal(true);
@@ -550,20 +673,21 @@ window.createAxisReview = function (options) {
         const nested=state.reviewDecks.filter(deck=>deck.parentId===id);
         const explanation=isDeck ? "删除「"+item.name+"」及其中 "+own.length+" 张卡片和对应评分？"+
           (nested.length?"其 "+nested.length+" 个直属子牌组会移到上一级。":"") : "删除文件夹「"+item.name+"」？里面的牌组会移到根目录。";
-        if (!window.confirm(explanation)) return;
-        if (transaction(()=>{
-          const key=isDeck?"reviewDecks":"reviewFolders";
-          data.markDeleted(state,key,item);
-          state[key]=state[key].filter(row=>row.id!==id);
-          if (isDeck) {
-            for (const child of nested) Object.assign(child,{parentId:item.parentId,folderId:item.folderId,updatedAt:nextStamp(child)});
-            removeCards(own.map(card=>card.id));
-            delete state.reviewViews[id];
-            if (state.reviewDeck===id) {state.reviewSubTab="decks";state.reviewDeck="";}
-          } else {
-            state.reviewDecks.filter(deck=>deck.folderId===id).forEach(deck=>Object.assign(deck,{folderId:"",updatedAt:nextStamp(deck)}));
-          }
-        },{message:isDeck?"已删除牌组":"已删除文件夹"})) dismissModal(true);
+        confirmPanel(isDeck?"删除牌组":"删除文件夹",explanation,()=>{
+          transaction(()=>{
+            const key=isDeck?"reviewDecks":"reviewFolders";
+            data.markDeleted(state,key,item);
+            state[key]=state[key].filter(row=>row.id!==id);
+            if (isDeck) {
+              for (const child of nested) Object.assign(child,{parentId:item.parentId,folderId:item.folderId,updatedAt:nextStamp(child)});
+              removeCards(own.map(card=>card.id));
+              delete state.reviewViews[id];
+              if (state.reviewDeck===id) {state.reviewSubTab="decks";state.reviewDeck="";}
+            } else {
+              state.reviewDecks.filter(deck=>deck.folderId===id).forEach(deck=>Object.assign(deck,{folderId:"",updatedAt:nextStamp(deck)}));
+            }
+          },{message:isDeck?"已删除牌组":"已删除文件夹"});
+        },{confirmText:"确认删除",danger:true});
       };
     });
   }
@@ -632,9 +756,12 @@ window.createAxisReview = function (options) {
   }
 
   const viewKey = () => state.reviewDeck || "*";
-  const viewState = () => state.reviewViews[viewKey()] ?? {active:"default",items:[{...data.initialView(),id:"default"}]};
+  const viewState = () => state.reviewViews[viewKey()] ?? {active:"default",items:[
+    {...data.initialView(),id:"default",name:"列表",layout:"list"},
+    {...data.initialView(),id:"gallery",name:"画廊",layout:"grid"}
+  ]};
   const view = () => {const s=viewState();return s.items.find(item=>item.id===s.active) ?? s.items[0];};
-  const layouts = {list:"列表",table:"表格",grid:"画廊",column:"看板"};
+  const layouts = {list:"列表",grid:"画廊"};
   const visibleKeys = {back:"答案",explanation:"解释",type:"题型",stage:"状态",deck:"牌组",source:"来源",sourcePath:"来源路径",tags:"标签",confidence:"置信度",media:"附件"};
   const viewValue = (card,key) => ({
     back:card.back,explanation:card.explanation, type:types[card.cardType],stage:stages[data.stage(card)],
@@ -680,8 +807,13 @@ window.createAxisReview = function (options) {
     const current=structuredClone(viewState()), active=view();
     if (actionType==="select") current.active=id;
     else if (actionType==="delete") {
-      if (current.items.length<2 || !window.confirm("删除此视图？卡片会保留。")) return;
-      current.items=current.items.filter(item=>item.id!==active.id);current.active=current.items[0].id;
+      if (current.items.length<2) return;
+      confirmPanel("删除视图","删除当前视图「"+active.name+"」？卡片会保留。",()=>{
+        current.items=current.items.filter(item=>item.id!==active.id);current.active=current.items[0].id;
+        browse.selected.clear();
+        transaction(()=>{state.reviewViews[viewKey()]=current;},{touch:false,message:"已删除视图"});
+      },{confirmText:"删除",danger:true});
+      return;
     } else {
       const nextId=data.id();
       const next=actionType==="duplicate" ? {...structuredClone(active),name:active.name+" 副本",id:nextId}
@@ -700,8 +832,7 @@ window.createAxisReview = function (options) {
       '<div class="rv-form-grid">'+label("布局",'<select name="layout">'+Object.entries(layouts).map(([name,text])=>option(name,text,current.layout)).join("")+'</select>')+
       label("密度",'<select name="density">'+[['compact','紧凑'],['comfortable','标准'],['spacious','宽松']].map(([key,text])=>option(key,text,current.density)).join("")+'</select>')+'</div>'+
       '<label class="rv-check"><input name="showAll" type="checkbox"'+checked(current.showAll)+'>显示所有卡片</label>'+
-      '<label class="rv-check"><input name="subdecks" type="checkbox"'+checked(current.subdecks)+'>包含子牌组</label>'+
-      '<details class="rv-disclosure"><summary>画廊与看板展示</summary>'+
+      '<details class="rv-disclosure"><summary>画廊展示</summary>'+
       '<label class="rv-check"><input name="cover" type="checkbox"'+checked(current.cover!==false)+'>图片作为封面</label>'+
       label("封面显示方式",'<select name="coverMode">'+option("crop","裁剪",current.coverMode || "crop")+option("fit","适应",current.coverMode)+'</select>')+
       '<label class="rv-check"><input name="fullTitle" type="checkbox"'+checked(current.fullTitle)+'>完整显示标题</label>'+
@@ -734,7 +865,7 @@ window.createAxisReview = function (options) {
         event.preventDefault();
         const fd=new FormData(form), selected=fd.getAll("property");
         if (updateView({name:fd.get("name").trim() || layouts[fd.get("layout")],layout:fd.get("layout"),density:fd.get("density"),
-          showAll:fd.has("showAll"),subdecks:fd.has("subdecks"),hidden:Object.keys(fields).filter(key=>!selected.includes(key)),colorRules:rules,
+          showAll:fd.has("showAll"),subdecks:false,hidden:Object.keys(fields).filter(key=>!selected.includes(key)),colorRules:rules,
           cover:fd.has("cover"),coverMode:fd.get("coverMode"),fullTitle:fd.has("fullTitle"),wrap:fd.has("wrap"),
           hideNames:fd.has("hideNames"),compactProps:fd.has("compactProps")})) dismissModal(true);
       };
@@ -752,93 +883,127 @@ window.createAxisReview = function (options) {
     return ["blue","green","amber","rose","violet"].includes(rule?.color) ? " rv-color-"+rule.color : "";
   }
 
-  function libraryCard(card,compact=false) {
-    const current=view(), header=data.front(card);
-    const cardState=[!current.hidden.includes("type")?types[card.cardType]:"",
-      !current.hidden.includes("stage")?stages[data.stage(card)]:"",
-      !current.hidden.includes("deck")?nameOf(card.deckId):""].filter(Boolean).join(" · ");
+  function stagePillClass(st) {
+    return st==="due" ? " is-due" : st==="mastered" ? " is-mastered" : st==="suspended" ? " is-suspended" : "";
+  }
+
+  function libraryCard(card,isGallery=false) {
+    const current=view(), header=data.front(card), st=data.stage(card);
     const image=imageOf(card);
-    const thumb=compact && current.cover!==false && !current.hidden.includes("media") && image && localMedia(image)
-      ? card.cardType==="image_occlusion"?occlusion(card):'<img class="rv-cover rv-cover-'+(current.coverMode==="fit"?"fit":"crop")+
-        '" loading="lazy" src="'+attr(image.url)+'" alt="'+attr(image.title)+'">' : "";
-    const check=browse.selecting?'<label class="rv-check rv-card-check"><input type="checkbox" data-rv-card-select="'+attr(card.id)+'"'+
-      checked(browse.selected.has(card.id))+' aria-label="选择 '+attr(header)+'">选择</label>':"";
-    if (compact) {
-      const fields=[...Object.keys(visibleKeys),...Object.keys(card.customFields).map(key=>"custom:"+key)];
-      const props=fields.filter(key=>!current.hidden.includes(key)).map(key=>{
-        const value=viewValue(card,key);
-        if (value==="") return "";
-        return '<span>'+(current.hideNames?"":"<b>"+esc(visibleKeys[key] || key.slice(7))+"</b> ")+esc(value)+'</span>';
+    const check=browse.selecting?'<input type="checkbox" data-rv-card-select="'+attr(card.id)+'"'+
+      checked(browse.selected.has(card.id))+' aria-label="选择 '+attr(header)+'">':"";
+    if (isGallery) {
+      const thumb=current.cover!==false && !current.hidden.includes("media") && image && localMedia(image)
+        ? '<div class="rv-gallery-cover-wrap">'+(card.cardType==="image_occlusion"?occlusion(card):'<img class="rv-cover rv-cover-'+(current.coverMode==="fit"?"fit":"crop")+
+          '" loading="lazy" src="'+attr(image.url)+'" alt="'+attr(image.title)+'">')+'</div>' : "";
+      const excerpt=!current.hidden.includes("back") && card.back
+        ? '<div class="rv-gallery-excerpt">'+esc(card.back)+'</div>' : "";
+      const extraKeys=["explanation","deck","source","sourcePath","confidence",...Object.keys(card.customFields).map(k=>"custom:"+k)]
+        .filter(k=>!current.hidden.includes(k));
+      const extraProps=extraKeys.map(k=>{
+        const val=viewValue(card,k);
+        return val ? '<span class="rv-tag-pill">'+(current.hideNames?"":esc(visibleKeys[k] || k.slice(7))+" · ")+esc(val)+'</span>' : "";
       }).join("");
-      return '<article class="rv-paper rv-library-card'+colorFor(card)+(current.fullTitle?'':' rv-limit-title')+'">'+
-        check+thumb+action("detail",header,{id:card.id})+
-        '<div class="rv-gallery-props'+(current.wrap?' is-wrapped':'')+(current.hideNames&&current.compactProps!==false?' is-compact':'')+'">'+props+'</div></article>';
+      const pills=[
+        !current.hidden.includes("stage") ? '<span class="rv-tag-pill'+stagePillClass(st)+'">'+esc(stages[st])+'</span>' : "",
+        !current.hidden.includes("type") ? '<span class="rv-tag-pill">'+esc(types[card.cardType])+'</span>' : "",
+        !current.hidden.includes("tags") && card.tags[0] ? '<span class="rv-tag-pill">'+esc(card.tags[0])+'</span>' : "",
+        extraProps
+      ].filter(Boolean).join("");
+      return '<article class="rv-gallery-card'+colorFor(card)+(current.fullTitle?'':' rv-limit-title')+'">'+
+        (browse.selecting?'<label class="rv-check" style="min-height:24px;">'+check+'选择</label>':'')+
+        thumb+
+        '<button type="button" class="rv-gallery-title" data-rv="detail" data-rv-id="'+attr(card.id)+'">'+esc(header)+'</button>'+
+        excerpt+
+        (pills?'<div class="rv-gallery-footer">'+pills+'</div>':'')+
+      '</article>';
     }
-    const expanded=state.expandedReviewCards.includes(card.id);
-    return '<details class="rv-paper rv-library-card'+colorFor(card)+'" data-deck-card="'+attr(card.id)+'"'+(expanded?" open":"")+
-      '><summary>'+esc(header)+'</summary><small>'+esc(cardState)+'</small>'+
-      (current.hidden.includes("back")?"":info(card.back))+
-      (current.hidden.includes("tags")?"":tagHtml(card))+
-      (!current.hidden.includes("source")?source(card):"")+group(action("detail","查看详情",{id:card.id})+
-        action("edit","编辑",{id:card.id})+action("stage", "学习状态",{id:card.id}))+'</details>'+check;
+    const meta=[
+      !current.hidden.includes("stage") ? '<span class="rv-tag-pill'+stagePillClass(st)+'">'+esc(stages[st])+'</span>' : "",
+      !current.hidden.includes("type") ? '<span>'+esc(types[card.cardType])+'</span>' : "",
+      !current.hidden.includes("tags") && card.tags.length ? '<span>'+esc(card.tags.slice(0,2).join(" "))+'</span>' : ""
+    ].filter(Boolean).join("");
+    return '<div class="rv-list-row'+colorFor(card)+'">'+
+      (browse.selecting?check:"")+
+      '<button type="button" class="rv-list-row-main" data-rv="detail" data-rv-id="'+attr(card.id)+'">'+
+        '<span class="rv-list-row-title">'+esc(header)+'</span>'+
+        (meta?'<span class="rv-list-row-meta">'+meta+'</span>':'')+
+      '</button>'+
+      '<span style="color:var(--rv-subtle);font-size:15px;flex:none;">›</span></div>';
   }
 
   function cardList() {
-    const all=filterCards(), visible=all.slice(0,browse.limit), current=view(), layout=current.layout;
-    let output="";
-    if (layout==="table" && visible.length) {
-      const fields=Object.keys(visibleKeys).concat([...new Set(all.flatMap(card=>Object.keys(card.customFields)))].map(key=>"custom:"+key))
-        .filter(key=>!current.hidden.includes(key));
-      output='<div class="rv-table-scroll"><table class="rv-table"><thead><tr><th>问题</th>'+fields.map(key=>'<th>'+esc(visibleKeys[key] ?? key.slice(7))+'</th>').join("")+
-        '</tr></thead><tbody>'+visible.map(card=>'<tr class="'+colorFor(card)+'"><td>'+
-          (browse.selecting?'<input type="checkbox" aria-label="选择 '+attr(data.front(card))+'" data-rv-card-select="'+attr(card.id)+'"'+checked(browse.selected.has(card.id))+'>':"")+
-          action("detail",data.front(card),{id:card.id})+'</td>'+fields.map(key=>'<td>'+esc(viewValue(card,key))+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>';
-    } else if (layout==="column" && visible.length) {
-      output='<div class="rv-board">'+Object.entries(stages).map(([stage,title])=>{
-        const count=all.filter(card=>data.stage(card)===stage).length;
-        return '<section><h3>'+title+' · '+count+'</h3>'+visible.filter(card=>data.stage(card)===stage).map(card=>libraryCard(card,true)).join("")+'</section>';
-      }).join("")+'</div>';
-    } else output='<div class="'+(layout==="grid"?"rv-gallery":"rv-group")+'">'+visible.map(card=>libraryCard(card,layout==="grid")).join("")+'</div>';
-    return note(all.length+" 张匹配"+(browse.selected.size?" · 已选 "+browse.selected.size+" 张":""))+
-      (browse.selecting?group(action("select-all","选择全部匹配",{disabled:!all.length})+action("clear-cards","取消选择")+
-        action("batch-cards","管理所选",{disabled:!browse.selected.size})): "")+
+    const all=filterCards(), visible=all.slice(0,browse.limit), current=view();
+    const isGallery=current.layout==="grid";
+    const output = isGallery
+      ? '<div class="rv-gallery">'+visible.map(card=>libraryCard(card,true)).join("")+'</div>'
+      : '<div class="rv-inset-list">'+visible.map(card=>libraryCard(card,false)).join("")+'</div>';
+    return '<div class="rv-section-label"><span>'+all.length+' 张卡片'+(browse.selected.size?' · 已选 '+browse.selected.size+' 张':'')+'</span></div>'+
+      (browse.selecting?toolbar(action("select-all","全选",{sm:true,disabled:!all.length})+action("clear-cards","取消",{ghost:true,sm:true})+
+        '<span class="rv-toolbar-spacer"></span>'+action("batch-cards","批量管理 ("+browse.selected.size+")",{primary:true,sm:true,disabled:!browse.selected.size})): "")+
       (visible.length?output:empty("没有符合当前条件的卡片"))+
-      (visible.length<all.length?group(action("more-cards","显示更多卡片")):"");
+      (visible.length<all.length?group(action("more-cards","显示更多卡片",{sm:true})):"");
   }
 
   function cardsBrowser(deck) {
     const current=view(), round=state.reviewRound, hasRound=round?.queue.length;
-    const plan=todayPlan(deck?.id || "",current.subdecks), stats=data.stats(state,cards);
+    const plan=todayPlan(deck?.id || "",current.subdecks);
     const scoped=scopedForBrowser(), availableTags=[...new Set(scoped.flatMap(card=>card.tags))].sort();
     const availableSources=[...new Set(scoped.map(card=>card.docId).filter(Boolean))];
     const count=state.reviewDeck?scoped.length:cards.length;
-    return '<div class="rv-head">'+action("decks","‹ 返回牌库",{ghost:true,sm:true})+action("new-card","新建卡片",{primary:true,sm:true})+'</div>'+
-      '<section class="rv-paper"><small>'+esc(deck ? nameOf(deck.id) : "牌库")+'</small><h2>'+esc(deck?.name || "全部卡片")+'</h2>'+
-      note(count+" 张卡片 · "+plan.eligible+" 张待复习 · "+scoped.filter(card=>card.status==="suspended").length+" 张已暂停")+
-      group((deck?action("deck-menu","管理牌组",{id:deck.id}):"")+
-        (hasRound?action("start","继续原轮 · "+roundLabel(round),{primary:true}):"")+
-        (plan.cards.length?action(hasRound?"switch-deck":"direct-deck",hasRound?"从此范围开始新一轮":"复习此范围",{id:deck?.id || "",primary:!hasRound}):
-          !hasRound && plan.newWaiting?action("extra","再学 "+Math.min(plan.newWaiting,5)+" 张新卡",{id:deck?.id || ""}):""))+
-      (deck?'<label class="rv-check"><input type="checkbox" data-rv-subdecks'+checked(current.subdecks)+'>包含子牌组</label>':"")+
-      planDetails(plan,stats,round,deck?.id || "",current.subdecks)+'</section>'+
-      (state.reviewSourceId ? '<section class="rv-paper"><h3>来源文档 · '+esc(documents.find(doc=>doc.id===state.reviewSourceId)?.title || state.reviewSourceId)+
-        '</h3>'+note("精确匹配 "+filterCards().length+" 张卡片")+
-        group(action("clear-source","显示全部闪卡")+action("return-document","返回来源文档",{id:state.reviewSourceId}))+'</section>':"")+
-      '<section class="rv-paper"><div class="rv-view-bar">'+label("牌组视图",'<select data-rv-view-select>'+viewState().items.map(item=>option(item.id,item.name,viewState().active)).join("")+'</select>')+
-      action("view-config","配置视图")+action("view-add","添加视图")+'</div>'+
-      label("搜索卡片内容",'<input type="search" data-rv-filter="cardsQuery" data-rv-focus="cards-query" value="'+attr(browse.cardsQuery)+'" placeholder="问题、答案、标签、字段">')+
-      '<details class="rv-disclosure" data-rv-open="filters"'+(detailsOpen.has("filters")?" open":"")+'><summary>筛选与排序</summary><div class="rv-form-grid">'+
-      label("题型",'<select data-rv-filter="type">'+typeOptions(browse.type,true)+option("image","含图片",browse.type)+option("video","含视频",browse.type)+'</select>')+
-      label("学习状态",'<select data-rv-filter="stage">'+option("all","全部",browse.stage)+Object.entries(stages).map(([value,title])=>option(value,title,browse.stage)).join("")+
-        option("dueToday","今日到期",browse.stage)+option("leech","高遗忘难点",browse.stage)+'</select>')+
-      label("标签",'<select data-rv-filter="tag">'+option("","所有标签",browse.tag)+availableTags.map(tag=>option(tag,tag,browse.tag)).join("")+'</select>')+
-      label("排序",'<select data-rv-filter="sort">'+[["due","到期优先"],["updated","最近更新"],["newest","最新创建"],["question","问题名称"],
-        ["type","卡片题型"],["stability","稳定性"],["difficulty","难度"],["lapses","遗忘次数"]].map(([key,text])=>option(key,text,browse.sort)).join("")+'</select>')+
-      label("排序方向",'<select data-rv-filter="ascending">'+option("default","默认",browse.ascending)+option("yes","升序",browse.ascending)+option("no","降序",browse.ascending)+'</select>')+
-      (state.reviewSourceId?"":label("来源文档",'<select data-rv-filter="source">'+option("","所有来源",browse.source)+
-        availableSources.map(id=>option(id,documents.find(doc=>doc.id===id)?.title || id,browse.source)).join("")+'</select>'))+
-      '</div></details>'+group(action("select-cards",browse.selecting?"退出选择":"批量整理")+
-      action("scoped-quality","生成质量报告",{disabled:!count})+action("reset-card-filters","清除筛选"))+'</section>'+
+    const hasSubdecks=deck ? state.reviewDecks.some(d=>d.parentId===deck.id) : false;
+    const hasFilter=browse.type!=="all" || browse.stage!=="all" || Boolean(browse.tag) || browse.sort!=="due" || browse.ascending!=="default" || Boolean(browse.source);
+    const filterOpen=detailsOpen.has("filters");
+    const reviewBtn = hasRound && round.deck===(deck?.id || "")
+      ? action("start","继续本轮",{primary:true,sm:true})
+      : plan.cards.length
+        ? action(hasRound?"switch-deck":"direct-deck","复习",{id:deck?.id || "",primary:true,sm:true})
+        : !hasRound && plan.newWaiting
+          ? action("extra","+"+Math.min(5,plan.newWaiting)+" 新卡",{id:deck?.id || "",primary:true,sm:true})
+          : "";
+    return '<div class="rv-head">'+action("decks","‹ 牌库",{ghost:true,sm:true})+
+      '<span style="font-size:14px;font-weight:600;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+esc(deck ? deck.name : "全部卡片")+'</span>'+
+      '<div class="rv-actions" style="flex:0 0 auto;gap:4px;">'+
+      (deck?action("deck-menu","⋯",{id:deck.id,ghost:true,sm:true}):"")+
+      action("new-card","新建",{primary:true,sm:true})+'</div></div>'+
+      '<section class="rv-paper"><div class="rv-deck-summary"><div class="rv-deck-summary-meta">'+
+      (deck && nameOf(deck.id)!==deck.name ? '<small class="rv-eyebrow">'+esc(nameOf(deck.id))+'</small>' : '')+
+      '<h2>'+esc(deck?.name || "全部卡片")+'</h2>'+
+      '<span class="rv-deck-summary-sub">'+count+' 张 · '+plan.eligible+' 待复习'+(scoped.filter(c=>c.status==="suspended").length?' · '+scoped.filter(c=>c.status==="suspended").length+' 暂停':'')+'</span>'+
+      '</div><div class="rv-actions" style="flex:0 0 auto;gap:4px;">'+
+      (hasRound && round.deck!==(deck?.id || "") ? action("start","继续原轮",{ghost:true,sm:true}) : "")+
+      (plan.cards.length?action("preview","预览",{id:deck?.id || "",ghost:true,sm:true}):"")+
+      reviewBtn+'</div></div>'+
+
+      '</section>'+
+      (state.reviewSourceId ? '<section class="rv-paper"><div class="rv-head"><h3>来源 · '+esc(documents.find(doc=>doc.id===state.reviewSourceId)?.title || state.reviewSourceId)+'</h3></div>'+
+        note("精确匹配 "+filterCards().length+" 张卡片")+
+        toolbar(action("clear-source","显示全部",{sm:true})+action("return-document","返回原文",{id:state.reviewSourceId,ghost:true,sm:true}))+'</section>':"")+
+      '<section class="rv-paper rv-browser-bar">'+
+      '<div class="rv-browser-search-row">'+
+        '<input class="rv-search-input" type="search" aria-label="搜索卡片内容" data-rv-filter="cardsQuery" data-rv-focus="cards-query" value="'+attr(browse.cardsQuery)+'" placeholder="搜索问题、答案、标签">'+
+        '<button type="button" class="rv-btn rv-sm'+(filterOpen?' rv-primary':'')+'" data-rv="toggle-filters">筛选'+(hasFilter?'<i class="rv-filter-dot"></i>':'')+'</button>'+
+      '</div>'+
+      toolbar(
+        '<div class="rv-db-tabs" role="tablist" aria-label="视图切换">'+viewState().items.map(item=>
+          '<button type="button" class="rv-db-tab" data-rv="select-view" data-rv-id="'+attr(item.id)+'" aria-pressed="'+(item.id===viewState().active)+'">'+esc(item.name)+'</button>').join("")+'</div>'+
+        '<span class="rv-toolbar-spacer"></span>'+
+        action("view-config","属性",{ghost:true,sm:true})+
+        action("scoped-quality","质量",{ghost:true,sm:true,disabled:!count})+
+        action("select-cards",browse.selecting?"完成":"多选",{ghost:true,sm:true})
+      )+
+      (filterOpen ? '<div class="rv-browser-panel"><div class="rv-form-grid">'+
+        label("题型",'<select data-rv-filter="type">'+typeOptions(browse.type,true)+option("image","含图片",browse.type)+option("video","含视频",browse.type)+'</select>')+
+        label("学习状态",'<select data-rv-filter="stage">'+option("all","全部",browse.stage)+Object.entries(stages).map(([value,title])=>option(value,title,browse.stage)).join("")+
+          option("dueToday","今日到期",browse.stage)+option("leech","高遗忘难点",browse.stage)+'</select>')+
+        label("标签",'<select data-rv-filter="tag">'+option("","所有标签",browse.tag)+availableTags.map(tag=>option(tag,tag,browse.tag)).join("")+'</select>')+
+        label("排序",'<select data-rv-filter="sort">'+[["due","到期优先"],["updated","最近更新"],["newest","最新创建"],["question","问题名称"],
+          ["type","卡片题型"],["stability","稳定性"],["difficulty","难度"],["lapses","遗忘次数"]].map(([key,text])=>option(key,text,browse.sort)).join("")+'</select>')+
+        label("方向",'<select data-rv-filter="ascending">'+option("default","默认",browse.ascending)+option("yes","升序",browse.ascending)+option("no","降序",browse.ascending)+'</select>')+
+        (state.reviewSourceId?"":label("来源文档",'<select data-rv-filter="source">'+option("","所有来源",browse.source)+
+          availableSources.map(id=>option(id,documents.find(doc=>doc.id===id)?.title || id,browse.source)).join("")+'</select>'))+
+        '</div>'+(hasFilter?group(action("reset-card-filters","重置筛选",{ghost:true,sm:true})):'')+'</div>' : '')+
+      '</section>'+
       '<div class="rv-library-list rv-density-'+current.density+'" data-rv-card-list>'+cardList()+'</div>';
   }
 
@@ -872,8 +1037,9 @@ window.createAxisReview = function (options) {
       Object.entries(stages).filter(([key])=>key!=="suspended").map(([key,text])=>action("card-stage",text,{id:key})).join("")), root=>{
       root.querySelectorAll('[data-rv="card-stage"]').forEach(button=>button.onclick=()=>{
         const value=button.dataset.rvId;
-        if (value==="new" && !window.confirm("设为新卡并重置当前学习间隔？历史评分会保留。")) return;
-        if (transaction(()=>{applyStage(card,value);pruneRound();},{message:"已更新学习状态"})) dismissModal(true);
+        const apply=()=>transaction(()=>{applyStage(card,value);pruneRound();},{message:"已更新学习状态"});
+        if (value==="new") confirmPanel("设为新卡","设为新卡并重置当前学习间隔？历史评分会保留。",apply,{confirmText:"确认重置"});
+        else if (apply()) dismissModal(true);
       });
     });
   }
@@ -905,10 +1071,11 @@ window.createAxisReview = function (options) {
         },{message:"已修改 "+selected.length+" 张卡片"})) dismissModal(true);
       };
       root.querySelector('[data-rv="delete-selected"]').onclick=()=>{
-        if (!window.confirm("删除所选 "+selected.length+" 张卡片及其评分记录？")) return;
-        if (transaction(()=>removeCards(selected.map(card=>card.id)),{message:"已删除所选卡片",redraw:false})) {
-          browse.selected.clear();dismissModal(true);renderAll();
-        }
+        confirmPanel("删除所选卡片","删除所选 "+selected.length+" 张卡片及其评分记录？",()=>{
+          if (transaction(()=>removeCards(selected.map(card=>card.id)),{message:"已删除所选卡片",redraw:false})) {
+            browse.selected.clear();renderAll();
+          }
+        },{confirmText:"确认删除",danger:true});
       };
     });
   }
@@ -951,13 +1118,23 @@ window.createAxisReview = function (options) {
     const original=id?(isDraft?draftOf(id):cardOf(id)):null;
     if (id && !original && !recover) {showToast("原卡片已不存在");return;}
     const pending=state.reviewEditorDraft;
-    if (pending && !recover && (pending.id!==id || pending.isDraft!==isDraft)
-      && !window.confirm("当前有另一张未保存的卡片草稿。开始编辑这张卡会替换那份草稿，继续吗？")) return;
-    let value=structuredClone(recover ? pending.value : data.cleanCard(original ?? {id:"",cardType:"qa"},!original || isDraft));
+    if (pending && !recover && (pending.id!==id || pending.isDraft!==isDraft)) {
+      confirmPanel("替换未保存草稿","当前有另一张未保存的卡片草稿，继续编辑会替换它。",()=>{
+        state.reviewEditorDraft=null; persist(); editor(id,isDraft,false);
+      },{confirmText:"继续编辑"});
+      return;
+    }
+    const defaultDeckId = state.reviewDeck && deckOf(state.reviewDeck) ? state.reviewDeck : (lastUsedDeckId && deckOf(lastUsedDeckId) ? lastUsedDeckId : (state.reviewDecks[0]?.id || ""));
+    let value=structuredClone(recover ? pending.value : data.cleanCard(original ?? {id:"",cardType:"qa",deckId:defaultDeckId},isDraft));
     if (recover && !original && id) {id="";isDraft=false;showToast("原卡片已移除，草稿可另存至收件箱");}
     const base=structuredClone(value), changedFromStored=Boolean(recover);
     const stageChanged= () => JSON.stringify(value)!==JSON.stringify(base) || changedFromStored;
     let placement="answer", importing=false;
+    const openProps=new Set();
+    if (value.explanation) openProps.add("explanation");
+    if (value.source || value.sourcePath || value.docId || value.tags.length) openProps.add("source");
+    if (Object.keys(value.customFields).length) openProps.add("fields");
+    if (value.media.length) openProps.add("media");
     const typeBeforeEdit=original?.cardType;
     const choice=()=>value.cardData.options ||= ["",""];
     const regions=()=>value.cardData.occlusions ||= [];
@@ -1029,27 +1206,40 @@ window.createAxisReview = function (options) {
     }
 
     function draw() {
-      const title=id?(isDraft?"编辑收件箱草稿":"编辑卡片"):"新建卡片";
+      const title=id?(isDraft?"编辑候选草稿":"编辑卡片"):"新建卡片";
       panel(title,'<form id="rv-editor" class="rv-form">'+
-        label("卡片类型",'<select name="cardType">'+typeOptions(value.cardType)+'</select>')+
-        (original&&!isDraft?label("所属牌组",'<select name="deck">'+selectDeck(value.deckId,"请选择牌组")+'</select>'):note("保存到 AI 收件箱，核对后可加入牌组。"))+
-        label("问题",area("question",value.front,'rows="2" data-editor-question'))+editorAnswer()+
-        label("解释（选填）",area("explanation",value.explanation,'rows="2"'))+
-        '<details class="rv-disclosure"'+(value.source||value.docId?" open":"")+'><summary>来源与标签</summary>'+
-        label("来源标题",field("source",value.source))+label("来源路径或链接",field("sourcePath",value.sourcePath))+
-        label("关联本地文档",'<select name="document">'+option("","未关联",value.docId)+
-          documents.map(doc=>option(doc.id,doc.title,value.docId)).join("")+'</select>')+
-        label("标签（逗号分隔）",field("tags",value.tags.join(", ")))+'</details>'+
-        '<details class="rv-disclosure"'+(Object.keys(value.customFields).length?" open":"")+'><summary>自定义字段</summary>'+
-        '<div data-rv-custom-fields></div>'+action("add-field","添加字段")+'</details>'+
-        '<details class="rv-disclosure"'+(value.media.length?" open":"")+'><summary>附件</summary>'+
-        note("可以选择本机图片、音视频或文档，也可以粘贴图片。浏览器原型每张卡最多 8 个附件。")+
-        label("新附件显示位置",'<select name="placement">'+placements(placement)+'</select>')+
-        label("添加附件",'<input type="file" data-rv-file multiple>')+
-        '<div class="rv-media-editor">'+value.media.map((item,index)=>'<div class="rv-edit-row"><span>'+esc(item.title)+'</span>'+
-          '<select data-rv-media-place="'+index+'" aria-label="'+attr(item.title)+' 显示位置">'+placements(item.placement || "answer")+'</select>'+
-          action("remove-media","移除",{id:index})+'</div>').join("")+'</div></details>'+
-        '<p class="rv-error" role="alert" hidden></p><button type="submit" class="rv-btn rv-primary">保存卡片</button></form>',
+        '<div class="rv-editor-props">'+
+          label("题型",'<select name="cardType">'+typeOptions(value.cardType)+'</select>')+
+          (!isDraft?label("牌组",'<select name="deck">'+selectDeck(value.deckId || defaultDeckId,"请选择牌组")+'</select>'):label("位置",'<input value="AI 候选区" disabled>'))+
+        '</div>'+
+        '<div class="rv-editor-canvas">'+
+          label("问题",area("question",value.front,'rows="3" placeholder="输入要回忆的问题或概念…" data-editor-question'))+
+          editorAnswer()+
+        '</div>'+
+        (openProps.has("explanation") ? '<div class="rv-editor-prop-block"><div class="rv-editor-prop-head"><span>解释说明</span></div>'+
+          area("explanation",value.explanation,'rows="2" placeholder="补充记忆背景或推导过程"')+'</div>' : '')+
+        (openProps.has("source") ? '<div class="rv-editor-prop-block"><div class="rv-editor-prop-head"><span>来源与标签</span></div>'+
+          '<div class="rv-form-grid">'+label("来源标题",field("source",value.source,'placeholder="文档或书籍名称"'))+
+          label("标签（逗号分隔）",field("tags",value.tags.join(", "),'placeholder="#架构, #复习"'))+'</div>'+
+          label("关联本地文档",'<select name="document">'+option("","未关联",value.docId)+
+            documents.map(doc=>option(doc.id,doc.title,value.docId)).join("")+'</select>')+
+          label("来源路径或链接",field("sourcePath",value.sourcePath,'placeholder="https:// 或本地路径"'))+'</div>' : '')+
+        (openProps.has("fields") ? '<div class="rv-editor-prop-block"><div class="rv-editor-prop-head"><span>自定义字段</span>'+action("add-field","+ 添加",{ghost:true,sm:true})+'</div>'+
+          '<div data-rv-custom-fields></div></div>' : '')+
+        (openProps.has("media") ? '<div class="rv-editor-prop-block"><div class="rv-editor-prop-head"><span>附件'+(value.media.length?' ('+value.media.length+')':'')+'</span></div>'+
+          note("支持图片、音视频或文档（≤2 MB，最多 8 个），也可直接粘贴图片。")+
+          '<div class="rv-form-grid">'+label("显示位置",'<select name="placement">'+placements(placement)+'</select>')+
+          label("添加文件",'<input type="file" data-rv-file multiple>')+'</div>'+
+          '<div class="rv-media-editor">'+value.media.map((item,index)=>'<div class="rv-edit-row"><span>'+esc(item.title)+'</span>'+
+            '<select data-rv-media-place="'+index+'" aria-label="'+attr(item.title)+' 显示位置">'+placements(item.placement || "answer")+'</select>'+
+            action("remove-media","移除",{id:index,sm:true})+'</div>').join("")+'</div></div>' : '')+
+        '<div class="rv-editor-chips">'+
+          (!openProps.has("explanation")?'<button type="button" class="rv-editor-chip" data-rv-prop="explanation">+ 解释</button>':'')+
+          (!openProps.has("source")?'<button type="button" class="rv-editor-chip" data-rv-prop="source">+ 来源与标签</button>':'')+
+          (!openProps.has("media")?'<button type="button" class="rv-editor-chip" data-rv-prop="media">+ 附件</button>':'')+
+          (!openProps.has("fields")?'<button type="button" class="rv-editor-chip" data-rv-prop="fields">+ 自定义字段</button>':'')+
+        '</div>'+
+        '<p class="rv-error" role="alert" hidden></p></form>',
         root=>bindEditor(root),closeEditor,{editor:true,save:true});
     }
 
@@ -1059,12 +1249,19 @@ window.createAxisReview = function (options) {
       const form=root.querySelector("form"), custom=root.querySelector("[data-rv-custom-fields]");
       const setError=message=>{const error=form.querySelector('[role="alert"]');error.hidden=false;error.textContent=message;};
       const drawPairs=()=>{
+        if (!custom) return;
         custom.innerHTML=pairs.map(([key,val],index)=>'<div class="rv-edit-row"><input data-pair-key="'+index+'" aria-label="字段名" placeholder="字段名" value="'+attr(key)+'">'+
-          '<input data-pair-value="'+index+'" aria-label="字段值" placeholder="值" value="'+attr(val)+'">'+action("remove-field","移除",{id:index})+'</div>').join("");
+          '<input data-pair-value="'+index+'" aria-label="字段值" placeholder="值" value="'+attr(val)+'">'+action("remove-field","移除",{id:index,sm:true})+'</div>').join("");
         custom.querySelectorAll('[data-rv="remove-field"]').forEach(button=>button.onclick=()=>{pairs.splice(Number(button.dataset.rvId),1);readPairs();remember();drawPairs();});
       };
       drawPairs();
-      root.querySelector('[data-rv="add-field"]').onclick=()=>{pairs.push(["",""]);drawPairs();custom.querySelector("div:last-child input").focus();};
+      root.querySelector('[data-rv="add-field"]')?.addEventListener("click",()=>{pairs.push(["",""]);drawPairs();custom?.querySelector("div:last-child input")?.focus();});
+      root.querySelectorAll("[data-rv-prop]").forEach(btn=>btn.onclick=()=>{
+        const p=btn.dataset.rvProp;
+        openProps.add(p);
+        if (p==="fields" && !pairs.length) pairs.push(["",""]);
+        draw();
+      });
       const setValue = target => {
         if (target.hasAttribute("data-option")) choice()[Number(target.dataset.option)]=target.value;
         if (target.hasAttribute("data-box-label")) regions()[Number(target.dataset.boxLabel)].label=target.value;
@@ -1140,7 +1337,7 @@ window.createAxisReview = function (options) {
         const next=structuredClone(value), kind=next.cardType;
         next.front=next.front.trim();next.back=next.back.trim();
         if ([...next.front].length<3) {setError("请填写至少 3 个字符的问题");form.elements.question.focus();return;}
-        if (original && !isDraft && !deckOf(next.deckId)) {setError("请选择卡片所属牌组");return;}
+        if (!isDraft && !deckOf(next.deckId)) {setError("请选择卡片所属牌组");return;}
         if (kind==="multiple_choice") {
           const options=choice().map(item=>item.trim()), correctIndex=value.cardData.correctIndex ?? 0;
           if (options.some(text=>!text) || new Set(options.map(data.searchText)).size!==options.length || !options[correctIndex]) {
@@ -1161,13 +1358,19 @@ window.createAxisReview = function (options) {
         const existing=id?(isDraft?draftOf(id):cardOf(id)):null;
         if (id && existing?.updatedAt!==original.updatedAt) {setError("卡片已变化，请保留草稿后重新打开");return;}
         const stamp=nextStamp(existing);
-        const row=data.cleanCard({...existing,...next,id:id||data.id(),createdAt:existing?.createdAt || stamp,updatedAt:stamp,
-          ...(original?{}:{generation:{source:"manual"}})},!original||isDraft);
+        const targetDeck = !isDraft ? deckOf(next.deckId) : null;
+        const row=data.cleanCard({...existing,...next,id:id||data.id(),
+          ...(targetDeck ? {deckId:targetDeck.id,deck:targetDeck.name,dueAt:existing?.dueAt ?? stamp} : {}),
+          createdAt:existing?.createdAt || stamp,updatedAt:stamp,
+          ...(original?{}:{generation:{source:"manual"}})},isDraft);
         if (transaction(()=>{
-          if (!existing) state.inboxCards.unshift(row);
-          else if (isDraft) state.inboxCards.splice(state.inboxCards.indexOf(existing),1,row);
+          if (!existing) {
+            cards.unshift(row);
+            if (targetDeck) lastUsedDeckId = targetDeck.id;
+          } else if (isDraft) state.inboxCards.splice(state.inboxCards.indexOf(existing),1,row);
           else {
             row.deck=deckOf(row.deckId).name;
+            if (targetDeck) lastUsedDeckId = targetDeck.id;
             cards.splice(cards.indexOf(existing),1,row);
             if (state.reviewRound?.queue[0]===row.id
               && (row.front!==existing.front || row.back!==existing.back || typeBeforeEdit!==row.cardType
@@ -1175,9 +1378,9 @@ window.createAxisReview = function (options) {
               resetResponse(state.reviewRound,row);
           }
           state.reviewEditorDraft=null;
-        },{redraw:false,message:!original?"已保存到 AI 收件箱":"已保存卡片"})) {
+        },{redraw:false,message:!original && targetDeck ? "已加入「"+targetDeck.name+"」" : "已保存卡片"})) {
           dismissModal(true);
-          if (!original && state.activeTab==="review") changeRoute("inbox"); else renderAll();
+          renderAll();
         }
       };
     }
@@ -1202,22 +1405,26 @@ window.createAxisReview = function (options) {
   function inboxList() {
     const filtered=inboxCards(), shown=filtered.slice(0,inbox.limited);
     const controls=inbox.manage ? '<section class="rv-paper"><div class="rv-form-grid">'+
-      label("搜索收件箱",'<input class="rv-search-input" type="search" data-rv-inbox-filter="query" value="'+attr(inbox.query)+'" data-rv-focus="inbox-query" placeholder="搜索问题、答案或来源">')+
+      label("搜索候选卡",'<input class="rv-search-input" type="search" data-rv-inbox-filter="query" value="'+attr(inbox.query)+'" data-rv-focus="inbox-query" placeholder="搜索问题、答案或来源">')+
       label("筛选题型",'<select data-rv-inbox-filter="type">'+typeOptions(inbox.type,true)+'</select>')+'</div>'+
       '<label class="rv-check"><input type="checkbox" data-rv-inbox-select-all'+checked(shown.length&&shown.every(card=>inbox.selected.has(card.id)))+
       (shown.length?"":" disabled")+'>全选当前 '+shown.length+' 张</label>'+
-      toolbar(action("inbox-batch-accept","加入牌库",{primary:true,sm:true,disabled:!inbox.selected.size})+
+      toolbar(action("inbox-batch-accept","选牌组入库",{primary:true,sm:true,disabled:!inbox.selected.size})+
         action("inbox-batch-remove","移除所选",{danger:true,ghost:true,sm:true,disabled:!inbox.selected.size})+
         '<span class="rv-toolbar-spacer"></span>'+
         action("inbox-clear-selection","取消选择",{ghost:true,sm:true,disabled:!inbox.selected.size}))+
       note("共 "+filtered.length+" 张匹配 · 已选 "+inbox.selected.size+" 张")+'</section>':"";
     return controls+shown.map(card=>{
       const isOpen=peekedDrafts.has(card.id);
-      const srcLabel=card.source || (card.generation.source==="manual"?"手动新建":"候选草稿");
+      const srcLabel=card.source || (card.generation.source==="manual"?"手动草稿":"AI 候选");
       const hasSource=Boolean(card.source || card.sourcePath || card.docId);
       const sourceEl=hasSource
         ? '<button type="button" class="rv-inbox-source-link" data-card-source="'+attr(card.docId || card.id)+'">'+esc(srcLabel)+'</button>'
         : '<span class="rv-inbox-source-link" style="cursor:default;">'+esc(srcLabel)+'</span>';
+      const target=suggestDeck(card);
+      const deckChip=target
+        ? '<button type="button" class="rv-deck-chip" data-rv="draft-pick-deck" data-rv-id="'+attr(card.id)+'" title="更换目标牌组"><span>→</span><span class="rv-deck-chip-name">'+esc(target.name)+'</span><span>▾</span></button>'
+        : action("draft-pick-deck","选牌组",{id:card.id,sm:true});
       return '<article class="rv-paper rv-inbox-card" data-rv-draft="'+attr(card.id)+'">'+
         (inbox.manage?'<label class="rv-check"><input type="checkbox" data-rv-inbox-select="'+attr(card.id)+'"'+checked(inbox.selected.has(card.id))+
         ' aria-label="选择草稿 '+attr(card.front)+'">选择</label>':"")+
@@ -1226,22 +1433,33 @@ window.createAxisReview = function (options) {
         '<button type="button" class="rv-inbox-peek-btn" data-rv="draft-peek" data-rv-id="'+attr(card.id)+'" aria-expanded="'+isOpen+'">'+
         '<span class="rv-inbox-peek-text">'+esc(card.back)+'</span></button>'+
         '<div class="rv-inbox-bar">'+
-        action("draft-accept","加入牌库",{id:card.id,primary:true,sm:true})+
-        action("draft-detail","详情",{id:card.id,ghost:true,sm:true})+
+        action("draft-quick-accept","采纳",{id:card.id,primary:true,sm:true,disabled:!target})+
+        deckChip+
         '<span class="rv-toolbar-spacer"></span>'+
+        action("draft-detail","详情",{id:card.id,ghost:true,sm:true})+
         action("draft-remove","移除",{id:card.id,ghost:true,danger:true,sm:true})+'</div></article>';
-    }).join("")+(shown.length?"":empty(state.inboxCards.length?"没有匹配的草稿":"收件箱已处理完"))+
+    }).join("")+(shown.length?"":empty(state.inboxCards.length?"没有匹配的候选卡":"已全部审核完成"))+
       (filtered.length>shown.length?group(action("inbox-more","显示更多草稿")):"");
   }
 
   function inboxPage() {
-    return '<section class="rv-paper"><div class="rv-head"><h2>AI 收件箱</h2><small class="rv-mono">'+state.inboxCards.length+' 待处理</small></div>'+
-      toolbar(action("new-card","新建卡片",{primary:true,sm:true})+action("inbox-manage",inbox.manage?"完成整理":"筛选与批量",{sm:true}))+
+    const filtered=inboxCards();
+    const canAcceptAll=filtered.length>0 && state.reviewDecks.length>0;
+    const undoHtml=inboxUndo
+      ? '<div class="rv-undo-bar"><span>'+esc(inboxUndo.label)+'</span>'+action("inbox-undo","撤销",{ghost:true,sm:true})+'</div>'
+      : "";
+    return '<div class="rv-head">'+action("home","‹ 返回今日",{ghost:true,sm:true})+'<h2 style="font-size:15.5px;text-align:center;">待确认候选卡</h2>'+
+      '<small class="rv-mono" style="min-width:48px;text-align:end;">'+state.inboxCards.length+' 张</small></div>'+
+      undoHtml+
+      '<section class="rv-paper">'+
+      toolbar((canAcceptAll?action("inbox-accept-all","全部采纳 ("+filtered.length+")",{primary:true,sm:true}):action("new-card","新建卡片",{primary:true,sm:true}))+
+        action("inbox-manage",inbox.manage?"完成整理":"筛选与批量",{sm:true})+
+        '<span class="rv-toolbar-spacer"></span>')+
       '<details class="rv-disclosure"><summary>导入候选卡文件</summary>'+
-        note("可导入包含问题、答案与来源的 Axis 候选卡 JSON，或从文档直接提炼。")+
+        note("可导入 Axis 候选卡 JSON，或从文档详情页点击「提炼卡」送入待审。")+
         label("选择候选卡文件",'<input type="file" data-rv-draft-import accept=".json,application/json">')+
         group(action("draft-template","下载模板",{sm:true}))+'</details></section>'+
-      '<div class="rv-group" data-rv-inbox-list>'+inboxList()+'</div>'+reviewUtility();
+      '<div class="rv-group" data-rv-inbox-list>'+inboxList()+'</div>';
   }
 
   function generation(card) {
@@ -1259,41 +1477,93 @@ window.createAxisReview = function (options) {
   function draftDetail() {
     const current=draftOf(state.reviewDraftId);
     const list=inboxCards(), index=list.indexOf(current);
-    if (!current) return empty("这份草稿已处理")+group(action("inbox","返回收件箱"));
-    return '<div class="rv-head">'+action("inbox","‹ 返回收件箱")+'<small>'+(index<0?"":(index+1)+" / "+list.length)+'</small></div>'+
+    if (!current) return empty("这份草稿已处理")+group(action("inbox","返回候选卡"));
+    const target=suggestDeck(current);
+    return '<div class="rv-head">'+action("inbox","‹ 返回候选卡",{ghost:true,sm:true})+'<small class="rv-mono">'+(index<0?"":(index+1)+" / "+list.length)+'</small></div>'+
       cardContent(current,{details:true})+'<div class="rv-paper">'+generation(current)+
-      group(action("draft-detail","上一张",{id:list[index-1]?.id,disabled:index<=0})+
-        action("draft-detail","下一张",{id:list[index+1]?.id,disabled:index<0||index>=list.length-1}))+
-      group(action("draft-accept","加入牌库",{primary:true,id:current.id})+action("draft-edit","编辑草稿",{id:current.id})+
-        action("draft-feedback","反馈",{id:current.id})+action("draft-remove","移除",{danger:true,id:current.id}))+'</div>';
+      toolbar(action("draft-quick-accept",target?"采纳至「"+target.name+"」":"采纳",{primary:true,sm:true,id:current.id,disabled:!target})+
+        action("draft-pick-deck","换牌组",{id:current.id,sm:true}))+
+      toolbar(action("draft-detail","上一张",{id:list[index-1]?.id,ghost:true,sm:true,disabled:index<=0})+
+        action("draft-detail","下一张",{id:list[index+1]?.id,ghost:true,sm:true,disabled:index<0||index>=list.length-1})+
+        '<span class="rv-toolbar-spacer"></span>'+
+        action("draft-edit","编辑",{id:current.id,ghost:true,sm:true})+
+        action("draft-feedback","反馈",{id:current.id,ghost:true,sm:true})+
+        action("draft-remove","移除",{danger:true,ghost:true,sm:true,id:current.id}))+'</div>';
   }
 
-  function resolveDrafts(ids,deck) {
+  function resolveDrafts(ids,deckOrMap) {
     const selected=new Set(ids), live=state.inboxCards.filter(card=>selected.has(card.id));
     if (!live.length) {showToast("选中的草稿已经处理");return false;}
-    const duplicate=deck ? live.filter(draft=>cardOf(draft.id)) : [];
+    const isMap = deckOrMap instanceof Map;
+    const isAdopt = Boolean(deckOrMap);
+    const duplicate=isAdopt ? live.filter(draft=>cardOf(draft.id)) : [];
     if (duplicate.length) {showToast("所选草稿中有卡片已存在于牌库，请先核对重复项");return false;}
-    return transaction(()=>{
+    const adoptedSnapshots = [];
+    const ok = transaction(()=>{
       for (const draft of live) {
-        if (deck) cards.push(data.cleanCard({...draft,deckId:deck.id,deck:deck.name,dueAt:Date.now(),updatedAt:nextStamp(draft)}));
+        if (isAdopt) {
+          const d = isMap ? deckOrMap.get(draft.id) : deckOrMap;
+          if (!d) continue;
+          const added = data.cleanCard({...draft,deckId:d.id,deck:d.name,dueAt:Date.now(),updatedAt:nextStamp(draft)});
+          cards.push(added);
+          adoptedSnapshots.push({draft:structuredClone(draft), cardId:added.id, adoptedAt:added.updatedAt});
+          lastUsedDeckId = d.id;
+        }
         data.markDeleted(state,"inboxCards",draft);
       }
       state.inboxCards=state.inboxCards.filter(card=>!selected.has(card.id));
       if (selected.has(state.reviewDraftId)) Object.assign(state,{reviewSubTab:"inbox",reviewDraftId:""});
-    },{redraw:false,message:deck?"已将 "+live.length+" 张卡片加入「"+nameOf(deck.id)+"」":"已移除 "+live.length+" 张草稿"});
+    },{redraw:false,message:isAdopt?(isMap?"已采纳 "+live.length+" 张候选卡至各自推荐牌组":"已加入「"+nameOf(deckOrMap.id)+"」"):"已移除 "+live.length+" 张草稿"});
+    if (ok && isAdopt && adoptedSnapshots.length) {
+      inboxUndo = {
+        items: adoptedSnapshots,
+        label: isMap
+          ? "已采纳 "+adoptedSnapshots.length+" 张卡片至推荐牌组"
+          : "已入库至「"+deckOrMap.name+"」"
+      };
+    }
+    return ok;
   }
 
-  function adoptDrafts(ids) {
+  function undoInboxAdopt() {
+    if (!inboxUndo?.items?.length) return;
+    const batch = inboxUndo.items;
+    if (batch.some(item=>cardOf(item.cardId)?.updatedAt!==item.adoptedAt || draftOf(item.draft.id))) {
+      inboxUndo=null;
+      renderAll();
+      showToast("入库后的卡片已变更，无法撤销本次采纳");
+      return;
+    }
+    if (transaction(()=>{
+      const ids = new Set(batch.map(x=>x.cardId));
+      removeCards([...ids]);
+      for (const item of [...batch].reverse()) {
+        const latestDeletion=state.reviewTombstones.reduce((latest,tombstone)=>
+          tombstone.id===item.draft.id && ["cards","inboxCards"].includes(tombstone.kind)
+            ? Math.max(latest,tombstone.updatedAt) : latest,0);
+        state.inboxCards.unshift({...item.draft,updatedAt:Math.max(nextStamp(item.draft),latestDeletion+1)});
+      }
+    },{redraw:false,message:"已撤销采纳，卡片已退回待确认列表"})) {
+      inboxUndo = null;
+      renderAll();
+    }
+  }
+
+  function adoptDrafts(ids, changeOnly=false) {
     const live=[...new Set(ids)].filter(id=>draftOf(id));
     if (!live.length) return;
     const hidden=live.filter(id=>!inboxCards().some(card=>card.id===id)).length;
-    panel("选择目标牌组",note("将 "+live.length+" 张卡片加入牌组"+(hidden?"（含 "+hidden+" 张筛选外草稿）":""))+
+    const initialSelected = live.length===1 ? (suggestDeck(draftOf(live[0]))?.id || "") : "";
+    panel(changeOnly ? "更换目标牌组" : "选择目标牌组",
+      note((changeOnly?"为这张候选卡指定入库牌组":"将 "+live.length+" 张卡片加入牌组")+(hidden?"（含 "+hidden+" 张筛选外草稿）":""))+
       '<form class="rv-form"><input class="rv-search-input" type="search" name="query" aria-label="搜索目标牌组" placeholder="搜索牌组名称或父级">'+
       '<div class="rv-deck-picker-list" data-rv-deck-list role="radiogroup" aria-label="目标牌组"></div>'+
       '<p class="rv-note" data-rv-deck-empty hidden></p>'+
-      '<button type="submit" class="rv-btn rv-primary" disabled>确认入库</button></form>',root=>{
-      const form=root.querySelector("form"), submit=form.querySelector('[type="submit"]'), listBox=root.querySelector("[data-rv-deck-list]");
-      let selectedId="";
+      '<div class="rv-actions"><button type="submit" class="rv-btn rv-primary" value="adopt" disabled>确认入库</button>'+
+      (changeOnly?'<button type="submit" class="rv-btn" value="set">仅修改预选牌组</button>':'')+
+      '</div></form>',root=>{
+      const form=root.querySelector("form"), adoptBtn=form.querySelector('[value="adopt"]'), listBox=root.querySelector("[data-rv-deck-list]");
+      let selectedId=initialSelected;
       const sync=()=>{
         const query=form.elements.query.value;
         const found=state.reviewDecks.toSorted(deckSort).filter(deck=>data.contains(nameOf(deck.id),query));
@@ -1308,24 +1578,35 @@ window.createAxisReview = function (options) {
         const status=root.querySelector("[data-rv-deck-empty]");
         status.hidden=Boolean(found.length);
         status.textContent=state.reviewDecks.length?"没有匹配的牌组":"请先在牌库中新建牌组";
-        submit.disabled=!selectedId;
+        adoptBtn.disabled=!selectedId;
       };
       form.elements.query.oninput=sync;
       listBox.onchange=event=>{
-        if (event.target.name==="deck") { selectedId=event.target.value; submit.disabled=!selectedId; }
+        if (event.target.name==="deck") { selectedId=event.target.value; adoptBtn.disabled=!selectedId; }
       };
       sync();
       form.onsubmit=event=>{
-        event.preventDefault();const deck=deckOf(selectedId);
-        if (deck && resolveDrafts(live,deck)) {live.forEach(id=>inbox.selected.delete(id));dismissModal(true);renderAll();}
+        event.preventDefault();
+        const deck=deckOf(selectedId);
+        if (!deck) return;
+        if (event.submitter?.value==="set") {
+          live.forEach(id=>draftTargetDeck.set(id, deck.id));
+          lastUsedDeckId = deck.id;
+          dismissModal(true); renderAll();
+          showToast("已将目标牌组设为「"+deck.name+"」");
+          return;
+        }
+        if (resolveDrafts(live,deck)) {live.forEach(id=>{inbox.selected.delete(id);draftTargetDeck.delete(id);});dismissModal(true);renderAll();}
       };
     });
   }
 
   function rejectDrafts(ids) {
     const live=ids.filter(id=>draftOf(id));
-    if (!live.length || !window.confirm("从收件箱移除 "+live.length+" 张草稿？已加入牌库的卡片会保留。")) return;
-    if (resolveDrafts(live,null)) {live.forEach(id=>inbox.selected.delete(id));renderAll();}
+    if (!live.length) return;
+    confirmPanel("移除候选卡","移除 "+live.length+" 张待确认候选卡？已加入牌库的卡片不受影响。",()=>{
+      if (resolveDrafts(live,null)) {live.forEach(id=>inbox.selected.delete(id));renderAll();}
+    },{confirmText:"移除",danger:true});
   }
 
   function addFromDocument(doc) {
@@ -1666,41 +1947,64 @@ window.createAxisReview = function (options) {
     const yr=Array.from({length:364},(_,index)=>{const key=data.day(dateAt(index-363,end));return [key,stats.daily.get(key) ?? 0];});
     const workload=state.reviewDecks.map(deck=>({id:deck.id,label:nameOf(deck.id),total:cards.filter(card=>card.deckId===deck.id).length,
       due:cards.filter(card=>card.deckId===deck.id&&data.isDue(card)).length})).filter(d=>d.total).sort((a,b)=>b.due-a.due).slice(0,8);
-    const bar=(fraction,label)=>'<span class="rv-bar" aria-hidden="true"><i style="width:'+Math.max(0,Math.min(100,100*fraction))+'%"></i></span><small>'+esc(label)+'</small>';
+    const bar=(fraction,label)=>'<span class="rv-bar" aria-hidden="true"><i style="width:'+Math.max(0,Math.min(100,100*fraction))+'%"></i></span><small class="rv-mono">'+esc(label)+'</small>';
     const curve=stats.curve.length?'<svg role="img" aria-label="复习后 0 至 45 天的平均可提取性" viewBox="0 0 312 100">'+
       '<path d="M 10 7 V 90 H 300" fill="none" stroke="currentColor" opacity=".18"/>'+
-      '<polyline points="'+stats.curve.map(([day,p])=>(10+day*290/45)+","+(7+(1-p)*78)).join(" ")+'" fill="none" stroke="currentColor" stroke-width="2"/>'+
+      '<polyline points="'+stats.curve.map(([day,p])=>(10+day*290/45)+","+(7+(1-p)*78)).join(" ")+'" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'+
       '</svg><dl class="rv-card-parameters">'+stats.curve.map(([day,p])=>'<div><dt>'+day+' 天</dt><dd>'+percent(p)+'</dd></div>').join("")+'</dl>':
       empty("完成评分后显示基于记忆状态的曲线。");
-    return '<div class="rv-head">'+action("home","‹ 返回今日")+'<h2>学习统计</h2></div>'+
-      '<section class="rv-paper"><div class="rv-metrics">'+metric(stats.total,"累计评分")+metric(stats.todayReviews,"今日评分")+metric(plan.eligible,"今日待复习")+
-      metric(percent(stats.retention),"自评记得率")+metric(stats.learned,"长期复习")+metric(stats.suspended,"已暂停")+
-      metric(stats.learning,"学习中")+metric(stats.newCards,"新卡")+metric(stats.leeches,"高遗忘难点")+'</div></section>'+
+    const prefs=state.reviewPrefs, sync=state.reviewTransfer;
+    const ruleCount=qualityRecords("rule").filter(r=>r.enabled).length;
+    const openFb=qualityRecords("feedback").filter(f=>f.status==="open").length;
+    const prefSummary=(prefs.session?prefs.session+" 张/轮":"全量")+" · "+(prefs.limit?"新卡 "+prefs.limit:"新卡不限");
+    const syncSummary=sync.changedAt>sync.lastExport?"有待导出变更":"已同步";
+    const rowItem=(key,title,sub)=>'<button type="button" class="rv-inset-row" data-rv="'+key+'" style="width:100%;">'+
+      '<span class="rv-inset-row-title">'+esc(title)+'</span>'+
+      '<span class="rv-inset-row-sub">'+esc(sub)+' ›</span></button>';
+    return '<section class="rv-paper"><div class="rv-head"><h3>掌握概览</h3><small class="rv-mono">'+(demo?"示例数据 · ":"")+cards.length+' 张总卡</small></div>'+
+      '<div class="rv-metrics">'+
+        metric(stats.total,"累计评分")+metric(percent(stats.retention),"自评记得率")+
+        metric(stats.meanStability==null?"—":stats.meanStability.toFixed(1)+" 天","平均稳定性")+
+        '<button type="button" data-rv="open-leeches" style="text-align:start;background:var(--rv-subtle-bg);border:0.5px solid var(--rv-hairline);border-radius:10px;padding:9px 10px;cursor:pointer;font:inherit;color:inherit;min-height:0;"><strong>'+esc(stats.leeches)+'</strong><small>高遗忘难点 ›</small></button>'+
+      '</div>'+
+      '<div class="rv-stat-strip">'+
+        '<div class="rv-stat-cell"><strong>'+stats.learned+'</strong><small>长期复习</small></div>'+
+        '<div class="rv-stat-cell"><strong>'+stats.learning+'</strong><small>学习中</small></div>'+
+        '<div class="rv-stat-cell"><strong>'+stats.newCards+' / '+stats.suspended+'</strong><small>新卡 / 暂停</small></div>'+
+      '</div></section>'+
+      '<section class="rv-group"><div class="rv-section-label"><span>质量与系统工具</span></div>'+
+      '<div class="rv-inset-list">'+
+        rowItem("quality","质量与制卡偏好",ruleCount+" 规则 · "+openFb+" 待处理")+
+        rowItem("prefs","复习偏好",prefSummary)+
+        rowItem("inbox","AI 候选卡与导入",state.inboxCards.length+" 待审")+
+        rowItem("backup","备份与恢复","本机 JSON")+
+        rowItem("sync","云同步 / 文件交换",syncSummary)+
+        (demo?"":'<a class="rv-inset-row rv-demo-link" href="?review-demo=1" target="_blank" rel="noopener">'+
+          '<span class="rv-inset-row-title">查看数据填充示例</span><span class="rv-inset-row-sub">示例 ›</span></a>')+
+      '</div></section>'+
       '<section class="rv-paper"><div class="rv-head"><h3>复习趋势</h3><div class="rv-segment">'+[7,30,90].map(days=>
-        '<button type="button" class="rv-btn" data-rv="stats-range" data-rv-id="'+days+'" aria-pressed="'+(statsRange===days)+'">'+days+' 天</button>').join("")+'</div></div>'+
+        '<button type="button" class="rv-btn rv-sm" data-rv="stats-range" data-rv-id="'+days+'" aria-pressed="'+(statsRange===days)+'">'+days+'天</button>').join("")+'</div></div>'+
       '<div class="rv-trend" role="img" aria-label="过去 '+statsRange+' 天的每日评分">'+trend.map(([date,count])=>
-        '<span title="'+date+' · '+count+' 次" style="--rv-level:'+Math.max(2,100*count/max)+'%"></span>').join("")+'</div>'+
-      '<div class="rv-head"><small>'+trend[0][0]+'</small><small>'+trend.at(-1)[0]+'</small></div></section>'+
+        '<span title="'+date+' · '+count+' 次" style="--rv-level:'+Math.max(4,100*count/max)+'%"></span>').join("")+'</div>'+
+      '<div class="rv-head"><small class="rv-mono">'+trend[0][0]+'</small><small class="rv-mono">'+trend.at(-1)[0]+'</small></div></section>'+
       '<section class="rv-paper"><h3>评分分布</h3>'+stats.counts.map((count,index)=>
         '<div class="rv-bar-row"><span>'+rateName(index+1)+'</span>'+bar(stats.total?count/stats.total:0,count+" 次")+'</div>').join("")+'</section>'+
-      '<section class="rv-paper"><h3>未来复习负荷</h3>'+futureDays(stats)+'</section>'+
-      '<section class="rv-paper"><h3>记忆曲线</h3><div class="rv-metrics">'+metric("90%","目标保持率")+
-        metric(percent(stats.recentRetention),"近 30 天自评记得率")+metric(stats.meanStability==null?"—":stats.meanStability.toFixed(1)+" 天","平均稳定性")+
-        '</div><div class="rv-curve">'+curve+'</div></section>'+
+      '<section class="rv-paper"><div class="rv-head"><h3>记忆曲线</h3><small class="rv-mono">目标 90% · 近30天 '+percent(stats.recentRetention)+'</small></div>'+
+      '<div class="rv-curve">'+curve+'</div></section>'+
       '<section class="rv-paper"><h3>学习日历</h3><div class="rv-heatmap" role="img" aria-label="过去 52 周的复习记录">'+
         yr.map(([date,count])=>'<i title="'+date+' · '+count+' 次" data-level="'+Math.min(4,count?Math.max(1,Math.ceil(count/max*4)):0)+'"></i>').join("")+
-      '</div><details class="rv-disclosure"><summary>查看每日复习数据</summary><div class="rv-day-table"><table class="rv-table"><thead><tr><th>日期</th><th>次数</th></tr></thead><tbody>'+
-        yr.toReversed().map(([date,count])=>'<tr><td>'+date+'</td><td>'+count+'</td></tr>').join("")+
+      '</div><details class="rv-disclosure"><summary>查看每日复习明细</summary><div class="rv-day-table"><table class="rv-table"><thead><tr><th>日期</th><th>次数</th></tr></thead><tbody>'+
+        yr.toReversed().map(([date,count])=>'<tr><td class="rv-mono">'+date+'</td><td class="rv-mono">'+count+'</td></tr>').join("")+
       '</tbody></table></div></details></section>'+
-      '<section class="rv-paper"><h3>牌组待复习量</h3>'+note("包含到期新卡。今日计划另受每日新卡额度限制。")+
-      (workload.length?workload.map(deck=>'<div class="rv-load">'+action("deck",deck.label,{id:deck.id})+bar(deck.due/deck.total,deck.due+" / "+deck.total+" 张")+'</div>').join(""):
-        empty("牌组中还没有卡片"))+'</section>'+reviewUtility();
+      '<section class="rv-paper"><h3>牌组负荷</h3>'+note("包含到期新卡，今日计划另受每日新卡额度限制。")+
+      (workload.length?workload.map(deck=>'<div class="rv-load">'+action("deck",deck.label,{id:deck.id,ghost:true,sm:true})+bar(deck.due/deck.total,deck.due+"/"+deck.total)+'</div>').join(""):
+        empty("牌组中还没有卡片"))+'</section>';
   }
 
 
   function useBackupStore(mode,request) {
     return new Promise((resolve,reject)=>{
-      const open=indexedDB.open("axis-review-backups-v1",1);
+      const open=indexedDB.open(demo ? "axis-review-backups-demo-v11" : "axis-review-backups-v1",1);
       open.onupgradeneeded=()=>open.result.createObjectStore("files",{keyPath:"id"});
       open.onerror=()=>reject(open.error);
       open.onsuccess=()=>{
@@ -1770,9 +2074,11 @@ window.createAxisReview = function (options) {
               else if (btn.dataset.rv==="history-restore") {
                 try {const file=await validateFile(row.text);if (root.isConnected) restorePreview(file,mode);}
                 catch(e) {report(e.message);}
-              } else if (window.confirm("删除浏览器中的这份备份记录？已下载的文件仍保留。")) {
-                try {await useBackupStore("readwrite",table=>table.delete(row.id));backups=backups.filter(item=>item.id!==row.id);draw();}
-                catch(e) {report(e.message);}
+              } else {
+                confirmPanel("删除备份记录","删除浏览器中的这份备份记录？已下载到本地的文件仍保留。",async()=>{
+                  try {await useBackupStore("readwrite",table=>table.delete(row.id));backups=backups.filter(item=>item.id!==row.id);transferPanel(mode,"已删除备份记录");}
+                  catch(e) {transferPanel(mode,e.message);}
+                },{confirmText:"删除",danger:true});
               }
             });
           };
@@ -1903,24 +2209,27 @@ window.createAxisReview = function (options) {
         case "decks": changeRoute("decks");break;
         case "inbox": changeRoute("inbox");break;
         case "all-cards": changeRoute("all-cards");break;
+        case "open-leeches": changeRoute("all-cards"); browse.stage="leech"; detailsOpen.add("filters"); renderAll(); break;
         case "clear-source": changeRoute("all-cards");break;
         case "return-document": openPushView("doc-detail",id);break;
         case "deck": if (deckOf(id)) changeRoute("deck",id);break;
         case "start": begin();break;
         case "direct-deck": begin(id || "",state.reviewSubTab==="deck"&&scopeChildren);break;
         case "switch-deck":
-          if (window.confirm("结束当前未完成的一轮？已保存的评分会保留。")) begin(id || "",scopeChildren,true);
+          confirmPanel("开始新一轮","结束当前未完成的一轮并复习此范围？已保存的评分会保留。",()=>begin(id || "",scopeChildren,true),{confirmText:"开始新一轮"});
           break;
         case "extra": grantExtra(id || "",state.reviewSubTab==="deck"?scopeChildren:state.reviewSubTab==="study"&&round?.includeSubdecks);break;
         case "preview": previewRound(id || "",state.reviewSubTab==="deck"&&scopeChildren);break;
         case "stats": changeRoute("stats");break;
+        case "prefs": preferencesPanel();break;
+        case "toggle-filters": if (detailsOpen.has("filters")) detailsOpen.delete("filters"); else detailsOpen.add("filters"); renderAll(); break;
         case "stats-range": statsRange=Number(id);renderAll();break;
         case "undo": undoRating();break;
         case "pause": pauseRound();renderAll();break;
         case "end":
-          if (window.confirm("结束本轮复习？已保存的评分会保留，当前未提交答案将丢弃。")) {
+          confirmPanel("结束本轮复习","结束当前未完成的一轮？已保存的评分会保留。",()=>{
             transaction(()=>{state.reviewRound=null;state.reviewSubTab="today";state.reviewDeck="";},{touch:false,message:"已结束本轮"});
-          }
+          },{confirmText:"结束本轮",danger:true});
           break;
         case "reveal": if (current && round.face==="question") {round.face="answer";renderAll();}break;
         case "choice":
@@ -1944,16 +2253,18 @@ window.createAxisReview = function (options) {
         case "stage": if (card) cardStageMenu(card);break;
         case "detail": if (card) openPushView("card-detail",id);break;
         case "delete-card":
-          if (card && window.confirm("删除这张卡片及其评分记录？")) transaction(()=>removeCards([id]),{message:"已删除卡片"});
+          if (card) confirmPanel("删除卡片","删除这张卡片及其所有评分记录？",()=>transaction(()=>removeCards([id]),{message:"已删除卡片"}),{confirmText:"删除",danger:true});
           break;
         case "new-card": editor();break;
         case "edit": if (card) editor(id);break;
         case "new-deck": hierarchyEditor("deck");break;
         case "new-folder": hierarchyEditor("folder");break;
         case "deck-menu": hierarchyMenu("deck",id);break;
-        case "folder-menu": hierarchyMenu("folder",id);break;
+        case "folder-menu": event.preventDefault(); hierarchyMenu("folder",id);break;
         case "deck-undo": undoDeckMove();break;
         case "view-config": viewConfig();break;
+        case "select-view": switchView("select", id);break;
+        case "toggle-folder": { const open = !expandedTree().has(id); rememberTree(id, open); renderAll(); break; }
         case "duplicate-card": if (card) duplicateCard(card);break;
         case "view-add": switchView("add");break;
         case "scoped-quality": panel("生成质量报告",qualityReport(scopedForBrowser()));break;
@@ -1975,10 +2286,24 @@ window.createAxisReview = function (options) {
           const expanded = !peekedDrafts.has(id);
           if (expanded) peekedDrafts.add(id);
           else peekedDrafts.delete(id);
-          button.setAttribute("aria-expanded", String(expanded));
+          button.setAttribute("aria-expanded",String(expanded));
           break;
         }
         case "draft-edit": if (draftOf(id)) editor(id,true);break;
+        case "draft-pick-deck": adoptDrafts([id], true);break;
+        case "draft-quick-accept": {
+          const d = draftOf(id), target = d ? suggestDeck(d) : null;
+          if (d && target && resolveDrafts([id], target)) { inbox.selected.delete(id); draftTargetDeck.delete(id); renderAll(); }
+          break;
+        }
+        case "inbox-accept-all": {
+          const list = inboxCards();
+          const map = new Map();
+          for (const item of list) { const t = suggestDeck(item); if (t) map.set(item.id, t); }
+          if (map.size && resolveDrafts([...map.keys()], map)) { inbox.selected.clear(); renderAll(); }
+          break;
+        }
+        case "inbox-undo": undoInboxAdopt(); break;
         case "draft-accept": adoptDrafts([id]);break;
         case "draft-remove": rejectDrafts([id]);break;
         case "draft-template":
@@ -1994,7 +2319,7 @@ window.createAxisReview = function (options) {
           if (state.reviewEditorDraft) editor(state.reviewEditorDraft.id,state.reviewEditorDraft.isDraft,true);
           break;
         case "discard":
-          if (window.confirm("丢弃这份未保存的草稿？")) transaction(()=>{state.reviewEditorDraft=null;},{touch:false});
+          confirmPanel("丢弃草稿","丢弃这份未保存的编辑草稿？",()=>transaction(()=>{state.reviewEditorDraft=null;},{touch:false,message:"已丢弃草稿"}),{confirmText:"丢弃",danger:true});
           break;
       }
     };
@@ -2008,10 +2333,11 @@ window.createAxisReview = function (options) {
     const route=state.reviewSubTab;
     if (route==="study" && (!state.reviewRound || state.reviewRound.paused)) {state.reviewSubTab="today";state.reviewDeck="";}
     const active=state.reviewSubTab;
-    const tab=active==="deck"||active==="all-cards"?"decks":active==="draft"?"inbox":active==="stats"?"today":active;
-    const tabs={today:["今日复习",dueCount()],decks:["牌库",state.reviewDecks.length],inbox:["AI 收件箱",state.inboxCards.length]};
-    const navigation=active==="study"?"":'<nav class="rv-local-tabs" aria-label="复习视图">'+Object.entries(tabs).map(([key,[name,count]])=>
-      '<button type="button" class="rv-btn" aria-pressed="'+(tab===key)+'" data-review-subtab="'+key+'">'+name+' <small>'+count+'</small></button>').join("")+'</nav>';
+    const tab=(active==="decks"||active==="deck"||active==="all-cards")?"decks":active==="stats"?"stats":"today";
+    const tabs={today:["今日",dueCount()],decks:["牌库",state.reviewDecks.length],stats:["数据",null]};
+    const hideTopTabs=["study","inbox","draft","deck","all-cards"].includes(active);
+    const navigation=hideTopTabs?"":'<nav class="rv-local-tabs" aria-label="复习视图">'+Object.entries(tabs).map(([key,[name,count]])=>
+      '<button type="button" class="rv-btn" aria-pressed="'+(tab===key)+'" data-review-subtab="'+key+'">'+name+(count===null?"":' <small>'+count+'</small>')+'</button>').join("")+'</nav>';
     let content="";
     if (active==="study") {pruneRound();if (!state.pushStack.length && !document.hidden) resumeClock();content=study();}
     else if (active==="decks") content=library();
@@ -2022,6 +2348,11 @@ window.createAxisReview = function (options) {
     else content=today();
     container.innerHTML='<div class="rv-work rv-screen-'+active+'">'+navigation+draftRecovery()+content+'</div>';
     bindActions(container.querySelector('.rv-work'));
+    const heatmap=container.querySelector(".rv-heatmap");
+    if (heatmap) {
+      heatmap.scrollLeft=heatmapScroll ?? heatmap.scrollWidth;
+      heatmap.onscroll=()=>{ heatmapScroll=heatmap.scrollLeft; };
+    }
     container.querySelectorAll("[data-rv-open]").forEach(item=>item.ontoggle=()=>{
       if (!item.isConnected) return;
       if (item.open) detailsOpen.add(item.dataset.rvOpen);else detailsOpen.delete(item.dataset.rvOpen);

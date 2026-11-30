@@ -833,7 +833,10 @@
     /* ========================================================================
        Utility Helpers
        ======================================================================== */
-    const storeKey = "hub.mobile.prototype.v5";
+    const reviewDemo = new URLSearchParams(location.search).get("review-demo") === "1";
+    const demoStorageSuffix = reviewDemo ? ".review-demo-v11" : "";
+    const storeKey = "hub.mobile.prototype.v5" + demoStorageSuffix;
+    const voiceSessionKey = "axis-voice-session" + demoStorageSuffix;
     const draftKeys = ["captureDraft", "captureQuote", "captureTags", "captureSegments", "captureFiles", "captureDate"];
     const durableKeys = [...draftKeys, "recentDocs", "readingLargeFont", "reviewRatings", "reviewSchema", ...window.AxisReviewData.keys, "agentSessions", "activeSessionId", "agentOfflineMode", "personalApi", "apiFault", "ossStatus"];
     const sessionKeys = ["agentMessages", "attachedMaterialIds", "attachedPhotos", "activeSkill", "agentContextMode", "savedNoteMsgIds", "convertedTaskMsgIds", "cotExpandedMap", "handoffExpanded", "handoffCached", "promptDraft"];
@@ -3644,7 +3647,7 @@
     let fileDatabase;
     function photoStore() {
       if (!fileDatabase) fileDatabase = new Promise((resolve, reject) => {
-        const req = indexedDB.open("hub.mobile.prototype.photos", 1);
+        const req = indexedDB.open("hub.mobile.prototype.photos" + demoStorageSuffix, 1);
         req.onupgradeneeded = () => req.result.createObjectStore("photos");
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
@@ -3713,7 +3716,7 @@
           await clearVoiceParts(id);
         };
         if (navigator.locks) await navigator.locks.request(id,{ifAvailable:true}, lock => lock && recover());
-        else if (sessionStorage.getItem("axis-voice-session") === id) await recover();
+        else if (sessionStorage.getItem(voiceSessionKey) === id) await recover();
       }
     }
     let captureSession = null;
@@ -4004,7 +4007,7 @@
 
           r.recorder = new MediaRecorder(stream);
           r.audioId = "voice-" + crypto.randomUUID();
-          sessionStorage.setItem("axis-voice-session",r.audioId);
+          sessionStorage.setItem(voiceSessionKey,r.audioId);
           if (navigator.locks) {
             const held = new Promise(resolve => { r.release = resolve; });
             await new Promise((resolve,reject) => navigator.locks.request(r.audioId,() => { resolve(); return held; }).catch(reject));
@@ -5271,12 +5274,16 @@
 
     document.getElementById("exit-fullscreen").onclick = () => document.getElementById("btn-toggle-frame").click();
     const review = window.createAxisReview({
-      state, cards: FLASHCARDS, documents: DOCUMENTS, escapeHtml, renderAll, persist, showToast, openPushView, rememberRoute
+      state, cards: FLASHCARDS, documents: DOCUMENTS, escapeHtml, renderAll, persist, showToast, openPushView, rememberRoute, demo: reviewDemo
     });
     let freshFlashcards = false;
     try { freshFlashcards = !localStorage.getItem(storeKey); } catch { /* Use the supplied fallback cards. */ }
     restoreData();
     review.initialize(freshFlashcards);
+    if (reviewDemo) {
+      state.activeTab = "review";
+      state.reviewSubTab = "stats";
+    }
     recoverInterruptedVoice().catch(() => showToast("本机录音草稿暂时无法恢复"));
     if (history.state?.hubMobile === 5) restoreRoute(history.state,true);
     else renderAll();
