@@ -883,7 +883,7 @@ html:not([data-runtime-platform="android"]) .settings-overlay > .connection-card
   border: 0.5px solid var(--hub-hairline-strong);
   background: var(--hub-canvas);
   box-shadow: 0 24px 60px -12px rgba(15, 23, 42, 0.2), 0 0 0 0.5px rgba(15, 23, 42, 0.12);
-  overflow: hidden;
+  overflow: clip;
 }
 
 html:not([data-runtime-platform="android"]) .settings-desktop-shell > .modal-close {
