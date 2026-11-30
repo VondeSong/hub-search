@@ -856,6 +856,7 @@
     }
 
     let lastSaved = "";
+    let localSaveFailed = false;
     function persist() {
       const data = Object.fromEntries(durableKeys.map(key => [key, state[key]]));
       Object.assign(data, { tasks: TASKS, journals: JOURNALS, cards: FLASHCARDS,
@@ -864,8 +865,10 @@
       try {
         if (json !== lastSaved) localStorage.setItem(storeKey, json);
         lastSaved = json;
+        localSaveFailed = false;
         return true;
       } catch {
+        localSaveFailed = true;
         showToast("浏览器本机保存失败，请释放空间或保留当前页面");
         return false;
       }
@@ -3251,35 +3254,56 @@
             const isExpanded = type === "journal-detail" || Boolean(state.expandedJournals[j.id]);
             const isLong = j.text.length > 88;
             return `
-              <article class="m-result-card">
+              <article class="m-result-card ax-journal-card">
                 <div class="m-result-top">
                   <span style="font-size:12px;font-weight:700;color:var(--m-ink);">${escapeHtml(j.date)} · ${escapeHtml(j.time)}</span>
                   <span class="m-receipt-pill ${pillClass}">${escapeHtml(j.receiptText)}</span>
                 </div>
-                <div class="${!isExpanded && isLong ? "m-clamp-5" : ""}" style="font-size:13.5px;line-height:1.65;color:var(--m-ink);margin:6px 0 6px;">
-                  ${highlightText(j.text, state.collectionQuery)}
-                </div>
+                ${j.text ? `
+                  <div class="ax-journal-body ${!isExpanded && isLong ? "m-clamp-5" : ""}">
+                    ${highlightText(j.text, state.collectionQuery)}
+                  </div>
+                ` : ""}
                 ${isLong && type !== "journal-detail" ? `
-                  <button type="button" data-toggle-journal-expand="${j.id}" style="background:none;border:none;color:var(--m-accent-ink);font-size:11.5px;font-weight:600;padding:0 0 6px;cursor:pointer;">
+                  <button type="button" data-toggle-journal-expand="${j.id}" style="align-self:flex-start;background:none;border:none;color:var(--m-accent-ink);font-size:11.5px;font-weight:600;padding:0;cursor:pointer;">
                     ${isExpanded ? "收起全文 ↑" : "展开全文 ↓"}
                   </button>
                 ` : ""}
-                ${j.quote ? `<p>关联原文：<button class="text-btn" data-journal-doc="${escapeHtml(j.quote.docId)}">${escapeHtml(j.quote.title)}</button></p>` : ""}
-                ${(j.segments || []).map((v,i) => segmentCard(v,i)).join("")}
-                ${j.simulatedSync && j.receipt !== "os" ? `<button class="flow-btn" data-journal-receipt="${j.id}">${j.receipt === "failed" ? "重试" : "模拟同步"}</button>` : ""}
-                ${j.voice ? `<section class="voice-card"><header><strong>语音摘录</strong><span>${escapeHtml(j.voice.duration)}</span></header>
-                  <details><summary>查看示例转写</summary><p>${escapeHtml(j.voice.transcript)}</p></details></section>` : ""}
+                ${j.quote ? `
+                  <button type="button" class="ax-journal-quote" data-journal-doc="${escapeHtml(j.quote.docId)}">
+                    <i data-lucide="file-text" style="width:12px;height:12px;flex-shrink:0;"></i>
+                    <span>引用 · ${escapeHtml(j.quote.title)}</span>
+                  </button>
+                ` : ""}
+                ${(j.segments || []).map((v,i) => segmentCard(v, i, false)).join("")}
+                ${j.voice ? `
+                  <section class="ax-voice-bar is-sim">
+                    <div class="ax-voice-row">
+                      <span class="ax-voice-play" aria-hidden="true" style="opacity:0.55;"><i data-lucide="mic" style="width:14px;height:14px;"></i></span>
+                      <span class="ax-voice-sim-line">示例语音摘录 · 无真实音频</span>
+                      <span class="ax-voice-time">${escapeHtml(j.voice.duration)}</span>
+                      <span class="ax-voice-pill is-sim">示例</span>
+                    </div>
+                    <details class="ax-voice-details">
+                      <summary>原文 ▾</summary>
+                      <p>${escapeHtml(j.voice.transcript)}</p>
+                    </details>
+                  </section>
+                ` : ""}
                 ${j.attachments && j.attachments.length ? `
-                  <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;">
                     ${j.attachments.map(att => `
-                      <span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:3px 8px;border-radius:7px;background:var(--m-surface-subtle);border:0.5px solid var(--m-hairline-strong);color:var(--m-ink-2);">
+                      <span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:3px 8px;border-radius:8px;background:var(--m-surface-subtle);border:0.5px solid var(--m-hairline-strong);color:var(--m-ink-2);">
                         ${typeof att === "string" ? escapeHtml(att) : `<img class="journal-photo" data-photo="${att.id}" alt="${escapeHtml(att.name)}">${escapeHtml(att.name)}`}
                       </span>
                     `).join("")}
                   </div>
                 ` : ""}
-                <div style="display:flex;gap:6px;">
-                  ${j.tags.map(t => `<span style="font-size:11px;color:var(--m-accent-ink);background:var(--m-accent-soft);padding:2px 7px;border-radius:6px;">${escapeHtml(t)}</span>`).join("")}
+                <div class="ax-journal-footer">
+                  <div class="ax-journal-tags">
+                    ${j.tags.map(t => `<span style="font-size:11px;color:var(--m-accent-ink);background:var(--m-accent-soft);padding:2px 7px;border-radius:6px;">${escapeHtml(t)}</span>`).join("")}
+                  </div>
+                  ${j.simulatedSync && j.receipt !== "os" ? `<button type="button" class="ax-journal-sync-btn" data-journal-receipt="${j.id}">${j.receipt === "failed" ? "重试同步" : "模拟同步"}</button>` : ""}
                 </div>
               </article>
             `;
@@ -3288,6 +3312,7 @@
 
         document.getElementById("btn-push-back").onclick = () => closePushView();
         body.querySelectorAll("[data-audio]").forEach(loadAudio);
+        bindVoicePlayers(body);
         body.querySelectorAll("[data-photo]").forEach(img => displayPhoto(img,img.dataset.photo));
         body.querySelectorAll("[data-journal-doc]").forEach(b => b.onclick = () => openPushView("doc-detail",b.dataset.journalDoc));
         body.querySelectorAll("[data-journal-receipt]").forEach(b => b.onclick = () => openReceiptSheet(JOURNALS.find(j => j.id === b.dataset.journalReceipt)));
@@ -3736,15 +3761,224 @@
     }
     let captureSession = null;
     let redrawCapture = null;
-    const clockText = sec => Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2,"0");
+    let audioInputDevices = [];
+    let selectedAudioDeviceId = "";
+    let deviceMenuOpen = false;
+    let captureTray = null; // null | 'tags' | 'date' | 'more'
+
+    const clockText = sec => {
+      const s = Math.max(0, Math.floor(Number(sec) || 0));
+      return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+    };
+
+    async function refreshAudioInputDevices() {
+      if (!navigator.mediaDevices?.enumerateDevices) {
+        audioInputDevices = [];
+        return audioInputDevices;
+      }
+      try {
+        const list = await navigator.mediaDevices.enumerateDevices();
+        audioInputDevices = list
+          .filter(d => d.kind === "audioinput")
+          .map((d, idx) => ({
+            deviceId: d.deviceId,
+            label: d.label || (d.deviceId === "default" ? "系统默认麦克风" : `麦克风 ${idx + 1}`)
+          }));
+        if (selectedAudioDeviceId && !audioInputDevices.some(d => d.deviceId === selectedAudioDeviceId)) {
+          selectedAudioDeviceId = "";
+        }
+      } catch {
+        audioInputDevices = [];
+      }
+      return audioInputDevices;
+    }
+
+    function activeDeviceLabel(r) {
+      if (r?.simulated) return "模拟音频（无麦克风）";
+      if (r?.deviceLabel) return r.deviceLabel;
+      const found = audioInputDevices.find(d => d.deviceId === selectedAudioDeviceId) || audioInputDevices[0];
+      return found ? found.label : "默认麦克风";
+    }
+
+    function stopAudioMeter(r) {
+      if (!r) return;
+      if (r.meterRaf) { cancelAnimationFrame(r.meterRaf); r.meterRaf = 0; }
+      if (r.meterCtx) {
+        r.meterCtx.close().catch(() => {});
+        r.meterCtx = null;
+      }
+      r.analyser = null;
+    }
+
+    function updateRecorderBars(r) {
+      const bars = document.querySelectorAll("#ax-rec-bars .ax-rec-bar");
+      if (!bars.length || !r?.waveLevels) return;
+      const leftCount = r.waveLevels.length;
+      bars.forEach((bar, idx) => {
+        if (idx < leftCount) {
+          const level = r.waveLevels[idx] ?? 0.08;
+          bar.style.height = Math.max(6, Math.round(6 + level * 66)) + "px";
+        } else {
+          bar.style.height = "12px";
+        }
+      });
+    }
+
+    function startAudioMeter(r) {
+      r.waveLevels = new Array(20).fill(0.08);
+      let lastSample = 0;
+      if (!r.simulated && r.stream && (window.AudioContext || window.webkitAudioContext)) {
+        try {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          const ctx = new Ctx();
+          const source = ctx.createMediaStreamSource(r.stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 128;
+          analyser.smoothingTimeConstant = 0.65;
+          source.connect(analyser);
+          r.meterCtx = ctx;
+          r.analyser = analyser;
+          const data = new Uint8Array(analyser.fftSize);
+          const tick = now => {
+            if (captureSession !== r) { stopAudioMeter(r); return; }
+            if (r.phase === "recording" && now - lastSample >= 75) {
+              lastSample = now;
+              analyser.getByteTimeDomainData(data);
+              let sum = 0;
+              for (let i = 0; i < data.length; i++) {
+                const v = (data[i] - 128) / 128;
+                sum += v * v;
+              }
+              const rms = Math.sqrt(sum / data.length);
+              const normalized = Math.min(1, Math.max(0.06, rms * 3.8));
+              r.waveLevels.shift();
+              r.waveLevels.push(normalized);
+              updateRecorderBars(r);
+            }
+            r.meterRaf = requestAnimationFrame(tick);
+          };
+          r.meterRaf = requestAnimationFrame(tick);
+          return;
+        } catch {
+          stopAudioMeter(r);
+        }
+      }
+      if (!r.simulated) return;
+      // Simulated visual pulse (clearly badged as simulated)
+      let step = 0;
+      const tickSim = now => {
+        if (captureSession !== r) return;
+        if (r.phase === "recording" && now - lastSample >= 110) {
+          lastSample = now;
+          step++;
+          const val = 0.14 + Math.abs(Math.sin(step * 0.55) * 0.42 + Math.cos(step * 0.23) * 0.16);
+          r.waveLevels.shift();
+          r.waveLevels.push(Math.min(0.82, val));
+          updateRecorderBars(r);
+        }
+        r.meterRaf = requestAnimationFrame(tickSim);
+      };
+      r.meterRaf = requestAnimationFrame(tickSim);
+    }
+
     function segmentCard(v, i, editable = false) {
       const real = Boolean(v.audioId);
-      return `<section class="voice-card"><header><strong>语音 ${i+1}</strong><span>${clockText(Number(v.seconds) || 0)} · ${real ? "本机录音" : "模拟片段"}</span></header>
-        ${real ? `<audio controls preload="none" data-audio="${escapeHtml(v.audioId)}" aria-label="播放第 ${i+1} 段录音"></audio>` : ""}
-        ${v.original ? `<details><summary>查看原文（演示）</summary><p>${escapeHtml(v.original)}</p></details>` : real ? "<small>原音已保留 · 未接入转写服务</small>" : "<small>仅保留演示时长，无音频</small>"}
-        ${editable ? `<div class="flow-actions">${!real && !v.original ? `<button type="button" class="text-btn" data-demo-text="${i}">体验示例转写</button>` : ""}<button type="button" class="text-btn" data-remove-segment="${i}">移除本段</button></div>` : ""}
+      const sec = Number(v.seconds) || 0;
+      const durText = clockText(sec);
+      if (real) {
+        return `<section class="ax-voice-bar" data-voice-wrap>
+          <audio preload="metadata" data-audio="${escapeHtml(v.audioId)}" hidden></audio>
+          <div class="ax-voice-row">
+            <button type="button" class="ax-voice-play" data-voice-toggle aria-label="播放第 ${i+1} 段录音">
+              <i data-lucide="play" style="width:13px;height:13px;"></i>
+            </button>
+            <div class="ax-voice-track-wrap">
+              <input type="range" class="ax-voice-range" data-voice-seek min="0" max="1000" value="0" aria-label="第 ${i+1} 段播放进度" />
+            </div>
+            <span class="ax-voice-time" data-voice-time data-total="${sec}">${durText}</span>
+            ${editable ? `<span class="ax-voice-pill">本机录音</span>` : ""}
+            ${editable ? `<button type="button" class="ax-voice-del" data-remove-segment="${i}" aria-label="移除第 ${i+1} 段录音"><i data-lucide="x" style="width:14px;height:14px;"></i></button>` : ""}
+          </div>
+          ${v.original ? `<details class="ax-voice-details"><summary>原文 ▾</summary><p>${escapeHtml(v.original)}</p></details>` : ""}
+        </section>`;
+      }
+      return `<section class="ax-voice-bar is-sim">
+        <div class="ax-voice-row">
+          <span class="ax-voice-play" aria-hidden="true" style="opacity:0.5;"><i data-lucide="mic-off" style="width:13px;height:13px;"></i></span>
+          <span class="ax-voice-sim-line">模拟录音 ${i+1} · 仅保留演示时长</span>
+          <span class="ax-voice-time">${durText}</span>
+          <span class="ax-voice-pill is-sim">模拟</span>
+          ${editable ? `<button type="button" class="ax-voice-del" data-remove-segment="${i}" aria-label="移除第 ${i+1} 段模拟语音"><i data-lucide="x" style="width:14px;height:14px;"></i></button>` : ""}
+        </div>
+        ${(editable && !v.original) || v.original ? `
+          <div class="ax-voice-foot">
+            ${v.original ? `<details class="ax-voice-details"><summary>原文（示例） ▾</summary><p>${escapeHtml(v.original)}</p></details>` : ""}
+            ${editable && !v.original ? `<button type="button" class="ax-voice-micro-btn" data-demo-text="${i}">+ 体验示例转写</button>` : ""}
+          </div>
+        ` : ""}
       </section>`;
     }
+
+    function bindVoicePlayers(root) {
+      if (!root) return;
+      root.querySelectorAll("[data-voice-wrap]").forEach(wrap => {
+        const audio = wrap.querySelector("audio[data-audio]");
+        const btn = wrap.querySelector("[data-voice-toggle]");
+        const seek = wrap.querySelector("[data-voice-seek]");
+        const timeEl = wrap.querySelector("[data-voice-time]");
+        if (!audio || !btn || !seek || !timeEl) return;
+        const fallbackSec = Number(timeEl.dataset.total) || 0;
+
+        const setIcon = playing => {
+          btn.classList.toggle("is-playing", playing);
+          btn.setAttribute("aria-label", playing ? "暂停播放" : "播放录音");
+          btn.innerHTML = playing
+            ? '<i data-lucide="pause" style="width:13px;height:13px;"></i>'
+            : '<i data-lucide="play" style="width:13px;height:13px;"></i>';
+          if (window.lucide) window.lucide.createIcons();
+        };
+
+        const syncTime = () => {
+          const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : fallbackSec;
+          const cur = audio.currentTime || 0;
+          seek.disabled = !audio.seekable.length || audio.seekable.end(audio.seekable.length - 1) <= audio.seekable.start(0);
+          if (dur > 0) seek.value = String(Math.min(1000, Math.round((cur / dur) * 1000)));
+          timeEl.textContent = audio.paused && cur === 0 ? clockText(dur) : `${clockText(cur)} / ${clockText(dur)}`;
+        };
+
+        btn.onclick = () => {
+          if (!audio.src) { showToast("音频加载中，请稍候"); return; }
+          if (audio.paused) {
+            document.querySelectorAll("audio[data-audio]").forEach(other => {
+              if (other !== audio && !other.paused) other.pause();
+            });
+            audio.play().catch(() => showToast("无法播放本机音频"));
+          } else {
+            audio.pause();
+          }
+        };
+
+        seek.oninput = () => {
+          const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : fallbackSec;
+          const target = Number(seek.value) * dur / 1000;
+          for (let i = 0; i < audio.seekable.length; i++) {
+            if (target >= audio.seekable.start(i) && target <= audio.seekable.end(i)) {
+              audio.currentTime = target;
+              return;
+            }
+          }
+          syncTime();
+        };
+
+        audio.onplay = () => setIcon(true);
+        audio.onpause = () => { setIcon(false); syncTime(); };
+        audio.onended = () => { audio.currentTime = 0; setIcon(false); syncTime(); };
+        audio.ontimeupdate = syncTime;
+        audio.onloadedmetadata = audio.onprogress = audio.ondurationchange = syncTime;
+        syncTime();
+      });
+    }
+
     async function loadAudio(player) {
       try {
         const db = await photoStore();
@@ -3761,8 +3995,21 @@
           player.pause(); URL.revokeObjectURL(url); disposed.disconnect();
         });
         disposed.observe(document.body,{childList:true,subtree:true});
-      } catch { if (player.isConnected) player.replaceWith("本机音频无法读取"); }
+      } catch {
+        const wrap = player.closest("[data-voice-wrap]");
+        if (wrap) {
+          const playBtn = wrap.querySelector("[data-voice-toggle]");
+          const seek = wrap.querySelector("[data-voice-seek]");
+          const timeEl = wrap.querySelector("[data-voice-time]");
+          if (playBtn) playBtn.disabled = true;
+          if (seek) seek.disabled = true;
+          if (timeEl) timeEl.textContent = "音频不可读";
+        } else if (player.isConnected) {
+          player.replaceWith("本机音频无法读取");
+        }
+      }
     }
+
     function elapsedVoice(r) {
       return r.elapsed + (r.started ? Date.now()-r.started : 0);
     }
@@ -3779,15 +4026,25 @@
     }
     async function startVoice(simulated) {
       if (captureSession) return;
-      const r = {simulated,phase:"requesting", elapsed:0, started:0, recorder:null, timer:null, chunks:[]};
+      deviceMenuOpen = false;
+      captureTray = null;
+      const r = {simulated, phase:"requesting", elapsed:0, started:0, recorder:null, timer:null, chunks:[], waveLevels:new Array(20).fill(0.08)};
       captureSession = r;
       redrawCapture?.();
       try {
         if (!simulated) {
           if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw Error();
-          const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+          const requestedDevice = selectedAudioDeviceId;
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: requestedDevice ? { deviceId: { exact: requestedDevice } } : true
+          });
           if (captureSession !== r) { stream.getTracks().forEach(t => t.stop()); return; }
           r.stream = stream;
+          const track = stream.getAudioTracks()[0];
+          r.deviceLabel = track?.label || "";
+
+          refreshAudioInputDevices().then(() => { if (captureSession === r) redrawCapture?.(); });
+
           r.recorder = new MediaRecorder(stream);
           r.audioId = "voice-" + crypto.randomUUID();
           sessionStorage.setItem("axis-voice-session",r.audioId);
@@ -3807,6 +4064,7 @@
           };
           r.recorder.onstop = async () => {
             clearInterval(r.timer);
+            stopAudioMeter(r);
             const seconds = Math.max(1,Math.round(elapsedVoice(r)/1000));
             r.stream.getTracks().forEach(t => t.stop());
             const blob = new Blob(r.chunks,{type:r.recorder.mimeType});
@@ -3820,6 +4078,7 @@
             await clearVoiceParts(r.audioId,r.discard).catch(() => showToast("录音缓存待清理"));
             r.release?.();
             if (captureSession === r) captureSession = null;
+            deviceMenuOpen = false;
             redrawCapture?.();
           };
           r.recorder.start(250);
@@ -3828,23 +4087,30 @@
         r.timer = setInterval(() => {
           const clock = document.querySelector("#voice-clock");
           if (clock) clock.textContent = clockText(Math.floor(elapsedVoice(r)/1000));
-        },250);
+        }, 250);
+        startAudioMeter(r);
         redrawCapture?.();
       } catch {
+        stopAudioMeter(r);
         r.release?.(); r.stream?.getTracks().forEach(t => t.stop());
         if (captureSession !== r) return;
-        captureSession = null; redrawCapture?.();
-        showToast("麦克风不可用，可检查权限或选择模拟体验");
+        if (captureSession !== r) return;
+        refreshAudioInputDevices();
+        captureSession = null; deviceMenuOpen = false; redrawCapture?.();
+        showToast("麦克风不可用，可检查权限或在「⋯」中选择模拟录音");
       }
     }
     function endCaptureSegment(discard = false) {
       const r = captureSession;
       if (!r || r.phase === "saving" || r.phase === "failed") return;
       clearInterval(r.timer);
+      stopAudioMeter(r);
+      deviceMenuOpen = false;
       r.elapsed = elapsedVoice(r); r.started = 0;
       if (r.phase === "requesting") { r.release?.(); r.stream?.getTracks().forEach(t => t.stop()); }
-      if (r.recorder && r.recorder.state !== "inactive") {
-        r.phase = "saving"; r.discard = discard; r.recorder.stop();
+      if (!r.simulated && r.phase !== "requesting") {
+        r.phase = "saving"; r.discard = discard;
+        if (r.recorder.state !== "inactive") r.recorder.stop();
       } else {
         if (!discard && r.phase !== "requesting") {
           state.captureSegments.push({seconds:Math.max(1,Math.round(r.elapsed/1000))});
@@ -3854,49 +4120,353 @@
       }
       redrawCapture?.();
     }
+
     function openQuickCaptureSheet(autoVoice = false) {
+      captureTray = null;
+      deviceMenuOpen = false;
       openSheet(box => {
-        function renderCapture() {
-          box.innerHTML = `<form class="flow-form" id="capture-form">
-            <div class="task-toolbar"><h2>速记</h2><button type="button" id="cap-close" class="flow-btn">收起</button></div>
-            ${state.captureQuote ? `<div class="flow-actions">关联《${escapeHtml(state.captureQuote.title)}》<button class="text-btn" type="button" id="cap-remove-quote">移除</button></div>` : ""}
-            <label>正文<textarea id="cap-textarea" rows="4" placeholder="记下此刻的想法…">${escapeHtml(state.captureDraft)}</textarea></label>
-            <div class="flow-actions">${["#架构思考","#闪念","#阅读摘录","#待验证"].map(t =>
-              `<button type="button" class="flow-btn" data-cap-tag="${t}" aria-pressed="${state.captureTags.includes(t)}">${t}</button>`).join("")}</div>
-            <label>归属日期<input type="date" name="date" required value="${escapeHtml(state.captureDate || localDay())}"></label>
-            <div class="flow-actions"><label class="flow-btn file-label">添加图片<input type="file" id="cap-files" accept="image/*" multiple ${addingPhotos ? "disabled" : ""}></label>
+        function hasCaptureContent() {
+          return Boolean(state.captureDraft.trim() || state.captureSegments.length || state.captureFiles.length);
+        }
+
+        function renderPrimaryPillHtml(hasContent) {
+          if (hasContent) {
+            return `<button type="submit" class="ax-primary-pill is-send" id="cap-submit" ${addingPhotos ? "disabled" : ""} aria-label="记下">
+              <i data-lucide="send" style="width:14px;height:14px;"></i>
+              <span>记下</span>
+            </button>`;
+          }
+          return `<button type="button" class="ax-primary-pill is-voice" id="cap-btn-voice" ${addingPhotos ? "disabled" : ""} aria-label="开始录音">
+            <i data-lucide="audio-lines" style="width:16px;height:16px;"></i>
+          </button>`;
+        }
+
+        function renderRecorderStudio() {
+          const r = captureSession;
+          const phaseText = {
+            requesting: "请求麦克风…",
+            recording: r.simulated ? "REC · 模拟" : "REC",
+            paused: r.simulated ? "已暂停 · 模拟" : "已暂停",
+            saving: "保存音频中…",
+            failed: "本机保存失败"
+          }[r.phase];
+          const dotClass = r.phase === "recording" ? "is-live" : r.phase === "paused" ? "is-paused" : r.phase === "saving" ? "is-saving" : "";
+          const activeDate = state.captureDate || localDay();
+          const segNo = state.captureSegments.length + 1;
+          const devLabel = activeDeviceLabel(r);
+          const canPickDevice = !r.simulated && audioInputDevices.length > 0 && r.phase !== "saving";
+
+          const leftBars = (r.waveLevels || new Array(20).fill(0.08)).map(lv =>
+            `<span class="ax-rec-bar" style="height:${Math.max(6, Math.round(6 + lv * 66))}px;"></span>`
+          ).join("");
+          const rightBars = Array.from({ length: 16 }, () => `<span class="ax-rec-bar is-future" style="height:12px;"></span>`).join("");
+
+          box.innerHTML = `<form id="capture-form" class="ax-rec-studio" aria-label="专注录音">
+            <button type="button" class="ax-rec-collapse" aria-label="收起录音并保存本段" title="收起并保存本段"><span></span></button>
+            <div class="ax-rec-header">
+              <div class="ax-rec-state">
+                <div class="ax-rec-badge">
+                  <span>${escapeHtml(phaseText)}</span>
+                  <span class="ax-rec-dot ${dotClass}" aria-hidden="true"></span>
+                </div>
+                <div class="ax-rec-sub">${escapeHtml(activeDate)} · 第 ${segNo} 段${r.simulated ? " · 模拟" : ""}</div>
               </div>
-            <div class="voice-card" aria-label="录音控制">${captureSession ? `
-              <header><strong>${({requesting:"等待麦克风权限",recording:"录音中",paused:"已暂停",saving:"保存音频中",failed:"本机音频保存失败"})[captureSession.phase]}</strong><span>${captureSession.simulated ? "模拟 · " : ""}<time id="voice-clock">${clockText(Math.floor(elapsedVoice(captureSession)/1000))}</time></span></header>
-              <div class="flow-actions">${["recording","paused"].includes(captureSession.phase) ? `<button type="button" class="flow-btn" id="voice-pause">${captureSession.phase === "paused" ? "继续" : "暂停"}</button><button type="button" class="flow-btn primary" id="voice-finish">完成本段</button>` : ""}
-              ${captureSession.phase === "failed" ? '<button type="button" class="flow-btn" id="voice-save">重试保存</button>' : ""}
-              ${captureSession.phase !== "saving" ? '<button type="button" class="text-btn" id="voice-discard">取消本段</button>' : ""}</div>
-              <small>收起时结束本段并保留草稿</small>` : `<div class="flow-actions"><button type="button" class="flow-btn" id="cap-btn-voice">开始录音</button><button type="button" class="text-btn" id="voice-demo">模拟体验</button></div>`}</div>
-            ${state.captureFiles.map((f,i) => `<div class="capture-item"><img data-photo="${f.id}" alt="${escapeHtml(f.name)}"><span>${escapeHtml(f.name)}</span><button type="button" class="text-btn" data-remove-file="${i}">移除</button></div>`).join("")}
-            ${state.captureSegments.map((v,i) => segmentCard(v,i,true)).join("")}
-            <div class="task-toolbar"><small id="draft-status" role="status">${addingPhotos ? "正在保存图片…" : "草稿存于此浏览器"}</small>
-            <button class="flow-btn primary" id="cap-submit" ${addingPhotos || captureSession ? "disabled" : ""}>记下</button></div></form>`;
-          const form = box.querySelector("form");
-          form.querySelectorAll("[data-photo]").forEach(img => displayPhoto(img,img.dataset.photo));
-          const update = () => { if (!persist()) form.querySelector("#draft-status").textContent = "保存失败，草稿仍在此页"; };
-          form.querySelector("#cap-textarea").oninput = e => { state.captureDraft = e.target.value; update(); };
-          form.elements.date.oninput = e => { state.captureDate = e.target.value; update(); };
+              <div class="ax-rec-device-wrap">
+                <button type="button" class="ax-rec-device-btn" id="ax-device-toggle" ${!canPickDevice ? "disabled" : ""} aria-expanded="${deviceMenuOpen ? "true" : "false"}">
+                  <i data-lucide="${r.simulated ? "mic-off" : "mic"}" style="width:13px;height:13px;flex-shrink:0;"></i>
+                  <span>${escapeHtml(devLabel)}</span>
+                  ${canPickDevice ? `<i data-lucide="chevron-down" style="width:13px;height:13px;flex-shrink:0;"></i>` : ""}
+                </button>
+                ${deviceMenuOpen && canPickDevice ? `
+                  <div class="ax-rec-device-menu" role="menu" aria-label="下一段录音的输入设备"><small class="ax-device-caption">下一段使用</small>
+                    ${audioInputDevices.map(d => {
+                      const active = d.deviceId === selectedAudioDeviceId || (!selectedAudioDeviceId && d === audioInputDevices[0]);
+                      return `<button type="button" class="ax-rec-device-opt" role="menuitemradio" aria-checked="${active ? "true" : "false"}" data-pick-device="${escapeHtml(d.deviceId)}">
+                        <span>${escapeHtml(d.label)}</span>
+                        ${active ? `<i data-lucide="check" style="width:14px;height:14px;"></i>` : ""}
+                      </button>`;
+                    }).join("")}
+                  </div>
+                ` : ""}
+              </div>
+            </div>
+
+            <div class="ax-rec-stage ${r.phase === "paused" ? "is-paused" : ""}">
+              <div class="ax-rec-bars" id="ax-rec-bars">${leftBars}${rightBars}</div>
+              <div class="ax-rec-needle" aria-hidden="true"></div>
+              ${r.simulated ? `<span class="ax-rec-sim-tag">模拟演示波形 · 非真实麦克风输入</span>` : ""}
+            </div>
+
+            ${r.phase === "failed" ? `
+              <div class="ax-rec-error" role="alert">
+                <span>本段音频写入失败，数据仍在当前页</span>
+                <button type="button" class="ax-primary-pill is-send" id="voice-save" style="height:30px;padding:0 12px;font-size:12px;">重试保存</button>
+              </div>
+            ` : ""}
+
+            <div class="ax-rec-footer">
+              <div class="ax-rec-timer-wrap">
+                <time class="ax-rec-clock" id="voice-clock">${clockText(Math.floor(elapsedVoice(r)/1000))}</time>
+                <span class="ax-rec-hint">${r.phase === "paused" ? "已暂停 · 可继续或完成本段" : r.phase === "saving" ? "正在写入本机存储…" : "点 ✓ 保留本段"}</span>
+              </div>
+              <div class="ax-rec-controls">
+                ${r.phase !== "saving" ? `
+                  <button type="button" class="ax-rec-circle is-cancel" id="voice-discard" aria-label="取消本段" title="仅取消本段录音，不影响已有草稿">
+                    <i data-lucide="x" style="width:20px;height:20px;"></i>
+                  </button>
+                ` : ""}
+                ${["recording","paused"].includes(r.phase) ? `
+                  <button type="button" class="ax-rec-circle is-pause" id="voice-pause" aria-label="${r.phase === "paused" ? "继续录音" : "暂停录音"}" title="${r.phase === "paused" ? "继续录音" : "暂停录音"}">
+                    <i data-lucide="${r.phase === "paused" ? "play" : "pause"}" style="width:19px;height:19px;"></i>
+                  </button>
+                  <button type="button" class="ax-rec-circle is-done" id="voice-finish" aria-label="完成本段" title="完成本段并回到速记草稿">
+                    <i data-lucide="check" style="width:22px;height:22px;"></i>
+                  </button>
+                ` : ""}
+              </div>
+            </div>
+          </form>`;
+
+          if (window.lucide) window.lucide.createIcons();
+
+          const form = box.querySelector("#capture-form");
+          const action = (id, fn) => form.querySelector(id)?.addEventListener("click", fn);
+          const collapse = form.querySelector(".ax-rec-collapse");
+          collapse.onclick = closeSheet;
+          let downAt;
+          collapse.onpointerdown = e => { downAt = e.clientY; collapse.setPointerCapture(e.pointerId); };
+          collapse.onpointerup = e => { if (e.clientY - downAt > 30) closeSheet(); };
+          action("#ax-device-toggle", async () => {
+            if (!canPickDevice) return;
+            await refreshAudioInputDevices();
+            if (captureSession !== r || !form.isConnected) return;
+            deviceMenuOpen = !deviceMenuOpen;
+            renderCapture();
+          });
+          form.querySelectorAll("[data-pick-device]").forEach(btn => {
+            btn.onclick = () => {
+              const id = btn.dataset.pickDevice;
+              const picked = audioInputDevices.find(d => d.deviceId === id);
+              selectedAudioDeviceId = id;
+              deviceMenuOpen = false;
+              if (picked) showToast(`已选定「${picked.label}」，下一段录音生效`);
+              renderCapture();
+            };
+          });
+          action("#voice-finish", () => endCaptureSegment());
+          action("#voice-discard", () => {
+            if (captureSession?.phase === "failed") {
+              const cur = captureSession;
+              removeStoredAudio(cur.audioId).finally(() => cur.release?.());
+              captureSession = null;
+            } else {
+              endCaptureSegment(true);
+            }
+            showToast("已取消本段录音，其他草稿保持不变");
+            renderCapture();
+          });
+          action("#voice-save", async () => {
+            const cur = captureSession;
+            if (cur?.phase !== "failed") return;
+            cur.phase = "saving"; renderCapture();
+            try {
+              await saveVoiceDraft(cur);
+              await clearVoiceParts(cur.audioId).catch(() => showToast("录音缓存待清理"));
+              cur.release?.(); captureSession = null;
+            } catch {
+              cur.phase = "failed";
+            }
+            redrawCapture?.();
+          });
+          action("#voice-pause", () => {
+            const cur = captureSession;
+            if (!cur) return;
+            if (cur.phase === "recording") {
+              cur.recorder?.pause(); cur.elapsed = elapsedVoice(cur); cur.started = 0; cur.phase = "paused";
+            } else if (cur.phase === "paused") {
+              cur.recorder?.resume(); cur.started = Date.now(); cur.phase = "recording";
+            }
+            renderCapture();
+          });
+        }
+
+        function renderCapture() {
+          if (captureSession) {
+            renderRecorderStudio();
+            return;
+          }
+          const hasContent = hasCaptureContent();
+          const dateVal = state.captureDate || localDay();
+          const dateLabel = dateVal === localDay() ? "今天" : dateVal.slice(5);
+
+          box.innerHTML = `<form class="ax-cap-sheet" id="capture-form">
+            <div class="ax-cap-topbar">
+              <div class="ax-cap-meta">
+                <button type="button" class="ax-cap-date-pill ${captureTray === "date" ? "is-open" : ""}" id="cap-toggle-date">
+                  <i data-lucide="calendar" style="width:12px;height:12px;"></i>
+                  <span>${escapeHtml(dateLabel)}</span>
+                </button>
+                <span class="ax-cap-status" id="draft-status" role="status">${addingPhotos ? "正在保存图片…" : localSaveFailed ? "保存失败，草稿仍在此页" : hasContent || state.captureTags.length ? "草稿已自动保存在本机" : ""}</span>
+              </div>
+              <button type="button" id="cap-close" class="ax-cap-close">收起</button>
+            </div>
+
+            ${state.captureQuote ? `
+              <div class="ax-cap-quote">
+                <span>引用 · 《${escapeHtml(state.captureQuote.title)}》</span>
+                <button type="button" id="cap-remove-quote" aria-label="移除关联原文">×</button>
+              </div>
+            ` : ""}
+
+            <textarea id="cap-textarea" class="ax-cap-editor" rows="4" placeholder="现在的想法是…">${escapeHtml(state.captureDraft)}</textarea>
+
+            ${state.captureTags.length ? `
+              <div class="ax-cap-selected-tags">
+                ${state.captureTags.map(t => `<button type="button" class="ax-cap-tag-chip" data-cap-tag="${escapeHtml(t)}"><span>${escapeHtml(t)}</span><b>×</b></button>`).join("")}
+              </div>
+            ` : ""}
+
+            ${state.captureFiles.length ? `
+              <div class="ax-cap-photos">
+                ${state.captureFiles.map((f,i) => `
+                  <div class="ax-cap-photo-thumb">
+                    <img data-photo="${f.id}" alt="${escapeHtml(f.name)}">
+                    <button type="button" class="ax-cap-photo-del" data-remove-file="${i}" aria-label="移除图片">×</button>
+                  </div>
+                `).join("")}
+              </div>
+            ` : ""}
+
+            ${state.captureSegments.length ? `
+              <div class="ax-cap-segments">
+                ${state.captureSegments.map((v,i) => segmentCard(v, i, true)).join("")}
+              </div>
+            ` : ""}
+
+            ${captureTray === "tags" ? `
+              <div class="ax-cap-tray" aria-label="快捷标签">
+                ${["#架构思考","#闪念","#阅读摘录","#待验证"].map(t =>
+                  `<button type="button" class="ax-cap-tray-pill" data-cap-tag="${t}" aria-pressed="${state.captureTags.includes(t)}">${t}</button>`
+                ).join("")}
+              </div>
+            ` : captureTray === "date" ? `
+              <div class="ax-cap-tray" aria-label="归属日期">
+                <span style="font-size:12px;font-weight:600;color:var(--m-ink-2);">归属日期</span>
+                <input type="date" name="date" class="ax-cap-date-input" required value="${escapeHtml(dateVal)}" />
+              </div>
+            ` : captureTray === "more" ? `
+              <div class="ax-cap-tray" aria-label="更多操作">
+                <button type="button" class="ax-cap-tray-pill" id="voice-demo">模拟录音体验（无真实音频）</button>
+                <span style="font-size:11px;color:var(--m-ink-3);">长按底部「+ 速记」可直接进入专注录音</span>
+              </div>
+            ` : ""}
+
+            <div class="ax-cap-toolbar">
+              <div class="ax-cap-tools">
+                <button type="button" class="ax-tool-btn ${captureTray === "tags" ? "is-active" : ""}" id="tool-tags" aria-label="标签" title="添加或切换标签">
+                  <i data-lucide="hash" style="width:18px;height:18px;"></i>
+                  ${state.captureTags.length ? `<span class="ax-tool-dot"></span>` : ""}
+                </button>
+                <label class="ax-tool-btn" aria-label="添加图片" title="添加图片（最多 9 张）">
+                  <i data-lucide="image" style="width:18px;height:18px;"></i>
+                  ${state.captureFiles.length ? `<span class="ax-tool-dot"></span>` : ""}
+                  <input type="file" id="cap-files" accept="image/*" multiple ${addingPhotos ? "disabled" : ""} />
+                </label>
+                <span class="ax-tool-sep" aria-hidden="true"></span>
+                <button type="button" class="ax-tool-btn" id="tool-add-voice" style="${hasContent ? "" : "display:none;"}" aria-label="继续录一段" title="再录一段语音">
+                  <i data-lucide="mic" style="width:18px;height:18px;"></i>
+                </button>
+                <button type="button" class="ax-tool-btn ${captureTray === "more" ? "is-active" : ""}" id="tool-more" aria-label="更多" title="更多（含模拟录音体验）">
+                  <i data-lucide="more-horizontal" style="width:18px;height:18px;"></i>
+                </button>
+              </div>
+              <div id="cap-primary-slot">${renderPrimaryPillHtml(hasContent)}</div>
+            </div>
+          </form>`;
+
+          if (window.lucide) window.lucide.createIcons();
+
+          const form = box.querySelector("#capture-form");
+          form.querySelectorAll("[data-photo]").forEach(img => displayPhoto(img, img.dataset.photo));
+          form.querySelectorAll("[data-audio]").forEach(loadAudio);
+          bindVoicePlayers(form);
+
+          const update = () => {
+            const saved = persist();
+            form.querySelector("#draft-status").textContent = saved ? "草稿已自动保存在本机" : "保存失败，草稿仍在此页";
+          };
+
+          const bindPrimaryVoice = () => {
+            const vb = form.querySelector("#cap-btn-voice");
+            if (vb) vb.onclick = () => startVoice(false);
+          };
+          bindPrimaryVoice();
+
+          let prevHasContent = hasContent;
+          const textarea = form.querySelector("#cap-textarea");
+          textarea.oninput = e => {
+            state.captureDraft = e.target.value;
+            update();
+            const nowHas = hasCaptureContent();
+            if (nowHas !== prevHasContent) {
+              prevHasContent = nowHas;
+              const slot = form.querySelector("#cap-primary-slot");
+              if (slot) {
+                slot.innerHTML = renderPrimaryPillHtml(nowHas);
+                bindPrimaryVoice();
+                if (window.lucide) window.lucide.createIcons();
+              }
+              const addVoice = form.querySelector("#tool-add-voice");
+              if (addVoice) addVoice.style.display = nowHas ? "" : "none";
+            }
+          };
+
+          const dateInput = form.querySelector('input[name="date"]');
+          if (dateInput) {
+            dateInput.oninput = e => {
+              state.captureDate = e.target.value;
+              update();
+              const pill = form.querySelector("#cap-toggle-date span");
+              if (pill) pill.textContent = state.captureDate === localDay() ? "今天" : state.captureDate.slice(5);
+            };
+          }
+
           form.querySelector("#cap-close").onclick = closeSheet;
+          form.querySelector("#cap-toggle-date").onclick = () => {
+            captureTray = captureTray === "date" ? null : "date";
+            renderCapture();
+          };
+          form.querySelector("#tool-tags").onclick = () => {
+            captureTray = captureTray === "tags" ? null : "tags";
+            renderCapture();
+          };
+          form.querySelector("#tool-more").onclick = () => {
+            captureTray = captureTray === "more" ? null : "more";
+            renderCapture();
+          };
+          form.querySelector("#tool-add-voice").onclick = () => startVoice(false);
+          const demoBtn = form.querySelector("#voice-demo");
+          if (demoBtn) demoBtn.onclick = () => startVoice(true);
+
           const rm = form.querySelector("#cap-remove-quote");
           if (rm) rm.onclick = () => { state.captureQuote = null; update(); renderCapture(); };
-          form.querySelectorAll("[data-cap-tag]").forEach(b => b.onclick = () => { const t = b.dataset.capTag;
-            state.captureTags = state.captureTags.includes(t) ? state.captureTags.filter(x => x !== t) : [...state.captureTags,t];
-            update(); renderCapture(); });
+
+          form.querySelectorAll("[data-cap-tag]").forEach(b => b.onclick = () => {
+            const t = b.dataset.capTag;
+            state.captureTags = state.captureTags.includes(t) ? state.captureTags.filter(x => x !== t) : [...state.captureTags, t];
+            update(); renderCapture();
+          });
+
           form.querySelectorAll("[data-remove-file],[data-remove-segment]").forEach(b => b.onclick = () => {
             const isPhoto = b.hasAttribute("data-remove-file");
             const list = isPhoto ? state.captureFiles : state.captureSegments;
             const index = Number(isPhoto ? b.dataset.removeFile : b.dataset.removeSegment);
-            const removed = list.splice(index,1)[0];
-            if (!persist()) list.splice(index,0,removed);
+            const removed = list.splice(index, 1)[0];
+            if (!persist()) list.splice(index, 0, removed);
             else if (!isPhoto) removeStoredAudio(removed.audioId);
             renderCapture();
           });
-          form.querySelectorAll("[data-audio]").forEach(loadAudio);
+
           for (const btn of form.querySelectorAll("[data-demo-text]")) btn.onclick = () => {
             const v = state.captureSegments[Number(btn.dataset.demoText)];
             if (!v || v.original) return;
@@ -3905,32 +4475,7 @@
             state.captureDraft += (state.captureDraft ? "\n\n" : "") + sample;
             update(); renderCapture();
           };
-          const action = (id, fn) => form.querySelector(id)?.addEventListener("click",fn);
-          action("#cap-btn-voice",() => startVoice(false));
-          action("#voice-demo",() => startVoice(true));
-          action("#voice-finish",() => endCaptureSegment());
-          action("#voice-discard",() => {
-            if (captureSession?.phase === "failed") { const r = captureSession; removeStoredAudio(r.audioId).finally(() => r.release?.()); captureSession = null; }
-            else endCaptureSegment(true);
-            renderCapture();
-          });
-          action("#voice-save",async () => {
-            const r = captureSession;
-            if (r?.phase !== "failed") return;
-            r.phase = "saving"; renderCapture();
-            try { await saveVoiceDraft(r); await clearVoiceParts(r.audioId).catch(() => showToast("录音缓存待清理")); r.release?.(); captureSession = null; }
-            catch { r.phase = "failed"; }
-            redrawCapture?.();
-          });
-          action("#voice-pause",() => {
-            const r = captureSession;
-            if (r.phase === "recording") {
-              r.recorder?.pause(); r.elapsed = elapsedVoice(r); r.started = 0; r.phase = "paused";
-            } else {
-              r.recorder?.resume(); r.started = Date.now(); r.phase = "recording";
-            }
-            renderCapture();
-          });
+
           form.querySelector("#cap-files").onchange = async e => {
             const files = [...e.target.files];
             if (state.captureFiles.length + files.length > 9 || files.some(f => !f.type.startsWith("image/") || f.size > 20*1024*1024)) {
@@ -3941,24 +4486,37 @@
             catch { showToast("图片保存失败，请重试"); }
             finally { addingPhotos = false; if (document.querySelector("#capture-form")) renderCapture(); }
           };
+
           form.onsubmit = e => {
             e.preventDefault();
             if (addingPhotos || captureSession) return;
-            if (!state.captureDraft.trim() && !state.captureSegments.length && !state.captureFiles.length) { showToast("请写正文或添加附件"); return; }
-            const draft = Object.fromEntries(draftKeys.map(key => [key,state[key]]));
-            const entry = { id: crypto.randomUUID(), date: state.captureDate || localDay(),
-              time: new Date().toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit"}), createdAt: Date.now(),
-              receipt:"local", receiptText:"已存本机 · 待上传", tags:state.captureTags, text:state.captureDraft.trim(),
-              quote:state.captureQuote, segments:state.captureSegments, attachments:state.captureFiles, simulatedSync:true };
+            if (!hasCaptureContent()) { startVoice(false); return; }
+            const draft = Object.fromEntries(draftKeys.map(key => [key, state[key]]));
+            const entry = {
+              id: crypto.randomUUID(),
+              date: state.captureDate || localDay(),
+              time: new Date().toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit"}),
+              createdAt: Date.now(),
+              receipt: "local",
+              receiptText: "已存本机 · 待上传",
+              tags: state.captureTags,
+              text: state.captureDraft.trim(),
+              quote: state.captureQuote,
+              segments: state.captureSegments,
+              attachments: state.captureFiles,
+              simulatedSync: true
+            };
             JOURNALS.unshift(entry);
-            Object.assign(state,{captureDraft:"",captureQuote:null,captureDate:"",captureTags:[],captureSegments:[],captureFiles:[]});
-            if (!persist()) { JOURNALS.shift(); Object.assign(state,draft); return; }
-            closeSheet(); openPushView("journal-detail",entry.id); showToast("已存本机");
+            Object.assign(state, { captureDraft:"", captureQuote:null, captureDate:"", captureTags:[], captureSegments:[], captureFiles:[] });
+            if (!persist()) { JOURNALS.shift(); Object.assign(state, draft); return; }
+            closeSheet(); openPushView("journal-detail", entry.id); showToast("已存本机");
           };
         }
+
         redrawCapture = () => { if (box.querySelector("#capture-form")) renderCapture(); };
         persist(); renderCapture();
         if (autoVoice) { autoVoice = false; startVoice(false); }
+        else box.querySelector("#cap-textarea")?.focus({preventScroll:true});
       }, "capture");
     }
     function openReceiptSheet(journal) {
