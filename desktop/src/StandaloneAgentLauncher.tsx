@@ -1,6 +1,6 @@
 import { createContext, createRef, lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Layers,MessageSquare } from "lucide-react";
+import { Sparkles, Layers,MessageSquare } from "lucide-react";
 import "./StandaloneAgentLauncher.css";
 import { runtimeCapabilities } from "./RuntimePlatform";
 import type { SearchResult } from "./SearchTypes";
@@ -115,7 +115,7 @@ export function AgentPanelProvider({children}:{children:ReactNode}) {
  return <AgentTagRequestContext.Provider value={{pending:tagRequest,setPending:setTagRequest}}><AgentCitationContext.Provider value={{value:citation,show:setCitation}}><AgentTextMaterialContext.Provider value={{selection,clearSelection:()=>setSelection(null),pending,setPending}}><AgentBrowsingContext.Provider value={{entry:browsing,setEntry:setBrowsing}}><AgentPanelContext.Provider value={open}>
   <AgentExtraPanelContext.Provider value={extraPanelApi}>
   {children}
-  {runtimeCapabilities.desktop && entry===undefined && createPortal(<button type="button" className="agent-floating-launcher" aria-label="打开助手" aria-expanded={false} title="打开 Hub 助手" onClick={()=>open(null)}><span className="agent-launcher-orb" aria-hidden="true"/>助手</button>,document.body)}
+  {runtimeCapabilities.desktop && entry===undefined && createPortal(<button type="button" className="agent-floating-launcher" aria-label="打开助手" aria-expanded={false} title="打开 Hub 助手" onClick={()=>open(null)}><Sparkles size={14} aria-hidden="true"/>助手</button>,document.body)}
   {runtimeCapabilities.desktop && Object.entries(entries).map(([key,value])=>value===undefined?null:<AgentAccountVisibleContext.Provider key={key} value={key===owner}><div hidden={key!==owner} className="agent-global-owner"><Suspense fallback={<p role="status">正在打开助手…</p>}>
    {value&&'result' in value?<Source result={value.result} initiallyOpen startFresh={freshOwners.current.has(key)}/>:value&&'itemKey' in value?<Reading itemKey={value.itemKey} initiallyOpen startFresh={freshOwners.current.has(key)}/>:value&&'workId' in value?<Existing key={value.workId} workId={value.workId} question={value.question}/>:<Standalone initiallyOpen startFresh={freshOwners.current.has(key)}/>}
   </Suspense></div></AgentAccountVisibleContext.Provider>)}

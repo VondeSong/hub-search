@@ -4,7 +4,7 @@ import type { AppEntryProps } from "./AppEntryTypes";
 import { DesktopAppEntry } from "./DesktopAppEntry";
 import { DesktopSidebar } from "./DesktopSidebar";
 import { CollectionNavigation } from "./CollectionNavigation";
-import { FilterBar, SearchFilterSummary } from "./FilterBar";
+import { DesktopSearchFilters, FilterBar, SearchFilterSummary } from "./FilterBar";
 import { FooterStatus } from "./FooterStatus";
 import { MobileAppEntry } from "./MobileAppEntry";
 import { SearchHeader } from "./SearchHeader";
@@ -13,7 +13,6 @@ import { WorkspaceChrome, WorkspaceHeaderContext, WorkspaceModeControl } from ".
 import { useSidebarLayout } from "./useSidebarLayout";
 import { PanelRight } from "lucide-react";
 import "./SearchToolbar.css";
-import { SearchFilterReveal } from "./SearchFilterReveal";
 import { MobileScopeButton, MobileSearchControls, MobileSearchFilterForm, resetMobileSearchFilters } from "./MobileSearchControls";
 import { MobileFilterSheet } from "./MobileFilterSheet";
 import { MobileCollectionSearch, type MobileCollectionSearchProps } from "./MobileCollectionSearch";
@@ -160,7 +159,8 @@ export function DesktopAppLayout(props: AppLayoutProps) {
         />
         <div className={`desktop-main-layout ${filtersOpen ? "filters-open" : ""}`}>
           <AgentCitationBody/>
-          {!integratedHeader && !journalLayout && <WorkspaceChrome search={!mainContent && <SearchHeader {...headerProps} hideLibrarySwitcher hidePreviewToggle />} actions={!mainContent && <button className={`workspace-preview-toggle ${headerProps.showPreviewPane ? "active" : ""}`} aria-label="显示预览窗格" title="显示预览窗格" aria-pressed={headerProps.showPreviewPane} onClick={() => headerProps.setPreviewOpen(value => !value)}><PanelRight size={17} /></button>} onTogglePanel={togglePanel} panelExpanded={panelExpanded} view={desktopSidebarProps.activeView} spaces={desktopSidebarProps.spaces} selectedLibraryIds={desktopSidebarProps.selectedLibraryIds} onToggleLibrary={desktopSidebarProps.onToggleLibrary} onSelectAll={desktopSidebarProps.onSelectAllLibrariesOnly ?? desktopSidebarProps.onToggleAllLibraries} onManage={desktopSidebarProps.onManageLibraries} />}
+          {!integratedHeader && !journalLayout && <WorkspaceChrome search={!mainContent && <SearchHeader {...headerProps} hideLibrarySwitcher hidePreviewToggle
+              filterPopover={filtersOpen ? <DesktopSearchFilters {...filterBarProps} setOpen={headerProps.setFiltersOpen} /> : null} />} actions={!mainContent && <button className={`workspace-preview-toggle ${headerProps.showPreviewPane ? "active" : ""}`} aria-label="显示预览窗格" title="显示预览窗格" aria-pressed={headerProps.showPreviewPane} onClick={() => headerProps.setPreviewOpen(value => !value)}><PanelRight size={17} /></button>} onTogglePanel={togglePanel} panelExpanded={panelExpanded} view={desktopSidebarProps.activeView} spaces={desktopSidebarProps.spaces} selectedLibraryIds={desktopSidebarProps.selectedLibraryIds} onToggleLibrary={desktopSidebarProps.onToggleLibrary} onSelectAll={desktopSidebarProps.onSelectAllLibrariesOnly ?? desktopSidebarProps.onToggleAllLibraries} onManage={desktopSidebarProps.onManageLibraries} />}
           {mainContent ? <><div className="main-content-override"><WorkspaceHeaderContext.Provider value={integratedHeader ? {
             actions: <WorkspaceModeControl expanded={panelExpanded} onToggle={togglePanel} />,
             onMouseDown: startWindowDrag,
@@ -173,7 +173,6 @@ export function DesktopAppLayout(props: AppLayoutProps) {
               title={readingLayout ? "拖动调整阅读导航宽度；双击恢复默认" : "拖动调整资料库导航宽度；双击恢复默认"}
               onPointerDown={resizeSidebar} onDoubleClick={resetSidebarWidth} onKeyDown={resizeSidebarWithKeyboard} /> : undefined,
           } : null}>{mainContent}</WorkspaceHeaderContext.Provider></div><FooterStatus {...footerStatusProps} /></> : <>
-            {!journalLayout&&<SearchFilterReveal open={filtersOpen}><FilterBar {...filterBarProps} visible={filtersOpen} /></SearchFilterReveal>}
             {(!journalLayout&&(desktopSidebarProps.activeView === "home" || headerProps.query.trim())) && <SearchFilterSummary {...filterBarProps} />}
             <WorkspaceHeaderContext.Provider value={journalLayout?{actions:<><WorkspaceModeControl expanded={panelExpanded} onToggle={togglePanel}/><button className={`workspace-preview-toggle ${headerProps.showPreviewPane ? "active" : ""}`} aria-label="显示预览窗格" aria-pressed={headerProps.showPreviewPane} onClick={()=>headerProps.setPreviewOpen(value=>!value)}><PanelRight size={17}/></button></>,onMouseDown:startWindowDrag,
               journalNavigation:{dates:desktopSidebarProps.journalDates,onSelectDate:desktopSidebarProps.onSelectJournalDate},

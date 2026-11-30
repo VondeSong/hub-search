@@ -1,5 +1,5 @@
 import { CaseSensitive, Check, ChevronDown, Clock3, Folder, Layers3, LoaderCircle, RefreshCw } from "lucide-react";
-import { useEffect, useState, type Dispatch, type MouseEvent as ReactMouseEvent, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type MouseEvent as ReactMouseEvent, type SetStateAction } from "react";
 import type { FolderSummary, LibrarySummary } from "./SearchTypes";
 import { WorkspaceFilterSummary } from "./WorkspaceFilterSummary";
 
@@ -50,6 +50,129 @@ export function SearchFilterSummary(props: FilterBarProps) {
     ...(searchScope !== "all" ? [{ label: searchScope === "title" ? "仅名称" : "名称与章节", clear: () => setSearchScope("all") }] : []),
     ...sourceOptions.filter(([key]) => !sourceFilters[key]).map(([key, label]) => ({ label: `排除${label}`, clear: () => setSourceFilters(current => ({ ...current, [key]: true })) })),
   ]} onReset={() => { setFolderId(""); setDateFilter("any"); setSearchScope("all"); setSourceFilters({ craft: true, task: true, pdf: true, media: true, attachment: true, reading: true, flashcard: true }); }} />;
+}
+
+type DesktopSearchFiltersProps = Pick<FilterBarProps,
+  "dateFilter" | "folderId" | "folders" | "searchScope" | "sourceFilters" | "sourceFacetCounts" |
+  "folderFacetCounts" | "facetTotal" | "facetCountsTruncated" | "setDateFilter" | "setFolderId" |
+  "setSearchScope" | "setSourceFilters"> & { setOpen: Dispatch<SetStateAction<boolean>> };
+
+export function DesktopSearchFilters({
+  dateFilter, folderId, folders, searchScope, sourceFilters, sourceFacetCounts, folderFacetCounts,
+  facetTotal, facetCountsTruncated, setDateFilter, setFolderId, setSearchScope, setSourceFilters, setOpen,
+}: DesktopSearchFiltersProps) {
+  const panel = useRef<HTMLDivElement>(null);
+  const [folderQuery, setFolderQuery] = useState("");
+  const sources = normalizeSourceFilters(sourceFilters);
+  const enabledCount = sourceOptions.filter(([key]) => sources[key]).length;
+  const defaultTypes = enabledCount === sourceOptions.length;
+  const filtered = Boolean(folderId) || dateFilter !== "any" || searchScope !== "all" || !defaultTypes;
+
+  useEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    const anchor = element.parentElement ?? element;
+    element.focus({ preventScroll: true });
+    const dismissOutside = (event: PointerEvent | FocusEvent) => {
+      if (!event.composedPath().includes(anchor)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("focusin", dismissOutside);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("focusin", dismissOutside);
+    };
+  }, [setOpen]);
+
+  const close = () => {
+    panel.current?.parentElement?.querySelector<HTMLButtonElement>(".filter-toggle")?.focus();
+    setOpen(false);
+  };
+  const reset = () => {
+    setSearchScope("all");
+    setDateFilter("any");
+    setSourceFilters(normalizeSourceFilters(undefined));
+    setFolderId("");
+    setFolderQuery("");
+  };
+  const toggleType = (key: keyof SourceFilters) => setSourceFilters(current => {
+    const enabled = normalizeSourceFilters(current);
+    const all = sourceOptions.every(([id]) => enabled[id]);
+    const next = { ...enabled };
+    for (const [id] of sourceOptions) next[id] = all ? id === key : id === key ? !enabled[id] : enabled[id];
+    return sourceOptions.some(([id]) => next[id]) ? next : normalizeSourceFilters(undefined);
+  });
+  const count = (value: number) => <small>{value}{facetCountsTruncated ? "+" : ""}</small>;
+  const query = folderQuery.trim().toLocaleLowerCase();
+  const visibleFolders = folders.filter(folder =>
+    !query || [folder.path, folder.name, folder.libraryName].some(value => value?.toLocaleLowerCase().includes(query)));
+
+  return <div
+    ref={panel}
+    id="desktop-search-filter-popover"
+    className="desktop-search-filter-popover"
+    role="dialog"
+    aria-labelledby="desktop-search-filter-title"
+    tabIndex={-1}
+    onKeyDown={event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }}
+  >
+    <div className="search-filter-heading">
+      <strong id="desktop-search-filter-title">筛选条件</strong>
+      {filtered ? <button type="button" className="search-filter-reset" onClick={reset}>重置全部</button> : <kbd>Ctrl+Shift+F</kbd>}
+    </div>
+    <div className="search-filter-section" role="group" aria-label="匹配范围">
+      <span>匹配范围</span>
+      <div className="search-filter-segment">
+        {([["all", "全部"], ["title", "仅标题"], ["title_heading", "标题与章节"]] as const).map(([value, label]) =>
+          <button key={value} type="button" aria-pressed={searchScope === value} onClick={() => setSearchScope(value)}>{label}</button>)}
+      </div>
+    </div>
+    <div className="search-filter-section" role="group" aria-label="时间范围">
+      <span>时间范围</span>
+      <div className="search-filter-pills">
+        {([["any", "不限"], ["7", "7 天"], ["30", "30 天"], ["90", "90 天"]] as const).map(([value, label]) =>
+          <button key={value} type="button" aria-pressed={dateFilter === value} onClick={() => setDateFilter(value)}>{label}</button>)}
+      </div>
+    </div>
+    <div className="search-filter-section" role="group" aria-label="内容类型">
+      <span>内容类型 · {defaultTypes ? "默认全部" : `已选 ${enabledCount}`}</span>
+      <div className="search-filter-pills">
+        {sourceOptions.map(([key, label]) =>
+          <button key={key} type="button" aria-pressed={!defaultTypes && sources[key]} onClick={() => toggleType(key)}>
+            {label}{sourceFacetCounts && count(sourceFacetCounts[key] ?? 0)}
+          </button>)}
+      </div>
+    </div>
+    <div className="search-filter-section" role="group" aria-label="限定文件夹">
+      <span>限定文件夹</span>
+      <label className="search-filter-folder-query">
+        <Folder size={12} aria-hidden="true" />
+        <input aria-label="快速筛选文件夹" placeholder="快速筛选文件夹..." value={folderQuery}
+          onChange={event => setFolderQuery(event.target.value)} />
+      </label>
+      <div className="search-filter-folder-list">
+        <button type="button" aria-pressed={!folderId} onClick={() => setFolderId("")}>
+          <span>全部文件夹</span>{folderFacetCounts && count(facetTotal ?? 0)}
+        </button>
+        {visibleFolders.map(folder => {
+          const value = `${folder.spaceId}\u0000${folder.id}`;
+          return <button key={value} type="button" aria-pressed={folderId === value || folderId === folder.id}
+            title={`${folder.libraryName} / ${folder.path}`} onClick={() => setFolderId(value)}>
+            <span>{folder.path || folder.name}</span>{folderFacetCounts && count(folderFacetCounts[value] ?? 0)}
+          </button>;
+        })}
+      </div>
+    </div>
+    <div className="search-filter-footer">
+      <span>支持 title: / type: / in:</span>
+      <button type="button" onClick={close}>完成</button>
+    </div>
+  </div>;
 }
 
 export function FilterBar({

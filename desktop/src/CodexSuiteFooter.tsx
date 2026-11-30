@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Clock3, LoaderCircle, Settings2, X } from "lucide-react";
 import { cancelModelJob, codexSelectionLabel, openCodexSuiteSettings, publishCodexNotice, useCodexSuite, type CodexJob } from "./CodexSuite";
 import "./CodexSuiteFooter.css";
@@ -8,6 +8,7 @@ const labels: Record<CodexJob["state"], string> = { queued: "等待运行", runn
 export function CodexSuiteFooter() {
   const suite = useCodexSuite();
   const [open, setOpen] = useState(false);
+  const popupId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLElement>(null);
   const running = suite.jobs.filter(job => job.state === "running");
@@ -19,20 +20,35 @@ export function CodexSuiteFooter() {
   const selectionJob = activeJobs.length === 1 ? activeJobs[0] : activeJobs.length === 0 ? last : undefined;
   const selectionLabel = selectionJob ? `${selectionJob.label} · ${codexSelectionLabel({ ...suite.settings, provider: selectionJob.provider, model: selectionJob.model, reasoningEffort: selectionJob.reasoningEffort, fast: selectionJob.fast })}` : activeJobs.length > 1 ? "多个任务使用各自设置，见下方记录" : `默认设置：${codexSelectionLabel(suite.settings)}`;
   const hasError = !!suite.error || (!running.length && !queued.length && last?.state === "failed");
+  const closeWithFocus = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
   useEffect(() => {
     if (!open) return;
+    popup.current?.focus({ preventScroll: true });
     const outside = (event: PointerEvent | FocusEvent) => { const node = event.target; if (node instanceof Node && !trigger.current?.contains(node) && !popup.current?.contains(node)) setOpen(false); };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { setOpen(false); trigger.current?.focus(); } };
     const blur = () => setOpen(false);
-    document.addEventListener("pointerdown", outside, true); document.addEventListener("focusin", outside, true); window.addEventListener("keydown", escape); window.addEventListener("blur", blur);
-    return () => { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("focusin", outside, true); window.removeEventListener("keydown", escape); window.removeEventListener("blur", blur); };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside, true);
+    window.addEventListener("blur", blur);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("focusin", outside, true);
+      window.removeEventListener("blur", blur);
+    };
   }, [open]);
-  return <div className="codex-suite-footer" onMouseDown={event => event.stopPropagation()}>
-    <button ref={trigger} type="button" className={`codex-suite-status${hasError ? " has-error" : ""}`} aria-label="模型运行状态" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(value => !value)} title={`${summary} · ${selectionLabel}`}>
+  return <div className="codex-suite-footer" onMouseDown={event => event.stopPropagation()} onKeyDown={event => {
+    if (!open || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeWithFocus();
+  }}>
+    <button ref={trigger} type="button" className={`codex-suite-status${hasError ? " has-error" : ""}`} aria-label="模型运行状态" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? popupId : undefined} onClick={() => setOpen(value => !value)} title={`${summary} · ${selectionLabel}`}>
       {hasError ? <AlertCircle size={13} /> : running.length ? <LoaderCircle size={13} className="spin" /> : queued.length ? <Clock3 size={13} /> : <CheckCircle2 size={13} />}<span>{summary}</span>
     </button>
-    {open && <section ref={popup} className="codex-suite-popover" role="dialog" aria-label="模型请求与设置">
-      <header><strong>模型运行</strong><button type="button" aria-label="关闭模型状态" onClick={() => setOpen(false)}><X size={15} /></button></header>
+    {open && <section ref={popup} id={popupId} tabIndex={-1} className="codex-suite-popover" role="dialog" aria-label="模型请求与设置">
+      <header><strong>模型运行</strong><button type="button" aria-label="关闭模型状态" onClick={closeWithFocus}><X size={15} /></button></header>
       <p>{selectionLabel}</p>
       <p className="agent-note">默认设置：{codexSelectionLabel(suite.settings)} · 最多同时运行 {suite.settings.maxConcurrent} 个请求</p>
       <button type="button" className="codex-suite-open-settings" onClick={() => { setOpen(false); openCodexSuiteSettings(); }}><Settings2 size={14} />模型与速度设置</button>

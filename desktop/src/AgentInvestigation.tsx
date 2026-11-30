@@ -11,7 +11,7 @@ import { conversationTitle } from "./AgentConversationHistoryData";
 import { AgentAnswerSave, type AnswerSave } from "./AgentAnswerSave";
 import { AgentTaskMode } from "./AgentTaskMode";
 import { AgentDetailSummary } from "./AgentDetailSummary";
-import { Brain, Globe2, FolderBookmark, Layers, Tags, Target } from "lucide-react";
+import { Sparkles, Brain, Globe2, FolderBookmark, Layers, Tags, Target } from "lucide-react";
 import { AgentScopeTrigger } from "./AgentScopeTrigger";
 import { useAgentLibraryRegistry, resolveAgentLibraries } from "./useAgentLibraryRegistry";
 import { AgentCitationPreview, type CitationLocation } from "./AgentCitationPreview";
@@ -1420,7 +1420,7 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
       setOpen(true);
       onPin?.();
       if (!loaded.current) { loaded.current = true; void load(); }
-    }}><span className="agent-launcher-orb" aria-hidden="true"/>助手</button>, document.body)}
+    }}><Sparkles size={14} aria-hidden="true"/>助手</button>, document.body)}
     {loaded.current && createPortal(<>
       <div data-agent-extra={extra ? "" : undefined} data-agent-docked={docked} hidden={!open || docked || expandedLayout} className="agent-panel-height-resizer" role="separator" aria-label="调整助手高度" aria-controls={panelId} aria-orientation="horizontal" aria-valuemin={panelHeightResize.minimum} aria-valuemax={panelHeightResize.maximum} aria-valuenow={panelHeightResize.width} aria-valuetext={`${panelHeightResize.width} 像素`} tabIndex={0} title="拖动调整高度，双击恢复默认" onPointerDown={panelHeightResize.onPointerDown} onKeyDown={panelHeightResize.onKeyDown} onDoubleClick={panelHeightResize.reset}/>
       <div data-agent-extra={extra ? "" : undefined} data-agent-docked={docked} hidden={!open || expandedLayout} className="agent-panel-resizer" role="separator" aria-label="调整助手宽度" aria-controls={panelId} aria-orientation="vertical" aria-valuemin={panelResize.minimum} aria-valuemax={panelResize.maximum} aria-valuenow={panelWidth} aria-valuetext={`${panelWidth} 像素`} tabIndex={0} title="拖动调整宽度，双击恢复默认" onPointerDown={panelResize.onPointerDown} onKeyDown={panelResize.onKeyDown} onDoubleClick={panelResize.reset}/>

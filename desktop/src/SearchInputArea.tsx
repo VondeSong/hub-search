@@ -9,6 +9,7 @@ import type {
 import type { SearchSuggestion, SearchSuggestionKind, SearchSyntaxHint } from "./SearchSuggestions";
 
 type SearchInputAreaProps<TSelected> = {
+  showShortcut?: boolean;
   trailingControl?: import('react').ReactNode;
   onCancelSearch?: () => void;
   scopeLabel?: string;
@@ -36,6 +37,7 @@ type SearchInputAreaProps<TSelected> = {
 };
 
 export function SearchInputArea<TSelected>({
+  showShortcut = false,
   onCancelSearch,
   trailingControl,
   scopeLabel = "全部资料库",
@@ -174,7 +176,7 @@ export function SearchInputArea<TSelected>({
           disabled={!hasSpaces}
           aria-label={`搜索${scopeLabel}`}
         />
-        {inputValue && (
+        {inputValue ? (
           <button
             type="button"
             className="search-clear"
@@ -191,9 +193,9 @@ export function SearchInputArea<TSelected>({
               clearQuery();
             }}
           >
-            <X size={15} />
+            {isMobileLayout ? <X size={15} /> : <span className="search-clear-label">清除</span>}
           </button>
-        )}
+        ) : showShortcut && <kbd className="search-shortcut-hint" aria-hidden="true">⌘K</kbd>}
         {searchSuggestionsEnabled && searchFocused && hasSpaces && (
           <div className="search-suggestions" role="listbox" aria-label="搜索建议">
             <div className="suggestion-filter-summary"><SlidersHorizontal size={14} /><span>{filterSummary}</span></div>

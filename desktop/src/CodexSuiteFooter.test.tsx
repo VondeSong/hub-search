@@ -50,6 +50,12 @@ it("presents actual concurrent jobs and their captured selections and errors", a
 it("opens central settings and dismisses the details on outside focus", async () => {
   const settings = vi.fn(); window.addEventListener("hub:open-codex-settings", settings);
   await act(async () => root.render(<CodexSuiteFooter />)); await open();
+  const activeDialog = host.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(document.activeElement).toBe(activeDialog);
+  await act(async () => activeDialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(host.querySelector('[aria-label="模型运行状态"]'));
+  await open();
   await act(async () => Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "模型与速度设置")!.click());
   expect(settings).toHaveBeenCalledOnce(); expect(host.querySelector('[role="dialog"]')).toBeNull();
   await open(); const outside = document.createElement("button"); document.body.append(outside);

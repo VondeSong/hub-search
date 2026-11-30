@@ -1,5 +1,5 @@
 html:not([data-runtime-platform="android"]) .collections-workspace {
-  --reading-shell: #eceef2;
+  --reading-shell: #F5F6F8;
   --reading-well: #f8f9fb;
   --reading-white: #fff;
   --reading-warm: #fdfcfa;
@@ -7,17 +7,17 @@ html:not([data-runtime-platform="android"]) .collections-workspace {
   --reading-ink: #141413;
   --reading-muted: #8a8a86;
   color: var(--reading-ink);
-  background: radial-gradient(ellipse 90% 70% at 0% 0%, #e7ecf5 0%, #eceef2 48%, #e9ebf0 100%);
+  background: var(--reading-shell);
 }
 
 html:not([data-runtime-platform="android"]) .collections-workspace .task-workspace-header.collection-header {
-  min-height: 46px;
-  height: 46px;
-  padding: 0 12px;
+  min-height: 42px;
+  height: 42px;
+  padding: 0 14px;
   flex-wrap: nowrap;
-  gap: 8px;
-  background: rgb(236 238 242 / .72);
-  border-bottom: 1px solid var(--reading-hair);
+  gap: 12px;
+  background: rgba(248, 249, 251, .90);
+  border-bottom: 0.5px solid rgba(15, 23, 42, .08);
 }
 
 .collections-workspace .collection-header .task-source-chips {

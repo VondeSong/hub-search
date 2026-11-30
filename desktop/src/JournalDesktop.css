@@ -12,11 +12,7 @@
 }
 
 html:not([data-theme="dark"],[data-theme="black"],[data-theme="sage"]) .journal-desktop {
-  --hub-canvas: #f3f4f6;
-  --hub-sidebar-material: #f6f7f9;
-  --hub-accent: #3478f6;
-  --hub-selection: #eef3fe;
-  --hub-accent-soft: #eef3fe;
+  --hub-sidebar-material: var(--hub-sidebar-vibrancy);
 }
 
 .journal-desktop-navigation {
@@ -24,7 +20,7 @@ html:not([data-theme="dark"],[data-theme="black"],[data-theme="sage"]) .journal-
   width: var(--journal-pane-width);
   min-height: 0;
   background: var(--hub-sidebar-material);
-  border-right: 1px solid var(--hub-hairline);
+  border-right: 0.5px solid var(--hub-hairline);
 }
 
 .journal-desktop-navigation > .journal-navigation {
@@ -279,11 +275,15 @@ html:not([data-theme="dark"],[data-theme="black"],[data-theme="sage"]) .journal-
   padding: 0;
   border: 0;
 }
-.desktop-app-shell .journal-desktop .journal-toolbar-shell { background: var(--hub-content-surface); }
-.desktop-app-shell .journal-desktop .journal-toolbar-top {
-  height: 36px;
-  min-height: 36px;
+.desktop-app-shell .journal-desktop .journal-toolbar-shell {
+  border-bottom: 0;
+  background: var(--hub-titlebar-vibrancy);
+}
+html:not([data-runtime-platform="android"]) .desktop-app-shell .journal-desktop .journal-toolbar-top {
+  height: 37.125px;
+  min-height: 37.125px;
   padding: 0 13.5px;
+  border-bottom: 0.5px solid var(--hub-hairline);
   flex-wrap: nowrap;
   gap: 6px;
 }
@@ -671,7 +671,7 @@ html:not([data-theme="dark"],[data-theme="black"],[data-theme="sage"]) .journal-
 }
 
 @container journal-workspace (max-width: 430px) {
-  .desktop-app-shell .journal-desktop .journal-toolbar-top { padding-inline: 7px; gap: 2px; }
+  html:not([data-runtime-platform="android"]) .desktop-app-shell .journal-desktop .journal-toolbar-top { height: auto; padding-inline: 7px; gap: 2px; }
   .desktop-app-shell .journal-desktop .journal-back-month-btn { display: none; }
   .desktop-app-shell .journal-desktop .journal-ai-summary-btn > span { display: none; }
 }

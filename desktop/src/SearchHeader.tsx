@@ -18,6 +18,7 @@ type SearchHeaderProps = {
   mobileSearchExpanded?: boolean;
   onCancelMobileSearch?: () => void;
   hidePreviewToggle?: boolean;
+  filterPopover?: ReactNode;
   activeFilterCount: number;
   activeSpaces: LibrarySummary[];
   currentSpaceName: string;
@@ -73,6 +74,7 @@ export function SearchHeader({
   mobileSearchExpanded = false,
   onCancelMobileSearch,
   hidePreviewToggle = false,
+  filterPopover,
   activeFilterCount,
   activeSpaces,
   currentSpaceName,
@@ -156,6 +158,7 @@ export function SearchHeader({
       <div className="mobile-search-controls">
       <SearchInputArea
         trailingControl={mobileScopeControl}
+        showShortcut={filterPopover !== undefined}
         onCancelSearch={onCancelMobileSearch}
         scopeLabel={currentSpaceName}
         hasSpaces={spaces.length > 0 || (isMobileLayout && selectedLibraryIds === null)}
@@ -185,6 +188,7 @@ export function SearchHeader({
       <SearchHeaderActions
         showAgent={!isMobileLayout && !hideLibrarySwitcher}
         hidePreviewToggle={hidePreviewToggle}
+        filterPopover={filterPopover}
         activeFilterCount={activeFilterCount}
         filtersOpen={filtersOpen}
         hasSelectedResult={Boolean(selected)}
