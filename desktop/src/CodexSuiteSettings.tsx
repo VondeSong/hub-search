@@ -68,14 +68,15 @@ function VpsConnectionSettings({ endpoint, onConnected }: { endpoint: string | n
   </form>;
 }
 
-function AiProviders({ credential, configured, credentialError, revealVps, onVpsRevealed }: {
+function AiProviders({ active, credential, configured, credentialError, revealVps, onVpsRevealed }: {
+  active: boolean;
   credential: ReactNode;
   configured: boolean | null;
   credentialError: string;
   revealVps?: boolean;
   onVpsRevealed?: () => void;
 }) {
-  const accounts = useCodexAccounts();
+  const accounts = useCodexAccounts(active);
   const [expanded, setExpanded] = useState<ProviderPanel>();
   const [endpoint, setEndpoint] = useState<string | null>();
   const [endpointError, setEndpointError] = useState("");
@@ -104,7 +105,7 @@ function AiProviders({ credential, configured, credentialError, revealVps, onVps
       detail={account ? [account.label, account.workspaceLabel].filter(Boolean).join(" · ") : "使用本机 Codex CLI 和已有登录"}>
       <button type="button" className="settings-inset-pill" aria-expanded={expanded === "codex"} onClick={() => toggle("codex")}>{expanded === "codex" ? "收起" : "管理账号"}</button>
     </SettingsRow>
-    {expanded === "codex" && <div className="settings-inset-drawer"><CodexAccountsSettings /></div>}
+    {expanded === "codex" && <div className="settings-inset-drawer"><CodexAccountsSettings active={active} /></div>}
     <SettingsRow title={<span>DeepSeek · 直接 API</span>} badge={<SettingsBadge tone={configured ? "ok" : credentialError ? "warn" : "neutral"}>
       {configured ? "密钥已安全保存" : credentialError ? "读取失败" : configured === null ? "正在读取…" : "未配置"}
     </SettingsBadge>} detail="直连 DeepSeek API，可用于标签综述和日常摘要">
@@ -143,10 +144,11 @@ function SharedMemorySettings() {
   </SettingsGroup>;
 }
 
-export function CodexSuiteSettings({ revealVps, onVpsRevealed }: {
+export function CodexSuiteSettings({ active = true, revealVps, onVpsRevealed }: {
+  active?: boolean;
   revealVps?: boolean; onVpsRevealed?: () => void;
 } = {}) {
-  const suite = useCodexSuite();
+  const suite = useCodexSuite(active);
   const [draft, setDraft] = useState<CodexSettings>(suite.settings);
   const [dirty, setDirty] = useState(false);
   const [models, setModels] = useState<CodexModel[]>([]);
@@ -230,7 +232,7 @@ export function CodexSuiteSettings({ revealVps, onVpsRevealed }: {
     onClick={() => void save()}>{saving ? "正在保存…" : "保存模型设置"}</button>;
   const activeModel = `当前生效：${modelProviderLabel(suite.settings.provider)} · ${suite.settings.model || "CLI 默认模型"}`;
   return <section className="settings-category codex settings-inset-page ai-inset" aria-label="模型运行设置">
-    <AiProviders credential={credential} configured={configured} credentialError={credentialError} revealVps={revealVps} onVpsRevealed={onVpsRevealed} />
+    <AiProviders active={active} credential={credential} configured={configured} credentialError={credentialError} revealVps={revealVps} onVpsRevealed={onVpsRevealed} />
     <SettingsGroup title="默认运行策略">
       <SettingsRow title="默认对话模型" detail="新建助手对话与调查任务的默认模型">
         <div className="settings-inset-actions ai-inset-model-controls">{providerControl}{modelControl}

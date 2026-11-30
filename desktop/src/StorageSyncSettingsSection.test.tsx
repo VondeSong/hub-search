@@ -103,3 +103,21 @@ it("previews local reading cache and protected attachments separately without st
   expect(host.querySelector('[aria-label="缓存清理预览"]')).toBeNull();
   expect(mocks.invoke.mock.calls.some(([command]) => command === "clean_reading_cache")).toBe(false);
 });
+
+it("shares the pending cache read when preview is opened during the initial scan", async () => {
+  let complete!: () => void;
+  mocks.invoke.mockImplementation(async command => command === "get_reading_cache_status"
+    ? new Promise(resolve => {
+      complete = () => resolve({
+        bytes: 1, pinnedBytes: 0, removableBytes: 1, removableCount: 1, otherCount: 0, pins: [], token: "cache-preview",
+      });
+    })
+    : null);
+  await act(async () => root.render(<StorageSyncSettingsSection {...props()} desktopSettings={{
+    cleanup: () => null, diagnostics: null, policy: null,
+  }} />));
+  await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === "预览清理")!.click());
+  expect(mocks.invoke.mock.calls.filter(([command]) => command === "get_reading_cache_status")).toHaveLength(1);
+  await act(async () => complete());
+  expect(host.querySelector('[aria-label="缓存清理预览"]')?.textContent).toContain("可清理 1 个文件");
+});

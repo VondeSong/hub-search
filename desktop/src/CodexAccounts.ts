@@ -52,7 +52,9 @@ function subscribe(listener: () => void) {
   }
   return () => { listeners.delete(listener); if (!listeners.size) { stop(); unwatch?.(); unwatch = null; } };
 }
-export const useCodexAccounts = () => useSyncExternalStore(subscribe, () => state, () => state);
+const inactiveSubscription = () => () => undefined;
+export const useCodexAccounts = (active = true) =>
+  useSyncExternalStore(active ? subscribe : inactiveSubscription, () => state, () => state);
 export const getCodexAccountSnapshot = () => state;
 export const dismissCodexAccountNotice = () => emit({ ...state, accountNotice: null });
 export async function authorizeCodexConversation(id: string, scopeId: string) {

@@ -43,8 +43,8 @@ export function CodexAccountBadge({workId,boundScopeId,needsAuthorization=false,
   </div>;
 }
 
-export function CodexAccountsSettings() {
-  const value = useCodexAccounts();
+export function CodexAccountsSettings({ active = true }: { active?: boolean } = {}) {
+  const value = useCodexAccounts(active);
   const [selection, setSelection] = useState<string | null>(null);
   const [newConversation, setNewConversation] = useState(false);
   const [error, setError] = useState("");

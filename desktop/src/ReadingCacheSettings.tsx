@@ -6,6 +6,10 @@ type CacheState = { bytes: number; pinnedBytes: number; removableBytes: number; 
 type Cleanup = { removed: number; removedBytes: number; failures: string[]; status: CacheState };
 const size = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MB`;
 function label(url: string) { try { return decodeURIComponent(new URL(url).pathname.split("/").pop() || "附件"); } catch { return "附件"; } }
+let cacheStatusRead: Promise<CacheState> | null = null;
+function readCacheStatus() {
+  return cacheStatusRead ??= invoke<CacheState>("get_reading_cache_status").finally(() => { cacheStatusRead = null; });
+}
 export function ReadingCacheSettings({ inset = false, blocked = false, onCleaned, reveal, onRevealed }: {
   inset?: boolean;
   blocked?: boolean;
@@ -23,11 +27,11 @@ export function ReadingCacheSettings({ inset = false, blocked = false, onCleaned
     target.current.focus({ preventScroll: true });
     onRevealed?.();
   }, [reveal, onRevealed]);
-  useEffect(() => { let active = true; void invoke<CacheState>("get_reading_cache_status").then(s => { if (active && s?.pins) setState(s); }).catch(e => { if (active) setError(String(e)); }); return () => { active = false; }; }, []);
+  useEffect(() => { let active = true; void readCacheStatus().then(s => { if (active && s?.pins) setState(s); }).catch(e => { if (active) setError(String(e)); }); return () => { active = false; }; }, []);
   const inspect = async () => {
     if (blocked || busy) return;
     setBusy(true); setError(""); setNotice(""); setPreview(null);
-    try { const s = await invoke<CacheState>("get_reading_cache_status"); setState(s); setPreview(s); }
+    try { const s = await readCacheStatus(); setState(s); setPreview(s); }
     catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
   const clean = async () => {

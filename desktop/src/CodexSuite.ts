@@ -65,7 +65,10 @@ function subscribe(listener: () => void) {
     if (!subscribers.size) { stopTimer(); resumeSerial++; resumePending = null; visible = null; visibilityUnsubscribe?.(); visibilityUnsubscribe = null; }
   };
 }
-export function useCodexSuite() { return useSyncExternalStore(subscribe, () => snapshot, () => snapshot); }
+const inactiveSubscription = () => () => undefined;
+export function useCodexSuite(active = true) {
+  return useSyncExternalStore(active ? subscribe : inactiveSubscription, () => snapshot, () => snapshot);
+}
 export function refreshCodexSuite(action: "get" | "status" = "status"): Promise<CodexSnapshot> {
   if (pending) return pending;
   if (!snapshot.loaded) emit({ ...snapshot, loading: true, error: "" });

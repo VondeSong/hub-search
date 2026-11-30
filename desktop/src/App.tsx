@@ -79,6 +79,7 @@ import { resolveTagColor } from "./TagProperties";
 import { requestOpenReadingOperations } from "./ReadingCopyIssues";
 import type { SettingsContentProps } from "./SettingsContent";
 import type { SettingsCategory } from "./SettingsDialog";
+import { createSettingsNavigation } from "./SettingsNavigation";
 import type { WorkspaceProps } from "./Workspace";
 import { useIndexStatus } from "./useIndexStatus";
 import { useAppSettings } from "./useAppSettings";
@@ -94,8 +95,7 @@ import { markReadingEntry } from "./ReadingPerformance";
 import { journalDataVersion, useJournalData } from "./useJournalData";
 const LazyPreviewRenderer = lazy(() => import("./PreviewRenderer").then((module) => ({ default: module.PreviewRenderer })));
 const LazyMobileQuickCapture = lazy(() => import("./MobileQuickCapture").then(m => ({ default: m.MobileQuickCapture })));
-const LazySettingsDialog = lazy(() => import("./SettingsDialog").then((module) => ({ default: module.SettingsDialog })));
-const LazySettingsContent = lazy(() => import("./SettingsContent").then((module) => ({ default: module.SettingsContent })));
+const LazySettingsOverlay = lazy(() => import("./AppSettingsOverlay").then((module) => ({ default: module.AppSettingsOverlay })));
 const LazyMobileInsights = lazy(() => import("./MobileInsightTasks").then(m=>({default:m.MobileInsightList})));
 const LazyInsightsWorkspace = lazy(() => import("./InsightsWorkspace").then((module) => ({ default: module.InsightsWorkspace })));
 const LazyTaskWorkspace = lazy(() => import("./ActionWorkspace").then((module) => ({ default: module.TaskWorkspace })));
@@ -160,8 +160,7 @@ function AppContent() {
   const [showConnection, setShowConnection] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [commandPaletteMode, setCommandPaletteMode] = useState<CommandPaletteMode>("commands");
-  const [settingsCloudStatusTone, setSettingsCloudStatusTone] = useState<"ok" | "warn" | "idle">("idle");
-  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>("libraries");
+  const [settingsNavigation] = useState(createSettingsNavigation);
   const { query, setQuery, selectedLibraryIds, selectedLibraryIdSet, activeSpaces, currentSpaceIds, currentStatusSpaceArg, folders, folderId, setFolderId, dateFilter, setDateFilter, sourceFilters, setSourceFilters, searchScope, setSearchScope, desktopSidebarEnabled, changeDesktopSidebarSetting, smartCollections, currentSpaceName, selectedFolder, activeSmartCollectionId, filterSummary, activeFilterCount, effectiveSpaceIds, effectiveFolderId, toggleLibrarySelection, selectLibraries, removeLibrarySelection, selectOnlyLibrary, selectAllLibraries, toggleAllLibraries, addSmartCollection, applySmartCollectionFilters, renameSmartCollection, deleteSmartCollection } = useSearchWorkspaceState({ spaces, ready, registryAvailable: !registryError, showOperationStatus });
 
   const [searchFocused, setSearchFocused] = useState(false);
@@ -210,12 +209,12 @@ function AppContent() {
   useEffect(() => {
     const openCodexSettings = () => {
       if (runtimeCapabilities.mobile) return;
-      setSettingsCategory("codex");
+      settingsNavigation.select("codex");
       setShowConnection(true);
     };
     window.addEventListener("hub:open-codex-settings", openCodexSettings);
     return () => window.removeEventListener("hub:open-codex-settings", openCodexSettings);
-  }, [runtimeCapabilities.mobile]);
+  }, [settingsNavigation]);
 
   const [pendingTaskTarget, setPendingTaskTarget] = useState<{ taskId: string; libraryId: string; insightId?: string } | null>(null);
   const [pendingInsightId, setPendingInsightId] = useState<string>("");
@@ -349,9 +348,9 @@ const { results, searching, resultsCurrent, selectedIndex, setSelectedIndex } = 
       openMobileSettingsPage({ category });
       return;
     }
-    setSettingsCategory(category);
+    settingsNavigation.select(category);
     setShowConnection(true);
-  }, [isMobileLayout, openMobileSettingsPage]);
+  }, [isMobileLayout, openMobileSettingsPage, settingsNavigation]);
   useEffect(() => {
     const openCloudSettings = (event: Event) => {
       const sourceCleanup = (event as CustomEvent<string>).detail === "dida-cleanup";
@@ -1411,8 +1410,7 @@ useEffect(() => {
     },
   };
   const mobileSettingsLibraryId = mobileSettingsPage?.library?.kind === "detail" ? mobileSettingsPage.library.id : null;
-  const settingsContentProps: SettingsContentProps = {
-    category: (isMobileLayout ? mobileSettingsPage?.category : null) ?? settingsCategory,
+  const settingsContentProps: Omit<SettingsContentProps, "category"> = {
     mobilePage: isMobileLayout ? mobileSettingsPage : null,
     onOpenMobilePage: openMobileSettingsPage,
     managedSpaces: {
@@ -1811,7 +1809,9 @@ useEffect(() => {
       {isMobileLayout && quickCaptureOpen && <Suspense fallback={null}><LazyMobileQuickCapture citation={captureCitation} onClose={() => {setQuickCaptureOpen(false);setCaptureCitation("");}} onSaved={savedMobileCapture} onSyncSettings={openCaptureSyncSettings} /></Suspense>}
       {showConnection ? (
       <Suspense fallback={<div className="connection-overlay"><div className="settings-lazy-loading">正在打开设置…</div></div>}>
-        <LazySettingsDialog
+        <LazySettingsOverlay
+          navigation={settingsNavigation}
+          content={settingsContentProps}
           mobile={isMobileLayout}
           mobilePage={mobileSettingsPage}
           mobileLibraryTitle={mobileSettingsLibraryId === null ? undefined : spaces.find(space => space.id === mobileSettingsLibraryId)?.name}
@@ -1819,17 +1819,13 @@ useEffect(() => {
           appIcon={appSettings.appIcon}
           appVersion="v0.16.396"
           librariesHasIssue={Boolean(indexStatus && (indexStatus.failedJobs > 0 || indexStatus.libraryHealth.some((h) => h.consecutiveFailures >= 3)))}
-          cloudStatusTone={settingsCloudStatusTone}
           logsIssueCount={indexStatus?.failedJobs ?? 0}
           canClose={!iconCrop}
           externalModalOpen={Boolean(iconCrop)}
-          category={settingsContentProps.category}
-          onCategoryChange={setSettingsCategory}
           onClose={isMobileLayout ? backMobileSettingsPage : () => setShowConnection(false)}
         >
-          <LazySettingsContent {...settingsContentProps} onOpenDesktopCategory={openSettingsCategory} onCloudStatusTone={setSettingsCloudStatusTone} />
           {iconCrop && <LibraryIconCrop source={iconCrop.source} name={iconCrop.space.name} onCancel={()=>setIconCrop(null)} onSave={iconSvg => commitLibraryIcon(iconCrop.space, iconSvg)}/>}
-        </LazySettingsDialog>
+        </LazySettingsOverlay>
       </Suspense>
       ) : null}
       {createJournalDate && <CreateJournalDialog

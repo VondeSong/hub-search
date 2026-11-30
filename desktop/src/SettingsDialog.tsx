@@ -27,7 +27,7 @@ export function normalizeSettingsCategory(category: SettingsCategory): Canonical
   return category;
 }
 
-type SettingsDialogProps = {
+export type SettingsDialogProps = {
   mobile?: boolean;
   mobilePage?: MobileSettingsPage | null;
   mobileLibraryTitle?: string;

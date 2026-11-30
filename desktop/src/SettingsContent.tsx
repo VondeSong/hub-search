@@ -107,8 +107,8 @@ export function SettingsContent({
         {visited.has("general") && <Suspense fallback={<CategoryLoading category="behavior" />}>
           <LazyBehaviorSettingsSection {...behavior} />
         </Suspense>}
-        {desktop && activeCategory === "ai" && <Suspense fallback={<CategoryLoading category="codex" />}>
-          <LazyCodexSuiteSettings revealVps={revealVps} onVpsRevealed={onVpsRevealed} />
+        {desktop && visited.has("ai") && <Suspense fallback={<CategoryLoading category="codex" />}>
+          <LazyCodexSuiteSettings active={activeCategory === "ai"} revealVps={revealVps} onVpsRevealed={onVpsRevealed} />
         </Suspense>}
         {visited.has("index") && <Suspense fallback={<CategoryLoading category="index" />}>
           <LazyStorageSyncSettingsSection
