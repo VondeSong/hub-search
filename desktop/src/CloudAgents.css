@@ -586,21 +586,14 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .main-content-
   background: var(--cloud-fill);
 }
 
-.cloud-agents .personal-model-welcome,
-.cloud-agents .personal-model-form {
+.cloud-agents .personal-model-welcome {
   display: grid;
   gap: 14px;
   min-height: 0;
   padding-bottom: max(24px, env(safe-area-inset-bottom));
 }
-.personal-model-welcome h2, .personal-model-form h2,
-.personal-model-welcome p, .personal-model-form label { margin: 0; }
-.personal-model-welcome p, .personal-model-form small {
+.personal-model-welcome h2, .personal-model-welcome p { margin: 0; }
+.personal-model-welcome p {
   color: var(--cloud-muted);
   line-height: 1.55;
-}
-.personal-model-form select {
-  width: 100%; min-height: 46px; padding: 8px 11px;
-  border: 1px solid var(--cloud-line); border-radius: 12px;
-  color: var(--cloud-text); background: var(--cloud-control); font: inherit;
 }

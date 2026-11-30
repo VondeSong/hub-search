@@ -108,29 +108,33 @@ it("keeps the passage and source with the journal and card, and reopens the corr
 });
 
 it("retains the document until a personal profile is saved and opens its draft without sending",async()=>{
-  const profile = {binding:"personal-api-v1-openai",provider:"openai",model:"gpt-test"};
+  const profile = {binding:"personal-api-v1-openai",provider:"openai",model:"gpt-6.2-sol",speed:"standard"};
   invoke.mockImplementation(async(_cmd,args)=>{
     if(args.action.op==="material") return material;
     expect(args.action.op).toBe("personal");
     const op=args.action.request.op;
     if(op==="config")return null;
     if(op==="profiles")return {};
-    expect(op).toBe("connect");
     expect(args.action.request.provider).toBe("openai");
     expect(args.action.request.key).toBe("test-key");
+    if(op==="models")return [{id:profile.model,name:"GPT-6.2 Sol",fast:true}];
+    expect(op).toBe("connect");
+    expect(args.action.request.speed).toBe("standard");
     return profile;
   });
   await tap("问助手");
   expect(host.textContent).toContain("《资料》带入新对话草稿");
   expect(save).not.toHaveBeenCalled();
   const form=host.querySelector("form")!;
-  const select=form.querySelector("select")!;
-  await act(async()=>{select.value="openai";select.dispatchEvent(new Event("change",{bubbles:true}));});
+  await tap("OpenAI");
   const key=form.querySelector<HTMLInputElement>('input[type="password"]')!;
   await act(async()=>{
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(key,"test-key");
     key.dispatchEvent(new Event("input",{bubbles:true}));
   });
+  await act(async()=>{form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));});
+  expect(host.querySelector(".personal-model-picker summary")?.textContent).toContain("GPT-6.2 Sol");
+  expect(save).not.toHaveBeenCalled();
   await act(async()=>{form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));});
   expect(save).toHaveBeenCalledWith(profile.binding,"new",expect.objectContaining({material:keyedMaterial}));
   expect(JSON.parse(localStorage.getItem("hub-cloud-last:"+profile.binding)!)).toEqual({thread:"new",view:"chat"});

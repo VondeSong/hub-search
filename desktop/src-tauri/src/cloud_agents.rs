@@ -270,7 +270,7 @@ pub(crate) async fn cloud_agents(app: AppHandle, action: Action) -> Result<Value
             .transpose()
     };
     match action {
-        Action::Personal { request } => personal::run(&app, request),
+        Action::Personal { request } => personal::run(&app, request).await,
         Action::Handoff { request: action } => {
             let config = current()?.ok_or("请先在云端助手中连接你的个人 VPS")?;
             handoffs::run(&app, &config, action).await

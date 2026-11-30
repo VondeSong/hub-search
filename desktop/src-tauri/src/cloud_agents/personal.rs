@@ -12,6 +12,8 @@ use std::{
 };
 use tauri::AppHandle;
 
+mod catalog;
+
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 type Result<T> = std::result::Result<T, Failure>;
 const SECRET: &str = "hub-mobile-personal-models-v1";
@@ -33,6 +35,15 @@ struct Profiles {
 struct Profile {
     model: String,
     key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    speed: Option<ReplySpeed>,
+}
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ReplySpeed {
+    #[default]
+    Standard,
+    Fast,
 }
 fn url(provider: &str) -> Result<&'static str> {
     match provider {
@@ -42,9 +53,9 @@ fn url(provider: &str) -> Result<&'static str> {
     }
 }
 fn profile_view(provider: &str, p: &Profile) -> Value {
-    json!({"provider":provider,"model":p.model,"endpoint":url(provider).ok(),"binding":format!("personal-api-v1-{provider}")})
+    json!({"provider":provider,"model":p.model,"speed":p.speed.unwrap_or_default(),"endpoint":url(provider).ok(),"binding":format!("personal-api-v1-{provider}")})
 }
-fn settings(app: &AppHandle, action: &Value) -> Result<Profiles> {
+fn settings(app: &AppHandle, update: Option<(&str, Profile)>) -> Result<Profiles> {
     let _lock = CONFIG_LOCK.lock().map_err(|_| "配置暂时不可用")?;
     #[cfg(target_os = "android")]
     let secret_root = android_secret_root(app)?;
@@ -56,35 +67,7 @@ fn settings(app: &AppHandle, action: &Value) -> Result<Profiles> {
         Some(raw) => serde_json::from_str(&raw)?,
         None => Profiles::default(),
     };
-    if action["op"] == "connect" {
-        let provider = field(action, "provider")?;
-        url(provider)?;
-        let model = field(action, "model")?.trim();
-        if model.is_empty()
-            || model.len() > 160
-            || !model
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"-_.:".contains(&c))
-        {
-            return Err("请输入有效的模型 ID。".into());
-        }
-        let key = action["key"].as_str().unwrap_or("").trim();
-        let key = if key.is_empty() {
-            saved
-                .profiles
-                .get(provider)
-                .map(|p| p.key.as_str())
-                .ok_or("请填写此提供商的 API Key。")?
-        } else {
-            key
-        };
-        if key.len() > 2048 || !key.bytes().all(|c| c.is_ascii_graphic()) {
-            return Err("API Key 格式无效。".into());
-        }
-        let profile = Profile {
-            model: model.into(),
-            key: key.into(),
-        };
+    if let Some((provider, profile)) = update {
         saved.profiles.insert(provider.into(), profile);
         saved.active = provider.into();
         let serialized = serde_json::to_string(&saved)?;
@@ -94,6 +77,59 @@ fn settings(app: &AppHandle, action: &Value) -> Result<Profiles> {
         crate::stored_secret_set(app, SECRET, &serialized)?;
     }
     Ok(saved)
+}
+
+fn valid_model_id(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 160
+        && model
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.:".contains(&c))
+}
+
+async fn configure(app: &AppHandle, action: &Value) -> Result<Value> {
+    let provider = field(action, "provider")?;
+    url(provider)?;
+    let supplied = action["key"].as_str().unwrap_or("").trim();
+    let key = if supplied.is_empty() {
+        settings(app, None)?
+            .profiles
+            .remove(provider)
+            .map(|profile| profile.key)
+            .ok_or("请填写此提供商的 API 密钥。")?
+    } else {
+        supplied.to_owned()
+    };
+    if key.is_empty() || key.len() > 2048 || !key.bytes().all(|c| c.is_ascii_graphic()) {
+        return Err("API 密钥格式无效。".into());
+    }
+    let models = catalog::discover(provider, &key).await?;
+    if action["op"] == "models" {
+        return Ok(json!(models));
+    }
+
+    let model = field(action, "model")?;
+    let selected = models
+        .iter()
+        .find(|entry| entry.id == model)
+        .ok_or("这个模型已不在当前密钥的目录中，请重新读取模型列表。")?;
+    let speed = action
+        .get("speed")
+        .map(|value| {
+            serde_json::from_value::<ReplySpeed>(value.clone()).map_err(|_| "回复速度无效。")
+        })
+        .transpose()?;
+    if speed == Some(ReplySpeed::Fast) && !selected.fast {
+        return Err("这个模型未提供快速模式。".into());
+    }
+    let profile = Profile {
+        model: model.into(),
+        key,
+        speed,
+    };
+    let view = profile_view(provider, &profile);
+    settings(app, Some((provider, profile)))?;
+    Ok(view)
 }
 
 #[cfg(target_os = "android")]
@@ -219,12 +255,23 @@ fn http_error(status: u16) -> String {
         402 => "账户余额不足",
         404 => "请检查所填模型 ID",
         429 => "额度或请求频率受限",
-        400 | 422 => "模型不支持当前输入，或上下文过长",
+        400 | 422 => "请检查所选模型、速度和输入是否受当前项目支持",
         500..=599 => "提供商服务暂时不可用",
         _ => "请求失败",
     };
     format!("模型 API 返回 HTTP {status}，{why}。")
 }
+fn generation_body(provider: &str, profile: &Profile, messages: Vec<Value>) -> Value {
+    let mut body = json!({"model":profile.model,"messages":messages,"stream":false});
+    match (provider, profile.speed) {
+        ("openai", Some(ReplySpeed::Standard)) => body["service_tier"] = json!("default"),
+        ("openai", Some(ReplySpeed::Fast)) => body["service_tier"] = json!("fast"),
+        ("deepseek", Some(ReplySpeed::Fast)) => body["thinking"] = json!({"type":"disabled"}),
+        _ => {}
+    }
+    body
+}
+
 async fn generate(provider: &str, profile: Profile, messages: Vec<Value>) -> Result<String> {
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -233,8 +280,8 @@ async fn generate(provider: &str, profile: Profile, messages: Vec<Value>) -> Res
         .build()?;
     let mut response = client
         .post(url(provider)?)
-        .bearer_auth(profile.key)
-        .json(&json!({"model":profile.model,"messages":messages,"stream":false}))
+        .bearer_auth(&profile.key)
+        .json(&generation_body(provider, &profile, messages))
         .send()
         .await
         .map_err(|_| "模型 API 连接失败或超时，请检查网络。")?;
@@ -314,7 +361,7 @@ fn claim_retry(
     turn: &str,
     previous: &str,
     attempt: &str,
-) -> Result<Option<(String, Vec<Value>)>> {
+) -> Result<Option<(String, Option<ReplySpeed>, Vec<Value>)>> {
     let changed = db.execute(
         "UPDATE turns SET owner=?4,status='running',error='',answer=''
          WHERE id=?2 AND thread=?1 AND owner=?3 AND status IN ('failed','stopped')
@@ -329,23 +376,25 @@ fn claim_retry(
         db.query_row("SELECT model,payload FROM turns WHERE id=?1", [turn], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?;
-    Ok(Some((
-        model,
-        messages(db, thread, &serde_json::from_str(&raw)?)?,
-    )))
+    let payload: Value = serde_json::from_str(&raw)?;
+    let speed = serde_json::from_value(payload["personalReplySpeed"].clone())?;
+    Ok(Some((model, speed, messages(db, thread, &payload)?)))
 }
 fn dispatch(app: &AppHandle, a: Value) -> Result<Value> {
     let op = field(&a, "op")?;
-    let profiles = settings(app, &a)?;
+    let profiles = settings(app, None)?;
     let provider = &profiles.active;
     if op == "profiles" {
         return Ok(json!(profiles
             .profiles
             .iter()
-            .map(|(k, v)| (k.clone(), v.model.clone()))
+            .map(|(k, v)| (
+                k,
+                json!({"model":v.model,"speed":v.speed.unwrap_or_default()})
+            ))
             .collect::<BTreeMap<_, _>>()));
     }
-    if matches!(op, "config" | "connect") {
+    if op == "config" {
         return Ok(profiles
             .profiles
             .get(provider)
@@ -441,7 +490,7 @@ fn dispatch(app: &AppHandle, a: Value) -> Result<Value> {
             let turn = id(field(&a, "turn")?)?;
             let attempt = format!("{}:{:032x}", owner(), rand::random::<u128>());
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let Some((model, context)) =
+            let Some((model, speed, context)) =
                 claim_retry(&tx, thread, turn, field(&a, "attempt")?, &attempt)?
             else {
                 return Err("会话状态已变化，请重新查看最近一轮。".into());
@@ -450,6 +499,7 @@ fn dispatch(app: &AppHandle, a: Value) -> Result<Value> {
             let retry_profile = Profile {
                 model,
                 key: profile.key.clone(),
+                speed,
             };
             tauri::async_runtime::spawn(worker(
                 path,
@@ -477,12 +527,16 @@ fn dispatch(app: &AppHandle, a: Value) -> Result<Value> {
                 return Ok(json!({"delivery":"accepted","id":turn}));
             }
             if tx.query_row("SELECT EXISTS(SELECT 1 FROM threads WHERE id=?1 AND archived=1) OR EXISTS(SELECT 1 FROM turns WHERE thread=?1 AND status='running')",[thread],|r|r.get::<_,bool>(0))?{return Err("会话已归档或已有回复正在生成。".into())}
-            let payload = &a["message"];
-            let text = field(payload, "text")?;
+            let mut payload = a["message"].clone();
+            let title = field(&payload, "text")?
+                .trim()
+                .chars()
+                .take(48)
+                .collect::<String>();
             if provider == "deepseek"
                 && matches!(
                     profile.model.as_str(),
-                    "deepseek-chat" | "deepseek-reasoner" | "deepseek-v4-pro" | "deepseek-v4-flash"
+                    "deepseek-chat" | "deepseek-reasoner" | "deepseek-v4-pro"
                 )
                 && payload["attachments"]
                     .as_array()
@@ -493,12 +547,12 @@ fn dispatch(app: &AppHandle, a: Value) -> Result<Value> {
                         .into(),
                 );
             }
+            payload["personalReplySpeed"] = json!(profile.speed);
             let raw = payload.to_string();
             if raw.len() > 24 * 1024 * 1024 {
                 return Err("本轮附件过大。".into());
             }
-            let context = messages(&tx, thread, payload)?;
-            let title = text.trim().chars().take(48).collect::<String>();
+            let context = messages(&tx, thread, &payload)?;
             let t = now();
             tx.execute("INSERT INTO threads(id,title,updated) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET updated=excluded.updated",params![thread,if title.is_empty(){"附件对话"}else{&title},t])?;
             let attempt = format!("{}:{:032x}", owner(), rand::random::<u128>());
@@ -517,7 +571,10 @@ fn dispatch(app: &AppHandle, a: Value) -> Result<Value> {
         _ => Err("未知的模型操作。".into()),
     }
 }
-pub(super) fn run(app: &AppHandle, a: Value) -> std::result::Result<Value, String> {
+pub(super) async fn run(app: &AppHandle, a: Value) -> std::result::Result<Value, String> {
+    if matches!(a["op"].as_str(), Some("models" | "connect")) {
+        return configure(app, &a).await.map_err(|e| e.to_string());
+    }
     let sending = a["op"] == "send";
     match dispatch(app, a) {
         Ok(v) => Ok(v),
@@ -556,10 +613,12 @@ mod tests {
         assert!(claim_retry(&db, "t", "one", "owner", "new")
             .unwrap()
             .is_none());
-        let (retry_model, retry_context) = claim_retry(&db, "t", "two", "owner", "new")
-            .unwrap()
-            .unwrap();
+        let (retry_model, retry_speed, retry_context) =
+            claim_retry(&db, "t", "two", "owner", "new")
+                .unwrap()
+                .unwrap();
         assert_eq!(retry_model, "model");
+        assert_eq!(retry_speed, None);
         assert_eq!(retry_context.len(), 3);
         assert!(claim_retry(&db, "t", "two", "owner", "duplicate")
             .unwrap()
@@ -585,11 +644,34 @@ mod tests {
                 provider,
                 &Profile {
                     model: "model".into(),
-                    key: "private-test-key".into()
+                    key: "private-test-key".into(),
+                    speed: None,
                 }
             )
             .to_string()
             .contains("private-test-key"));
         }
+    }
+
+    #[test]
+    fn speed_is_sent_as_the_providers_actual_request_parameter() {
+        let mut profile: Profile =
+            serde_json::from_value(json!({"model":"gpt-6.2-sol","key":"test"})).unwrap();
+        assert!(generation_body("openai", &profile, vec![])
+            .get("service_tier")
+            .is_none());
+        profile.speed = Some(ReplySpeed::Standard);
+        assert_eq!(
+            generation_body("openai", &profile, vec![])["service_tier"],
+            "default"
+        );
+        profile.speed = Some(ReplySpeed::Fast);
+        assert_eq!(
+            generation_body("openai", &profile, vec![])["service_tier"],
+            "fast"
+        );
+        let deepseek = generation_body("deepseek", &profile, vec![]);
+        assert_eq!(deepseek["thinking"]["type"], "disabled");
+        assert!(deepseek.get("service_tier").is_none());
     }
 }

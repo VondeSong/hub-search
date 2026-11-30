@@ -65,7 +65,7 @@ import { CloudModelPanel, CloudSkillSheet, modelLabel, effortLabel, type CloudAc
 import { PersonalModelSettings, personalCall, providerLabel, type PersonalConnection } from "./PersonalModelSettings";
 import {CloudHandoffPanel,CloudPendingHandoffs,type CloudHandoff} from "./CloudHandoff";
 
-type Connection = { endpoint: string; binding: string; provider?: PersonalConnection["provider"]; model?: string };
+type Connection = { endpoint: string; binding: string; provider?: PersonalConnection["provider"]; model?: string; speed?: PersonalConnection["speed"] };
 type Account = CloudAccount;
 export type CloudThreadSummary = { id: string; title: string; updated: number; archived?: boolean; preview?: string; status?: Turn["status"]; matches?: boolean | number | null };
 type Summary = CloudThreadSummary;
@@ -1322,9 +1322,9 @@ export default function CloudAgents({
         {current?.handoff?.state === "published" && <em className="bw-handoff-tag">桌面接力</em>}
         <ChevronDown size={13}/>
       </button>
-      <button type="button" disabled={legacyReader} aria-label="选择模型" aria-haspopup="dialog" onClick={personal ? showSettings : () => setSheet("model")}>
+      <button type="button" disabled={legacyReader} aria-label="选择模型" aria-haspopup={personal ? undefined : "dialog"} onClick={personal ? showSettings : () => setSheet("model")}>
         <span className={`bw-status-dot${warning ? " is-warn" : ""}`} aria-hidden="true"/>
-        <span>{network ? "离线暂存中" : `${model}${effectiveSelection?.effort ? ` · ${effortLabel(effectiveSelection.effort)}` : ""}`}</span>
+        <span>{network ? "离线暂存中" : `${model}${personal && connection.speed === "fast" ? " · 快速" : effectiveSelection?.effort ? ` · ${effortLabel(effectiveSelection.effort)}` : ""}`}</span>
         <SlidersHorizontal size={12}/>
       </button>
     </div>}

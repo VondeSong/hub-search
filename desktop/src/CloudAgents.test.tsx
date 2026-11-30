@@ -80,7 +80,7 @@ afterEach(async () => { await act(async () => root.unmount()); node.remove(); wi
 
 it("opens personal settings without probing the gateway and sends only on explicit submit", async () => {
   runtimeCapabilities.mobile = true;
-  const profile = { binding: "personal-api-v1-deepseek", provider: "deepseek", model: "deepseek-flash", endpoint: "https://api.deepseek.com/chat/completions" };
+  const profile = { binding: "personal-api-v1-deepseek", provider: "deepseek", model: "deepseek-v4-pro", speed: "fast", endpoint: "https://api.deepseek.com/chat/completions" };
   let saved = false;
   const requests: string[] = [];
   invoke.mockImplementation(async (_cmd, { action }) => {
@@ -90,7 +90,20 @@ it("opens personal settings without probing the gateway and sends only on explic
     requests.push(request.op);
     if (request.op === "config") return saved ? profile : null;
     if (request.op === "profiles") return {};
-    if (request.op === "connect") { saved = true; expect(request.key).toBe("unit-test-key"); return profile; }
+    if (request.op === "models") {
+      if (request.key === "invalid-test-key") throw new Error("API 密钥无效");
+      expect(request.key).toBe("unit-test-key");
+      expect(request.provider).toBe("deepseek");
+      return [
+        { id: "deepseek-flash", name: "DeepSeek V4.1 Flash", fast: true },
+        { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", fast: true },
+      ];
+    }
+    if (request.op === "connect") {
+      expect(request).toEqual({ op: "connect", key: "unit-test-key", provider: "deepseek", model: profile.model, speed: "fast" });
+      saved = true;
+      return profile;
+    }
     expect(request.binding).toBe(profile.binding);
     if (request.op === "list") return { threads: [], threadManagement: true, account: { state: "ready" } };
     if (request.op === "send") { expect(request.message.text).toBe("个人会话"); return { delivery: "accepted", id: request.turn }; }
@@ -109,8 +122,23 @@ it("opens personal settings without probing the gateway and sends only on explic
   expect(requests).not.toContain("connect");
   await click("配置模型 API");
   expect(node.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("");
+  expect(node.querySelector(".personal-model-picker")).toBeNull();
+  expect(node.querySelector(".personal-model-speed")).toBeNull();
+  await type(node.querySelector('input[type="password"]')!, "invalid-test-key");
+  await click("验证密钥");
+  expect(node.querySelector('[role="alert"]')?.textContent).toBe("API 密钥无效");
+  expect(node.querySelector(".personal-model-picker")).toBeNull();
   await type(node.querySelector('input[type="password"]')!, "unit-test-key");
-  await click("保存模型配置");
+  await click("验证密钥");
+  expect(node.querySelector('input[type="password"]')).toBeNull();
+  expect(node.querySelector(".personal-model-picker summary")?.textContent).toContain("DeepSeek V4.1 Flash");
+  await act(async () => { node.querySelector<HTMLDetailsElement>(".personal-model-picker")!.open = true; });
+  const pro = [...node.querySelectorAll<HTMLButtonElement>(".personal-model-options button")].find(button => button.textContent?.includes("DeepSeek V4 Pro"))!;
+  await act(async () => pro.click());
+  await act(async () => node.querySelectorAll<HTMLInputElement>('.personal-model-speed input[type="radio"]')[1].click());
+  expect(requests).not.toContain("connect");
+  expect(requests).not.toContain("send");
+  await click("保存配置");
   expect(node.querySelector('input[type="password"]')).toBeNull();
   expect(loadComposerDrafts).toHaveBeenCalledWith(profile.binding);
   await click("新对话");
