@@ -350,6 +350,8 @@ html:not([data-runtime-platform="android"]) .insights-workspace.insights-v4 .ins
   height: 30px;
   min-height: 30px;
   padding: 0;
+  font-size: 13.3333px;
+  line-height: normal;
   border-radius: 8px;
 }
 .insights-menu-sep {
@@ -366,7 +368,7 @@ html:not([data-runtime-platform="android"]) .insights-workspace.insights-v4 .ins
   position: relative;
   gap: 0;
   padding: 10px 12px 12px;
-  background: var(--insights-studio);
+  background: transparent;
 }
 .insights-v4 .insights-browse,
 .insights-v4 .insights-detail-empty,
@@ -377,7 +379,8 @@ html:not([data-runtime-platform="android"]) .insights-workspace.insights-v4 .ins
   background: var(--insights-paper);
   box-shadow: var(--insights-paper-shadow);
 }
-.insights-v4 .insights-detail-empty { background: var(--insights-paper); }
+.insights-v4 .insights-detail-empty { color: var(--hub-text-primary); }
+.insights-v4 .insights-detail-empty p { color: var(--hub-text-secondary); }
 
 /* Left Paper 2-Row Conflict-Free Filter Header */
 .insights-list-header {
@@ -385,7 +388,7 @@ html:not([data-runtime-platform="android"]) .insights-workspace.insights-v4 .ins
   border-bottom: 0.5px solid var(--insights-hairline);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
   flex-shrink: 0;
   background: rgba(255, 255, 255, 0.94);
   user-select: none;

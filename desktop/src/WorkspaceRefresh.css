@@ -789,6 +789,43 @@ html:not([data-runtime-platform="android"]) .desktop-workspace :is(.search-home-
   font-size:13px;
 }
 html:not([data-runtime-platform="android"]) .desktop-workspace :is(.search-home-results,.collection-list-results) .recent-date { display:none; }
+html:not([data-runtime-platform="android"]) .module-history .workspace-chrome:not(.has-subrow):has(.workspace-top-search) {
+  min-height: 48.5px;
+  padding-inline: 16.875px;
+  justify-content: center;
+}
+html:not([data-runtime-platform="android"]) .module-history .workspace-chrome:not(.has-subrow) .workspace-top-search {
+  flex: 0 1 auto;
+  margin-inline-start: auto;
+}
+html:not([data-runtime-platform="android"]) .module-history .workspace-chrome:not(.has-subrow) .workspace-top-search .search-box {
+  flex: 0 1 240px;
+  inline-size: 240px;
+}
+html:not([data-runtime-platform="android"]) .module-history .workspace-chrome:not(.has-subrow) .workspace-chrome-actions {
+  margin-inline-start: 0;
+}
+html:not([data-runtime-platform="android"]) .module-history .desktop-workspace .collection-list-results {
+  padding-inline: 13.5px;
+}
+html:not([data-runtime-platform="android"]) .module-history .desktop-workspace .collection-list-results .recent-item {
+  border-radius: 7px;
+}
+html:not([data-runtime-platform="android"]) .module-history .collection-list-results .recent-item.selected {
+  background: var(--hub-selection);
+}
+html:not([data-runtime-platform="android"]) .module-history .collection-list-results .recent-row {
+  color: var(--hub-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+html:not([data-runtime-platform="android"]) .module-history .collection-list-results .recent-item.selected :is(.recent-row,.recent-title) {
+  color: var(--hub-text-primary);
+}
+html:not([data-runtime-platform="android"]) .module-history .collection-list-results .recent-title {
+  font-size: 12.5px;
+  font-weight: 550;
+}
 html:not([data-runtime-platform="android"]) .desktop-workspace .collection-list-results .saved-snippet .recent-copy {
   flex-direction:column;
   align-items:stretch;

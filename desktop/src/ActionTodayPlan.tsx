@@ -1,3 +1,4 @@
+import { Sparkles } from "lucide-react";
 import { useState } from "react";
 import { generate, shiftDay, type Claim } from "./ActionEvidence";
 import { archiveAction } from "./ActionJournal";
@@ -67,7 +68,8 @@ export function ActionTodayPlan({
           void suggest();
         }}
       >
-        ✦{busy ? "正在安排…" : "AI 安排今天"}
+        <Sparkles size={14} aria-hidden="true" />
+        <span>{busy ? "正在安排…" : "AI 安排今天"}</span>
       </button>
       {show && (items.length > 0 || error) && (
         <div className="aw-suggestions">

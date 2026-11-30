@@ -420,7 +420,7 @@ html:not([data-runtime-platform="android"]) .library-browser :is(.library-browse
   color: var(--hub-text-primary);
   background: var(--hub-paper);
   font-weight: 550;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 0 0 .5px var(--hub-hairline);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .06), 0 0 0 .5px var(--hub-hairline-strong);
 }
 html:not([data-runtime-platform="android"]) .library-browser .library-browser-reader:has(> .preview-unified-bar) > .library-browser-reader-toolbar { display: none; }
 html:not([data-runtime-platform="android"]) .library-browser .library-browser-reader > .preview-pane.preview-unified-bar {
@@ -482,6 +482,10 @@ html:not([data-runtime-platform="android"]) .library-compact-directory .library-
   margin: 0;
   padding: 8.4375px 6.75px;
 }
+html:not([data-runtime-platform="android"]) .library-compact-directory .library-browser-list-items button.library-browser-row {
+  font-size: 13.5px;
+  line-height: 1.5;
+}
 html:not([data-runtime-platform="android"]) .library-browser.library-card-view .library-browser-list-items { gap: 6.75px; }
 html:not([data-runtime-platform="android"]) .library-card-view .library-browser-list-items button.library-browser-row {
   min-height: 62px;
@@ -503,7 +507,7 @@ html:not([data-runtime-platform="android"]) .library-browser .library-browser-re
   padding: 0;
   border: 0;
   border-radius: 0;
-  background: var(--hub-canvas);
+  background: transparent;
 }
 html:not([data-runtime-platform="android"]) .library-browser .preview-library-paper > .preview-heading {
   position: relative;

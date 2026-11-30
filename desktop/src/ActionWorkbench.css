@@ -696,7 +696,8 @@
 }
 .aw-shell .aw-bar > button:first-child:hover { background: var(--bg-hover); color: var(--ink-primary); }
 .aw-bar > button:first-child > svg { width: 11.8125px; height: 11.8125px; }
-.aw-shell .aw-bar .aw-ai { height: 23.625px; border: 0; padding-inline: 10.125px; gap: 3.375px; }
+.aw-shell .aw-bar .aw-ai { height: 23.625px; border: 0; border-radius: 9999px; padding-inline: 10.125px; gap: 6px; }
+.aw-shell .aw-bar .aw-ai > svg { width: 15px; height: 15px; }
 .aw-shell .aw-nav > button { margin-bottom: 2px; }
 .aw-nav-hidden .aw-bar {
   grid-column: 1/-1;

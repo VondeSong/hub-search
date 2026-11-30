@@ -1153,6 +1153,19 @@ export function FlashcardsWorkspace({ onClose, onDueCountChange, desktopSidebarV
     }
   };
 
+
+  useEffect(() => {
+    if (isAndroid || !reviewing || !lastRated || reviewingCard) return;
+    const undoOnKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.key.toLowerCase() !== "z") return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable=true]")) return;
+      if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some(dialog => dialog.getClientRects().length > 0)) return;
+      event.preventDefault();
+      void undoLastRating();
+    };
+    document.addEventListener("keydown", undoOnKey);
+    return () => document.removeEventListener("keydown", undoOnKey);
+  });
   const removeCard = async (cardId: string) => {
     setDeletingCardId(cardId);
     setError("");

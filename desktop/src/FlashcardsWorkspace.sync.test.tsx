@@ -375,6 +375,33 @@ describe("FlashcardsWorkspace synchronization", () => {
     localStorage.clear(); sessionStorage.clear();
   });
 
+  it("undoes the last desktop review with Z after the queue is empty", async () => {
+    const fallback = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === "preview_flashcard_review") {
+        return { cardId: card.id, reviewKey: "preview", desiredRetention: .9,
+          choices: [600, 86400, 2 * 86400, 4 * 86400].map((intervalSeconds, index) => ({ rating: index + 1, intervalSeconds })) };
+      }
+      if (command === "review_flashcard") return { reviewId: "last-review" };
+      if (command === "undo_flashcard_review") return card;
+      return fallback(command, args);
+    });
+    await act(async () => root.render(<FlashcardsWorkspace onClose={() => undefined} onStatusMessage={onStatusMessage} />));
+    await settle();
+    await act(async () => buttonWithText(container, "今日").click());
+    await settle();
+    await act(async () => buttonWithText(container, "开始复习 1 张").click());
+    await settle();
+    await act(async () => buttonWithText(container, "显示答案").click());
+    await settle();
+    await act(async () => container.querySelector<HTMLButtonElement>(".flashcards-ratings .rating-3")!.click());
+    expect(container.querySelector(".flashcards-review-complete")).not.toBeNull();
+    await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", bubbles: true, cancelable: true })));
+    expect(invokeMock).toHaveBeenCalledWith("undo_flashcard_review", { cardId: card.id, reviewId: "last-review" });
+    expect(container.querySelector(".flashcards-review-card")?.textContent).toContain(card.question);
+    expect(container.querySelector(".flashcards-ratings")).toBeNull();
+  });
+
   it.each(["desktop", "android"])("%s reloads changed same-timestamp card content after a preview guard conflict before rating", async platform => {
     localStorage.clear(); sessionStorage.clear();
     if (platform === "android") document.documentElement.dataset.runtimePlatform = "android";

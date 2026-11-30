@@ -7,7 +7,7 @@ import type { SearchResult } from "./SearchTypes";
 import { JournalCapturePanel } from "./JournalCapturePanel";
 import { JournalRecordsProvider, journalHeatLevel } from "./JournalRecords";
 import { JournalNavigation } from "./JournalNavigation";
-import { JournalViewsContext, defaultJournalView, useJournalViewStore, type JournalViewStore } from "./JournalViews";
+import { JOURNAL_VIEWS_KEY, JournalViewsContext, defaultJournalView, useJournalViewStore, type JournalViewStore } from "./JournalViews";
 import { insertJournalTask,splitJournalCapture } from "./JournalCapture";
 import { isInsideKeyboardDialog } from "./AppKeyboardScope";
 
@@ -23,6 +23,7 @@ function Nav(){store=useJournalViewStore();return <JournalViewsContext.Provider 
 async function click(selector:string){await act(async()=>host.querySelector<HTMLButtonElement>(selector)!.click());}
 async function text(value:string){await act(async()=>{const input=host.querySelector('textarea')!;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,value);input.dispatchEvent(new Event("input",{bubbles:true}));});}
 beforeEach(()=>{Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});localStorage.clear();drafts.clear();host=document.createElement("div");document.body.append(host);root=createRoot(host);
+ localStorage.setItem(JOURNAL_VIEWS_KEY, JSON.stringify({ version: 1, view: { month: "2026-11" } }));
  invoke.mockReset().mockImplementation(async(command:string,args:any)=>{
   if(command==="get_quick_journal_draft")return drafts.get(args?.slot||"default")||"";
   if(command==="save_quick_journal_draft"){drafts.set(args?.slot||"default",args.draft);return;}

@@ -1017,7 +1017,8 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
           </div>
         </div>
         </>}
-        <div ref={readingContentRef} className="preview-content collection-detail-content preview-document" key={selected.key}>{!runtimeCapabilities.mobile&&<>
+        <div ref={readingContentRef} className="preview-content collection-detail-content preview-document" key={selected.key}>
+          <article className="reading-editorial-body">{!runtimeCapabilities.mobile&&<>
           {selected.lifecycle==="archived"&&<div className="reading-context-alert"><span>已归档 · 已保存的资料库副本保持不变</span><button disabled={propertyBusy} onClick={()=>void lifecycle(selected,"active")}>恢复到阅读</button></div>}
           {selected.lifecycle!=="archived"&&issues(selected).length>0&&<div className="reading-context-alert warning"><span>{issues(selected)[0]?.detail||"这篇内容有待处理的资料库副本"}</span><button onClick={()=>openReview(selected.key,issues(selected)[0]?.target)}>查看处理记录</button></div>}
           <div className="reading-article-kicker"><strong>{readingSourceLabel(selectedSource)}</strong><span aria-hidden="true">·</span>{(!bodyKey || detail?.post) && <span>约 {readingMinutes(selected.post.text)} 分钟阅读</span>}</div>
@@ -1028,7 +1029,8 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
           <span aria-hidden="true">·</span>
           <button type="button" disabled={propertyBusy} onClick={()=>void lifecycle(selected,selected.lifecycle==="archived"?"active":"archived")}><Archive size={14}/>{selected.lifecycle==="archived"?"恢复到阅读":"归档"}</button>
         </footer>}
-      </div>
+          </article>
+        </div>
       {/* Reading items (provider="hub") are excluded from external-library favorites/context menus
           (ResultList.tsx:97, RecentResultList.tsx:119, SearchResultsPane.tsx:131), so snippet favorite
           is intentionally omitted here rather than creating orphaned hub entries in hub-desktop-favorites-v2. */}
