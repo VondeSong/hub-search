@@ -59,6 +59,8 @@ export type CraftVaultExportRequest = {
 type ManagedSpacesSectionProps = {
   allowVaultExport?: boolean;
   mobileDetail?: boolean;
+  revealCraftBackup?: boolean;
+  onCraftBackupRevealed?: () => void;
   onReconnect?: (space: LibrarySummary) => void;
   spaces: LibrarySummary[];
   renderLibraryIcon: (space: LibrarySummary) => ReactNode;
@@ -104,6 +106,8 @@ type ManagedSpacesSectionProps = {
 export function ManagedSpacesSection({
   allowVaultExport = true,
   mobileDetail = false,
+  revealCraftBackup,
+  onCraftBackupRevealed,
   onReconnect,
   spaces,
   renderLibraryIcon,
@@ -146,6 +150,9 @@ export function ManagedSpacesSection({
   setExclusionDraft,
 }: ManagedSpacesSectionProps) {
   const [exportSpaceId, setExportSpaceId] = useState("");
+  const [focusBackup, setFocusBackup] = useState(false);
+  const exportPanelRef = useRef<HTMLElement>(null);
+  const offlineBackupRef = useRef<HTMLDivElement>(null);
   const [moreSpaceId, setMoreSpaceId] = useState("");
   // Keep the chooser mounted when native file-picker focus closes the settings panel.
   const iconInput = useRef<HTMLInputElement>(null);
@@ -214,6 +221,27 @@ export function ManagedSpacesSection({
     if (exportingLibraryId) return;
     setExportSpaceId("");
   };
+
+  useEffect(() => {
+    if (!revealCraftBackup || !allowVaultExport) return;
+    const craft = spaces.filter(space => space.provider === "craft" && !["removing", "removed"].includes(libraryRuntime[space.id]?.state));
+    const target = craft.find(space => space.id === (exportingLibraryId || exportSpaceId)) ??
+      craft.find(space => space.name.toLowerCase() === "car") ?? craft[0];
+    if (target) beginVaultExport(target);
+    setFocusBackup(true);
+    onCraftBackupRevealed?.();
+  }, [revealCraftBackup]);
+
+  useEffect(() => {
+    if (!focusBackup) return;
+    const panel = exportPanelRef.current;
+    const offline = offlineBackupRef.current?.querySelector<HTMLDetailsElement>("details");
+    if (!panel && offline) offline.open = true;
+    const target = panel ?? offline?.querySelector("summary");
+    target?.scrollIntoView?.({ block: "nearest" });
+    target?.focus({ preventScroll: true });
+    setFocusBackup(false);
+  }, [focusBackup]);
 
   const progressLabel = craftExportPhaseLabel(exportProgress?.phase);
   const progressStepIndex = craftExportPhaseIndex(exportProgress?.phase);
@@ -331,7 +359,7 @@ export function ManagedSpacesSection({
           <div className="library-management-panel-actions"><button className="maintenance-button" title="移除本地资料库索引" disabled={Boolean(acceptingLibrary[space.id]) || (removing && !retryRemove)} onClick={() => void Promise.resolve(removeSpace(space)).catch(() => undefined)}><Trash2 size={16} /> {retryRemove ? "重试移除" : "移除资料库…"}</button><small>确认后移除 Hub 中的资料库登记与本地索引；原文件和云端内容保留。</small></div>
         </section>}
         {mobileDetail && <section className="mobile-settings-section"><h3>同步设置</h3><div className="mobile-settings-group">{schedule}</div></section>}
-        {allowVaultExport && exportPanelOpen && <section data-library-manager={space.id} className="vault-export-panel" aria-labelledby={`vault-export-title-${space.id}`}>
+        {allowVaultExport && exportPanelOpen && <section ref={exportPanelRef} tabIndex={-1} data-library-manager={space.id} className="vault-export-panel" aria-labelledby={`vault-export-title-${space.id}`}>
           <header>
             <span><BookOpen size={18} /><span><strong id={`vault-export-title-${space.id}`}>备份与恢复 · {space.name}</strong><small>立即备份与自动备份使用同一位置。全部原始数据和附件核验通过后，更新同一个 Obsidian 库。历史版本和权限不包含。</small></span></span>
             <button className="vault-export-close" aria-label="关闭导出设置" disabled={Boolean(exportingLibraryId)} onClick={dismissVaultExport}><X size={16} /></button>
@@ -390,7 +418,7 @@ export function ManagedSpacesSection({
         </section>}
         </Fragment>;
       })}</div>}
-      {allowVaultExport && <CraftBackupHistory />}
+      {allowVaultExport && <div ref={offlineBackupRef}><CraftBackupHistory /></div>}
       {lastExportPath && maintenanceMessage && <div className="craft-outcome-banner vault-export-result settings-category libraries" data-kind={lastExportSummary && (!lastExportSummary.backupComplete || lastExportSummary.failedAttachments > 0) ? "partial" : "complete"} role="status">
         <div className="craft-outcome-head">
           <div className="craft-outcome-copy">

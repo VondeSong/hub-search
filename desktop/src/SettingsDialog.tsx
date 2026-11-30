@@ -1,11 +1,10 @@
 import {
+  Activity,
   ChevronLeft,
   ChevronRight,
   Cloud,
   Database,
   HardDrive,
-  Keyboard,
-  Plug,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -13,11 +12,20 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, ReactNode } from "react";
+import { getAppIconOption, type AppIconId } from "./AppIcons";
 import { useOperationStatus } from "./useOperationStatus";
 import type { MobileSettingsPage } from "./useMobileOverlayHistory";
 import "./MobileSettings.css";
+import "./SyncHealthCenter.css";
 
-export type SettingsCategory = "libraries" | "display" | "behavior" | "codex" | "mcp" | "index" | "cloud";
+export type CanonicalSettingsCategory = "general" | "libraries" | "cloud" | "ai" | "index" | "logs";
+export type SettingsCategory = CanonicalSettingsCategory | "display" | "behavior" | "codex" | "mcp";
+
+export function normalizeSettingsCategory(category: SettingsCategory): CanonicalSettingsCategory {
+  if (category === "display" || category === "behavior") return "general";
+  if (category === "codex" || category === "mcp") return "ai";
+  return category;
+}
 
 type SettingsDialogProps = {
   mobile?: boolean;
@@ -25,6 +33,11 @@ type SettingsDialogProps = {
   mobileLibraryTitle?: string;
   onOpenMobilePage?: (page: MobileSettingsPage) => void;
   externalModalOpen?: boolean;
+  appIcon?: AppIconId;
+  appVersion?: string;
+  librariesHasIssue?: boolean;
+  cloudStatusTone?: "ok" | "warn" | "idle";
+  logsIssueCount?: number;
   canClose: boolean;
   category: SettingsCategory;
   children: ReactNode;
@@ -33,7 +46,7 @@ type SettingsDialogProps = {
 };
 
 type SettingsCategoryMeta = {
-  value: SettingsCategory;
+  value: CanonicalSettingsCategory;
   label: string;
   desc: string;
   Icon: ComponentType<{ size?: number; className?: string }>;
@@ -53,60 +66,70 @@ const MOBILE_SETTINGS_PREFERENCES = ["general", "display", "behavior"];
 
 const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
   {
+    value: "general",
+    label: "通用与外观",
+    desc: "调整界面外观、阅读排版、全局快捷键、窗口行为与原文打开方式",
+    Icon: SlidersHorizontal,
+  },
+  {
     value: "libraries",
-    label: "资料库",
-    desc: "管理已接入的资料库与来源、同步频率、图标、排除目录及下载识别策略",
+    label: "资料库与来源",
+    desc: "管理全部知识资料库与阅读采集源，以及默认同步频率和识别策略",
     Icon: Database,
   },
   {
     value: "cloud",
-    label: "云同步",
-    desc: "配置阿里云 OSS 跨设备云同步、附件传输方案、参与设备与云端整理",
+    label: "跨设备云同步",
+    desc: "通过阿里云 OSS 在多台设备间同步闪卡、阅读、速记与技能（不含云端对话）",
     Icon: Cloud,
-    sepAfter: true,
   },
   {
-    value: "display",
-    label: "显示",
-    desc: "调整桌面侧边栏、任务状态样式、界面与列表字号及预览阅读比例",
-    Icon: SlidersHorizontal,
-  },
-  {
-    value: "behavior",
-    label: "操作",
-    desc: "设置全局唤醒快捷键、开机自启动与托盘行为、搜索历史及原文打开方式",
-    Icon: Keyboard,
-    sepAfter: true,
-  },
-  {
-    value: "codex",
-    label: "模型与运行",
-    desc: "管理 Codex 账号池、模型提供方凭据、默认对话模型与推理运行设置",
+    value: "ai",
+    label: "AI 与扩展",
+    desc: "管理多模型提供方、个人云端 VPS、规则记忆入口及双向 MCP 工具接口",
     Icon: Sparkles,
   },
   {
-    value: "mcp",
-    label: "MCP",
-    desc: "查看本地 Hub MCP 服务入口并配置外部 AI 客户端接入",
-    Icon: Plug,
+    value: "index",
+    label: "数据与备份",
+    desc: "查看本地空间占用、清理缓存副本、整库备份换机与索引诊断",
+    Icon: HardDrive,
     sepAfter: true,
   },
   {
-    value: "index",
-    label: "数据管理",
-    desc: "查看数据目录位置、整库备份与迁移、全局识别策略及后台索引维护",
-    Icon: HardDrive,
+    value: "logs",
+    label: "活动与日志",
+    desc: "查看资料库拉取与跨设备云同步健康状态、待处理异常重试、已跳过存档与诊断复制",
+    Icon: Activity,
   },
 ];
 
 type SettingsSearchEntry = {
-  category: SettingsCategory;
+  category: CanonicalSettingsCategory;
   title: string;
   desc: string;
   keywords: string;
 };
 
 const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
+  {
+    category: "general",
+    title: "应用图标款式（蓝紫磨砂等七款）",
+    desc: "切换内置七款 axis 图标（蓝紫磨砂、鸢尾蓝、杏橙柔光、青瓷、暖橙、墨岚、朱漆）",
+    keywords: "应用图标 图标更换 蓝紫磨砂 鸢尾蓝 杏橙柔光 青瓷 暖橙 墨岚 朱漆 axis icon",
+  },
+  {
+    category: "general",
+    title: "桌面左侧边栏、字号与阅读排版",
+    desc: "开关侧边栏、任务状态样式、界面与列表字号、最近文档分组与预览正文比例",
+    keywords: "侧边栏 任务 状态 图标 样式 字号 字体 界面 列表 预览 正文 加粗 排版 密度 缩放 font size 最近 分组",
+  },
+  {
+    category: "general",
+    title: "全局快捷键、托盘行为与 CraftBridge 原文打开",
+    desc: "录制唤醒快捷键、开机自启动与托盘隐藏、搜索历史及 Craft 原文定位方式",
+    keywords: "快捷键 唤醒 shortcut hotkey 开机 自启动 托盘 隐藏 失焦 搜索 历史 craft bridge 原文 打开 定位 滴答 排除 复核",
+  },
   {
     category: "libraries",
     title: "已接入资料库、图标裁剪与排除目录",
@@ -144,88 +167,40 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: "设备 退休 恢复 检查点 清理 修复 诊断",
   },
   {
-    category: "display",
-    title: "桌面左侧边栏与任务状态样式",
-    desc: "开关桌面侧边栏，选择任务完成图标样式（实心圆勾 / 圆圈勾）",
-    keywords: "侧边栏 任务 状态 图标 样式 实心 圆圈 sidebar",
+    category: "ai",
+    title: "模型提供方、Codex 账号与默认推理设置",
+    desc: "登录或切换 Codex 多账号、配置 DeepSeek 密钥、默认对话模型与推理强度",
+    keywords: "codex 账号 模型 提供方 deepseek api key 密钥 登录 额度 默认 推理 强度 并发 后台",
   },
   {
-    category: "display",
-    title: "界面、列表与预览正文文字大小",
-    desc: "调整界面文字、列表标题字号与字重、预览正文阅读比例",
-    keywords: "字号 字体 界面 列表 预览 正文 加粗 排版 密度 缩放 font size",
+    category: "ai",
+    title: "个人云端 VPS、共享记忆与工具授权",
+    desc: "管理云端助手连接与订阅用量、新对话的共享记忆和外部工具入口",
+    keywords: "vps 云端助手 服务地址 用量 共享记忆 规则 Playwright 独立浏览器 context7",
   },
   {
-    category: "display",
-    title: "最近文档分组与搜索结果展示",
-    desc: "控制首页最近文档时间分组、显示条数与列表摘要信息",
-    keywords: "最近 分组 摘要 列表 条数 展示",
-  },
-  {
-    category: "behavior",
-    title: "显示/隐藏 Hub 全局快捷键",
-    desc: "录制唤醒完整 Hub 主窗口的全局组合键或功能键",
-    keywords: "快捷键 唤醒 shortcut hotkey ctrl shift",
-  },
-  {
-    category: "behavior",
-    title: "开机自启动与系统托盘隐藏行为",
-    desc: "登录自动启动、启动后最小化到托盘、失焦/打开后自动隐藏窗口",
-    keywords: "开机 自启动 托盘 隐藏 失焦 窗口 boot tray",
-  },
-  {
-    category: "behavior",
-    title: "搜索历史记录管理",
-    desc: "开启/关闭历史记录与清空已保存搜索历史",
-    keywords: "搜索 历史 清空 search history",
-  },
-  {
-    category: "behavior",
-    title: "Craft 原文打开方式与 CraftBridge 检测",
-    desc: "配置列表与预览打开 Craft 的方式、检测 CraftBridge 连通性及滴答路径",
-    keywords: "craft bridge 原文 打开 定位 网页 协议 检测 滴答 路径",
-  },
-  {
-    category: "behavior",
-    title: "全局排除目录复核提醒",
-    desc: "管理排除范围的复核提醒频率与开关",
-    keywords: "排除 复核 提醒 exclusion",
-  },
-  {
-    category: "codex",
-    title: "模型提供方、Codex 账号与 API 凭据",
-    desc: "登录或切换 Codex 多账号、配置 DeepSeek 等模型提供方密钥",
-    keywords: "codex 账号 模型 提供方 deepseek api key 密钥 登录 额度",
-  },
-  {
-    category: "codex",
-    title: "默认对话模型与推理运行策略",
-    desc: "选择默认模型、后台轻量任务模型与推理强度设置",
-    keywords: "默认 模型 推理 强度 并发 后台 轻量 运行",
-  },
-  {
-    category: "mcp",
+    category: "ai",
     title: "Hub 本地 MCP 服务与外部客户端注册",
-    desc: "复制 STDIO 启动器路径并注册到 Codex、Claude 等外部工具",
+    desc: "复制 STDIO 启动器路径并注册到 Codex、Claude 等外部 AI 工具",
     keywords: "mcp stdio 启动器 客户端 路径 注册 外部 工具 claude",
   },
   {
     category: "index",
-    title: "Hub 数据目录与存储位置更改",
-    desc: "查看当前数据路径、打开目录或更改便携/自定义数据位置",
-    keywords: "数据目录 位置 迁移 便携 文件夹 空间 storage",
+    title: "Hub 数据目录、整库备份与换电脑迁移",
+    desc: "查看数据路径、更改便携/自定义存储位置、备份恢复与换机授权副本",
+    keywords: "数据目录 位置 迁移 便携 文件夹 空间 storage 备份 恢复 换电脑 加密 授权 导出 导入",
   },
   {
     category: "index",
-    title: "整库备份、恢复与换电脑授权迁移",
-    desc: "创建与恢复整库备份，准备加密换机授权副本",
-    keywords: "备份 恢复 换电脑 迁移 加密 授权 导出 导入",
-  },
-  {
-    category: "index",
-    title: "全局下载与识别策略（OCR / PDF）及索引维护",
+    title: "全局下载与识别策略（OCR / PDF）及索引清理",
     desc: "配置默认图片 OCR / PDF 提取规则、重新排队失败 OCR 与清理维护索引",
-    keywords: "ocr pdf 识别 下载 内容策略 索引 维护 重试 失败 缓存 清理",
+    keywords: "ocr pdf 识别 下载 内容策略 索引 维护 缓存 清理",
+  },
+  {
+    category: "logs",
+    title: "同步健康中心、待处理异常与已跳过存档",
+    desc: "集中查看并单条重试/跳过 OCR 与下载失败项、阅读副本异常、各库同步明细与诊断复制",
+    keywords: "活动 日志 同步记录 健康 异常 失败 重试 跳过 存档 诊断 下载 ocr 副本",
   },
 ];
 
@@ -235,16 +210,23 @@ export function SettingsDialog({
   mobileLibraryTitle,
   onOpenMobilePage,
   externalModalOpen = false,
+  appIcon = "iris",
+  appVersion = "v0.16.396",
+  librariesHasIssue = false,
+  cloudStatusTone = "idle",
+  logsIssueCount = 0,
   canClose,
   category,
   children,
   onCategoryChange,
   onClose,
 }: SettingsDialogProps) {
+  const activeCategory = normalizeSettingsCategory(category);
+  const activeAppIcon = getAppIconOption(appIcon);
   const { operationStatus } = useOperationStatus();
   const [searchQuery, setSearchQuery] = useState("");
-  const categories = SETTINGS_CATEGORIES.filter(({ value }) => !mobile || (value !== "mcp" && value !== "codex"));
-  const activeMeta = SETTINGS_CATEGORIES.find(({ value }) => value === category) ?? SETTINGS_CATEGORIES[0];
+  const categories = SETTINGS_CATEGORIES.filter(({ value }) => !mobile || value !== "ai");
+  const activeMeta = SETTINGS_CATEGORIES.find(({ value }) => value === activeCategory) ?? SETTINGS_CATEGORIES[0];
   const trimmedSearch = mobile ? "" : searchQuery.trim();
   const searchMatches = useMemo(() => {
     if (!trimmedSearch) return [];
@@ -266,7 +248,7 @@ export function SettingsDialog({
 
   useLayoutEffect(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;
-  }, [category, trimmedSearch]);
+  }, [activeCategory, trimmedSearch]);
 
   useEffect(() => {
     canCloseRef.current = canClose;
@@ -367,7 +349,7 @@ export function SettingsDialog({
 
   if (mobile) {
     const mobileTitle = mobilePage?.library?.kind === "connect" ? "添加或重新连接资料库"
-      : mobilePage ? mobileLibraryTitle || MOBILE_SETTINGS_COPY[category]?.[0] || activeMeta.label
+      : mobilePage ? mobileLibraryTitle || MOBILE_SETTINGS_COPY[activeCategory]?.[0] || activeMeta.label
       : "设置";
     const mobileGroups = [
       ["数据", categories.filter(({ value }) => !MOBILE_SETTINGS_PREFERENCES.includes(value))],
@@ -378,7 +360,7 @@ export function SettingsDialog({
         <section
           ref={dialogRef}
           className="connection-card space-settings mobile-settings-shell"
-          data-category={category}
+          data-category={activeCategory}
           role="dialog"
           aria-modal="true"
           aria-labelledby="settings-dialog-title"
@@ -426,7 +408,7 @@ export function SettingsDialog({
       <section
         ref={dialogRef}
         className="connection-card space-settings settings-desktop-shell"
-        data-category={category}
+        data-category={activeCategory}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-dialog-title"
@@ -436,8 +418,8 @@ export function SettingsDialog({
         <div className="settings-layout settings-desktop-layout">
           <aside className="settings-sidebar">
             <div className="settings-brand">
-              <img className="hub-mark" src="/icons/hub.png" srcSet="/icons/hub@2x.png 2x" alt="" />
-              <h2 id="settings-dialog-title">Hub 设置</h2>
+              <img className="hub-mark" src={activeAppIcon.markSrc} alt="" />
+              <h2 id="settings-dialog-title">axis 设置</h2>
             </div>
             <div className="settings-search-box">
               <Search size={13} aria-hidden="true" />
@@ -464,8 +446,8 @@ export function SettingsDialog({
                 <div key={value} className="settings-nav-item-wrap">
                   <button
                     type="button"
-                    className={!trimmedSearch && category === value ? "active" : ""}
-                    aria-current={!trimmedSearch && category === value ? "page" : undefined}
+                    className={!trimmedSearch && activeCategory === value ? "active" : ""}
+                    aria-current={!trimmedSearch && activeCategory === value ? "page" : undefined}
                     onClick={() => {
                       setSearchQuery("");
                       onCategoryChange(value);
@@ -473,13 +455,29 @@ export function SettingsDialog({
                   >
                     <Icon size={15} className="settings-nav-ico" />
                     <span>{label}</span>
+                    {value === "libraries" && librariesHasIssue && (
+                      <i className="settings-nav-dot is-warn" title="有资料库同步待处理" aria-hidden="true" />
+                    )}
+                    {value === "cloud" && cloudStatusTone !== "idle" && (
+                      <i
+                        className={`settings-nav-dot ${cloudStatusTone === "ok" ? "is-ok" : "is-warn"}`}
+                        title={cloudStatusTone === "ok" ? "云同步已连接" : "云同步已暂停或待处理"}
+                        aria-hidden="true"
+                      />
+                    )}
+                    {value === "logs" && logsIssueCount > 0 && (
+                      <span className="settings-nav-count" title={`${logsIssueCount} 项同步异常待处理`}>
+                        {logsIssueCount}
+                      </span>
+                    )}
                   </button>
                   {sepAfter && <div className="settings-nav-sep" role="separator" />}
                 </div>
               ))}
             </nav>
             <div className="settings-sidebar-footer">
-              <span>更改实时保存</span>
+              <span>axis {appVersion}</span>
+              <span className="settings-sidebar-saved">实时保存</span>
             </div>
           </aside>
           <div className="settings-main">

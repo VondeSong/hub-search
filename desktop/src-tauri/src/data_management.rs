@@ -433,9 +433,12 @@ fn save_status(root: &Path, status: &CleanupStatus) -> Result<(), String> {
     )?;
     write_json(&safe(root, &format!("{DIRECTORY}/pending.json"))?, status)
 }
-pub(crate) fn storage_status(root: &Path) -> Result<Value, String> {
-    let usage = crate::data_backup::usage(root)?;
-    let retained = measured(&root.join("database-maintenance"))?.1;
+pub(crate) fn storage_status(
+    root: &Path,
+    report: impl FnMut(u64, u64) + Send,
+) -> Result<Value, String> {
+    let usage = crate::data_backup::usage_with_progress(root, report)?;
+    let retained = usage.maintenance_bytes;
     Ok(
         json!({"root":root,"usage":usage,"compaction":{"preview":crate::local_database_maintenance::preview(root)?,"status":crate::local_database_maintenance::status(root)?,"retainedBytes":retained,"note":"压实只缩小当前数据库文件；一致备份和退役源库仍保留，因此总占用不会立刻减少相同大小。"},"cleanup":{"status":cleanup_status(root)?}}),
     )

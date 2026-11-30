@@ -2914,13 +2914,16 @@ kbd { min-width: 20px; padding: 1px 5px; border: 1px solid #d7d5cf; border-botto
 .settings-category-tabs button:hover { color: #30363d; background: var(--hub-row-hover-bg, #f3f4f5); }
 .settings-category-tabs button.active { background: #fff; color: #20242a; font-weight: 650; box-shadow: 0 1px 3px rgba(35,42,50,.08); }
 .settings-category-tabs button:focus-visible { outline: 2px solid #7964c4; outline-offset: -2px; }
+.space-settings[data-category="general"] .settings-category:not(.display):not(.behavior),
 .space-settings[data-category="libraries"] .settings-category:not(.libraries),
 .space-settings[data-category="cloud"] .settings-category:not(.cloud),
 .space-settings[data-category="display"] .settings-category:not(.display),
 .space-settings[data-category="behavior"] .settings-category:not(.behavior),
+.space-settings[data-category="ai"] .settings-category:not(.codex):not(.mcp),
 .space-settings[data-category="codex"] .settings-category:not(.codex),
 .space-settings[data-category="mcp"] .settings-category:not(.mcp),
-.space-settings[data-category="index"] .settings-category:not(.index) { display: none !important; }
+.space-settings[data-category="index"] .settings-category:not(.index),
+.space-settings[data-category="logs"] .settings-category:not(.logs) { display: none !important; }
 .space-settings[data-category="libraries"] .background-settings { display: none; }
 .mcp-settings-section { display: grid; gap: 14px; padding: 3px; font-size: 13px; }
 .mcp-client-actions { display: flex; flex-wrap: wrap; gap: 8px; }

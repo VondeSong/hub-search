@@ -1,14 +1,152 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { RefreshCw } from "lucide-react";
 import { CODEX_EFFORT_LABELS, loadCodexSuiteModels, modelProviderLabel, publishCodexNotice, saveCodexSuite, useCodexSuite, type CodexModel, type CodexSettings, type ModelProvider } from "./CodexSuite";
 import "./CodexSuiteSettings.css";
 import { CodexAccountsSettings } from "./CodexAccountsSettings";
+import { useCodexAccounts } from "./CodexAccounts";
+import { loadMemoryPreference } from "./AgentPreferences";
+import { useSharedMemory } from "./useSharedMemory";
+import { MemoryManager } from "./SharedMemory";
+import { McpSettingsSection } from "./McpSettingsSection";
+import { quotaLabel, type CloudAccount } from "./CloudAgentPreferences";
+import { SettingsBadge, SettingsGroup, SettingsRow, SettingsSegments, SettingsSwitch } from "./SettingsInset";
 
-export function CodexSuiteSettings() {
+type ProviderPanel = "codex" | "deepseek" | "vps";
+
+function VpsConnectionSettings({ endpoint, onConnected }: { endpoint: string | null | undefined; onConnected: (value: string) => void }) {
+  const [draftEndpoint, setDraftEndpoint] = useState<string>();
+  const [token, setToken] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [usage, setUsage] = useState<CloudAccount["limits"]>();
+  const [usageStatus, setUsageStatus] = useState("");
+  const [usageRefresh, setUsageRefresh] = useState(0);
+  useEffect(() => {
+    setUsage(undefined);
+    if (!endpoint) { setUsageStatus(""); return; }
+    let live = true;
+    setUsageStatus("正在读取订阅用量…");
+    void invoke<{ account?: CloudAccount; cached?: boolean; accessDenied?: boolean }>("cloud_agents", { action: { op: "list", query: "", readOnly: true } })
+      .then(result => {
+        if (!live) return;
+        if (result.accessDenied) { setUsageStatus("设备授权已失效，请重新连接。"); return; }
+        const limits = result.account?.limits?.filter(limit => Number.isFinite(limit.usedPercent)) ?? [];
+        setUsage(limits);
+        setUsageStatus(result.cached ? "当前使用本机缓存，联网后可重新核对用量。" : limits.length ? "" : "云端暂未提供用量读数。");
+      })
+      .catch(reason => { if (live) setUsageStatus(`无法读取订阅用量：${String(reason)}`); });
+    return () => { live = false; };
+  }, [endpoint, usageRefresh]);
+  const connect = async (event: FormEvent) => {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const result = await invoke<{ endpoint: string }>("cloud_agents", { action: { op: "connect", endpoint: draftEndpoint ?? endpoint ?? "", token } });
+      onConnected(result.endpoint);
+      setDraftEndpoint(undefined); setToken(""); setUsageRefresh(value => value + 1); setNotice("连接已验证并保存。");
+    } catch (reason) { setError(String(reason)); }
+    finally { setSaving(false); }
+  };
+  return <form className="ai-inset-vps-form" onSubmit={event => void connect(event)}>
+    {!!usage?.length && <div className="ai-inset-quotas">
+      {usage.map((limit, index) => <div key={index}>
+        <label><span>{quotaLabel(limit.windowDurationMins)}</span><span className="settings-inset-mono">{limit.usedPercent}%</span></label>
+        <progress max={100} value={limit.usedPercent} aria-label={quotaLabel(limit.windowDurationMins)} />
+      </div>)}
+    </div>}
+    {usageStatus && <p role="status">{usageStatus} {endpoint && !saving && <button type="button" className="settings-inset-link" onClick={() => setUsageRefresh(value => value + 1)}>重新读取</button>}</p>}
+    <div className="ai-inset-vps-fields">
+      <label>服务地址<input type="url" required disabled={saving} value={draftEndpoint ?? endpoint ?? ""} onChange={event => setDraftEndpoint(event.target.value)} placeholder="https://agents.example.com" /></label>
+      <label>设备密钥<input type="password" required disabled={saving} value={token} onChange={event => setToken(event.target.value)} autoComplete="off" /></label>
+    </div>
+    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    <div className="settings-inset-actions"><button type="submit" className="settings-inset-primary" disabled={saving}>{saving ? "正在验证…" : "测试并更新连接"}</button></div>
+  </form>;
+}
+
+function AiProviders({ credential, configured, credentialError, revealVps, onVpsRevealed }: {
+  credential: ReactNode;
+  configured: boolean | null;
+  credentialError: string;
+  revealVps?: boolean;
+  onVpsRevealed?: () => void;
+}) {
+  const accounts = useCodexAccounts();
+  const [expanded, setExpanded] = useState<ProviderPanel>();
+  const [endpoint, setEndpoint] = useState<string | null>();
+  const [endpointError, setEndpointError] = useState("");
+  const vpsButton = useRef<HTMLButtonElement>(null);
+  const account = accounts.current;
+  useEffect(() => {
+    if (!revealVps) return;
+    setExpanded("vps");
+    vpsButton.current?.focus({ preventScroll: true });
+    onVpsRevealed?.();
+  }, [revealVps, onVpsRevealed]);
+  useEffect(() => {
+    let live = true;
+    setEndpointError("");
+    void invoke<{ endpoint: string } | null>("cloud_agents", { action: { op: "config" } }).then(config => {
+      if (live) setEndpoint(config?.endpoint ?? null);
+    }).catch(reason => { if (live) setEndpointError(String(reason)); });
+    return () => { live = false; };
+  }, []);
+  const toggle = (provider: ProviderPanel) => setExpanded(previous => previous === provider ? undefined : provider);
+  return <SettingsGroup title="模型提供方">
+    <SettingsRow title={<span>Codex · 本机外部 CLI</span>}
+      badge={<SettingsBadge tone={account ? "ok" : accounts.error || accounts.requestError ? "warn" : "neutral"}>
+        {account ? ["已连接", account.plan].filter(Boolean).join(" · ") : accounts.error || accounts.requestError ? "读取失败" : accounts.loaded ? "未登录" : "正在读取…"}
+      </SettingsBadge>}
+      detail={account ? [account.label, account.workspaceLabel].filter(Boolean).join(" · ") : "使用本机 Codex CLI 和已有登录"}>
+      <button type="button" className="settings-inset-pill" aria-expanded={expanded === "codex"} onClick={() => toggle("codex")}>{expanded === "codex" ? "收起" : "管理账号"}</button>
+    </SettingsRow>
+    {expanded === "codex" && <div className="settings-inset-drawer"><CodexAccountsSettings /></div>}
+    <SettingsRow title={<span>DeepSeek · 直接 API</span>} badge={<SettingsBadge tone={configured ? "ok" : credentialError ? "warn" : "neutral"}>
+      {configured ? "密钥已安全保存" : credentialError ? "读取失败" : configured === null ? "正在读取…" : "未配置"}
+    </SettingsBadge>} detail="直连 DeepSeek API，可用于标签综述和日常摘要">
+      <button type="button" className="settings-inset-pill" aria-expanded={expanded === "deepseek"} onClick={() => toggle("deepseek")}>{expanded === "deepseek" ? "收起" : configured ? "更新密钥" : "配置密钥"}</button>
+    </SettingsRow>
+    {expanded === "deepseek" && <div className="settings-inset-drawer">{credential}{credentialError && <p role="alert">{credentialError}</p>}</div>}
+    <SettingsRow title={<span>个人云端助手（VPS）</span>} badge={<SettingsBadge tone={endpointError ? "warn" : endpoint ? "ok" : "neutral"}>
+      {endpointError ? "读取失败" : endpoint ? "已配置" : endpoint === null ? "未连接" : "正在读取…"}
+    </SettingsBadge>} detail={endpoint ? <span className="settings-inset-mono">{endpoint} · 云端会话与跨设备接续</span> : "连接个人 VPS，管理云端会话与订阅用量"}>
+      <button ref={vpsButton} type="button" className="settings-inset-pill" aria-expanded={expanded === "vps"} onClick={() => toggle("vps")}>{expanded === "vps" ? "收起" : "连接与用量"}</button>
+    </SettingsRow>
+    {expanded === "vps" && <div className="settings-inset-drawer ai-inset-vps">
+      {endpointError && <p role="alert">{endpointError}</p>}
+      <VpsConnectionSettings endpoint={endpoint} onConnected={value => { setEndpoint(value); setEndpointError(""); }} />
+    </div>}
+  </SettingsGroup>;
+}
+
+function SharedMemorySettings() {
+  const [selection, setSelection] = useState(loadMemoryPreference);
+  const memory = useSharedMemory({ selection, onSelectionChange: setSelection, active: false, blocked: false });
+  return <SettingsGroup title="规则与共享记忆">
+    <SettingsRow title="跨对话共享记忆" detail="设置新对话是否使用共享记忆。单次对话仍可调整。">
+      <div className="settings-inset-actions">
+        <button type="button" className="settings-inset-pill" aria-expanded={memory.managerOpen}
+          onClick={event => memory.managerOpen ? memory.closeManager() : memory.openManager(event.currentTarget)}>
+          {memory.managerOpen ? "收起" : "管理记忆与规则 →"}
+        </button>
+        <SettingsSwitch label="跨对话共享记忆" checked={selection.enabled} disabled={memory.busy}
+          onChange={enabled => memory.select({ ...selection, enabled })} />
+      </div>
+    </SettingsRow>
+    {memory.managerOpen && <div className="settings-inset-drawer ai-inset-memory">
+      <MemoryManager model={memory} materialsOnly={false} />
+    </div>}
+  </SettingsGroup>;
+}
+
+export function CodexSuiteSettings({ revealVps, onVpsRevealed }: {
+  revealVps?: boolean; onVpsRevealed?: () => void;
+} = {}) {
   const suite = useCodexSuite();
-  const modelSelectId = useId();
   const [draft, setDraft] = useState<CodexSettings>(suite.settings);
   const [dirty, setDirty] = useState(false);
   const [models, setModels] = useState<CodexModel[]>([]);
@@ -17,7 +155,8 @@ export function CodexSuiteSettings() {
   const [saving, setSaving] = useState(false);
   const [catalogError, setCatalogError] = useState("");
   const [apiKey, setApiKey] = useState("");
-  const [configured, setConfigured] = useState(false);
+  const [configured, setConfigured] = useState<boolean | null>(null);
+  const [credentialError, setCredentialError] = useState("");
   const [credentialBusy, setCredentialBusy] = useState(false);
   const [credentialRevision, setCredentialRevision] = useState(0);
   const provider = (dirty ? draft : suite.settings).provider ?? "codex";
@@ -29,15 +168,16 @@ export function CodexSuiteSettings() {
     return () => { alive = false; };
   }, [provider, suite.loaded, credentialRevision]);
   useEffect(() => {
-    if (provider !== "deepseek") return;
     let alive = true;
-    void invoke<{ deepseekConfigured: boolean }>("model_runtime", { args: { action: "credentialStatus" } }).then(value => { if (alive) setConfigured(value.deepseekConfigured); }).catch(reason => { if (alive) setCatalogError(String(reason)); });
+    setCredentialError("");
+    void invoke<{ deepseekConfigured: boolean }>("model_runtime", { args: { action: "credentialStatus" } })
+      .then(value => { if (alive) setConfigured(value.deepseekConfigured); })
+      .catch(reason => { if (alive) setCredentialError(String(reason)); });
     return () => { alive = false; };
-  }, [provider, credentialRevision]);
+  }, [credentialRevision]);
   const refresh = () => setCredentialRevision(value => value + 1);
   const change = (value: Partial<CodexSettings>) => { setDirty(true); setDraft(old => ({ ...old, ...value })); };
   const changeProvider = (next: ModelProvider) => {
-    setApiKey(""); setConfigured(false);
     change({ provider: next, model: next === "deepseek" ? "deepseek-flash" : "", reasoningEffort: next === "deepseek" ? "none" : "", fast: false });
   };
   const selected = models.find(model => model.id === draft.model);
@@ -66,29 +206,54 @@ export function CodexSuiteSettings() {
     } catch (reason) { publishCodexNotice(String(reason), "error", 6000); }
     finally { setCredentialBusy(false); }
   };
-  return <section className="settings-category codex codex-suite-settings" aria-label="模型运行设置">
-    <h3>模型与运行</h3>
-    <p>调查、标签、归档、闪卡和任务转换共用 Hub 的排队、预算、取消与记忆上下文。</p>
-    {provider === "codex" && <CodexAccountsSettings />}
-    <div className="codex-suite-fields">
-      <label>模型入口<select aria-label="模型入口" disabled={!suite.loaded || saving} value={provider} onChange={event => changeProvider(event.target.value as ModelProvider)}><option value="deepseek">DeepSeek · 直接 API</option><option value="codex">Codex · 外部 CLI</option></select></label>
-      {provider === "deepseek" && <div className="model-provider-credential">
-        <label>API 密钥<input aria-label="DeepSeek API 密钥" type="password" autoComplete="new-password" value={apiKey} onChange={event => setApiKey(event.target.value)} placeholder={configured ? "已保存，输入新密钥可替换" : "输入 DeepSeek API 密钥"} disabled={credentialBusy} /></label>
-        <div className="model-provider-credential-actions"><button type="button" className="maintenance-button" disabled={credentialBusy || !apiKey.trim()} onClick={() => void saveCredential(false)}>保存密钥</button><button type="button" className="maintenance-button" disabled={credentialBusy} onClick={() => void saveCredential(true)}>从文件导入</button></div>
-        <small>{configured ? "密钥已保存到系统凭据库。" : "需要自己的 DeepSeek API 密钥。"}材料会发送给 DeepSeek，按提供方实际用量计费。</small>
-      </div>}
-      <div className="codex-suite-model-field"><label htmlFor={modelSelectId}>模型</label><div className="codex-suite-model-row">
-        <select id={modelSelectId} aria-label="模型" disabled={!suite.loaded || loading || saving} value={draft.model} onChange={event => change({ model: event.target.value, reasoningEffort: "", fast: false })}>{provider === "codex" && <option value="">CLI 默认模型</option>}{draft.model && !selected && <option value={draft.model}>{draft.model}（当前不可用）</option>}{models.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</select>
-        <button type="button" className="maintenance-button codex-suite-refresh" aria-label="刷新模型" title="刷新模型" disabled={loading || saving} onClick={refresh}><RefreshCw size={14} className={loading ? "spin" : ""} /><span>{loading ? "正在读取模型…" : "刷新模型"}</span></button>
-      </div></div>
-      <label>推理强度<select aria-label="推理强度" disabled={!selected || !levels.length || saving} value={draft.reasoningEffort} onChange={event => change({ reasoningEffort: event.target.value })}><option value="">默认{selected?.defaultReasoning ? `（${CODEX_EFFORT_LABELS[selected.defaultReasoning] ?? selected.defaultReasoning}）` : ""}</option>{levels.map(level => <option key={level} value={level}>{CODEX_EFFORT_LABELS[level] ?? level}</option>)}</select></label>
-      {provider === "codex" && <label>速度<select aria-label="速度" disabled={!selected?.fastDescription || saving} value={draft.fast ? "fast" : "standard"} onChange={event => change({ fast: event.target.value === "fast" })}><option value="standard">标准速度</option>{selected?.fastDescription && <option value="fast">Fast</option>}</select><small>{selected?.fastDescription ? selected.fastDescription.replace(/([\d.]+)x speed, increased usage/i, "$1 倍速，用量更多") : "Fast 由所选模型的实际能力决定"}</small></label>}
-      <label>同时运行<select aria-label="同时运行数量" disabled={saving} value={draft.maxConcurrent} onChange={event => change({ maxConcurrent: Number(event.target.value) })}>{[1, 2, 3, 4].map(count => <option key={count} value={count}>{count} 个请求</option>)}</select><small>所有入口共用上限；排队请求保留提交时的提供方、模型与参数。</small></label>
-    </div>
-    {catalogError && <p role="alert" className="codex-suite-validation">{catalogError}</p>}
-    {catalogLoaded && !valid && <p role="alert" className="codex-suite-validation">所选模型或参数当前不可用，请调整后保存。</p>}
-    <p>{provider === "deepseek" ? "Hub 直接连接 DeepSeek API。" : "Codex 使用本机已有的外部 CLI 和登录状态，登录由 Codex 管理。"}生成完成后，仍按各功能的审核和写入规则处理。</p>
-    <button type="button" className="maintenance-button" disabled={!dirty || !suite.loaded || !valid || loading || saving} onClick={() => void save()}>{saving ? "正在保存…" : `保存模型设置`}</button>
-    <small>当前生效：{modelProviderLabel(suite.settings.provider)} · {suite.settings.model || "CLI 默认模型"}</small>
+  const credential = <div className="model-provider-credential">
+    <label>API 密钥<input aria-label="DeepSeek API 密钥" type="password" autoComplete="new-password" value={apiKey} onChange={event => setApiKey(event.target.value)} placeholder={configured ? "已保存，输入新密钥可替换" : "输入 DeepSeek API 密钥"} disabled={credentialBusy} /></label>
+    <div className="settings-inset-actions"><button type="button" className="settings-inset-primary" disabled={credentialBusy || !apiKey.trim()} onClick={() => void saveCredential(false)}>保存密钥</button><button type="button" className="settings-inset-pill" disabled={credentialBusy} onClick={() => void saveCredential(true)}>从文件导入</button></div>
+    <small>{configured ? "密钥已保存到系统凭据库。" : "需要自己的 DeepSeek API 密钥。"}材料会发送给 DeepSeek，按提供方实际用量计费。</small>
+  </div>;
+  const modelControl = <select className="settings-inset-select" aria-label="模型" disabled={!suite.loaded || loading || saving} value={draft.model}
+    onChange={event => change({ model: event.target.value, reasoningEffort: "", fast: false })}>
+    {provider === "codex" && <option value="">CLI 默认模型</option>}
+    {draft.model && !selected && <option value={draft.model}>{draft.model}（当前不可用）</option>}
+    {models.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
+  </select>;
+  const providerControl = <select className="settings-inset-select" aria-label="模型入口" disabled={!suite.loaded || saving}
+    value={provider} onChange={event => changeProvider(event.target.value as ModelProvider)}>
+    <option value="deepseek">DeepSeek · 直接 API</option><option value="codex">Codex · 外部 CLI</option>
+  </select>;
+  const speed = <select aria-label="速度" className="settings-inset-select" disabled={!selected?.fastDescription || saving}
+    value={draft.fast ? "fast" : "standard"} onChange={event => change({ fast: event.target.value === "fast" })}>
+    <option value="standard">标准速度</option>{selected?.fastDescription && <option value="fast">Fast</option>}
+  </select>;
+  const speedDetail = selected?.fastDescription ? selected.fastDescription.replace(/([\d.]+)x speed, increased usage/i, "$1 倍速，用量更多") : "Fast 由所选模型的实际能力决定";
+  const saveControl = <button type="button" className="settings-inset-primary" disabled={!dirty || !suite.loaded || !valid || loading || saving}
+    onClick={() => void save()}>{saving ? "正在保存…" : "保存模型设置"}</button>;
+  const activeModel = `当前生效：${modelProviderLabel(suite.settings.provider)} · ${suite.settings.model || "CLI 默认模型"}`;
+  return <section className="settings-category codex settings-inset-page ai-inset" aria-label="模型运行设置">
+    <AiProviders credential={credential} configured={configured} credentialError={credentialError} revealVps={revealVps} onVpsRevealed={onVpsRevealed} />
+    <SettingsGroup title="默认运行策略">
+      <SettingsRow title="默认对话模型" detail="新建助手对话与调查任务的默认模型">
+        <div className="settings-inset-actions ai-inset-model-controls">{providerControl}{modelControl}
+          <button type="button" className="settings-inset-pill" aria-label="刷新模型" title="刷新模型" disabled={loading || saving} onClick={refresh}><RefreshCw size={14} className={loading ? "spin" : ""} aria-hidden="true" /></button>
+        </div>
+      </SettingsRow>
+      <SettingsRow title="默认推理强度" detail="平衡响应速度和复杂问题的推理深度">
+        <SettingsSegments label="推理强度" options={[["", selected?.defaultReasoning ? `默认（${CODEX_EFFORT_LABELS[selected.defaultReasoning] ?? selected.defaultReasoning}）` : "默认"], ...levels.map(level => [level, CODEX_EFFORT_LABELS[level] ?? level] as const)]}
+          value={draft.reasoningEffort} disabled={!selected || !levels.length || saving} onChange={reasoningEffort => change({ reasoningEffort })} />
+      </SettingsRow>
+      <SettingsRow title="后台轻量任务模型" detail="适用于标签综述等 Hub 内置模型任务">
+        <SettingsBadge>沿用模型设置</SettingsBadge>
+      </SettingsRow>
+      {provider === "codex" && <SettingsRow title="速度" detail={speedDetail}>{speed}</SettingsRow>}
+      <SettingsRow title="同时运行上限" detail="所有入口共用上限。排队请求保留提交时的模型和参数。">
+        <SettingsSegments label="同时运行数量" options={[["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"]]} value={String(draft.maxConcurrent)}
+          disabled={saving} onChange={count => change({ maxConcurrent: Number(count) })} />
+      </SettingsRow>
+      {(catalogError || suite.error) && <p role="alert" className="settings-inset-status">{catalogError || suite.error}</p>}
+      {catalogLoaded && !valid && <p role="alert" className="settings-inset-status">所选模型或参数当前不可用，请调整后保存。</p>}
+      <SettingsRow title={<small className="ai-inset-active-model">{suite.loaded ? activeModel : "正在读取模型设置…"}</small>}>{saveControl}</SettingsRow>
+    </SettingsGroup>
+    <SharedMemorySettings />
+    <McpSettingsSection />
   </section>;
 }

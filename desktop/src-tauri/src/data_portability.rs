@@ -471,13 +471,19 @@ pub(crate) async fn data_portability(app: AppHandle, args: Value) -> Result<Valu
         if action == "status" || action == "storage_status" {
             let active = ACTIVE.lock().map_err(|_| "数据操作状态不可用")?.as_ref().map(|o| json!({"operationId":o.id,"phase":o.phase}));
             if action == "storage_status" {
-                let mut value=crate::data_management::storage_status(&root)?;
+                let mut value=crate::data_management::storage_status(&root, |files, bytes| {
+                    let _ = app_for_work.emit("data-storage-usage-progress", json!({"files": files, "bytes": bytes}));
+                })?;
                 value["activeOperation"]=json!(active);
                 return Ok(value);
             }
-            return Ok(json!({"root":root,"usage":data_backup::usage(&root)?,
+            let mut value = json!({"root":root,
                 "dependencies":dependency_status(&root)?,"schedule":data_backup::load_auto_config(&root)?,
-                "activeOperation":active,"hasAccountCopy":root.join(crate::account_migration::FILE).is_file(),"warnings":["整体复制此数据目录即可搬家；Obsidian 原始库由你移动后重新加载。账号授权可选择加密放入同一目录。"]}));
+                "activeOperation":active,"hasAccountCopy":root.join(crate::account_migration::FILE).is_file(),"warnings":["整体复制此数据目录即可搬家；Obsidian 原始库由你移动后重新加载。账号授权可选择加密放入同一目录。"]});
+            if args["includeUsage"].as_bool() != Some(false) {
+                value["usage"] = json!(data_backup::usage(&root)?);
+            }
+            return Ok(value);
         }
         let operation = Operation::begin(args["operationId"].as_str().unwrap_or(""), &action)?;
         let mut progress = |p: data_backup::Progress| {
@@ -599,6 +605,11 @@ pub(crate) fn start_scheduler(app: AppHandle) {
             let app = app.clone();
             let _ = tokio::task::spawn_blocking(move || -> Result<(), String> {
                 let root = crate::active_data_root(&app)?;
+                // An idle timer must neither advertise an active operation nor
+                // make open settings pages enumerate the data root again.
+                if !data_backup::load_auto_config(&root)?.due_at(chrono::Utc::now().timestamp()) {
+                    return Ok(());
+                }
                 let operation = Operation::begin("", "automatic_backup")?;
                 let mut progress = |p: data_backup::Progress| {
                     let mut value = serde_json::to_value(p).unwrap_or_else(|_| json!({}));

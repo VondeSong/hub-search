@@ -27,7 +27,7 @@ describe("SettingsDialog accessibility", () => {
     delete (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
   });
 
-  it("offers phone settings as grouped navigation", async () => {
+  it("offers phone settings without the desktop AI entry", async () => {
     const openPage = vi.fn();
     await act(async () => root.render(
       <SettingsDialog mobile canClose category="libraries" onOpenMobilePage={openPage} onCategoryChange={() => undefined} onClose={() => undefined}>
@@ -114,11 +114,19 @@ describe("SettingsDialog accessibility", () => {
     crop.remove();
   });
 
-  it("renders the desktop 7-category Base White shell with live search and Escape clear-before-close", async () => {
+  it("renders the desktop 6-category prototype shell with status indicators, live search and Escape clear-before-close", async () => {
     const onCategoryChange = vi.fn();
     const onClose = vi.fn();
     await act(async () => root.render(
-      <SettingsDialog canClose category="libraries" onCategoryChange={onCategoryChange} onClose={onClose}>
+      <SettingsDialog
+        canClose
+        category="libraries"
+        librariesHasIssue
+        cloudStatusTone="ok"
+        logsIssueCount={2}
+        onCategoryChange={onCategoryChange}
+        onClose={onClose}
+      >
         <div>当前分类内容</div>
       </SettingsDialog>,
     ));
@@ -126,10 +134,12 @@ describe("SettingsDialog accessibility", () => {
     const dialog = container.querySelector<HTMLElement>(".settings-desktop-shell")!;
     expect(dialog).not.toBeNull();
     const navButtons = [...container.querySelectorAll<HTMLButtonElement>(".settings-category-tabs button")];
-    expect(navButtons.map((btn) => btn.textContent?.trim())).toEqual([
-      "资料库", "云同步", "显示", "操作", "模型与运行", "MCP", "数据管理",
+    expect(navButtons.map((btn) => btn.querySelector("span")?.textContent?.trim())).toEqual([
+      "通用与外观", "资料库与来源", "跨设备云同步", "AI 与扩展", "数据与备份", "活动与日志",
     ]);
-    expect(container.querySelector(".settings-pane-title")?.textContent).toBe("资料库");
+    expect(container.querySelector(".settings-pane-title")?.textContent).toBe("资料库与来源");
+    expect(container.querySelector(".settings-nav-count")?.textContent).toBe("2");
+    expect(container.querySelector(".settings-sidebar-footer")?.textContent).toContain("axis v0.16.396");
 
     // Live search matches real categories and jumps on click
     const input = container.querySelector<HTMLInputElement>('input[aria-label="搜索设置"]')!;
@@ -139,6 +149,7 @@ describe("SettingsDialog accessibility", () => {
     });
     const hits = [...container.querySelectorAll<HTMLButtonElement>(".settings-search-hit")];
     expect(hits.length).toBeGreaterThanOrEqual(1);
+    expect(hits.some((hit) => hit.textContent?.includes("AI 与扩展"))).toBe(true);
     expect(hits.some((hit) => hit.textContent?.includes("MCP"))).toBe(true);
 
     // Pressing Escape while search is active clears search instead of closing the dialog
@@ -153,9 +164,9 @@ describe("SettingsDialog accessibility", () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "快捷键");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const behaviorHit = container.querySelector<HTMLButtonElement>(".settings-search-hit")!;
-    await act(async () => behaviorHit.click());
-    expect(onCategoryChange).toHaveBeenCalledWith("behavior");
+    const generalHit = container.querySelector<HTMLButtonElement>(".settings-search-hit")!;
+    await act(async () => generalHit.click());
+    expect(onCategoryChange).toHaveBeenCalledWith("general");
     expect(input.value).toBe("");
 
     // Pressing Escape when search is empty closes the dialog

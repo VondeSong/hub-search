@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Check, ChevronRight, Cloud, KeyRound, LoaderCircle } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
+import { SettingsSegments } from "./SettingsInset";
 import "./CloudConnectionOptions.css";
 
 type OssConfig = { bucket: string; region: string; prefix: string; accessKeyId: string };
-type CloudSettings = {
+export type CloudSettings = {
   provider: "none" | "oss";
   configured?: boolean;
   name?: string;
@@ -19,12 +20,13 @@ type Flow = "location" | "credentials" | "verify" | "check" | null;
 const empty: OssConfig = { bucket: "", region: "cn-hangzhou", prefix: "HubFlashcards", accessKeyId: "" };
 const location = (c: OssConfig) => JSON.stringify([c.bucket.trim(), c.region.trim(), c.prefix.trim().replace(/^\/+|\/+$/g, "") || "HubFlashcards"]);
 
-export function CloudConnectionOptions({ syncing, onChanged, onProviderChange, transfersAllowed = true, onBusyChange }: {
+export function CloudConnectionOptions({ syncing, onChanged, onProviderChange, transfersAllowed = true, onBusyChange, deviceMode }: {
   syncing: boolean;
   onChanged: () => Promise<void>;
   onProviderChange?: (provider: CloudSettings["provider"]) => void;
   transfersAllowed?: boolean;
   onBusyChange?: (busy: boolean) => void;
+  deviceMode?: ReactNode;
 }) {
   const [settings, setSettings] = useState<CloudSettings | null>(null);
   const [flow, setFlow] = useState<Flow>(null);
@@ -101,7 +103,8 @@ export function CloudConnectionOptions({ syncing, onChanged, onProviderChange, t
     } finally { if (mounted.current) setBusy(""); }
   };
 
-  if (!settings) return <div className="cloud-connection-options" aria-busy={!error}>
+  if (!settings) return <div className={deviceMode ? "settings-inset-drawer" : "cloud-connection-options"} aria-busy={!error}>
+    {deviceMode}
     <p role={error ? "alert" : "status"}>{error || "正在读取云连接…"}</p>
     {error && <button onClick={() => void load()}>重新读取连接</button>}
   </div>;
@@ -111,7 +114,18 @@ export function CloudConnectionOptions({ syncing, onChanged, onProviderChange, t
     <label><span>AccessKey Secret</span><input type="password" required={needsSecret} value={secret} onChange={e => setSecret(e.target.value)} placeholder={needsSecret ? "填写此密钥对应的 Secret" : "已安全保存；留空沿用"} autoComplete="new-password" /></label>
     <p>使用只允许访问同步目录的专用密钥，仅保存在本设备。检查失败会保留原连接与凭据。</p>
   </>;
-  return <div className="cloud-connection-options" aria-busy={Boolean(busy)}>
+  const configure = flow && flow !== "check";
+  const actions = deviceMode ? <div className="settings-inset-row cloud-inset-device-mode">
+    {deviceMode}
+    <div className="settings-inset-actions">
+      <button type="button" className="settings-inset-pill" disabled={blocked || !connected || !settings.hasSecret} aria-expanded={flow === "check"}
+        onClick={() => flow === "check" ? cancel() : begin("check")}>检查连接</button>
+      <button type="button" className="settings-inset-pill" disabled={blocked} aria-expanded={Boolean(configure)}
+        onClick={() => configure ? cancel() : begin(connected ? "credentials" : "location")}>配置连接…</button>
+    </div>
+  </div> : null;
+  return <>{actions}<div className={deviceMode ? "cloud-connection-options cloud-inset-connection" + (flow || settings.legacyRetired || error || message ? " settings-inset-drawer" : "") : "cloud-connection-options"} aria-busy={Boolean(busy)}>
+    {!deviceMode && <>
     <h3>{connected ? "管理云空间" : "连接一个云空间"}</h3>
     <p>日常无需修改连接。更新凭据与更换云空间分别处理。</p>
     <div className="cloud-connection-summary">
@@ -123,7 +137,11 @@ export function CloudConnectionOptions({ syncing, onChanged, onProviderChange, t
       {connected && <><button disabled={blocked} onClick={() => begin("credentials")}><KeyRound size={15} aria-hidden="true" />更新凭据</button><button disabled={blocked || !settings.hasSecret} onClick={() => begin("check")}>检查连接</button></>}
       <button disabled={blocked} onClick={() => begin("location")}>{connected ? "更换云空间" : "连接阿里云 OSS"}<ChevronRight size={15} aria-hidden="true" /></button>
     </div>}
+    </>}
     {settings.legacyRetired && <p className="cloud-connection-warning">旧 WebDAV（含坚果云）同步已停用。本机内容与待同步记录保留；本版本不会访问或删除旧云端文件。仅存在旧云端的内容，请先用旧版取回，再连接 OSS。</p>}
+    {deviceMode && connected && flow && <SettingsSegments label="云连接操作"
+      options={[["credentials", "更新凭据"], ["check", "检查连通性"], ["location", "更换云空间"]]}
+      value={flow === "verify" ? "location" : flow} disabled={blocked} onChange={begin} />}
     {flow && <form className="cloud-connection-form" aria-label="管理云连接" aria-describedby={error ? "cloud-connection-error" : undefined} onSubmit={event => void submit(event)}>
       <h3 ref={heading} tabIndex={-1}>{flow === "location" ? "云空间位置" : flow === "credentials" ? "更新连接凭据" : flow === "check" ? "检查连接" : moving ? "确认迁移范围" : connected ? "检查并保存" : "检查并连接"}</h3>
       <fieldset disabled={blocked}>
@@ -158,5 +176,5 @@ export function CloudConnectionOptions({ syncing, onChanged, onProviderChange, t
     </form>}
     {error && <p id="cloud-connection-error" role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
-  </div>;
+  </div></>;
 }

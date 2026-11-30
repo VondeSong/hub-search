@@ -17,6 +17,7 @@ export type IndexJobDetail = {
 export type FailedIndexItem = {
   jobId: number;
   sourceId: string;
+  documentId?: string;
   sourceType: string;
   jobType: string;
   title: string;
@@ -57,6 +58,7 @@ export type IndexStatus = {
   deferredOcrSources: number;
   failedJobs: number;
   failedOcrPages: number;
+  skippedJobs?: number;
   pendingLexicalJobs: number;
   rateLimitEvents: number;
   rateLimitedUntil?: number;

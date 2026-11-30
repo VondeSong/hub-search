@@ -93,7 +93,7 @@ export const defaultDataBackupSchedule: DataBackupSchedule = {
 };
 
 export function useDataPortability({ blocked = false }: { blocked?: boolean } = {}) {
-  const [status, setStatus] = useState<DataPortabilityStatus | null>(null);
+  const [status, setStatus] = useState<Omit<DataPortabilityStatus, "usage"> | null>(null);
   const [directoryPreview, setDirectoryPreview] = useState<DataDirectoryPreview | null>(null);
   const [backupPreview, setBackupPreview] = useState<DataBackupPreview | null>(null);
   const [createdBackup, setCreatedBackup] = useState<DataBackupSummary | null>(null);
@@ -114,7 +114,7 @@ export function useDataPortability({ blocked = false }: { blocked?: boolean } = 
 
   const refresh = useCallback(async () => {
     const id = ++generation.current;
-    const value = await command<DataPortabilityStatus>("status");
+    const value = await command<Omit<DataPortabilityStatus, "usage">>("status", { includeUsage: false });
     if (!mounted.current || id !== generation.current) return;
     setStatus(value);
     setSchedule(current => scheduleDirty.current ? {

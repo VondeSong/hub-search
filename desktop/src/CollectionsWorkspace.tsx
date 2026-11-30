@@ -1,3 +1,4 @@
+import { consumePendingReadingOperations, OPEN_READING_OPERATIONS_EVENT, publishReadingCopyIssues, type OpenReadingOperationsDetail } from "./ReadingCopyIssues";
 import { useMobileReadingPosition } from "./MobileReadingPosition";
 import { MobileReadingControls } from "./MobileReadingControls";
 import { cleanSearchSnippet } from "./ResultExcerpt";
@@ -470,12 +471,45 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   useEffect(()=>{if(settings) settingsDialog.current?.showModal();else settingsDialog.current?.close();},[settings]);
   useEffect(()=>{if(deleting){deleteDialog.current?.showModal();void invoke<string[]>("collection_delete_preview",{key:deleting.key}).then(setDeleteFiles).catch(e=>setError(String(e)));}else{deleteDialog.current?.close();setDeleteFiles([]);}},[deleting]);
   const review=operations.find(o=>o.key===reviewKey&&(!reviewTarget||o.target===reviewTarget))||page?.items.flatMap(item=>item.attentionOperations||[]).find(o=>o.key===reviewKey&&(!reviewTarget||o.target===reviewTarget));
+  const blockedOperations=operations.filter(o=>o.phase!=="cancelled"&&(!!o.error||["failed","partial","unknown","needs_review"].includes(o.phase)));
   const operationMessage=operations.length ? (()=>{
     const running=operations.filter(o=>!o.error&&["queued","ready","planning","saving","writing","cleanup"].includes(o.phase));
     const blocked=operations.filter(o=>o.phase!=="cancelled"&&(!!o.error||["failed","partial","unknown","needs_review"].includes(o.phase)));
     const latest=blocked[0];
     return {text:latest ? `资料库副本 · ${latest.plan?.libraryName||"待处理"}：${latest.error||latest.detail||"请查看处理方案"}${running.length?` · 另有 ${running.length} 项正在处理`:""}` : running.length ? `资料库副本 · 正在处理 ${running.length} 项${running[0].detail?` · ${running[0].detail}`:""}` : "",tone:latest?"warning" as const:"working" as const};
   })() : null;
+  useEffect(()=>{
+    publishReadingCopyIssues(
+      blockedOperations.map((op, index) => ({
+        id: `${op.key || "op"}:${op.target || index}`,
+        key: op.key,
+        target: op.target,
+        libraryName: op.plan?.libraryName || libraries.find((library) => library.id === op.target)?.name || op.target || "资料库",
+        itemTitle: op.itemTitle?.trim() || op.plan?.title?.trim() || `阅读条目 · ${op.key || "待处理"}`,
+        phase: op.phase,
+        message: op.error || op.detail || "请查看处理方案",
+        updatedAt: op.updatedAt,
+      })),
+    );
+  },[blockedOperations, libraries]);
+  useEffect(()=>{
+    const applyOpen = (detail: OpenReadingOperationsDetail | null) => {
+      if (!detail) return;
+      if (detail.key) {
+        openReview(detail.key, detail.target);
+      } else {
+        setSyncMenu(true);
+        setSyncOverview("source");
+      }
+    };
+    applyOpen(consumePendingReadingOperations());
+    const onOpen = (event: Event) => {
+      consumePendingReadingOperations();
+      applyOpen((event as CustomEvent<OpenReadingOperationsDetail>).detail ?? {});
+    };
+    window.addEventListener(OPEN_READING_OPERATIONS_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_READING_OPERATIONS_EVENT, onOpen);
+  },[]);
   const lastOperationText=useRef("");
   const operationStartNotice=useRef("");
   useEffect(()=>{

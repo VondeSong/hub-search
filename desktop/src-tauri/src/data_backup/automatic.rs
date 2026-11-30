@@ -12,6 +12,15 @@ pub(crate) struct AutoBackupConfig {
     pub last_success_at: Option<i64>,
     pub last_error: Option<String>,
 }
+impl AutoBackupConfig {
+    pub(crate) fn due_at(&self, timestamp: i64) -> bool {
+        self.enabled
+            && self.last_attempt_at.is_none_or(|last| {
+                timestamp.saturating_sub(last) >= (self.interval_hours * 3600) as i64
+            })
+    }
+}
+
 impl Default for AutoBackupConfig {
     fn default() -> Self {
         Self {
@@ -118,16 +127,12 @@ pub(crate) fn run_due(
     // The OS lease covers claim, backup, receipt and retention. Repeated timers
     // and another process cannot execute the same due interval simultaneously.
     let quick = load_auto_config(root)?;
-    if !quick.enabled {
+    if !quick.due_at(now()) {
         return Ok(None);
     }
     let _lease = config_lock(root)?;
     let mut config = load_auto_config(root)?;
-    if !config.enabled
-        || config
-            .last_attempt_at
-            .is_some_and(|last| now().saturating_sub(last) < (config.interval_hours * 3600) as i64)
-    {
+    if !config.due_at(now()) {
         return Ok(None);
     }
     config.last_attempt_at = Some(now());

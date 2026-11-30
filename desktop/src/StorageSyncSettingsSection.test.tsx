@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StorageSyncSettingsSection } from "./StorageSyncSettingsSection";
@@ -8,7 +8,9 @@ const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 vi.mock("./UserProfileStorage", () => ({ flushUserProfileStorage: vi.fn() }));
-vi.mock("./DataPortabilitySettings", () => ({ DataPortabilitySettings: () => <input aria-label="备份草稿" defaultValue="" /> }));
+vi.mock("./DataPortabilitySettings", () => ({
+  DataPortabilitySettings: ({ insetExtras }: { insetExtras?: ReactNode }) => <><input aria-label="备份草稿" defaultValue="" />{insetExtras}</>,
+}));
 let host: HTMLDivElement, root: Root;
 const props = () => ({ runtimeCapabilities: { ...runtimeCapabilities, customStorageLocation: true }, storageInfo: { mode: "custom" as const, path: "C:/synthetic/hub", defaultPath: "C:/synthetic/default", portablePath: "C:/synthetic/portable", sizeBytes: 1024, fileCount: 1 }, storageMode: "custom" as const, storageCustomPath: "C:/synthetic/new", changingStorage: false, autoSyncMinutes: 30, formatFileSize: String, revealStorageLocation: vi.fn(), chooseStorageFolder: vi.fn(), applyStorageLocation: vi.fn(), changeAutoSync: vi.fn(), setStorageMode: vi.fn(), setStorageCustomPath: vi.fn(), advancedSettings: <div>原有索引功能</div> });
 const toggle = async (label: string, open = true) => { const item = [...host.querySelectorAll("details")].find(detail => detail.querySelector("summary strong")?.textContent === label)!; await act(async () => { item.open = open; item.dispatchEvent(new Event("toggle")); }); };
@@ -64,4 +66,21 @@ it("shows a usable path and reports folder-open failures beside the action with 
   await act(async () => open().click());
   expect(values.revealStorageLocation).toHaveBeenCalledTimes(2);
   expect(host.querySelector("header [role=alert]")).toBeNull();
+});
+
+it("shows the desktop groups and opens the existing migration action from the data directory card", async () => {
+  const values = props();
+  const openCraft = vi.fn();
+  await act(async () => root.render(<StorageSyncSettingsSection {...values} desktopSettings={{
+    cleanup: () => <div>孤立缓存</div>, diagnostics: <div>OCR 状态</div>, policy: <div>识别策略</div>, onOpenCraftBackups: openCraft,
+  }} />));
+  expect([...host.querySelectorAll(".settings-inset-heading h4")].map(heading => heading.textContent))
+    .toEqual(["Hub 数据目录与空间分布", "空间体检与清理", "整库备份与换电脑迁移", "后台索引与 OCR 健康诊断"]);
+  expect(host.querySelector(".data-inset-directory")?.textContent).toContain("2.0 KB");
+  const click = (name: string) => act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === name)!.click());
+  await click("更改位置…");
+  await click("更改并迁移");
+  await click("Craft 原始归档 →");
+  expect(values.applyStorageLocation).toHaveBeenCalledOnce();
+  expect(openCraft).toHaveBeenCalledOnce();
 });

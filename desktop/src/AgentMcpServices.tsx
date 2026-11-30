@@ -4,7 +4,7 @@ import {invoke} from "@tauri-apps/api/core";
 export type McpGrant={server:string;catalogSha256:string;tools:string[];resourceUris?:string[];trustedReadOnly?:boolean;appBinding?:{accountScope:string;connectionSha256:string;writeRepository?:string}};
 type Catalog={server:string;title:string;endpoint:string;catalogSha256:string;tools:{name:string;title?:string;description?:string;annotations?:{readOnlyHint?:boolean}}[];resources?:{uri:string;name:string}[];blockedToolCount:number;custom?:boolean;appBinding?:McpGrant["appBinding"]};
 type Service={server:string;title:string;endpoint:string;custom?:boolean;connected?:boolean;browser?:boolean};
-const services:Service[]=[
+export const PUBLIC_AGENT_MCP_SERVICES:Service[]=[
   {server:"openai_docs",title:"OpenAI 官方文档",endpoint:"https://developers.openai.com/mcp"},
   {server:"context7",title:"Context7 开发文档",endpoint:"https://mcp.context7.com/mcp"},
 ];
@@ -20,7 +20,7 @@ export function AgentMcpServices(props:Props) {
       const url=new URL(address.trim());const host=url.hostname;
       if(url.protocol!=="https:" || url.username || url.password || url.port || url.search || url.hash || url.href.length>2048
         || !host.includes(".") || host.endsWith(".") || /(?:^|\.)(?:localhost|local|internal)$/.test(host) || /^\d+(?:\.\d+){3}$/.test(host) || host.includes(":"))throw new Error("请输入公开域名的 HTTPS 地址，不含登录信息、端口、查询参数或片段。");
-      if(services.some(s=>s.endpoint===url.href) || custom.includes(url.href))throw new Error("此服务已在列表中，请使用已有入口。");
+      if(PUBLIC_AGENT_MCP_SERVICES.some(s=>s.endpoint===url.href) || custom.includes(url.href))throw new Error("此服务已在列表中，请使用已有入口。");
       if(custom.length>=8)throw new Error("本对话最多添加 8 个自定义服务。");
       setAdded(current=>[...current,url.href]);setAddress("");setError("");
     } catch(reason) {setError(reason instanceof TypeError?"地址格式无效，请输入完整的 HTTPS 地址。":String((reason as Error).message));}
@@ -29,7 +29,7 @@ export function AgentMcpServices(props:Props) {
     setAdded(current=>current.filter(s=>s!==server));props.onChange(props.value.filter(g=>g.server!==server));
   }
   return <>
-    {services.map(service=><ServiceTools key={service.server} service={service} {...props}/>)}
+    {PUBLIC_AGENT_MCP_SERVICES.map(service=><ServiceTools key={service.server} service={service} {...props}/>)}
     <fieldset className="agent-mcp-service" disabled={props.disabled}>
       <legend>添加远程 MCP 服务</legend>
       <p className="agent-note">支持无需登录的远程服务。地址与选择仅保存到本对话，选择后还需应用。不要填写带有密钥的地址。</p>

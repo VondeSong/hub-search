@@ -62,6 +62,7 @@ it("inspects a copied data directory before confirmation and flushes personal da
   await render(); mocks.open.mockResolvedValue("E:/copied");
   await click("打开已有数据目录…");
   expect(actions()).toEqual(["status", "inspect_directory"]);
+  expect(mocks.invoke).toHaveBeenCalledWith("data_portability", { args: { action: "status", includeUsage: false } });
   expect(container.textContent).toContain("42 篇内容");
   expect(container.textContent).toContain("笔记库需重新定位");
   await click("打开此目录并重启");

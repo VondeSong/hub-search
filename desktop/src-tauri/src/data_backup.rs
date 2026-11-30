@@ -181,6 +181,8 @@ pub(crate) struct UsageCategory {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Usage {
+    #[serde(skip)]
+    pub maintenance_bytes: u64,
     pub root: String,
     pub logical_bytes: u64,
     pub files: u64,
@@ -814,14 +816,26 @@ fn usage_category(relative: &Path) -> (&'static str, &'static str, bool) {
     }
 }
 pub(crate) fn usage(root: &Path) -> Result<Usage, String> {
+    usage_with_progress(root, |_, _| {})
+}
+
+pub(crate) fn usage_with_progress(
+    root: &Path,
+    mut report: impl FnMut(u64, u64) + Send,
+) -> Result<Usage, String> {
+    let mut reported_at = std::time::Instant::now();
+    let (mut files, mut bytes) = (0u64, 0u64);
     let root = files::existing_directory(root)?;
+    let mut maintenance_bytes = 0u64;
     let mut groups: BTreeMap<String, UsageCategory> = BTreeMap::new();
     let mut warnings = Vec::new();
-    files::walk(
+    files::walk_usage(
         &root,
-        &root,
-        &mut |path, meta| {
+        |path, meta| {
             let relative = path.strip_prefix(&root).map_err(|e| e.to_string())?;
+            if relative.starts_with("database-maintenance") {
+                maintenance_bytes = maintenance_bytes.saturating_add(meta.len());
+            }
             let (id, label, rebuildable) = usage_category(relative);
             let entry = groups.entry(id.into()).or_insert(UsageCategory {
                 id: id.into(),
@@ -832,14 +846,19 @@ pub(crate) fn usage(root: &Path) -> Result<Usage, String> {
             });
             entry.logical_bytes = entry.logical_bytes.saturating_add(meta.len());
             entry.files += 1;
+            files += 1;
+            bytes = bytes.saturating_add(meta.len());
+            if reported_at.elapsed() >= std::time::Duration::from_secs(1) {
+                report(files, bytes);
+                reported_at = std::time::Instant::now();
+            }
             Ok(())
         },
         &mut warnings,
-        &AtomicBool::new(false),
-        false,
     )?;
     let categories: Vec<_> = groups.into_values().collect();
     Ok(Usage {
+        maintenance_bytes,
         root: root.to_string_lossy().into(),
         logical_bytes: categories.iter().map(|c| c.logical_bytes).sum(),
         files: categories.iter().map(|c| c.files).sum(),

@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { openPath } from "@tauri-apps/plugin-opener";
-import { CheckCircle2, Copy, FolderOpen, LoaderCircle, PlugZap, RefreshCw, Tags, TriangleAlert } from "lucide-react";
+import { ChevronDown, Copy, FolderOpen, LoaderCircle, RefreshCw, Tags } from "lucide-react";
 import { useEffect, useState } from "react";
+import { PUBLIC_AGENT_MCP_SERVICES } from "./AgentMcpServices";
+import { SettingsBadge, SettingsGroup, SettingsRow } from "./SettingsInset";
 
 type HubMcpLauncherStatus = {
   supported: boolean;
@@ -58,6 +60,18 @@ export function McpSettingsSection() {
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const [browser, setBrowser] = useState<"unknown" | "checking" | "ready" | "failed">("unknown");
+  const [browserError, setBrowserError] = useState("");
+
+  const prepareBrowser = async () => {
+    if (browser === "checking") return;
+    setBrowser("checking"); setBrowserError("");
+    try {
+      await invoke("agent_investigation", { args: { action: "prepareBrowserRuntime" } });
+      setBrowser("ready");
+    } catch (reason) { setBrowser("failed"); setBrowserError(String(reason)); }
+  };
 
   const copyClientCommand = async (command: string) => {
     try {
@@ -116,15 +130,9 @@ export function McpSettingsSection() {
     }
   };
 
-  return <section className="settings-category mcp mcp-settings-section">
-    <div className="mcp-settings-heading">
-      <span><PlugZap size={18} /><span><strong>Hub MCP / Codex 集成</strong><small>让 Codex 读取 Hub 证据，并提交标签治理建议或闪卡草稿</small></span></span>
-      {status?.supported && <span className={`mcp-status ${status.installed && status.upToDate ? "ready" : "warning"}`}>
-        {status.installed && status.upToDate ? <CheckCircle2 size={14} /> : <TriangleAlert size={14} />}
-        {status.installed && status.upToDate ? `启动器已安装 · ${status.currentVersion}` : status.installed ? "启动器需要更新" : "尚未安装"}
-      </span>}
-    </div>
-
+  const launcherState = status && (!status.supported ? "当前平台不支持" : !status.installed ? "尚未安装" : status.upToDate ? `启动器 ${status.currentVersion}` : "启动器需要更新");
+  const launcherReady = status?.supported && status.installed && status.upToDate;
+  const controls = <>
     {status && !status.supported ? <div className="mcp-platform-note">本地 STDIO MCP Launcher 目前仅在 Windows 端提供；Android 端只负责闪卡复习与同步。</div> : <>
       <button className="maintenance-button" disabled={working} onClick={() => void refresh()}><RefreshCw size={14} />刷新启动器状态</button>
       <div className="mcp-platform-note">启动器状态不代表 Codex 已接入。可在下方查看客户端配置；移除连接只影响 Codex 的 Hub 接入，不删除资料。</div>
@@ -168,7 +176,30 @@ export function McpSettingsSection() {
 
       {status?.dataRoot && <small className="mcp-data-root">当前 MCP 数据目录：<code title={status.dataRoot}>{status.dataRoot}</code></small>}
     </>}
-    {message && <div className="mcp-setting-message">{message}</div>}
-    {error && <div className="mcp-setting-error">{error}</div>}
-  </section>;
+  </>;
+  return <SettingsGroup title="工具与 MCP 接口">
+    {PUBLIC_AGENT_MCP_SERVICES.map(service => <SettingsRow key={service.server} title={<span>{service.title}</span>}
+      detail={<span className="settings-inset-mono">{service.endpoint}</span>}>
+      <SettingsBadge>按对话授权</SettingsBadge>
+    </SettingsRow>)}
+    <SettingsRow title={<span>独立临时浏览器组件（Playwright MCP）</span>}
+      badge={<SettingsBadge tone={browser === "ready" ? "ok" : browser === "failed" ? "warn" : browser === "checking" ? "info" : "neutral"}>
+        {browser === "ready" ? "已就绪" : browser === "failed" ? "准备失败" : browser === "checking" ? "正在准备…" : "尚未检查"}
+      </SettingsBadge>} detail="仅访问对话授权的网站，独立于本机登录。首次准备会下载安装组件。">
+      <button type="button" className="settings-inset-pill" disabled={browser === "checking"} onClick={() => void prepareBrowser()}>{browser === "ready" ? "重新准备" : "准备组件"}</button>
+    </SettingsRow>
+    {browserError && <p role="alert" className="settings-inset-status">{browserError}</p>}
+    <SettingsRow title={<span>Hub 本地 MCP 接口（供外部客户端读取）</span>} badge={<SettingsBadge tone={launcherReady ? "ok" : status?.supported || error ? "warn" : "neutral"}>{launcherState || (error ? "读取失败" : "正在读取…")}</SettingsBadge>}
+      detail={status?.capabilities ? `本机 STDIO · ${status.capabilities.readOnlyToolCount} 个只读工具 · ${status.capabilities.writeToolCount} 个受控写入工具` : "通过本机 STDIO 向 Codex 等客户端提供工具"}>
+      <div className="settings-inset-actions">
+        <button type="button" className="settings-inset-pill" disabled={!status?.registrationCommand} onClick={() => void copyRegistrationCommand()}>复制接入命令</button>
+        <button type="button" className="settings-inset-pill" aria-expanded={expanded} aria-label="更多 MCP 接入选项" onClick={() => setExpanded(value => !value)}>
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
+      </div>
+    </SettingsRow>
+    <div className="settings-inset-drawer" hidden={!expanded}><div className="mcp-settings-section">{controls}</div></div>
+    {message && <p role="status" className="settings-inset-status">{message}</p>}
+    {error && <p role="alert" className="settings-inset-status">{error}</p>}
+  </SettingsGroup>;
 }

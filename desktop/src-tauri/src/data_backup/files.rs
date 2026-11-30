@@ -36,6 +36,23 @@ pub(super) fn archive_member(name: &str) -> bool {
     parts.len() == 2 && parts[0] == "flashcard-backups" && parts[1].ends_with(".hubfc")
 }
 
+fn reject_link_metadata(path: &Path, meta: &fs::Metadata) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(format!(
+                "数据操作不接受目录联接或重解析点：{}",
+                path.display()
+            ));
+        }
+    }
+    if meta.file_type().is_symlink() {
+        return Err(format!("数据操作不接受符号链接：{}", path.display()));
+    }
+    Ok(())
+}
+
 pub(super) fn reject_links(path: &Path) -> Result<(), String> {
     for ancestor in path.ancestors() {
         let meta = match fs::symlink_metadata(ancestor) {
@@ -43,19 +60,7 @@ pub(super) fn reject_links(path: &Path) -> Result<(), String> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(io_error(e)),
         };
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if meta.file_attributes() & 0x400 != 0 {
-                return Err(format!(
-                    "数据操作不接受目录联接或重解析点：{}",
-                    ancestor.display()
-                ));
-            }
-        }
-        if meta.file_type().is_symlink() {
-            return Err(format!("数据操作不接受符号链接：{}", ancestor.display()));
-        }
+        reject_link_metadata(ancestor, &meta)?;
     }
     Ok(())
 }
@@ -168,19 +173,63 @@ pub(super) fn input(
     })
 }
 
-pub(super) fn walk(
+fn check_scan_directory(
     root: &Path,
+    canonical_root: &Path,
     directory: &Path,
-    callback: &mut dyn FnMut(&Path, &fs::Metadata) -> Result<(), String>,
-    warnings: &mut Vec<String>,
-    cancel: &AtomicBool,
-    strict: bool,
 ) -> Result<(), String> {
-    let mut pending = vec![directory.to_path_buf()];
-    let mut seen = 0usize;
-    while let Some(directory) = pending.pop() {
+    let relative = directory.strip_prefix(root).map_err(|e| e.to_string())?;
+    let expected = canonical_root.join(relative);
+    let current = fs::canonicalize(directory).map_err(io_error)?;
+    if current != expected {
+        return Err(format!("目录指向的位置已变化：{}", directory.display()));
+    }
+    let metadata = fs::symlink_metadata(directory).map_err(io_error)?;
+    reject_link_metadata(directory, &metadata)
+}
+
+struct DirectoryWalk<'a> {
+    root: &'a Path,
+    canonical_root: Option<PathBuf>,
+    cancel: &'a AtomicBool,
+    seen: std::sync::atomic::AtomicUsize,
+}
+
+impl<'a> DirectoryWalk<'a> {
+    fn new(root: &'a Path, cancel: &'a AtomicBool, strict: bool) -> Result<Self, String> {
+        let canonical_root = if strict {
+            None
+        } else {
+            Some(existing_directory(root)?)
+        };
+        Ok(Self {
+            root,
+            canonical_root,
+            cancel,
+            seen: 0.into(),
+        })
+    }
+
+    fn visit(
+        &self,
+        directory: &Path,
+        pending: &mut Vec<PathBuf>,
+        callback: &mut dyn FnMut(&Path, &fs::Metadata) -> Result<(), String>,
+        warnings: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let root = self.root;
+        let cancel = self.cancel;
+        let canonical_root = self.canonical_root.as_deref();
+        let strict = canonical_root.is_none();
         checkpoint(cancel)?;
-        if let Err(error) = reject_links(&directory) {
+        let checked = match canonical_root {
+            // A queued directory or any of its parents can change during a live
+            // scan. Resolve it once to detect redirection without reopening
+            // every ancestor of every directory.
+            Some(base) => check_scan_directory(root, base, directory),
+            None => reject_links(directory),
+        };
+        if let Err(error) = checked {
             if strict || directory == root {
                 return Err(error);
             }
@@ -188,19 +237,19 @@ pub(super) fn walk(
                 warnings,
                 format!("空间统计跳过 {}：{error}", directory.display()),
             );
-            continue;
+            return Ok(());
         }
         // Usage observes a live tree: WebView may retire a cache directory
         // after it was queued. Preserve partial totals with a path warning.
         // The selected root and every strict backup read still fail closed.
-        let entries = match fs::read_dir(&directory) {
+        let entries = match fs::read_dir(directory) {
             Ok(entries) => entries,
             Err(error) if !strict && directory != root => {
                 warning(
                     warnings,
                     format!("空间统计跳过 {}：{error}", directory.display()),
                 );
-                continue;
+                return Ok(());
             }
             Err(error) => return Err(io_error(error)),
         };
@@ -221,25 +270,24 @@ pub(super) fn walk(
                 Err(error) => return Err(io_error(error)),
             };
             let path = entry.path();
-            seen += 1;
-            if seen > MAX_FILES {
+            if self.seen.fetch_add(1, Ordering::Relaxed) >= MAX_FILES {
                 return Err("目录超过 100 万个文件或子目录".into());
             }
             if !path.starts_with(root) {
                 return Err("扫描目录超出所选根目录".into());
             }
-            let checked = reject_links(&path);
-            if let Err(error) = checked {
-                if strict {
-                    return Err(error);
-                }
-                warning(
-                    warnings,
-                    format!("空间统计跳过 {}：{error}", path.display()),
-                );
-                continue;
+            // Read-only listings use the directory entry snapshot. Each queued
+            // directory is checked again before descent. Backup reads still
+            // validate the whole path before opening the file.
+            if strict {
+                reject_links(&path)?;
             }
-            let meta = match fs::symlink_metadata(&path) {
+            let metadata = if strict {
+                fs::symlink_metadata(&path)
+            } else {
+                entry.metadata()
+            };
+            let meta = match metadata {
                 Ok(value) => value,
                 Err(error) if !strict => {
                     warning(
@@ -250,6 +298,16 @@ pub(super) fn walk(
                 }
                 Err(e) => return Err(io_error(e)),
             };
+            if let Err(error) = reject_link_metadata(&path, &meta) {
+                if strict {
+                    return Err(error);
+                }
+                warning(
+                    warnings,
+                    format!("空间统计跳过 {}：{error}", path.display()),
+                );
+                continue;
+            }
             if meta.is_dir() {
                 pending.push(path);
             } else if meta.is_file() {
@@ -258,6 +316,70 @@ pub(super) fn walk(
                 return Err(format!("无法备份非普通文件：{}", path.display()));
             }
         }
+        Ok(())
+    }
+}
+
+pub(super) fn walk(
+    root: &Path,
+    directory: &Path,
+    callback: &mut dyn FnMut(&Path, &fs::Metadata) -> Result<(), String>,
+    warnings: &mut Vec<String>,
+    cancel: &AtomicBool,
+    strict: bool,
+) -> Result<(), String> {
+    let walk = DirectoryWalk::new(root, cancel, strict)?;
+    let mut pending = vec![directory.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        walk.visit(&directory, &mut pending, callback, warnings)?;
+    }
+    Ok(())
+}
+
+// Only metadata enumeration runs in parallel. Strict backup walks preserve
+// their original traversal order, validation, and cancellation semantics.
+pub(super) fn walk_usage(
+    root: &Path,
+    callback: impl FnMut(&Path, &fs::Metadata) -> Result<(), String> + Send,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
+    let cancel = AtomicBool::new(false);
+    let walk = DirectoryWalk::new(root, &cancel, false)?;
+    let callback = std::sync::Mutex::new(callback);
+    let mut pending = vec![root.to_path_buf()];
+    while !pending.is_empty() {
+        let current = std::mem::take(&mut pending);
+        std::thread::scope(|scope| {
+            let mut workers = Vec::new();
+            for directories in current.chunks(current.len().div_ceil(4)) {
+                let walk = &walk;
+                let callback = &callback;
+                workers.push(scope.spawn(move || {
+                    let mut children = Vec::new();
+                    let mut skipped = Vec::new();
+                    for directory in directories {
+                        walk.visit(
+                            directory,
+                            &mut children,
+                            &mut |path, meta| {
+                                let mut count = callback.lock().map_err(|_| "空间统计已中断")?;
+                                count(path, meta)
+                            },
+                            &mut skipped,
+                        )?;
+                    }
+                    Ok::<_, String>((children, skipped))
+                }));
+            }
+            for worker in workers {
+                let (children, skipped) = worker.join().map_err(|_| "空间统计线程已中断")??;
+                pending.extend(children);
+                for message in skipped {
+                    warning(warnings, message);
+                }
+            }
+            Ok::<_, String>(())
+        })?;
     }
     Ok(())
 }

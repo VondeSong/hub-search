@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CurrentDataManagement } from "./CurrentDataManagement";
@@ -111,4 +111,14 @@ it("debounces update bursts and serializes a single coalesced refresh behind an 
   await act(async () => { updated(); updated(); });
   await act(async () => root.unmount());
   await act(async () => vi.advanceTimersByTimeAsync(300)); expect(actions()).toHaveLength(2);
+});
+
+it("reuses the pending storage scan when StrictMode repeats the mount effect", async () => {
+  let resolve!: (value: CurrentDataStatus) => void;
+  mocks.invoke.mockImplementation(() => new Promise<CurrentDataStatus>(done => { resolve = done; }));
+  await act(async () => root.render(<StrictMode><Subject /></StrictMode>));
+  expect(actions()).toEqual(["storage_status"]);
+  await act(async () => resolve(status));
+  expect(actions()).toEqual(["storage_status"]);
+  expect(host.textContent).toContain(status.usage.categories[0].label);
 });

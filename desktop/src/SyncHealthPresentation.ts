@@ -37,19 +37,56 @@ export function librarySyncState(health: LibrarySyncHealth, connected: boolean):
   return { tone: "healthy", label: "正常" };
 }
 
-export function summarizeSyncHealth(indexStatus: IndexStatus | null, syncing: boolean) {
+export function summarizeSyncHealth(indexStatus: IndexStatus | null, syncing: boolean, readingCopyIssueCount = 0) {
   const libraries = indexStatus?.libraryHealth ?? [];
   const actionRequired = libraries.filter(isLibraryActionRequired);
   const awaitingRetry = libraries.filter(isLibraryAwaitingRetry);
   const working = syncing || libraries.some(health => ["listing", "fetching", "committing"].includes(health.syncPhase ?? "") || (health.runningJobs ?? 0) > 0)
     || Boolean(indexStatus?.jobDetails.some(job => job.status === "running" && job.count > 0));
-  const tone: SyncHealthTone = actionRequired.length > 0
+  const failedDownloads = indexStatus?.jobDetails
+    .filter((job) => job.jobType === "download_source" && job.status === "failed")
+    .reduce((sum, job) => sum + job.count, 0) ?? 0;
+  const otherFailedJobs = indexStatus?.jobDetails
+    .filter((job) => job.jobType !== "download_source" && job.status === "failed")
+    .reduce((sum, job) => sum + job.count, 0) ?? 0;
+  const libraryOnlyFailures = actionRequired.filter(
+    (health) => health.failedJobs === 0 && (health.consecutiveFailures >= SYNC_FAILURE_ATTENTION_THRESHOLD || Boolean(health.lastError)),
+  );
+  const attentionCount = (indexStatus?.failedJobs ?? 0) + libraryOnlyFailures.length + readingCopyIssueCount;
+  const tone: SyncHealthTone = actionRequired.length > 0 || attentionCount > 0
     ? "failed"
     : working
       ? "working"
       : awaitingRetry.length > 0 || (indexStatus?.pendingJobs ?? 0) > 0
         ? "waiting"
         : "healthy";
-  return { actionRequired, awaitingRetry, working, tone };
+  return {
+    actionRequired,
+    awaitingRetry,
+    working,
+    tone,
+    failedDownloads,
+    otherFailedJobs,
+    libraryOnlyFailures,
+    attentionCount,
+  };
+}
+
+const TONE_PRIORITY: Record<SyncHealthTone, number> = {
+  failed: 0,
+  working: 1,
+  waiting: 2,
+  offline: 3,
+  healthy: 4,
+  idle: 5,
+};
+
+export function sortLibraryHealth(libraries: LibrarySyncHealth[], connectedById: Map<string, boolean>) {
+  return [...libraries].sort((a, b) => {
+    const toneA = librarySyncState(a, connectedById.get(a.libraryId) ?? true).tone;
+    const toneB = librarySyncState(b, connectedById.get(b.libraryId) ?? true).tone;
+    const diff = TONE_PRIORITY[toneA] - TONE_PRIORITY[toneB];
+    return diff !== 0 ? diff : a.name.localeCompare(b.name, "zh-CN");
+  });
 }
 

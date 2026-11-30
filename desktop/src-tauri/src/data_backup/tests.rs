@@ -1058,6 +1058,38 @@ fn restored_database_rebuilds_search_for_completed_content_and_attachment_only_l
 }
 
 #[test]
+fn automatic_scheduler_skips_idle_ticks_and_accepts_the_exact_due_boundary() {
+    let mut config = AutoBackupConfig::default();
+    assert!(!config.due_at(100));
+    config.enabled = true;
+    assert!(config.due_at(100));
+    config.interval_hours = 1;
+    config.last_attempt_at = Some(100);
+    assert!(!config.due_at(99));
+    assert!(!config.due_at(3699));
+    assert!(config.due_at(3700));
+}
+
+#[test]
+fn usage_counts_retained_database_copies_in_the_same_pass_as_other_recovery_files() {
+    let fixture = Fixture::new("usage-maintenance-bytes");
+    for (directory, bytes) in [("database-maintenance", 12), ("flashcard-backups", 7)] {
+        let path = fixture.root.join(directory).join("nested");
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("copy"), vec![0; bytes]).unwrap();
+    }
+    let value = usage(&fixture.root).unwrap();
+    assert_eq!(value.maintenance_bytes, 12);
+    let recovery = value
+        .categories
+        .iter()
+        .find(|c| c.id == "recovery")
+        .unwrap();
+    assert_eq!((recovery.files, recovery.logical_bytes), (2, 19));
+    fixture.finish();
+}
+
+#[test]
 fn usage_walk_tolerates_queued_directory_changes_but_strict_backup_walk_fails() {
     for strict in [false, true] {
         for replace_with_file in [false, true] {

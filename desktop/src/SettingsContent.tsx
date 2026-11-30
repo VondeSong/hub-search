@@ -1,12 +1,13 @@
-import { lazy, Suspense, useRef } from "react";
+import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import type { ComponentProps } from "react";
 import type { BehaviorSettingsSection } from "./BehaviorSettingsSection";
 import type { DisplaySettingsSection } from "./DisplaySettingsSection";
 import type { IndexMaintenanceSettingsSection } from "./IndexMaintenanceSettingsSection";
 import type { ManagedSpacesSection } from "./ManagedSpacesSection";
-import type { SettingsCategory } from "./SettingsDialog";
+import { normalizeSettingsCategory, type CanonicalSettingsCategory, type SettingsCategory } from "./SettingsDialog";
 import type { SettingsConnectionsSection } from "./SettingsConnectionsSection";
 import type { StorageSyncSettingsSection } from "./StorageSyncSettingsSection";
+import type { SyncActivityLogsSectionProps } from "./SyncActivityLogsSection";
 import { MobileSettingsLibraries } from "./MobileSettingsLibraries";
 import type { MobileSettingsPage } from "./useMobileOverlayHistory";
 
@@ -14,37 +15,49 @@ const LazyBehaviorSettingsSection = lazy(() => import("./BehaviorSettingsSection
 const LazyDisplaySettingsSection = lazy(() => import("./DisplaySettingsSection").then((module) => ({ default: module.DisplaySettingsSection })));
 const LazyIndexMaintenanceSettingsSection = lazy(() => import("./IndexMaintenanceSettingsSection").then((module) => ({ default: module.IndexMaintenanceSettingsSection })));
 const LazyManagedSpacesSection = lazy(() => import("./ManagedSpacesSection").then((module) => ({ default: module.ManagedSpacesSection })));
-const LazyMcpSettingsSection = lazy(() => import("./McpSettingsSection").then((module) => ({ default: module.McpSettingsSection })));
 const LazyCodexSuiteSettings = lazy(() => import("./CodexSuiteSettings").then((module) => ({ default: module.CodexSuiteSettings })));
 const LazySettingsConnectionsSection = lazy(() => import("./SettingsConnectionsSection").then((module) => ({ default: module.SettingsConnectionsSection })));
 const LazyStorageSyncSettingsSection = lazy(() => import("./StorageSyncSettingsSection").then((module) => ({ default: module.StorageSyncSettingsSection })));
 const LazyCloudSyncSettingsSection = lazy(() => import("./CloudSyncSettingsSection").then((module) => ({ default: module.CloudSyncSettingsSection })));
+const LazySyncActivityLogsSection = lazy(() => import("./SyncActivityLogsSection").then((module) => ({ default: module.SyncActivityLogsSection })));
 
 export type SettingsContentProps = {
   category: SettingsCategory;
   mobilePage?: MobileSettingsPage | null;
   onOpenMobilePage?: (page: MobileSettingsPage) => void;
+  onOpenDesktopCategory?: (category: CanonicalSettingsCategory) => void;
+  onCloudStatusTone?: (tone: "ok" | "warn" | "idle") => void;
   managedSpaces: ComponentProps<typeof ManagedSpacesSection>;
   storageSync: ComponentProps<typeof StorageSyncSettingsSection>;
   display: ComponentProps<typeof DisplaySettingsSection>;
   behavior: ComponentProps<typeof BehaviorSettingsSection>;
   indexMaintenance: ComponentProps<typeof IndexMaintenanceSettingsSection>;
   connections: ComponentProps<typeof SettingsConnectionsSection>;
+  syncLogs?: SyncActivityLogsSectionProps;
 };
 
 export function SettingsContent({
   category,
   mobilePage,
   onOpenMobilePage,
+  onOpenDesktopCategory,
+  onCloudStatusTone,
   managedSpaces,
   storageSync,
   display,
   behavior,
   indexMaintenance,
   connections,
+  syncLogs,
 }: SettingsContentProps) {
-  const visitedCategories = useRef(new Set<SettingsCategory>());
-  visitedCategories.current.add(category);
+  const activeCategory = normalizeSettingsCategory(category);
+  const desktop = !behavior.runtimeCapabilities.mobile;
+  const [revealVps, setRevealVps] = useState(false);
+  const [revealCraftBackup, setRevealCraftBackup] = useState(false);
+  const onVpsRevealed = useCallback(() => setRevealVps(false), []);
+  const onCraftBackupRevealed = useCallback(() => setRevealCraftBackup(false), []);
+  const visitedCategories = useRef(new Set<CanonicalSettingsCategory>());
+  visitedCategories.current.add(activeCategory);
   const visited = visitedCategories.current;
   const mobileLibrary = mobilePage?.library;
   const libraryDetail = mobileLibrary?.kind === "detail" ? mobileLibrary.id : null;
@@ -68,31 +81,41 @@ export function SettingsContent({
               {...managedSpaces}
               spaces={managed}
               mobileDetail={libraryDetail !== null}
+              revealCraftBackup={revealCraftBackup && activeCategory === "libraries"}
+              onCraftBackupRevealed={onCraftBackupRevealed}
               onReconnect={libraryDetail === null ? undefined : space =>
                 onOpenMobilePage?.({ category: "libraries", library: { kind: "connect", provider: space.provider } })}
             />}
       </Suspense>}
       <div className="background-settings settings-content-panels">
         {visited.has("cloud") && <Suspense fallback={<CategoryLoading category="cloud" />}>
-          <LazyCloudSyncSettingsSection active={category === "cloud"} />
+          <LazyCloudSyncSettingsSection active={activeCategory === "cloud"} desktop={desktop} onStatusTone={onCloudStatusTone}
+            onOpenVps={onOpenDesktopCategory && (() => { setRevealVps(true); onOpenDesktopCategory("ai"); })}
+            onOpenLogs={onOpenDesktopCategory && (() => onOpenDesktopCategory("logs"))} />
         </Suspense>}
-        {visited.has("display") && <Suspense fallback={<CategoryLoading category="display" />}>
+        {visited.has("general") && <Suspense fallback={<CategoryLoading category="display" />}>
           <LazyDisplaySettingsSection {...display} />
         </Suspense>}
-        {visited.has("behavior") && <Suspense fallback={<CategoryLoading category="behavior" />}>
+        {visited.has("general") && <Suspense fallback={<CategoryLoading category="behavior" />}>
           <LazyBehaviorSettingsSection {...behavior} />
         </Suspense>}
-        {!behavior.runtimeCapabilities.mobile && visited.has("mcp") && <Suspense fallback={<CategoryLoading category="mcp" />}>
-          <LazyMcpSettingsSection />
-        </Suspense>}
-        {!behavior.runtimeCapabilities.mobile && category === "codex" && <Suspense fallback={<CategoryLoading category="codex" />}>
-          <LazyCodexSuiteSettings />
+        {desktop && activeCategory === "ai" && <Suspense fallback={<CategoryLoading category="codex" />}>
+          <LazyCodexSuiteSettings revealVps={revealVps} onVpsRevealed={onVpsRevealed} />
         </Suspense>}
         {visited.has("index") && <Suspense fallback={<CategoryLoading category="index" />}>
           <LazyStorageSyncSettingsSection
             {...storageSync}
             advancedSettings={<LazyIndexMaintenanceSettingsSection {...indexMaintenance} />}
+            desktopSettings={desktop ? {
+              cleanup: blocked => <LazyIndexMaintenanceSettingsSection {...indexMaintenance} inset="cleanup" blocked={blocked} />,
+              diagnostics: <LazyIndexMaintenanceSettingsSection {...indexMaintenance} inset="diagnostics" />,
+              policy: <LazyIndexMaintenanceSettingsSection {...indexMaintenance} inset="policy" />,
+              onOpenCraftBackups: onOpenDesktopCategory && (() => { setRevealCraftBackup(true); onOpenDesktopCategory("libraries"); }),
+            } : undefined}
           />
+        </Suspense>}
+        {visited.has("logs") && syncLogs && <Suspense fallback={<CategoryLoading category="logs" />}>
+          <LazySyncActivityLogsSection {...syncLogs} />
         </Suspense>}
       </div>
       {visited.has("libraries") && (!mobilePage || mobileLibrary?.kind === "connect") && <Suspense fallback={<CategoryLoading category="libraries" />}>

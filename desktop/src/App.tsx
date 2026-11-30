@@ -76,6 +76,7 @@ import { buildSearchSuggestions, searchSyntaxHints, type SearchSuggestion } from
 import { type SmartCollection } from "./SmartCollections";
 import type { LibrarySummary, SearchResult } from "./SearchTypes";
 import { resolveTagColor } from "./TagProperties";
+import { requestOpenReadingOperations } from "./ReadingCopyIssues";
 import type { SettingsContentProps } from "./SettingsContent";
 import type { SettingsCategory } from "./SettingsDialog";
 import type { WorkspaceProps } from "./Workspace";
@@ -159,6 +160,7 @@ function AppContent() {
   const [showConnection, setShowConnection] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [commandPaletteMode, setCommandPaletteMode] = useState<CommandPaletteMode>("commands");
+  const [settingsCloudStatusTone, setSettingsCloudStatusTone] = useState<"ok" | "warn" | "idle">("idle");
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>("libraries");
   const { query, setQuery, selectedLibraryIds, selectedLibraryIdSet, activeSpaces, currentSpaceIds, currentStatusSpaceArg, folders, folderId, setFolderId, dateFilter, setDateFilter, sourceFilters, setSourceFilters, searchScope, setSearchScope, desktopSidebarEnabled, changeDesktopSidebarSetting, smartCollections, currentSpaceName, selectedFolder, activeSmartCollectionId, filterSummary, activeFilterCount, effectiveSpaceIds, effectiveFolderId, toggleLibrarySelection, selectLibraries, removeLibrarySelection, selectOnlyLibrary, selectAllLibraries, toggleAllLibraries, addSmartCollection, applySmartCollectionFilters, renameSmartCollection, deleteSmartCollection } = useSearchWorkspaceState({ spaces, ready, registryAvailable: !registryError, showOperationStatus });
 
@@ -1141,6 +1143,14 @@ useEffect(() => {
     selectDesktopSidebarView("libraries");
   }, [selectDesktopSidebarView, setLibraryPosition]);
 
+  const openLibraryLocation = useCallback((libraryId: string, folderId: string, documentId?: string, previewResult?: SearchResult) => {
+    setFlashcardsStandaloneOpen(false);
+    setLibraryPosition({ libraryId, folderId, documentId });
+    if (previewResult) previewLibraryResult(previewResult);
+    else setLibraryPreview(undefined);
+    selectDesktopSidebarView("libraries");
+  }, [previewLibraryResult, selectDesktopSidebarView, setLibraryPosition, setLibraryPreview]);
+
   const openPinnedResult = useCallback((result: SearchResult) => {
     rememberViewedResult(result);
     pushPreviewHistory(result);
@@ -1524,6 +1534,40 @@ useEffect(() => {
       connect,
       saveCraftApiConnection,
     },
+    syncLogs: {
+      indexStatus,
+      spaces,
+      syncing,
+      statusSpaceId: currentStatusSpaceArg,
+      versionLabel: "v85",
+      indexJobTypeLabel,
+      refreshIndex,
+      refreshStatus,
+      retryFailedJobs,
+      dismissFailedJobs,
+      retryingFailedJobs,
+      dismissingFailedJobs,
+      onSyncLibrary: (libraryId: string) => libraryManagement.act(libraryId, "sync"),
+      onLocateFailedDocument: (libraryId: string, item) => {
+        if (item.documentId) {
+          openLibraryLocation(libraryId, "", item.documentId);
+          return;
+        }
+        if (item.parentTitle) {
+          setFlashcardsStandaloneOpen(false);
+          selectOnlyLibrary(libraryId);
+          setQuery(item.parentTitle);
+          selectDesktopSidebarView("home");
+        }
+      },
+      onOpenReadingOperations: (detail) => {
+        setFlashcardsStandaloneOpen(false);
+        requestOpenReadingOperations(detail ?? {});
+        selectDesktopSidebarView("collections");
+      },
+      onJumpCategory: openSettingsCategory,
+      onCloseSettings: () => setShowConnection(false),
+    },
   };
   const AppLayout = isMobileLayout ? MobileAppLayout : DesktopAppLayout;
   const savedMobileCapture = (record: QuickJournalSaved) => {
@@ -1769,13 +1813,18 @@ useEffect(() => {
           mobilePage={mobileSettingsPage}
           mobileLibraryTitle={mobileSettingsLibraryId === null ? undefined : spaces.find(space => space.id === mobileSettingsLibraryId)?.name}
           onOpenMobilePage={openMobileSettingsPage}
+          appIcon={appSettings.appIcon}
+          appVersion="v0.16.396"
+          librariesHasIssue={Boolean(indexStatus && (indexStatus.failedJobs > 0 || indexStatus.libraryHealth.some((h) => h.consecutiveFailures >= 3)))}
+          cloudStatusTone={settingsCloudStatusTone}
+          logsIssueCount={indexStatus?.failedJobs ?? 0}
           canClose={!iconCrop}
           externalModalOpen={Boolean(iconCrop)}
           category={settingsContentProps.category}
           onCategoryChange={setSettingsCategory}
           onClose={isMobileLayout ? backMobileSettingsPage : () => setShowConnection(false)}
         >
-          <LazySettingsContent {...settingsContentProps} />
+          <LazySettingsContent {...settingsContentProps} onOpenDesktopCategory={openSettingsCategory} onCloudStatusTone={setSettingsCloudStatusTone} />
           {iconCrop && <LibraryIconCrop source={iconCrop.source} name={iconCrop.space.name} onCancel={()=>setIconCrop(null)} onSave={iconSvg => commitLibraryIcon(iconCrop.space, iconSvg)}/>}
         </LazySettingsDialog>
       </Suspense>

@@ -12,7 +12,9 @@ type BackupOperation = { id: string; cancelled: boolean; nativeRunning: boolean 
 const cancelledMessage = "BACKUP_CANCELLED:本次操作已停止；已经完成的本机备份仍会保留。";
 const newOperation = (): BackupOperation => ({ id: crypto.randomUUID(), cancelled: false, nativeRunning: false });
 
-export function FlashcardBackup({ disabled, onRestored }: { disabled: boolean; onRestored: () => Promise<void> }) {
+type FlashcardBackupProps = { disabled: boolean; onBusyChange?: (busy: boolean) => void } &
+  ({ exportOnly: true; onRestored?: never } | { exportOnly?: false; onRestored: () => Promise<void> });
+export function FlashcardBackup({ disabled, onRestored, exportOnly = false, onBusyChange }: FlashcardBackupProps) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -87,8 +89,10 @@ export function FlashcardBackup({ disabled, onRestored }: { disabled: boolean; o
     setNotice(android ? "本机备份已完成，请在系统对话框中完成另存。" : "完整备份已导出并通过校验。");
   };
   const locked = disabled || Boolean(busy);
-  return <section className="flashcards-sync-status-card" aria-label="闪卡备份与恢复">
-    <div className="flashcards-sync-section-heading"><strong><History size={16} /> 备份与恢复</strong></div>
+  useEffect(() => { onBusyChange?.(Boolean(busy)); }, [onBusyChange, busy]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
+  return <section className="flashcards-sync-status-card" aria-label={exportOnly ? "闪卡备份" : "闪卡备份与恢复"}>
+    <div className="flashcards-sync-section-heading"><strong><History size={16} /> {exportOnly ? "闪卡备份" : "备份与恢复"}</strong></div>
     <p>将卡片、收件箱、附件、完整复习历史和算法参数保存为独立文件。备份不包含云端密码。</p>
     <div className="flashcards-sync-actions">
       <button disabled={locked} onClick={() => void run("正在生成完整备份…", async operation => {
@@ -96,14 +100,14 @@ export function FlashcardBackup({ disabled, onRestored }: { disabled: boolean; o
         await exportFile(backup, operation);
         if (!operation.cancelled && mounted.current) await refresh(operation).catch(e => { checkpoint(operation); setError(`备份已生成；历史记录暂时无法读取：${String(e)}`); });
       })}><Download size={16} />备份到文件</button>
-      <button disabled={locked} onClick={() => void run("正在校验备份…", async operation => {
+      {!exportOnly && <button disabled={locked} onClick={() => void run("正在校验备份…", async operation => {
         const path = await open({ multiple: false, directory: false, filters: [{ name: "Hub 闪卡备份", extensions: ["hubfc"] }] });
         checkpoint(operation);
         if (!path) return;
         const inspected = await call<Backup>(operation, "inspect_flashcard_backup", { path });
         checkpoint(operation); setPreview(inspected);
         await refresh(operation);
-      })}><Upload size={16} />从文件恢复</button>
+      })}><Upload size={16} />从文件恢复</button>}
     </div>
     {busy && <div><p role="status"><LoaderCircle className="spin" size={16} />{cancelling ? "正在停止操作…如果系统文件对话框仍打开，请关闭它。" : busy}</p>
       <button disabled={cancelling} onClick={() => {
@@ -127,7 +131,7 @@ export function FlashcardBackup({ disabled, onRestored }: { disabled: boolean; o
           if (!mounted.current) return;
           setPreview(null);
           setNotice("恢复已完成；恢复前备份已保留在本机。");
-          await onRestored();
+          await onRestored?.();
           if (!operation.cancelled) { checkpoint(operation); await refresh(operation); }
         })}>确认恢复</button>
       </div>
@@ -137,7 +141,7 @@ export function FlashcardBackup({ disabled, onRestored }: { disabled: boolean; o
       {history.length === 0 ? <p>尚无备份。</p> : history.map(item => <div key={item.path}>
         <p>{item.path.split(/[\\/]/).pop()?.startsWith("before-restore-") ? "恢复前备份 · " : "备份 · "}{new Date(item.createdAt * 1000).toLocaleString()} · {item.cards} 卡 · {(item.bytes / 1048576).toFixed(1)} MB</p>
         {item.externalLinks > 0 && <p>{item.externalLinks} 个外部链接未下载，仅保留地址。</p>}
-        <div className="flashcards-sync-actions"><button disabled={locked} onClick={() => void run("正在导出备份…", operation => exportFile(item, operation))}>另存为</button><button disabled={locked} onClick={() => { setPreview(item); setError(""); setNotice(""); }}>恢复此备份</button></div>
+        <div className="flashcards-sync-actions"><button disabled={locked} onClick={() => void run("正在导出备份…", operation => exportFile(item, operation))}>另存为</button>{!exportOnly && <button disabled={locked} onClick={() => { setPreview(item); setError(""); setNotice(""); }}>恢复此备份</button>}</div>
       </div>)}
       {historyIssues.map(item => <p key={item.path} role="alert">{item.path.split(/[\\/]/).pop()}：无法使用此备份（{item.error}）。其他完整备份仍可导出和恢复，原文件已保留。</p>)}
     </details>

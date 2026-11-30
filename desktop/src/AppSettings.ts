@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { DEFAULT_APP_ICON, normalizeAppIcon, type AppIconId } from "./AppIcons";
 
 export type CraftOpenMode = "bridge" | "web" | "client";
 export type TaskStatusStyle = "filled" | "outline";
@@ -12,6 +13,7 @@ export type AppSettings = {
   listTitleBold: boolean;
   previewTitleBold: boolean;
   taskStatusStyle: TaskStatusStyle;
+  appIcon: AppIconId;
   imageOcrEnabled: boolean;
   pdfEnabled: boolean;
   pdfOcrEnabled: boolean;
@@ -42,6 +44,7 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
   listTitleBold: true,
   previewTitleBold: true,
   taskStatusStyle: "filled",
+  appIcon: DEFAULT_APP_ICON,
   imageOcrEnabled: true,
   pdfEnabled: true,
   pdfOcrEnabled: true,
@@ -109,6 +112,7 @@ export function normalizeAppSettings(value: unknown): AppSettings {
     listTitleBold: booleanOr(source.listTitleBold, defaults.listTitleBold),
     previewTitleBold: booleanOr(source.previewTitleBold, defaults.previewTitleBold),
     taskStatusStyle: source.taskStatusStyle === "outline" ? "outline" : "filled",
+    appIcon: normalizeAppIcon(source.appIcon),
     imageOcrEnabled: booleanOr(source.imageOcrEnabled, defaults.imageOcrEnabled),
     pdfEnabled: booleanOr(source.pdfEnabled, defaults.pdfEnabled),
     pdfOcrEnabled: booleanOr(source.pdfOcrEnabled, defaults.pdfOcrEnabled),

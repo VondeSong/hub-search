@@ -1,0 +1,147 @@
+/* Settings Sidebar Dots, Badges, Footer & Activity Logs Section */
+.settings-nav-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.settings-nav-dot.is-ok {
+  background: #16a34a;
+}
+.settings-nav-dot.is-warn {
+  background: #d97706;
+}
+.settings-nav-count {
+  margin-left: auto;
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(217, 119, 6, 0.15);
+  color: #92400e;
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.settings-sidebar-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.settings-sidebar-saved {
+  font-size: 10.5px;
+  opacity: 0.72;
+}
+
+.sync-logs-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sync-logs-status-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 11px;
+  border: 0.5px solid rgba(15, 23, 42, 0.09);
+  background: #ffffff;
+  font-size: 12px;
+  color: #52525b;
+}
+.sync-logs-strip-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sync-logs-strip-item strong {
+  color: #18181b;
+  font-weight: 600;
+}
+.sync-logs-sep {
+  color: rgba(15, 23, 42, 0.18);
+}
+.sync-logs-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #2563eb;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.sync-logs-link:hover {
+  text-decoration: underline;
+}
+.sync-logs-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sync-logs-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.05);
+  border: 0.5px solid rgba(15, 23, 42, 0.07);
+}
+.sync-logs-seg button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: #52525b;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.sync-logs-seg button.active {
+  background: #ffffff;
+  color: #18181b;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+.sync-logs-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sync-logs-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sync-logs-clean-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 0.5px solid rgba(15, 23, 42, 0.08);
+  background: #ffffff;
+  color: #52525b;
+  font-size: 12px;
+}
+.sync-logs-clean-card svg {
+  color: #16a34a;
+  flex-shrink: 0;
+}
+
+html[data-runtime-platform="android"] .index-details-popover.sync-health-popover {
+  width: calc(100vw - 16px);
+  height: min(74vh, 560px);
+}

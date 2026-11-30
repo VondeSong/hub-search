@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { runtimeCapabilities } from "./RuntimePlatform";
+import { SettingsRow } from "./SettingsInset";
 import "./ReadingAttachments.css";
 
 export type CloudMaintenancePlan = {
@@ -24,13 +25,15 @@ const moduleNames: Record<string, string> = { flashcards: "闪卡", webdavSnapsh
 const size = (bytes: number) => `${(bytes / 1048576).toFixed(1)} MB`;
 const progress = (plan: CloudMaintenancePlan) => [plan.state, plan.phase, plan.read, plan.checkpoints, plan.verified, plan.deleted].join(":");
 
-export function CloudMaintenance({ blocked = false, onBusyChange }: { blocked?: boolean; onBusyChange?: (busy: boolean) => void }) {
+export function CloudMaintenance({ blocked = false, onBusyChange, inset = false }: { blocked?: boolean; onBusyChange?: (busy: boolean) => void; inset?: boolean }) {
   const [status, setStatus] = useState<CloudMaintenanceStatus | null>(null);
   const [plan, setPlan] = useState<CloudMaintenancePlan | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [confirmed, setConfirmed] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const running = useRef(false), mounted = useRef(true), generation = useRef(0);
   const readStatus = async (id = generation.current) => {
     const next = await invoke<CloudMaintenanceStatus>("get_cloud_maintenance_status");
@@ -101,10 +104,9 @@ export function CloudMaintenance({ blocked = false, onBusyChange }: { blocked?: 
     if (mounted.current && generation.current === id) { setStatus(next); setPlan(next.plan); setConfirmed(false); setNotice("本机维护暂存已释放；云记录、阅读内容和附件文件均保留。继续维护需重新预览。"); }
   }, true);
   const locked = blocked || Boolean(busy) || !status?.supported;
-  return <section className="cloud-sync-card reading-attachments reading-recovery" aria-label="云端设备与维护">
-    <h3>云端设备与维护</h3>
+  const messages = <>{busy && <p role="status">{busy}</p>}{error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}</>;
+  const devices = <>
     <p>设备记录表示上次成功同步或主动确认，不是在线状态。旧版本设备可能尚未登记；长期离线设备应先从云端恢复并合并本机改动。</p>
-    {busy && <p role="status">{busy}</p>}{error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     <button disabled={locked} onClick={refreshDevices}>刷新设备记录</button>
     <ul>{status?.devices.map(device => <li key={device.device}><div><strong>{device.local ? `本机 · ${device.label}` : device.label}</strong>
       <small>{device.retired ? "已标记退休" : "参与同步"}{device.lastSeenAt ? ` · 上次记录 ${new Date(device.lastSeenAt * 1000).toLocaleString()}` : " · 尚无云端活动记录"}</small>
@@ -112,6 +114,8 @@ export function CloudMaintenance({ blocked = false, onBusyChange }: { blocked?: 
       {device.confirmedCheckpoint && <small>此设备已有检查点确认记录；不代表后续更新已同步。</small>}
     </div>{runtimeCapabilities.desktop && !device.local && <button disabled={locked} onClick={() => retired(device.device, !device.retired)}>{device.retired ? "重新纳入设备记录" : "标记退休"}</button>}</li>)}</ul>
     <p>退休标记只管理设备记录与确认范围，不会删除本机内容或撤销云服务密钥；失去设备时仍需在云服务管理授权。</p>
+  </>;
+  const tools = <>
     <details><summary>本机维护暂存</summary><p>遇到暂存上限或不再继续旧批次时，可释放所有本机维护暂存。旧批次不能续跑，重新预览会再次读取云记录。此操作不清理云端、阅读内容或附件文件。</p><button disabled={Boolean(busy)} onClick={release}>释放本机维护暂存</button></details>
     <details><summary>从云端恢复同步记录</summary>
       <p>先读取并核验当前云端范围，再合并到本机，保留本机未同步修改。不覆盖数据库文件，不重新执行来源或资料库保存操作；附件文件继续由按需下载和离线入口获取。</p>
@@ -134,5 +138,21 @@ export function CloudMaintenance({ blocked = false, onBusyChange }: { blocked?: 
       </div>}
       {plan.phase === "done" && !plan.objects && <p>当前没有需要读取的云记录。</p>}
     </div>}
+  </>;
+  if (inset) return <>
+    <SettingsRow title={status?.supported ? `参与同步的设备（${status.devices.filter(device => !device.retired).length} 台）` : "参与同步的设备"}
+      detail="查看最近同步时间，管理不再使用的旧设备">
+      <button type="button" className="settings-inset-pill" aria-expanded={devicesOpen} onClick={() => setDevicesOpen(value => !value)}>{devicesOpen ? "收起" : "管理设备"}</button>
+    </SettingsRow>
+    {devicesOpen && <div className="settings-inset-drawer reading-attachments reading-recovery">{devices}</div>}
+    <SettingsRow title="同步修复与云端整理" detail="长期离线补齐记录，或整理已被覆盖的云端历史">
+      <button type="button" className="settings-inset-pill" aria-expanded={toolsOpen} onClick={() => setToolsOpen(value => !value)}>{toolsOpen ? "收起" : "展开工具"}</button>
+    </SettingsRow>
+    {toolsOpen && <div className="settings-inset-drawer reading-attachments reading-recovery">{tools}</div>}
+    <div className="cloud-sync-notice cloud-inset-notice" aria-live="polite">{messages}</div>
+  </>;
+  return <section className="cloud-sync-card reading-attachments reading-recovery" aria-label="云端设备与维护">
+    <h3>云端设备与维护</h3>
+    {messages}{devices}{tools}
   </section>;
 }

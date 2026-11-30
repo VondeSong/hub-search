@@ -290,3 +290,37 @@ it("preserves an unsaved connection form across navigation", async () => {
     )!.value,
   ).toBe("draft-bucket");
 });
+
+it("shows saved desktop sync state and keeps partially applied presets visible as custom", async () => {
+  const read = invoke.getMockImplementation()!;
+  let failed = true;
+  invoke.mockImplementation(async (command, args) => {
+    if (failed && command === "update_cloud_attachment_policy" && args.module === "reading") throw Error("阅读策略保存失败");
+    return read(command, args);
+  });
+  await act(async () => root.render(<CloudSyncSettingsSection desktop />));
+  expect(host.textContent).toContain("existing · cn-hangzhou · hub");
+  expect(host.querySelector('[role="switch"][aria-label="同步速记"]')?.getAttribute("aria-checked")).toBe("true");
+  const priorReading = structuredClone(transfers.reading);
+  await click("平衡");
+  expect(transfers.flashcards.upload.maxMb).toBe(50);
+  expect(transfers.quick.download.maxMb).toBe(15);
+  expect(transfers.reading).toEqual(priorReading);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("阅读策略保存失败");
+  expect([...host.querySelectorAll('[aria-pressed="true"]')].some(button => button.textContent === "自定义")).toBe(true);
+  failed = false;
+  await click("平衡");
+  expect(transfers.reading.upload.maxMb).toBe(30);
+  expect([...host.querySelectorAll('[aria-pressed="true"]')].some(button => button.textContent === "平衡")).toBe(true);
+});
+
+it("shows that the desktop sync action is busy while reading sync is running", async () => {
+  const read = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (command, args) => command === "get_reading_sync_status"
+    ? { supported: true, running: true, lastError: "", report: null }
+    : read(command, args));
+  await act(async () => root.render(<CloudSyncSettingsSection desktop />));
+  const button = [...host.querySelectorAll("button")].find(button => button.textContent === "同步中…");
+  expect(button?.disabled).toBe(true);
+  expect(button?.querySelector(".spin")).not.toBeNull();
+});
