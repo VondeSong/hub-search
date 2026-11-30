@@ -154,7 +154,7 @@
 .agent-body .agent-memory-proposal .agent-memory-actions > .agent-memory-primary:hover:not(:disabled) { background:var(--hub-text-primary); color:var(--hub-content-surface); border-color:var(--hub-text-primary); }
 
 .agent-panel .agent-composer .agent-memory-toolbar {
-  display:inline-flex; align-items:center; flex:0 1 auto; min-width:28px; height:28px; padding:0 8px; gap:6px;
+  display:inline-flex; align-items:center; flex:0 1 auto; min-width:28px; height:28px; min-height:28px; padding:0 8px; gap:6px;
   border:0; border-radius:8px; background:transparent; color:var(--agent-chat-secondary); font:500 12px/1.5 var(--agent-chat-font);
 }
 .agent-panel .agent-memory-toolbar:hover { background:var(--agent-chat-hover); color:var(--agent-chat-ink); }

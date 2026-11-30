@@ -891,6 +891,9 @@ html:not([data-runtime-platform="android"]) .agent-panel .agent-question textare
 html:not([data-runtime-platform="android"]) .agent-panel .agent-composer :is(.agent-add-menu > summary,.agent-skill-shortcut,.agent-memory-trigger) {
   height: 28px; min-height: 28px;
 }
+html:not([data-runtime-platform="android"]) .agent-panel .agent-composer .agent-add-menu > summary {
+  width: 28px; padding-inline: 0;
+}
 .agent-panel .agent-composer .agent-memory-trigger > span { font-size: inherit; }
 .agent-panel .agent-composer .agent-memory-trigger > svg { width: 14px; height: 14px; }
 .agent-panel .agent-model-controls img.agent-model-brand { flex: none; width: 14px; height: 14px; border-radius: 3px; }
