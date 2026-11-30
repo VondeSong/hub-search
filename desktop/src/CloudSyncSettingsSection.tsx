@@ -82,16 +82,19 @@ export function CloudSyncSettingsSection({
   desktop = false,
   onOpenVps,
   onOpenLogs,
+  onOpenData,
+  onOpenSources,
   onStatusTone,
 }: {
   active?: boolean;
   desktop?: boolean;
   onOpenVps?: () => void;
   onOpenLogs?: () => void;
+  onOpenData?: () => void;
+  onOpenSources?: () => void;
   onStatusTone?: (tone: "ok" | "warn" | "idle") => void;
 } = {}) {
   const [cleanupOpen, setCleanupOpen] = useState(false);
-  const [cacheVisited, setCacheVisited] = useState(false);
   const [cleanupRequest, setCleanupRequest] = useState(0);
   const [quickLocationOpen, setQuickLocationOpen] = useState(false);
   const [page, setPage] = useState<
@@ -122,10 +125,10 @@ export function CloudSyncSettingsSection({
   const sectionRef = useRef<HTMLElement>(null);
   const handledCleanupRequest = useRef(0);
   useEffect(() => {
-    if (!active || !policy) return;
+    if (desktop || !active || !policy) return;
     const openCleanup = () => {
       if (consumeCloudSyncSettingsSection() !== "dida-cleanup") return;
-      if (!desktop) setPage("preferences");
+      setPage("preferences");
       setCleanupOpen(true);
       setCleanupRequest(value => value + 1);
     };
@@ -134,7 +137,7 @@ export function CloudSyncSettingsSection({
     return () => window.removeEventListener("hub:open-cloud-sync-settings", openCleanup);
   }, [active, Boolean(policy), desktop]);
   useEffect(() => {
-    if (active && cleanupOpen && cleanupRequest !== handledCleanupRequest.current && (desktop || page === "preferences")) {
+    if (!desktop && active && cleanupOpen && cleanupRequest !== handledCleanupRequest.current && page === "preferences") {
       handledCleanupRequest.current = cleanupRequest;
       const target = sectionRef.current?.querySelector<HTMLElement>(
         "#dida-reading-cleanup-settings",
@@ -476,14 +479,10 @@ export function CloudSyncSettingsSection({
       </SettingsGroup>
       <SettingsGroup title="设备与维护">
         <CloudMaintenance inset blocked={locked || !policy?.enabled || !connection?.configured} onBusyChange={setMaintenanceBusy} />
-        <details className="cloud-inset-details" onToggle={event => { if (event.currentTarget.open) setCacheVisited(true); }}>
-          <summary>管理本机附件缓存与固定离线</summary>
-          {cacheVisited && <div className="settings-inset-drawer"><ReadingCacheSettings blocked={locked} /></div>}
-        </details>
-        <details className="cloud-inset-details" open={cleanupOpen} onToggle={event => setCleanupOpen(event.currentTarget.open)}>
-          <summary>来源采集与清理</summary>
-          <div className="settings-inset-drawer"><ReadingSourceCleanupSettings blocked={locked || !policy?.enabled || !policy?.reading} /></div>
-        </details>
+        {(onOpenData || onOpenSources) && <div className="cloud-inset-related" aria-label="相关设置">
+          {onOpenData && <button type="button" className="settings-inset-link" onClick={onOpenData}>本机阅读缓存</button>}
+          {onOpenSources && <button type="button" className="settings-inset-link" onClick={onOpenSources}>滴答来源清理</button>}
+        </div>}
       </SettingsGroup>
     </section>;
   }

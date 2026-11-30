@@ -101,3 +101,25 @@ it("can release local maintenance scratch while cloud transfers are paused witho
   expect(host.textContent).toContain("云记录、阅读内容和附件文件均保留");
   expect(button("准备并核验检查点")).toBeUndefined();
 });
+
+it("keeps desktop details collapsed until requested and confirms releasing local scratch separately", async () => {
+  const stored = { ...scope, stagedBytes: 2 * 1048576, modules: [{ module: "reading", objects: 4, read: 0, checkpoints: 0, verified: 0 }] };
+  invoke.mockResolvedValue({ ...status, plan: stored });
+  await act(async () => root.render(<CloudMaintenance inset />));
+  expect(host.querySelector<HTMLElement>("#cloud-maintenance-tools")!.hidden).toBe(true);
+  await click("展开工具");
+  expect(host.querySelector('[aria-label="历史清理范围"]')).toBeNull();
+  await click("查看整理进度");
+  expect(host.querySelector("details")?.open).toBe(false);
+  expect(host.querySelector("summary")?.textContent).toBe("查看分项记录");
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual(["get_cloud_maintenance_status"]);
+  await click("释放本机维护暂存");
+  expect(host.querySelector('[aria-label="释放暂存确认"]')?.textContent).toContain("旧批次无法续跑");
+  await click("取消");
+  expect(invoke).not.toHaveBeenCalledWith("release_cloud_maintenance");
+  await click("释放本机维护暂存");
+  invoke.mockResolvedValue({ ...status, plan: { ...stored, phase: "released", stagedBytes: 0 } });
+  await click("确认释放");
+  expect(host.querySelector('[aria-label="释放暂存确认"]')).toBeNull();
+  expect(invoke).toHaveBeenLastCalledWith("release_cloud_maintenance");
+});

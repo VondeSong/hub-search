@@ -16,8 +16,9 @@ export function AttachmentDetails({s,set,notice,locked}:Props){
 }
 export function CacheDetails({s,set,notice,locked}:Props){
  const [preview,show]=useState(false);
- const unpin=(key:'pinA'|'pinB')=>set(p=>({...p,[key]:false,pinnedMb:Math.max(0,p.pinnedMb-16)}));
- return <><p>当前页面管理阅读附件缓存，不代表整个 Hub 数据目录。</p><label className="cs-setting"><span><strong>阅读附件缓存上限（MB）</strong><small>达到上限后停止新下载，已有文件保留。</small></span><input type="number" min={100} max={10240} aria-label="本机缓存上限" value={s.cacheMb} disabled={locked} onChange={e=>{const n=Number(e.target.value);if(Number.isSafeInteger(n)&&n>=100&&n<=10240)set({...s,cacheMb:n});}}/></label><p>示例占用 {s.cacheUsed} MB · 固定离线 {s.pinnedMb} MB。</p><details className="cs-details"><summary>固定离线附件</summary>{([['pinA','接线手册.pdf'],['pinB','装配参考.pdf']] as const).map(([key,name])=><div className="cs-device" key={key}><div><strong>{name}</strong><small>16 MB · {s[key]?'固定离线':'已取消保留，缓存仍在'}</small></div><button className="cs-secondary" disabled={locked||!s[key]} onClick={()=>unpin(key)}>取消保留 {name}</button></div>)}<p>待上传原件、未登记文件与临时文件不在清理范围，不能按总占用量直接删除。</p></details><button className="cs-secondary" disabled={locked} onClick={()=>show(true)}>预览缓存清理</button>{preview&&<div className="cs-restore-preview"><strong>可清理 {Math.max(0,s.cacheUsed-s.pinnedMb)} MB（示例）</strong><p>保留固定离线附件、正文、原件与云副本。逐项取消固定离线后，可重新预览。</p><button className="cs-secondary" disabled={locked} onClick={()=>{set({...s,cacheUsed:s.pinnedMb,downloaded:{...s.downloaded,reading:[]}});show(false);notice('示例缓存已清理，原件、固定离线与云端副本保留。');}}>清理示例缓存</button><button className="cs-link" onClick={()=>show(false)}>取消</button></div>}</>;
+ const removableMb=Math.max(0,s.cacheUsed-s.pinnedMb);
+ const unpin=(key:'pinA'|'pinB')=>{show(false);set(p=>({...p,[key]:false,pinnedMb:Math.max(0,p.pinnedMb-16)}));};
+ return <><p>当前页面管理阅读附件缓存，不代表整个 Hub 数据目录。</p><label className="cs-setting"><span><strong>阅读附件缓存上限（MB）</strong><small>达到上限后停止新下载，已有文件保留。</small></span><input type="number" min={100} max={10240} aria-label="本机缓存上限" value={s.cacheMb} disabled={locked} onChange={e=>{const n=Number(e.target.value);if(Number.isSafeInteger(n)&&n>=100&&n<=10240)set({...s,cacheMb:n});}}/></label><p>示例占用 {s.cacheUsed} MB · 固定离线 {s.pinnedMb} MB。</p><details className="cs-details"><summary>固定离线附件</summary>{([['pinA','接线手册.pdf'],['pinB','装配参考.pdf']] as const).map(([key,name])=><div className="cs-device" key={key}><div><strong>{name}</strong><small>16 MB · {s[key]?'固定离线':'已取消保留，缓存仍在'}</small></div><button className="cs-secondary" disabled={locked||!s[key]} onClick={()=>unpin(key)}>取消保留 {name}</button></div>)}<p>待上传原件、未登记文件与临时文件不在清理范围，不能按总占用量直接删除。</p></details><button className="cs-secondary" disabled={locked} aria-expanded={preview} onClick={()=>show(true)}>预览清理</button>{preview&&<div className="cs-restore-preview"><strong>可清理 {removableMb} MB · 固定离线 {s.pinnedMb} MB</strong><p>仅影响本设备。固定离线附件、正文、原件及云端副本均保留。</p><button className="cs-primary cs-confirm-action" disabled={locked||!removableMb} onClick={()=>{set({...s,cacheUsed:s.pinnedMb,downloaded:{...s.downloaded,reading:[]}});show(false);notice('示例缓存已清理，原件、固定离线与云端副本保留。');}}>清理示例缓存</button><button className="cs-link" onClick={()=>show(false)}>取消</button></div>}</>;
 }
 export function BackupDetails({s,set,notice,locked}:Props){
  const [kind,select]=useState('Hub 数据备份'),[preview,show]=useState(false),[checked,check]=useState(false);
@@ -26,7 +27,91 @@ export function BackupDetails({s,set,notice,locked}:Props){
 export function DeviceDetails({s,set,notice,locked}:Props){
  return <><p>上次活动不等于在线或全部同步完成。</p><button className="cs-secondary" disabled={locked||!s.connected||!s.enabled||!s.online||!s.credential} onClick={()=>{set({...s,deviceSeen:new Date().toLocaleTimeString('zh-CN')});notice('示例设备记录已刷新。');}}>刷新设备记录</button><div className="cs-device"><div><strong>电脑 · 本设备</strong><small>{s.deviceConfirmed?'已确认恢复范围；不代表后续全部更新已同步':'尚无本轮恢复确认'}</small></div></div><div className="cs-device"><div><strong>手机 · Android（示例）</strong><small>{s.retired?'已标记停用':`上次已知活动：${s.deviceSeen} · 长期离线示例，使用前需重新核对`}</small></div><button className="cs-secondary" disabled={locked} onClick={()=>set({...s,retired:!s.retired})}>{s.retired?'重新纳入':'标记停用'}</button></div><p>停用只影响设备记录与确认范围，不撤销密钥，不删除内容。</p></>;
 }
-export function RepairDetails({s,set,notice,locked,kind}:Props&{kind:'restore'|'history'}){
- const key=kind==='restore'?'restoreStep':'historyStep',step=s[key],allowed=!locked&&s.connected&&s.online&&s.enabled&&s.credential&&s.error!=='auth';
- return <><p>范围：闪卡、阅读与附件清单，速记未包含。本机待上传内容保留；暂停或失败后可继续，不代表真正完成。</p><button className="cs-secondary" disabled={!allowed} onClick={()=>set({...s,[key]:1,repairPaused:false,repairFailed:false})}>预览{kind==='restore'?'恢复':'历史清理'}范围</button>{step>0&&<div className="cs-restore-preview"><strong>示例进度：{step===1?'已读取 16 / 32 项':step===2?'32 项已检查，等待最后确认':'本轮已完成'}</strong>{step<3&&<><p>{s.repairPaused?'已暂停，进度保留':s.repairFailed?'附件清单读回失败，已完成部分保留':'进度保存在当前浏览器，可离开页面后继续。'}</p><div className="cs-actions"><button className="cs-secondary" disabled={!allowed} onClick={()=>set({...s,repairPaused:!s.repairPaused})}>{s.repairPaused?'恢复本轮':'暂停本轮'}</button><button className="cs-secondary" disabled={!allowed} onClick={()=>set({...s,repairFailed:true})}>模拟部分失败</button><button className="cs-secondary" disabled={!allowed||s.repairPaused} onClick={()=>{if(s.repairFailed){set({...s,repairFailed:false});return;}if(step===1){set({...s,[key]:2});return;}set({...s,[key]:3,deviceConfirmed:kind==='restore'?true:s.deviceConfirmed,historyClean:kind==='history'?true:s.historyClean});notice(kind==='restore'?'恢复演示完成，已确认本设备；原内容、未传修改与速记均未替换。':'已清理被核验副本覆盖的示例历史，附件、删除标记和新记录保留。');}}>{s.repairFailed?'重试失败部分':step===1?'继续检查剩余范围':kind==='restore'?'确认恢复演示':'确认清理演示历史'}</button></div></>}</div>}<p>这里所有进度均为模拟，不读取或清理真实云端。</p></>;
+export function MaintenanceDetails(props:Props){
+ const {s,set,notice,locked}=props;
+ const [showRelease,setShowRelease]=useState(false);
+ const resumable=(s.restoreStep>0&&s.restoreStep<3)||(s.historyStep>0&&s.historyStep<3);
+ function release(){
+   set(p=>({...p,restoreStep:p.restoreStep===3?3:0,historyStep:p.historyStep===3?3:0,repairFailed:false,repairPaused:false}));
+   setShowRelease(false);
+   notice('已释放示例维护暂存。下次维护须重新预览。');
+ }
+ return <div className="cs-maintenance">
+   <RepairDetails {...props} kind="restore"/>
+   <RepairDetails {...props} kind="history"/>
+   <div className="cs-device"><div><strong>本机维护暂存</strong><small>{resumable?'有可继续的示例批次':'无维护暂存'}</small></div>
+     <button className="cs-secondary" disabled={locked||!resumable} aria-expanded={showRelease} onClick={()=>setShowRelease(v=>!v)}>释放本机维护暂存</button>
+   </div>
+   {showRelease&&resumable&&<div className="cs-restore-preview" role="group" aria-label="释放暂存确认">
+     <p>旧批次将无法续跑。下次维护须重新读取云记录，云端记录、阅读内容与附件保留。</p>
+     <div className="cs-actions">
+       <button className="cs-secondary" onClick={()=>setShowRelease(false)}>取消</button>
+       <button className="cs-primary cs-confirm-action" disabled={locked} onClick={release}>确认释放</button>
+     </div>
+   </div>}
+ </div>;
+}
+
+function RepairDetails({s,set,notice,locked,kind}:Props&{kind:'restore'|'history'}){
+ const restore=kind==='restore';
+ const key=restore?'restoreStep':'historyStep';
+ const step=s[key],allowed=!locked&&s.connected&&s.online&&s.enabled&&s.credential&&s.error!=='auth';
+ const [expanded,expand]=useState(step>0&&step<3),[agreed,agree]=useState(false);
+ function open(){
+   if(!step||step===3)set(p=>({...p,[key]:1,repairPaused:false,repairFailed:false}));
+   expand(true);
+   agree(false);
+ }
+ function advance(){
+   if(s.repairFailed){set(p=>({...p,repairFailed:false}));return;}
+   if(step===1){set(p=>({...p,[key]:2}));return;}
+   set(p=>({...p,[key]:3,deviceConfirmed:restore||p.deviceConfirmed,historyClean:!restore||p.historyClean}));
+   notice(restore?'恢复演示完成，已确认本设备。':'已清理被检查点覆盖的示例旧记录。');
+ }
+ return <>
+   <div className="cs-device"><div><strong>{restore?'从云端补回同步记录':'整理云端历史'}</strong>
+     <small>{restore?'合并到本机，保留尚未同步的修改。':'仅清理已被检查点覆盖的旧记录。'}</small>
+   </div><button className="cs-secondary" disabled={!allowed} aria-expanded={expanded&&step>0} onClick={open}>{restore?'预览恢复范围':'预览历史清理范围'}</button></div>
+   {expanded&&step>0&&<div className="cs-restore-preview" role="group" aria-label={restore?'恢复范围':'历史清理范围'}>
+     <strong className="cs-maintenance-metric">{step===1?'已读取 16 / 32 项':step===2?'32 项已核验，等待确认':'本轮演示已完成'}</strong>
+     <p>{restore?'范围包含闪卡、阅读与附件清单，保留本机未同步修改。':'保留删除记录、复习事实、并发新增对象和附件。'}</p>
+     <details><summary>查看分项记录</summary><p className="cs-maintenance-metric">闪卡 8 项 · 阅读 12 项 · 附件清单 12 项</p></details>
+     {step<3&&<>
+       {(s.repairPaused||s.repairFailed)&&<p role="status">{s.repairPaused?'本轮已暂停，进度保留。':'附件清单读回失败，可以重试。'}</p>}
+       {!restore&&step===2&&<label className="cs-check"><input type="checkbox" checked={agreed} onChange={e=>agree(e.target.checked)}/>已确认设备状态，同意清理检查点已覆盖的历史</label>}
+       <div className="cs-actions">
+         <button className="cs-secondary" disabled={!allowed} onClick={()=>set(p=>({...p,repairPaused:!p.repairPaused}))}>{s.repairPaused?'继续本轮':'暂停本轮'}</button>
+         <button className="cs-secondary" disabled={!allowed} onClick={()=>set(p=>({...p,repairFailed:true}))}>模拟部分失败</button>
+         <button className={step===2?'cs-primary cs-confirm-action':'cs-secondary'} disabled={!allowed||s.repairPaused||!restore&&step===2&&!agreed&&!s.repairFailed} onClick={advance}>
+           {s.repairFailed?'重试失败部分':step===1?(restore?'检查恢复范围':'准备并核验检查点'):restore?'恢复并确认本设备':'清理已覆盖历史'}
+         </button>
+       </div>
+     </>}
+     <button className="cs-link" onClick={()=>{expand(false);agree(false);}}>收起预览</button>
+   </div>}
+ </>;
+}
+
+export function SourceCleanupDetails({s,set,notice,locked}:Props){
+ const [review,showReview]=useState(false);
+ const canEnable=!locked&&s.connected&&s.enabled&&s.modules.reading&&s.credential&&s.error!=='auth';
+ function save(enabled:boolean){
+   set(p=>({...p,cleanup:enabled}));
+   showReview(false);
+   notice(enabled?'已保存演示策略。':'已关闭演示策略，后续归档保留滴答原文。');
+ }
+ return <div className="cs-maintenance">
+   <div className="cs-device"><div><strong>归档后删除滴答原文</strong>
+     <small>{s.cleanup?'已开启 · 校验不完整时保留原文':'已关闭 · 原文保留在滴答'}</small>
+   </div><button className="cs-secondary" aria-expanded={review} disabled={locked||!s.cleanup&&!canEnable} onClick={()=>s.cleanup?save(false):showReview(true)}>{s.cleanup?'关闭':'设置删除策略'}</button></div>
+   {!canEnable&&!s.cleanup&&<p>需连接云空间并启用本设备的阅读云同步。</p>}
+   <details><summary>查看删除条件</summary><p>仅处理标有「稍后读」的滴答内容。需核验本机及云端的正文和全部附件、原设备恢复凭证，并在删除前复核滴答内容。任一项无法确认，原文继续保留。</p></details>
+   {review&&<div className="cs-restore-preview" role="group" aria-label="开启滴答原文自动删除">
+     <p>开启后，通过上述校验的滴答原文将被自动删除。此设置使用演示数据。</p>
+     <div className="cs-actions">
+       <button className="cs-secondary" onClick={()=>showReview(false)}>取消</button>
+       <button className="cs-primary cs-confirm-action" disabled={!canEnable} onClick={()=>save(true)}>开启自动删除</button>
+     </div>
+   </div>}
+ </div>;
 }

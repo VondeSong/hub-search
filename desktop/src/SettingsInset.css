@@ -180,6 +180,10 @@ html:not([data-runtime-platform="android"]) .settings-desktop-shell:is([data-cat
   background: rgba(245, 246, 248, .72);
 }
 .settings-inset-drawer[hidden] { display: none; }
+.settings-inset-disclosure { border-top: .5px solid var(--hub-hairline); color: var(--hub-text-secondary); }
+.settings-inset-disclosure > summary { cursor: pointer; padding: 9px 16px; }
+.settings-inset-disclosure > p { max-width: 68ch; margin: 0; padding: 0 16px 12px; line-height: 1.75; }
+.settings-inset-drawer > p { max-width: 68ch; }
 .settings-inset-status { margin: 0; padding: 8px 16px; color: var(--hub-text-secondary); }
 .settings-inset-status:empty { display: none; }
 .settings-inset-status[role="alert"] { color: #b64b46; }

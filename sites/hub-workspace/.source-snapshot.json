@@ -3,9 +3,9 @@
   "site": "workspace",
   "project_id": "appgprj_6aeffedbff408191858a4bbb6643e4f6",
   "site_url": "https://hub-workspace-von11.song02211368537057.chatgpt.site",
-  "source_commit": "f988879b2339ab1248cbd70ee5ed084c2b3bcce9",
-  "published_version": 166,
-  "deployment_id": "appgdep_6b0c07998b308191890b56481367ecff",
+  "source_commit": "c051c1dc3bc40cc2d69c8d688fce07de4879727d",
+  "published_version": 167,
+  "deployment_id": "appgdep_6b0cf3666f2881918917052750ce000f",
   "files": {
     ".gitignore": {
       "sha256": "ca0e1575efb181d784f15bf6c86e3c012fd5c7ede4daa34b924d0d8b590d4e77",
@@ -133,14 +133,14 @@
       "bytes": 1942
     },
     "app/CloudDetailPanels.tsx": {
-      "sha256": "121af53a6554cbeae815f69e391120aec3f6bd4e4649f304cb14425a5d45f0ef",
+      "sha256": "47a2a1938e629fe6e990d29501173dbe3e34f5d21c323d63cd9d128d8d775432",
       "mode": "100644",
-      "bytes": 11860
+      "bytes": 16262
     },
     "app/CloudSyncCenter.tsx": {
-      "sha256": "f60f2bacbb16ca4cb57d69d813df62d14590ac8c8aac94627c352aba000a48d4",
+      "sha256": "80544b1e9792c078726a1511dd398edfe3ddb7fe075dc166d361b0694bbc7871",
       "mode": "100644",
-      "bytes": 31212
+      "bytes": 30047
     },
     "app/CraftReadingExport.tsx": {
       "sha256": "d55ea436590069ab6d96285b94ff7474e850279c19e756d6a950c770f3ff9d41",
@@ -393,9 +393,9 @@
       "bytes": 15595
     },
     "app/cloud-sync.css": {
-      "sha256": "b4078097157275dbaa1c13a395cfee60795c73d57b7b2eb92e0a7473d7705736",
+      "sha256": "d78ec60f936dfae7cde3b05cfd76df40e307939ded13ba517da1325471b096c8",
       "mode": "100644",
-      "bytes": 21654
+      "bytes": 22081
     },
     "app/craft-reading-export-model.ts": {
       "sha256": "33060410ff9c159c226d8e1281363b9c59e709f73af74c21ce1b9460a7c288e4",
@@ -1543,5 +1543,5 @@
       "bytes": 1303
     }
   },
-  "imported_at": "2026-11-29T11:08:53.511006+00:00"
+  "imported_at": "2026-11-30T03:55:19.864671+00:00"
 }

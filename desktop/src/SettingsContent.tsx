@@ -9,6 +9,7 @@ import type { SettingsConnectionsSection } from "./SettingsConnectionsSection";
 import type { StorageSyncSettingsSection } from "./StorageSyncSettingsSection";
 import type { SyncActivityLogsSectionProps } from "./SyncActivityLogsSection";
 import { MobileSettingsLibraries } from "./MobileSettingsLibraries";
+import { openDidaReadingCleanupSettings } from "./CloudSyncEvents";
 import type { MobileSettingsPage } from "./useMobileOverlayHistory";
 
 const LazyBehaviorSettingsSection = lazy(() => import("./BehaviorSettingsSection").then((module) => ({ default: module.BehaviorSettingsSection })));
@@ -19,6 +20,7 @@ const LazyCodexSuiteSettings = lazy(() => import("./CodexSuiteSettings").then((m
 const LazySettingsConnectionsSection = lazy(() => import("./SettingsConnectionsSection").then((module) => ({ default: module.SettingsConnectionsSection })));
 const LazyStorageSyncSettingsSection = lazy(() => import("./StorageSyncSettingsSection").then((module) => ({ default: module.StorageSyncSettingsSection })));
 const LazyCloudSyncSettingsSection = lazy(() => import("./CloudSyncSettingsSection").then((module) => ({ default: module.CloudSyncSettingsSection })));
+const LazyDesktopReadingSourceCleanupSettings = lazy(() => import("./ReadingSourceRecovery").then((module) => ({ default: module.DesktopReadingSourceCleanupSettings })));
 const LazySyncActivityLogsSection = lazy(() => import("./SyncActivityLogsSection").then((module) => ({ default: module.SyncActivityLogsSection })));
 
 export type SettingsContentProps = {
@@ -54,8 +56,10 @@ export function SettingsContent({
   const desktop = !behavior.runtimeCapabilities.mobile;
   const [revealVps, setRevealVps] = useState(false);
   const [revealCraftBackup, setRevealCraftBackup] = useState(false);
+  const [revealReadingCache, setRevealReadingCache] = useState(false);
   const onVpsRevealed = useCallback(() => setRevealVps(false), []);
   const onCraftBackupRevealed = useCallback(() => setRevealCraftBackup(false), []);
+  const onReadingCacheRevealed = useCallback(() => setRevealReadingCache(false), []);
   const visitedCategories = useRef(new Set<CanonicalSettingsCategory>());
   visitedCategories.current.add(activeCategory);
   const visited = visitedCategories.current;
@@ -91,7 +95,11 @@ export function SettingsContent({
         {visited.has("cloud") && <Suspense fallback={<CategoryLoading category="cloud" />}>
           <LazyCloudSyncSettingsSection active={activeCategory === "cloud"} desktop={desktop} onStatusTone={onCloudStatusTone}
             onOpenVps={onOpenDesktopCategory && (() => { setRevealVps(true); onOpenDesktopCategory("ai"); })}
-            onOpenLogs={onOpenDesktopCategory && (() => onOpenDesktopCategory("logs"))} />
+            onOpenLogs={onOpenDesktopCategory && (() => onOpenDesktopCategory("logs"))}
+            onOpenData={desktop && onOpenDesktopCategory
+              ? () => { setRevealReadingCache(true); onOpenDesktopCategory("index"); }
+              : undefined}
+            onOpenSources={desktop ? openDidaReadingCleanupSettings : undefined} />
         </Suspense>}
         {visited.has("general") && <Suspense fallback={<CategoryLoading category="display" />}>
           <LazyDisplaySettingsSection {...display} />
@@ -111,6 +119,8 @@ export function SettingsContent({
               diagnostics: <LazyIndexMaintenanceSettingsSection {...indexMaintenance} inset="diagnostics" />,
               policy: <LazyIndexMaintenanceSettingsSection {...indexMaintenance} inset="policy" />,
               onOpenCraftBackups: onOpenDesktopCategory && (() => { setRevealCraftBackup(true); onOpenDesktopCategory("libraries"); }),
+              revealReadingCache: revealReadingCache && activeCategory === "index",
+              onReadingCacheRevealed,
             } : undefined}
           />
         </Suspense>}
@@ -120,6 +130,9 @@ export function SettingsContent({
       </div>
       {visited.has("libraries") && (!mobilePage || mobileLibrary?.kind === "connect") && <Suspense fallback={<CategoryLoading category="libraries" />}>
         <LazySettingsConnectionsSection {...connections} preferredProvider={mobileLibrary?.kind === "connect" ? mobileLibrary.provider : undefined} />
+      </Suspense>}
+      {desktop && activeCategory === "libraries" && <Suspense fallback={<CategoryLoading category="libraries" />}>
+        <LazyDesktopReadingSourceCleanupSettings onOpenCloud={onOpenDesktopCategory && (() => onOpenDesktopCategory("cloud"))} />
       </Suspense>}
     </>
   );

@@ -84,3 +84,22 @@ it("shows the desktop groups and opens the existing migration action from the da
   expect(values.applyStorageLocation).toHaveBeenCalledOnce();
   expect(openCraft).toHaveBeenCalledOnce();
 });
+
+it("previews local reading cache and protected attachments separately without starting cleanup", async () => {
+  mocks.invoke.mockImplementation(async command => command === "get_reading_cache_status" ? {
+    bytes: 1048576, pinnedBytes: 1048576, removableBytes: 0, removableCount: 0, otherCount: 0,
+    pins: [{ hash: "kept", label: "https://example.test/kept.pdf", available: true }], token: "cache-preview",
+  } : null);
+  await act(async () => root.render(<StorageSyncSettingsSection {...props()} desktopSettings={{
+    cleanup: () => null, diagnostics: null, policy: null,
+  }} />));
+  const click = (name: string) => act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === name)!.click());
+  await click("预览清理");
+  const preview = host.querySelector('[aria-label="缓存清理预览"]')!;
+  expect(preview.textContent).toContain("可清理 0 个文件 · 0.0 MB");
+  expect(preview.textContent).toContain("固定离线 1 项 · 1.0 MB");
+  expect(preview.querySelector<HTMLButtonElement>("button")?.disabled).toBe(true);
+  await click("取消");
+  expect(host.querySelector('[aria-label="缓存清理预览"]')).toBeNull();
+  expect(mocks.invoke.mock.calls.some(([command]) => command === "clean_reading_cache")).toBe(false);
+});

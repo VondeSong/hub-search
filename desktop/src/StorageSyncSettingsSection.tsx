@@ -33,6 +33,8 @@ type StorageSyncSettingsSectionProps = {
     diagnostics: ReactNode;
     policy: ReactNode;
     onOpenCraftBackups?: () => void;
+    revealReadingCache?: boolean;
+    onReadingCacheRevealed?: () => void;
   };
 };
 
@@ -75,6 +77,8 @@ export function StorageSyncSettingsSection(props: StorageSyncSettingsSectionProp
   const autoSync = <select aria-label="自动同步间隔" className={desktopSettings ? "settings-inset-select" : undefined} value={autoSyncMinutes} onChange={event => void changeAutoSync(Number(event.target.value))}>
     <option value={0}>关闭</option><option value={5}>每 5 分钟</option><option value={15}>每 15 分钟</option><option value={30}>每 30 分钟</option><option value={60}>每小时</option><option value={180}>每 3 小时</option><option value={360}>每 6 小时</option>
   </select>;
+  const readingCache = desktopSettings && <ReadingCacheSettings inset blocked={storageLocked} onCleaned={() => void management.reload()}
+    reveal={desktopSettings.revealReadingCache} onRevealed={desktopSettings.onReadingCacheRevealed} />;
   if (desktopSettings && runtimeCapabilities.customStorageLocation) return <section className="settings-category index settings-inset-page data-inset" aria-label="数据管理">
     <CurrentDataManagement state={management} inset={{
       directory: <>
@@ -94,7 +98,7 @@ export function StorageSyncSettingsSection(props: StorageSyncSettingsSectionProp
         {folderError && <p role="alert" className="settings-inset-status">{folderError}</p>}
         {editingLocation && location(true)}
       </>,
-      beforeCleanup: <ReadingCacheSettings inset blocked={storageLocked} onCleaned={() => void management.reload()} />,
+      beforeCleanup: readingCache,
       afterRecovery: desktopSettings.cleanup(storageLocked),
     }} />
     <SettingsGroup title="整库备份与换电脑迁移">
@@ -152,6 +156,7 @@ export function StorageSyncSettingsSection(props: StorageSyncSettingsSectionProp
       </details>
     </>}
 
+    {readingCache && <div className="settings-inset-page"><SettingsGroup title="空间体检与清理">{readingCache}</SettingsGroup></div>}
     <details className="data-management-group" onToggle={event => visit("advanced", event.currentTarget.open)}>
       <summary><span><strong>索引与高级设置</strong><small>自动同步、下载与识别、后台诊断</small></span><ChevronRight aria-hidden="true" size={18} /></summary>
       {visited.advanced && <div className="data-management-group-content data-management-advanced">

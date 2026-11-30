@@ -5,7 +5,7 @@ export const openCloudSyncSettings = () => {
 };
 export const openDidaReadingCleanupSettings = () => {
   requestedSection = "dida-cleanup";
-  window.dispatchEvent(new Event("hub:open-cloud-sync-settings"));
+  window.dispatchEvent(new CustomEvent("hub:open-cloud-sync-settings", { detail: requestedSection }));
 };
 export const consumeCloudSyncSettingsSection = () => {
   const section = requestedSection;

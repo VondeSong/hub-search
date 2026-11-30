@@ -34,6 +34,7 @@ export function CloudMaintenance({ blocked = false, onBusyChange, inset = false 
   const [confirmed, setConfirmed] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [panel, setPanel] = useState<CloudMaintenancePlan["purpose"] | "release" | null>(null);
   const running = useRef(false), mounted = useRef(true), generation = useRef(0);
   const readStatus = async (id = generation.current) => {
     const next = await invoke<CloudMaintenanceStatus>("get_cloud_maintenance_status");
@@ -46,7 +47,7 @@ export function CloudMaintenance({ blocked = false, onBusyChange, inset = false 
       if ((event as CustomEvent).detail === "cloud-maintenance-restored") {
         void readStatus().catch(reason => { if (mounted.current) setError(String(reason)); }); return;
       }
-      generation.current++; setStatus(null); setPlan(null); setConfirmed(false); setNotice("");
+      generation.current++; setStatus(null); setPlan(null); setPanel(null); setConfirmed(false); setNotice("");
       void readStatus().catch(reason => { if (mounted.current) setError(String(reason)); });
     };
     window.addEventListener("hub:cloud-data-changed", changed);
@@ -101,9 +102,18 @@ export function CloudMaintenance({ blocked = false, onBusyChange, inset = false 
   });
   const release = () => void run("正在释放本机维护暂存…", async id => {
     const next = await invoke<CloudMaintenanceStatus>("release_cloud_maintenance");
-    if (mounted.current && generation.current === id) { setStatus(next); setPlan(next.plan); setConfirmed(false); setNotice("本机维护暂存已释放；云记录、阅读内容和附件文件均保留。继续维护需重新预览。"); }
+    if (mounted.current && generation.current === id) {
+      setStatus(next); setPlan(next.plan); setPanel(null); setConfirmed(false);
+      setNotice("本机维护暂存已释放；云记录、阅读内容和附件文件均保留。继续维护需重新预览。");
+    }
   }, true);
   const locked = blocked || Boolean(busy) || !status?.supported;
+  const closePanel = () => { setPanel(null); setConfirmed(false); };
+  const openPlan = (purpose: CloudMaintenancePlan["purpose"]) => {
+    setPanel(purpose);
+    setConfirmed(false);
+    if (plan?.purpose !== purpose) preview(purpose === "restore");
+  };
   const messages = <>{busy && <p role="status">{busy}</p>}{error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}</>;
   const devices = <>
     <p>设备记录表示上次成功同步或主动确认，不是在线状态。旧版本设备可能尚未登记；长期离线设备应先从云端恢复并合并本机改动。</p>
@@ -139,6 +149,46 @@ export function CloudMaintenance({ blocked = false, onBusyChange, inset = false 
       {plan.phase === "done" && !plan.objects && <p>当前没有需要读取的云记录。</p>}
     </div>}
   </>;
+  const currentPlan = panel === plan?.purpose ? plan : null;
+  const insetPlan = currentPlan && <div className="settings-inset-drawer cloud-maintenance-preview" role="group"
+    aria-label={currentPlan.purpose === "restore" ? "恢复范围" : "历史清理范围"}>
+    <div className="cloud-maintenance-summary">
+      <strong>{currentPlan.state === "preview" && !busy ? "已列出范围，等待读取校验" : phases[currentPlan.phase] ?? "等待处理"}</strong>
+      <span className="settings-inset-mono">
+        读取 {currentPlan.read}/{currentPlan.objects} 项
+        {currentPlan.checkpoints > 0 && ` · 检查点 ${currentPlan.verified}/${currentPlan.checkpoints}`}
+        {currentPlan.deleted > 0 && ` · 已清理 ${currentPlan.deleted} 项`}
+      </span>
+    </div>
+    <p>{currentPlan.purpose === "restore"
+      ? "合并到本机并保留尚未同步的修改。附件仍按现有下载策略获取。"
+      : "清理范围由核验后的检查点确定。删除记录、复习事实、并发新增对象及附件文件均保留。"}</p>
+    {currentPlan.phase === "done" && !currentPlan.objects && <p>当前没有需要读取的云记录。</p>}
+    {currentPlan.errors.map(reason => <p key={reason} role="alert">{reason}</p>)}
+    {currentPlan.modules.length > 0 && <details>
+      <summary>查看分项记录</summary>
+      <dl>{currentPlan.modules.map(module => <div key={module.module}>
+        <dt>{moduleNames[module.module] ?? "同步记录"}</dt>
+        <dd className="settings-inset-mono">读取 {module.read}/{module.objects}
+          {module.checkpoints > 0 && ` · 检查点 ${module.verified}/${module.checkpoints}`}
+        </dd>
+      </div>)}</dl>
+    </details>}
+    {currentPlan.canClean && <label className="cloud-maintenance-agreement">
+      <input type="checkbox" checked={confirmed} disabled={locked} onChange={event => setConfirmed(event.target.checked)} />
+      已确认设备状态，同意用已核验的检查点替代旧记录
+    </label>}
+    <div className="settings-inset-actions">
+      <button type="button" className="settings-inset-pill" disabled={Boolean(busy)} onClick={closePanel}>收起</button>
+      {currentPlan.canAdvance && <button type="button" className="settings-inset-pill" disabled={locked} onClick={prepare}>
+        {currentPlan.purpose === "restore" ? "检查恢复范围" : "准备并核验检查点"}
+      </button>}
+      {currentPlan.canRestore && <button type="button" className="settings-inset-primary" disabled={locked} onClick={restore}>恢复并确认本设备</button>}
+      {currentPlan.canClean && <button type="button" className="settings-inset-primary" disabled={locked || !confirmed} onClick={clean}>清理已覆盖历史</button>}
+      {!currentPlan.canAdvance && !currentPlan.canClean && !currentPlan.canRestore &&
+        <button type="button" className="settings-inset-pill" disabled={locked} onClick={() => preview(currentPlan.purpose === "restore")}>重新预览</button>}
+    </div>
+  </div>;
   if (inset) return <>
     <SettingsRow title={status?.supported ? `参与同步的设备（${status.devices.filter(device => !device.retired).length} 台）` : "参与同步的设备"}
       detail="查看最近同步时间，管理不再使用的旧设备">
@@ -146,10 +196,37 @@ export function CloudMaintenance({ blocked = false, onBusyChange, inset = false 
     </SettingsRow>
     {devicesOpen && <div className="settings-inset-drawer reading-attachments reading-recovery">{devices}</div>}
     <SettingsRow title="同步修复与云端整理" detail="长期离线补齐记录，或整理已被覆盖的云端历史">
-      <button type="button" className="settings-inset-pill" aria-expanded={toolsOpen} onClick={() => setToolsOpen(value => !value)}>{toolsOpen ? "收起" : "展开工具"}</button>
+      <button type="button" className="settings-inset-pill" aria-expanded={toolsOpen} aria-controls="cloud-maintenance-tools"
+        onClick={() => { if (toolsOpen) closePanel(); setToolsOpen(!toolsOpen); }}>{toolsOpen ? "收起" : "展开工具"}</button>
     </SettingsRow>
-    {toolsOpen && <div className="settings-inset-drawer reading-attachments reading-recovery">{tools}</div>}
-    <div className="cloud-sync-notice cloud-inset-notice" aria-live="polite">{messages}</div>
+    <div id="cloud-maintenance-tools" className="settings-inset-drawer" hidden={!toolsOpen}>
+      <div className="settings-inset-card">
+        <SettingsRow title="从云端补回同步记录" detail="合并到本机，保留尚未同步的修改。">
+          <button type="button" className="settings-inset-pill" disabled={locked} aria-expanded={panel === "restore"}
+            onClick={() => openPlan("restore")}>{plan?.purpose === "restore" ? "查看恢复进度" : "预览恢复范围"}</button>
+        </SettingsRow>
+        {panel === "restore" && insetPlan}
+        <SettingsRow title="整理云端历史" detail="仅清理已被检查点覆盖的旧记录，需要云目录的删除权限。">
+          <button type="button" className="settings-inset-pill" disabled={locked} aria-expanded={panel === "cleanup"}
+            onClick={() => openPlan("cleanup")}>{plan?.purpose === "cleanup" ? "查看整理进度" : "预览历史清理范围"}</button>
+        </SettingsRow>
+        {panel === "cleanup" && insetPlan}
+        <SettingsRow title="本机维护暂存" detail={plan
+          ? <span className="settings-inset-mono">当前批次暂存 {size(plan.stagedBytes)}</span>
+          : "用于继续未完成的维护批次。"}>
+          <button type="button" className="settings-inset-pill" disabled={Boolean(busy)} aria-expanded={panel === "release"}
+            onClick={() => { setConfirmed(false); setPanel("release"); }}>释放本机维护暂存</button>
+        </SettingsRow>
+        {panel === "release" && <div className="settings-inset-drawer cloud-maintenance-preview" role="group" aria-label="释放暂存确认">
+          <p>释放本机所有维护暂存。受影响的旧批次无法续跑，下次维护须重新读取云记录。云端记录、阅读内容和附件保留。</p>
+          <div className="settings-inset-actions">
+            <button type="button" className="settings-inset-pill" disabled={Boolean(busy)} onClick={closePanel}>取消</button>
+            <button type="button" className="settings-inset-primary" disabled={Boolean(busy)} onClick={release}>确认释放</button>
+          </div>
+        </div>}
+      </div>
+    </div>
+    {(busy || error || notice) && <div className="cloud-inset-notice">{messages}</div>}
   </>;
   return <section className="cloud-sync-card reading-attachments reading-recovery" aria-label="云端设备与维护">
     <h3>云端设备与维护</h3>

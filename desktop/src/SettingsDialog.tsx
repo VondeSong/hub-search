@@ -144,6 +144,12 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   },
   {
     category: "libraries",
+    title: "滴答来源清理",
+    desc: "查看删前校验条件，管理「稍后读」归档后的原文删除策略",
+    keywords: "阅读 采集 滴答 稍后读 自动删除 原内容 来源清理",
+  },
+  {
+    category: "libraries",
     title: "单库自动同步计划与内容策略",
     desc: "设置单个资料库的同步频率、暂停/恢复同步与附件识别规则",
     keywords: "自动同步 频率 间隔 暂停 恢复 策略 ocr pdf 附件",
@@ -189,6 +195,12 @@ const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     title: "Hub 数据目录、整库备份与换电脑迁移",
     desc: "查看数据路径、更改便携/自定义存储位置、备份恢复与换机授权副本",
     keywords: "数据目录 位置 迁移 便携 文件夹 空间 storage 备份 恢复 换电脑 加密 授权 导出 导入",
+  },
+  {
+    category: "index",
+    title: "本机阅读附件缓存与固定离线",
+    desc: "预览可释放的缓存并查看固定保留的附件",
+    keywords: "本机 阅读 附件 缓存 清理 空间 固定 离线",
   },
   {
     category: "index",

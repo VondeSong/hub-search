@@ -2,7 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ReadingSourceRecovery, ReadingSourceCleanupSettings } from "./ReadingSourceRecovery";
+import { DesktopReadingSourceCleanupSettings, ReadingSourceRecovery, ReadingSourceCleanupSettings } from "./ReadingSourceRecovery";
+import { openDidaReadingCleanupSettings } from "./CloudSyncEvents";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 let root: Root, host: HTMLDivElement;
@@ -59,4 +60,25 @@ it("explains unavailable attachment lists and keeps the delete switch disabled u
   expect(host.textContent).toContain("正文和全部附件在本机与云端都检查通过");
   await act(async () => input.click());
   expect(invoke.mock.calls.some(([command]) => command === "set_reading_source_cleanup")).toBe(false);
+});
+
+it("focuses the desktop source entry from the reading shortcut and saves only after confirmation", async () => {
+  invoke.mockImplementation(async (command, args) => {
+    if (command === "get_cloud_sync_policy") return { enabled: true, reading: true };
+    if (command === "get_flashcard_cloud_sync_settings") return { provider: "oss", hasSecret: true };
+    if (command === "set_reading_source_cleanup") return args.enabled;
+    return false;
+  });
+  openDidaReadingCleanupSettings();
+  await act(async () => root.render(<DesktopReadingSourceCleanupSettings />));
+  expect(document.activeElement?.id).toBe("dida-reading-cleanup-settings");
+  await click("设置删除策略");
+  expect(button("开启自动删除")).toBeDefined();
+  await click("取消");
+  expect(invoke.mock.calls.some(([command]) => command === "set_reading_source_cleanup")).toBe(false);
+  await click("设置删除策略");
+  await click("开启自动删除");
+  expect(invoke).toHaveBeenLastCalledWith("set_reading_source_cleanup", { enabled: true });
+  await click("关闭");
+  expect(invoke).toHaveBeenLastCalledWith("set_reading_source_cleanup", { enabled: false });
 });

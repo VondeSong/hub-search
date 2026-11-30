@@ -230,3 +230,10 @@
 .cs-attachment-row small{font-size:11px}
 .cs-attachment-row>button{flex-shrink:0}
 @media(max-width:760px){.cs-sample-group .cs-attachment-row{flex-wrap:wrap}.cs-attachment-row>div{flex-basis:180px}}
+
+.cs-maintenance { margin-block: 14px; }
+.cs-maintenance > details { padding: 10px 0; font-size: 12px; }
+.cs-maintenance summary { cursor: pointer; }
+.cs-maintenance-metric { font-family: ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; }
+.cs-center .cs-confirm-action { color: #fff; background: #18181b; border-radius: 999px; }
+.cs-center .cs-confirm-action:hover:not(:disabled) { background: #303036; }

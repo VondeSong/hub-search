@@ -353,10 +353,13 @@ const { results, searching, resultsCurrent, selectedIndex, setSelectedIndex } = 
     setShowConnection(true);
   }, [isMobileLayout, openMobileSettingsPage]);
   useEffect(() => {
-    const openCloudSettings = () => openSettingsCategory("cloud");
+    const openCloudSettings = (event: Event) => {
+      const sourceCleanup = (event as CustomEvent<string>).detail === "dida-cleanup";
+      openSettingsCategory(sourceCleanup && !isMobileLayout ? "libraries" : "cloud");
+    };
     window.addEventListener("hub:open-cloud-sync-settings", openCloudSettings);
     return () => window.removeEventListener("hub:open-cloud-sync-settings", openCloudSettings);
-  }, [openSettingsCategory]);
+  }, [openSettingsCategory, isMobileLayout]);
   const initialLibrariesPresented = useRef(false);
   useEffect(() => { if (!ready || initialLibrariesPresented.current) return; initialLibrariesPresented.current = true; setShowConnection((!isMobileLayout && spaces.length === 0) || Boolean(registryError)); }, [ready, registryError, spaces.length, isMobileLayout]);
 
