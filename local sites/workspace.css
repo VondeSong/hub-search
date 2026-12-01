@@ -603,3 +603,5 @@ mark.search-hit.active { background: rgba(245, 158, 11, 0.44); box-shadow: inset
 .embed-frame.active {
   display: block;
 }
+
+.sync-activity-popover.hidden { display: none; }

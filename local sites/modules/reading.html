@@ -68,6 +68,258 @@
       transition: transform 0.14s ease;
     }
 
+    /* Redesigned "常用视图" (Saved Views) & Compact Topbar Controls */
+    .rv-menu-option { display:flex; align-items:center; justify-content:space-between; width:100%; padding:7px 9px; border-radius:6px; font-size:12px; text-align:left; }
+    .rv-menu-option:hover, .rv-menu-option[aria-pressed="true"] { background:var(--paper-well); color:var(--accent-ink); }
+    .rv-sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 0 2px 0 8px;
+      margin-bottom: 5px;
+      min-height: 22px;
+    }
+    .rv-sec-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
+      min-width: 0;
+      white-space: nowrap;
+    }
+    .rv-sec-count {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 10px;
+      font-weight: 500;
+      color: #A1A6B0;
+    }
+    .rv-sec-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+    .rv-icon-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #8A8F98;
+      background: transparent;
+      cursor: pointer;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+    .rv-icon-btn:hover {
+      background: rgba(15, 23, 42, 0.06);
+      color: #18181B;
+    }
+    .rv-view-row {
+      position: relative;
+      display: flex;
+      align-items: center;
+      height: 32px;
+      border-radius: 9px;
+      padding: 0 7px 0 8px;
+      transition: background 0.13s ease, box-shadow 0.13s ease;
+    }
+    .rv-view-row:hover {
+      background: rgba(255, 255, 255, 0.58);
+    }
+    .rv-view-row.is-active {
+      background: rgba(255, 255, 255, 0.96);
+      box-shadow: 0 1px 2.5px rgba(15, 23, 42, 0.065), 0 0 0 0.5px rgba(15, 23, 42, 0.06), inset 0 1px 0 #FFFFFF;
+    }
+    .rv-view-open {
+      flex: 1 1 auto;
+      min-width: 0;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .rv-view-ico {
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .rv-view-ico[data-tone="blue"] { background: rgba(0, 122, 255, 0.10); color: #0066D6; }
+    .rv-view-ico[data-tone="violet"] { background: rgba(124, 92, 252, 0.10); color: #6D28D9; }
+    .rv-view-ico[data-tone="teal"] { background: rgba(13, 148, 136, 0.10); color: #0F766E; }
+    .rv-view-ico[data-tone="amber"] { background: rgba(217, 119, 6, 0.11); color: #B45309; }
+    .rv-view-ico[data-tone="ink"] { background: rgba(15, 23, 42, 0.06); color: #52525B; }
+    .rv-view-row.is-active .rv-view-ico[data-tone="blue"] { background: #007AFF; color: #FFFFFF; }
+    .rv-view-row.is-active .rv-view-ico[data-tone="violet"] { background: #7C5CFC; color: #FFFFFF; }
+    .rv-view-row.is-active .rv-view-ico[data-tone="teal"] { background: #0D9488; color: #FFFFFF; }
+    .rv-view-row.is-active .rv-view-ico[data-tone="amber"] { background: #D97706; color: #FFFFFF; }
+    .rv-view-row.is-active .rv-view-ico[data-tone="ink"] { background: #18181B; color: #FFFFFF; }
+    .rv-view-name {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-size: 12.5px;
+      line-height: 1.3;
+      color: #3F3F46;
+      font-weight: 450;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .rv-view-row.is-active .rv-view-name {
+      color: #141413;
+      font-weight: 550;
+    }
+    .rv-view-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-left: 4px;
+      flex-shrink: 0;
+      transition: opacity 0.11s ease;
+    }
+    .rv-view-dirty-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: #007AFF;
+      flex-shrink: 0;
+    }
+    .rv-view-layout-tag {
+      font-size: 10px;
+      line-height: 1;
+      padding: 2px 5px;
+      border-radius: 4px;
+      background: rgba(15, 23, 42, 0.05);
+      color: #71717A;
+      font-weight: 500;
+    }
+    .rv-view-count {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 11px;
+      color: #9CA3AF;
+    }
+    .rv-view-row.is-active .rv-view-count {
+      color: #52525B;
+      font-weight: 500;
+    }
+    .rv-view-hover {
+      position: absolute;
+      right: 5px;
+      top: 50%;
+      transform: translateY(-50%);
+      display: inline-flex;
+      align-items: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.11s ease;
+    }
+    .rv-view-row:hover .rv-view-hover,
+    .rv-view-row:focus-within .rv-view-hover {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .rv-view-row:hover .rv-view-right,
+    .rv-view-row:has(.rv-view-hover:focus-within) .rv-view-right {
+      opacity: 0;
+    }
+    .rv-view-more-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, 0.94);
+      border: 0.5px solid rgba(15, 23, 42, 0.11);
+      color: #52525B;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+      cursor: pointer;
+    }
+    .rv-view-more-btn:hover {
+      background: #FFFFFF;
+      color: #18181B;
+      border-color: rgba(15, 23, 42, 0.18);
+    }
+    .rv-empty-add {
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: 9px;
+      border: 1px dashed rgba(15, 23, 42, 0.14);
+      font-size: 11.5px;
+      color: #71717A;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      cursor: pointer;
+      transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    }
+    .rv-empty-add:hover {
+      background: rgba(255, 255, 255, 0.7);
+      border-color: rgba(0, 122, 255, 0.35);
+      color: #0066D6;
+    }
+    .rv-topbar-pill {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #52525B;
+      background: rgba(255, 255, 255, 0.72);
+      border: 0.5px solid rgba(15, 23, 42, 0.09);
+      box-shadow: 0 1px 1.5px rgba(15, 23, 42, 0.03);
+      transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .rv-topbar-pill:hover {
+      background: #FFFFFF;
+      color: #18181B;
+      border-color: rgba(15, 23, 42, 0.16);
+    }
+    .rv-topbar-pill.is-active {
+      background: #FFFFFF;
+      color: #0066D6;
+      border-color: rgba(0, 122, 255, 0.28);
+      box-shadow: 0 1px 2.5px rgba(0, 122, 255, 0.09);
+    }
+    .rv-triage-badge {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 0 5px;
+      height: 16px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      background: rgba(217, 119, 6, 0.14);
+      color: #92400E;
+    }
+    .rv-filter-chip-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
     /* Custom crisp checkbox (no raw OS checkbox) */
     input[type="checkbox"].hub-chk {
       appearance: none;
@@ -290,13 +542,26 @@
   <div id="app" class="h-screen w-screen flex flex-col studio-canvas select-none">
     <!-- Unified macOS Titlebar (46px): Single top surface for Sources + Global Utility + Unobtrusive Demo Trigger -->
     <header id="titlebar" class="h-[46px] px-3.5 flex items-center justify-between gap-3 mac-vibrancy shrink-0 z-30">
-      <!-- Left: Sidebar Toggle + Workspace Identity / Compact Inline Scopes -->
+      <!-- Left: Sidebar Toggle + Workspace Identity / Compact Inline Scopes & Views -->
       <div class="flex items-center gap-2 shrink-0">
-        <button id="btn-toggle-sidebar" class="w-7 h-7 rounded-[7px] flex items-center justify-center text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-900 transition" title="展开/收起阅读侧栏">
+        <button id="btn-toggle-sidebar" class="w-7 h-7 rounded-[7px] flex items-center justify-center text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-900 transition" title="展开/收起阅读导航与视图">
           <i data-lucide="panel-left" class="w-4 h-4"></i>
         </button>
         <span id="titlebar-brand" class="text-[13.5px] font-semibold tracking-tight text-neutral-900 hidden sm:inline">阅读</span>
         <div id="inline-scope-pills" class="hidden items-center gap-0.5 mac-groove p-[3px] rounded-[9px]"></div>
+        <div id="inline-quick-controls" class="hidden items-center gap-1.5">
+          <button id="btn-inline-views" type="button" class="rv-topbar-pill" title="切换或保存常用视图">
+            <i data-lucide="layers" class="w-3.5 h-3.5 text-neutral-400"></i>
+            <span id="inline-views-label" class="truncate" style="max-width: 112px;">视图</span>
+            <span id="inline-views-dirty" class="hidden rv-view-dirty-dot"></span>
+            <i data-lucide="chevron-down" class="w-3 h-3 text-neutral-400"></i>
+          </button>
+          <button id="btn-inline-organize" type="button" class="rv-topbar-pill" title="归档、放弃、需要处理与收集设置">
+            <span id="inline-organize-label">整理</span>
+            <span id="inline-triage-badge" class="hidden rv-triage-badge"></span>
+            <i data-lucide="chevron-down" class="w-3 h-3 text-neutral-400"></i>
+          </button>
+        </div>
       </div>
 
       <!-- Center: Orthogonal Source Switcher (macOS Segmented Control — Zero Clutter inside Paper Sheets!) -->
@@ -341,34 +606,28 @@
     <!-- Workspace Body -->
     <div class="flex-1 flex min-h-0 overflow-hidden px-2.5 pb-2.5 gap-0 relative">
       <!-- 1. Whisper-Quiet Translucent Sidebar (macOS HIG) -->
-      <aside id="sidebar" class="w-[206px] shrink-0 flex flex-col pr-2 pt-1 pb-1 overflow-hidden transition-all">
+      <aside id="sidebar" class="w-[206px] shrink-0 flex flex-col pr-2.5 pt-1.5 pb-1 overflow-hidden transition-all">
         <div class="flex-1 overflow-y-auto space-y-5 pr-0.5">
           <!-- Primary Reading Scopes -->
           <div id="nav-scopes" class="space-y-0.5"></div>
 
-          <!-- Saved Views -->
+          <!-- Redesigned Saved Views ("常用视图" — no duplicate layout/status items, clean zero-shift controls) -->
           <div>
-            <div class="px-2.5 mb-1 flex items-center justify-between">
-              <span class="text-[11px] font-medium text-neutral-400 tracking-wide">视图</span>
-              <div class="flex items-center gap-0.5">
-                <button id="btn-views-mgr" class="p-1 rounded text-neutral-400 hover:text-neutral-700 hover:bg-black/[0.04] transition" title="管理视图">
+            <div class="rv-sec-head">
+              <span class="rv-sec-title">
+                <span>常用视图</span>
+                <span id="views-count-badge" class="rv-sec-count"></span>
+              </span>
+              <div class="rv-sec-actions">
+                <button id="btn-views-mgr" type="button" class="rv-icon-btn" title="管理视图（显示/隐藏/排序）" aria-label="管理视图">
                   <i data-lucide="sliders-horizontal" class="w-3 h-3"></i>
                 </button>
-                <button id="btn-view-add" class="p-1 rounded text-neutral-400 hover:text-neutral-700 hover:bg-black/[0.04] transition" title="保存当前为新视图">
+                <button id="btn-view-add" type="button" class="rv-icon-btn" title="将当前筛选保存为视图" aria-label="保存当前筛选为视图">
                   <i data-lucide="plus" class="w-3.5 h-3.5"></i>
                 </button>
               </div>
             </div>
             <div id="nav-views" class="space-y-0.5"></div>
-          </div>
-
-          <!-- Verified Copies -->
-          <div>
-            <button id="btn-copies-fold" class="w-full px-2.5 mb-1 flex items-center justify-between text-[11px] font-medium text-neutral-400 hover:text-neutral-600 tracking-wide">
-              <span>资料库副本</span>
-              <i data-lucide="chevron-down" id="ico-copies-fold" class="w-3 h-3 transition-transform"></i>
-            </button>
-            <div id="nav-copies" class="space-y-0.5"></div>
           </div>
 
           <!-- Lifecycle & Triage -->
@@ -398,18 +657,17 @@
         <section id="browse-paper" class="craft-paper flex flex-col min-w-0 overflow-hidden relative transition-all" style="width: 360px;">
           <div id="sweep-bar" class="sweep-bar hidden"><span></span></div>
 
-          <!-- Clean 44px Sheet Header (Zero Source Clutter!) -->
+          <!-- Clean 44px Sheet Header (Zero Source Clutter & Zero Overlap!) -->
           <div class="h-11 px-3.5 hair-b flex items-center justify-between gap-2 shrink-0">
             <div class="flex items-center gap-2 min-w-0">
               <h2 id="sheet-title" class="text-[13.5px] font-semibold text-neutral-900 truncate">全部内容</h2>
-              <span id="sheet-count" class="text-[11.5px] font-mono-tech text-neutral-400 whitespace-nowrap"></span>
-              <div id="dirty-view-actions" class="hidden items-center gap-1"></div>
+              <span id="sheet-count" class="text-[11.5px] font-mono-tech text-neutral-400 whitespace-nowrap shrink-0"></span>
             </div>
 
             <div class="flex items-center gap-1 shrink-0">
               <!-- Layout Mode Switcher (Stream / Table / Board / Gallery) -->
               <div id="layout-bar" class="inline-flex items-center bg-black/[0.04] p-0.5 rounded-[7px]"></div>
-              <button id="btn-filter" class="w-7 h-7 rounded-[7px] flex items-center justify-center text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-900 transition relative" title="筛选">
+              <button id="btn-filter" class="w-7 h-7 rounded-[7px] flex items-center justify-center text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-900 transition relative" title="筛选（时间 / 类型 / 副本去向 / 标签）">
                 <i data-lucide="list-filter" class="w-3.5 h-3.5"></i>
                 <span id="dot-filter" class="hidden absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-blue-600"></span>
               </button>
@@ -418,6 +676,9 @@
               </button>
             </div>
           </div>
+
+          <!-- Contextual Modified-View Bar (Never crushes sheet title or layout switcher) -->
+          <div id="view-dirty-bar" class="hidden px-3.5 py-1.5 hair-b bg-blue-50/70 flex items-center justify-between gap-2 text-[11.5px] shrink-0"></div>
 
           <!-- Contextual Active Filters (Only visible when filters exist) -->
           <div id="filter-strip" class="hidden px-3.5 py-2 hair-b bg-neutral-50/80 flex items-center justify-between gap-2 flex-wrap text-[12px] shrink-0">
@@ -520,10 +781,10 @@
     ];
 
     const DESTINATIONS = [
-      { id: 'obsidian_main', name: 'Obsidian · Research', short: 'Obsidian', type: 'obsidian', isDefault: true },
-      { id: 'craft_arch', name: 'Craft · 架构笔记', short: 'Craft 架构', type: 'craft' },
-      { id: 'craft_life', name: 'Craft · 灵感库', short: 'Craft 灵感', type: 'craft' },
-      { id: 'dida_inbox', name: '滴答清单 · 阅读行动', short: '滴答清单', type: 'dida' }
+      { id: 'obsidian_main', name: 'Obsidian · Research', short: 'Obsidian', type: 'obsidian', color: '#7C5CFC', isDefault: true },
+      { id: 'craft_arch', name: 'Craft · 架构笔记', short: 'Craft 架构', type: 'craft', color: '#C47F17' },
+      { id: 'craft_life', name: 'Craft · 灵感库', short: 'Craft 灵感', type: 'craft', color: '#D97706' },
+      { id: 'dida_inbox', name: '滴答清单 · 阅读行动', short: '滴答清单', type: 'dida', color: '#007AFF' }
     ];
 
     const ALL_TAGS = ['交互设计', '本地优先', 'Rust架构', 'AI工作流', '性能优化', '待拆解'];
@@ -793,12 +1054,11 @@
     }
 
     const INITIAL_VIEWS = [
-      { id: 'v-stream', name: '精简阅读流', layout: 'stream', hidden: false, config: { source: 'all', scope: 'all', time: 'all', media: 'all', tags: [] } },
-      { id: 'v-recent7', name: '最近 7 天导入', layout: 'stream', hidden: false, config: { source: 'all', scope: 'all', time: '7', media: 'all', tags: [] } },
-      { id: 'v-table', name: '全宽属性表格', layout: 'table', hidden: false, config: { source: 'all', scope: 'all', time: 'all', media: 'all', tags: [] } },
-      { id: 'v-board', name: '阅读进度看板', layout: 'board', hidden: false, config: { source: 'all', scope: 'all', time: 'all', media: 'all', tags: [] } },
-      { id: 'v-gallery', name: '视觉灵感画廊', layout: 'gallery', hidden: false, config: { source: 'all', scope: 'all', time: 'all', media: 'image', tags: [] } },
-      { id: 'v-hidden', name: '已隐藏的深读清单', layout: 'stream', hidden: true, config: { source: 'x_bookmark', scope: 'reading', time: '30', media: 'all', tags: ['本地优先'] } }
+      { id: 'v-recent7', name: '最近 7 天导入', layout: 'stream', icon: 'calendar', tone: 'blue', hidden: false, config: { source: 'all', scope: 'all', time: '7', media: 'all', tags: [], dest: 'all' } },
+      { id: 'v-gallery', name: '视觉灵感收集', layout: 'gallery', icon: 'image', tone: 'violet', hidden: false, config: { source: 'all', scope: 'all', time: 'all', media: 'image', tags: [], dest: 'all' } },
+      { id: 'v-localfirst', name: '本地优先专题', layout: 'stream', icon: 'bookmark-check', tone: 'teal', hidden: false, config: { source: 'x_bookmark', scope: 'all', time: 'all', media: 'all', tags: ['本地优先'], dest: 'all' } },
+      { id: 'v-craft-copies', name: '已存 Craft 架构', layout: 'stream', icon: 'layers', tone: 'amber', hidden: false, config: { source: 'all', scope: 'all', time: 'all', media: 'all', tags: [], dest: 'craft_arch' } },
+      { id: 'v-hidden', name: '深读长文清单', layout: 'stream', icon: 'book-open', tone: 'ink', hidden: true, config: { source: 'x_bookmark', scope: 'reading', time: '30', media: 'all', tags: ['本地优先'], dest: 'all' } }
     ];
 
     const state = {
@@ -813,13 +1073,13 @@
       filterTime: 'all',
       filterMedia: 'all',
       filterTags: [],
+      filterDest: 'all',
       sortField: 'collectedAt',
       sortDir: 'desc',
       selectedItemId: 'item-101',
       readingOverlayOpen: false, // Used when clicking an item inside full-width Table / Board / Gallery / Triage / Narrow
       sidebarOpen: !(new URLSearchParams(window.location.search).get('embed') === '1' || window.self !== window.top),
       mobileSidebarOpen: false,
-      copiesExpanded: true,
       inspectorOpen: false,
       assistantOpen: false,
       assistantMode: 'new',
@@ -862,37 +1122,54 @@
       if (scopeKey === 'archived') return pool.filter(i => i.lifecycle === 'archived').length;
       if (scopeKey === 'abandoned') return pool.filter(i => i.lifecycle === 'normal' && i.status === 'abandoned').length;
       if (scopeKey === 'triage') return pool.filter(i => i.triage !== null).length;
-      if (scopeKey.startsWith('copy:')) {
-        const dId = scopeKey.slice(5);
-        return pool.filter(i => i.destinations[dId]?.state === 'saved').length;
-      }
       return 0;
     }
 
-    function getFilteredItems() {
+    function computeItemsForConfig(cfg, searchStr = '') {
       if (state.emptyMode) return [];
       let list = state.items.filter(i => i.lifecycle !== 'deleted');
-      if (state.source !== 'all') list = list.filter(i => i.source === state.source);
+      if (cfg.source && cfg.source !== 'all') list = list.filter(i => i.source === cfg.source);
 
-      if (state.scope === 'all') list = list.filter(i => i.lifecycle === 'normal' && i.status !== 'abandoned');
-      else if (['unread', 'reading', 'read'].includes(state.scope)) list = list.filter(i => i.lifecycle === 'normal' && i.status === state.scope);
-      else if (state.scope === 'archived') list = list.filter(i => i.lifecycle === 'archived');
-      else if (state.scope === 'abandoned') list = list.filter(i => i.lifecycle === 'normal' && i.status === 'abandoned');
-      else if (state.scope === 'triage') list = list.filter(i => i.triage !== null);
-      else if (state.scope.startsWith('copy:')) {
-        const dId = state.scope.slice(5);
-        list = list.filter(i => i.destinations[dId]?.state === 'saved');
+      const scope = cfg.scope || 'all';
+      if (scope === 'all') list = list.filter(i => i.lifecycle === 'normal' && i.status !== 'abandoned');
+      else if (['unread', 'reading', 'read'].includes(scope)) list = list.filter(i => i.lifecycle === 'normal' && i.status === scope);
+      else if (scope === 'archived') list = list.filter(i => i.lifecycle === 'archived');
+      else if (scope === 'abandoned') list = list.filter(i => i.lifecycle === 'normal' && i.status === 'abandoned');
+      else if (scope === 'triage') list = list.filter(i => i.triage !== null);
+
+      if (cfg.time && cfg.time !== 'all') list = list.filter(i => i.daysAgo <= Number(cfg.time));
+      if (cfg.media === 'image') list = list.filter(i => i.hasImage);
+      if (cfg.media === 'video') list = list.filter(i => i.hasVideo);
+      if (cfg.media === 'link') list = list.filter(i => i.hasLink);
+      if (cfg.tags && cfg.tags.length) list = list.filter(i => cfg.tags.every(t => i.tags.includes(t)));
+
+      const dest = cfg.dest || 'all';
+      if (dest === 'local_only') {
+        list = list.filter(i => Object.entries(i.destinations).filter(([k, v]) => k !== 'obsidian_main' && v.state === 'saved').length === 0);
+      } else if (dest !== 'all') {
+        list = list.filter(i => i.destinations[dest]?.state === 'saved');
       }
 
-      if (state.filterTime !== 'all') list = list.filter(i => i.daysAgo <= Number(state.filterTime));
-      if (state.filterMedia === 'image') list = list.filter(i => i.hasImage);
-      if (state.filterMedia === 'video') list = list.filter(i => i.hasVideo);
-      if (state.filterMedia === 'link') list = list.filter(i => i.hasLink);
-      if (state.filterTags.length) list = list.filter(i => state.filterTags.every(t => i.tags.includes(t)));
-      if (state.search.trim()) {
-        const q = state.search.trim().toLowerCase();
+      if (searchStr.trim()) {
+        const q = searchStr.trim().toLowerCase();
         list = list.filter(i => i.title.toLowerCase().includes(q) || i.author.toLowerCase().includes(q) || i.excerpt.toLowerCase().includes(q));
       }
+      return list;
+    }
+
+    function currentViewConfig() {
+      return {
+        source: state.source,
+        scope: state.scope,
+        time: state.filterTime,
+        media: state.filterMedia,
+        tags: state.filterTags,
+        dest: state.filterDest
+      };
+    }
+
+    function getFilteredItems() {
+      const list = computeItemsForConfig(currentViewConfig(), state.search);
 
       list.sort((a, b) => {
         let va = state.sortField === 'attachments' ? a.attachments.length : a[state.sortField];
@@ -904,15 +1181,60 @@
       return list;
     }
 
+    function getViewMatchCount(view) {
+      return computeItemsForConfig(view.config).length;
+    }
+
+    function escapeViewText(value) {
+      return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+    }
+
+    function viewSummary(view) {
+      const c = view.config || {};
+      const destObj = c.dest && c.dest !== 'all' ? DESTINATIONS.find(d => d.id === c.dest) : null;
+      const scopeLabels = { all: '', unread: '待读', reading: '进行中', read: '已读', archived: '归档', abandoned: '放弃', triage: '需要处理' };
+      const layoutLabels = { stream: '列表', table: '表格', board: '看板', gallery: '画廊' };
+      return [
+        c.source && c.source !== 'all' ? sourceShort(c.source) : '全部来源',
+        scopeLabels[c.scope] || '',
+        c.time && c.time !== 'all' ? `近 ${c.time} 天` : '',
+        c.media && c.media !== 'all' ? ({ image: '含图片', video: '含视频', link: '含外链' }[c.media]) : '',
+        c.dest === 'local_only' ? '仅本机未转发' : (destObj ? `已存 ${destObj.short}` : ''),
+        c.tags?.length ? c.tags.map(t => `#${t}`).join(' ') : '',
+        view.layout !== 'stream' ? `${layoutLabels[view.layout] || view.layout}布局` : ''
+      ].filter(Boolean).join(' · ');
+    }
+
+    function suggestedViewName() {
+      const parts = [];
+      if (state.source !== 'all') parts.push(sourceShort(state.source));
+      if (state.filterDest === 'local_only') parts.push('仅本机');
+      else if (state.filterDest !== 'all') {
+        const d = DESTINATIONS.find(x => x.id === state.filterDest);
+        if (d) parts.push(`已存${d.short}`);
+      }
+      if (state.filterTime !== 'all') parts.push(`近${state.filterTime}天`);
+      if (state.filterMedia !== 'all') parts.push({ image: '有图', video: '视频', link: '外链' }[state.filterMedia]);
+      if (state.filterTags.length) parts.push(state.filterTags[0]);
+      if (state.scope !== 'all') parts.push(({ unread: '待读', reading: '进行中', read: '已读', archived: '归档', abandoned: '放弃' })[state.scope] || '');
+      return parts.filter(Boolean).join(' · ') || `自定义视图 ${state.views.length + 1}`;
+    }
+
     function isViewDirty() {
       const v = state.views.find(x => x.id === state.activeViewId);
       if (!v) return false;
       const c = v.config;
-      return c.source !== state.source || c.time !== state.filterTime || c.media !== state.filterMedia || v.layout !== state.layout || JSON.stringify([...c.tags].sort()) !== JSON.stringify([...state.filterTags].sort());
+      return c.source !== state.source ||
+        c.scope !== state.scope ||
+        c.time !== state.filterTime ||
+        c.media !== state.filterMedia ||
+        (c.dest || 'all') !== state.filterDest ||
+        v.layout !== state.layout ||
+        JSON.stringify([...(c.tags || [])].sort()) !== JSON.stringify([...state.filterTags].sort());
     }
 
     function isSplitReadingActive() {
-      return !state.narrowMode && !state.emptyMode && state.layout === 'stream' && state.scope !== 'triage';
+      return !state.narrowMode && !state.emptyMode && state.layout === 'stream' && state.scope !== 'triage' && getFilteredItems().length > 0;
     }
 
     function sweepProgress() {
@@ -932,7 +1254,7 @@
         err: 'bg-red-700 text-white'
       }[tone] || 'bg-neutral-900 text-white';
       el.className = `pointer-events-auto px-3.5 py-2 rounded-[10px] shadow-xl text-[12.5px] flex items-center gap-3 ${cls}`;
-      el.innerHTML = `<span>${msg}</span>`;
+      el.textContent = msg;
       if (action) {
         const b = document.createElement('button');
         b.className = 'underline font-medium text-white whitespace-nowrap';
@@ -948,6 +1270,10 @@
     // 3. RENDERERS
     // =========================================================================
     function renderAll() {
+      if (state.layout === 'stream' && state.scope !== 'triage') {
+        const visible = getFilteredItems();
+        if (!visible.some(item => item.id === state.selectedItemId)) state.selectedItemId = visible[0]?.id || null;
+      }
       renderTitlebar();
       renderSidebar();
       renderStageLayout();
@@ -1005,40 +1331,46 @@
           </button>`;
       }).join('');
 
-      const layIcon = { stream: 'align-left', table: 'table-2', board: 'kanban', gallery: 'layout-grid' };
-      document.getElementById('nav-views').innerHTML = state.views.filter(v => !v.hidden).map(v => {
-        const active = state.activeViewId === v.id;
-        return `
-          <button data-view-id="${v.id}" class="sb-item w-full px-2 py-1.5 flex items-center justify-between text-[12.5px] ${active ? 'is-active' : 'text-neutral-600'}">
-            <span class="flex items-center gap-2.5 truncate">
-              <span class="sb-ico ${active ? 'bg-neutral-900 text-white' : 'bg-black/[0.04] text-neutral-500'}"><i data-lucide="${layIcon[v.layout] || 'list'}" class="w-3 h-3"></i></span>
-              <span class="truncate">${v.name}</span>
-            </span>
-            ${active && isViewDirty() ? '<span class="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0"></span>' : ''}
-          </button>`;
-      }).join('');
+      const visibleViews = state.views.filter(v => !v.hidden);
+      const countBadge = document.getElementById('views-count-badge');
+      if (countBadge) countBadge.textContent = visibleViews.length ? String(visibleViews.length) : '';
 
-      document.getElementById('ico-copies-fold').style.transform = state.copiesExpanded ? '' : 'rotate(-90deg)';
-      const copiesEl = document.getElementById('nav-copies');
-      copiesEl.classList.toggle('hidden', !state.copiesExpanded);
-      const brandTone = {
-        obsidian: { bg: 'bg-purple-100/80 text-purple-700', ico: 'gem' },
-        craft: { bg: 'bg-indigo-100/80 text-indigo-700', ico: 'file-text' },
-        dida: { bg: 'bg-sky-100/80 text-sky-700', ico: 'check-square' }
-      };
-      copiesEl.innerHTML = DESTINATIONS.map(d => {
-        const key = `copy:${d.id}`;
-        const active = state.scope === key;
-        const bt = brandTone[d.type] || { bg: 'bg-neutral-200 text-neutral-600', ico: 'folder' };
-        return `
-          <button data-scope="${key}" class="sb-item w-full px-2 py-1.5 flex items-center justify-between text-[12.5px] ${active ? 'is-active' : 'text-neutral-600'}">
-            <span class="flex items-center gap-2.5 truncate">
-              <span class="sb-ico ${bt.bg}"><i data-lucide="${bt.ico}" class="w-3 h-3"></i></span>
-              <span class="truncate">${d.name}</span>
-            </span>
-            <span class="text-[11.5px] font-mono-tech text-neutral-400">${getScopeCount(key)}</span>
+      const layIcon = { stream: 'align-left', table: 'table-2', board: 'kanban', gallery: 'layout-grid' };
+      const layShort = { table: '表格', board: '看板', gallery: '画廊' };
+      const viewsEl = document.getElementById('nav-views');
+      if (visibleViews.length) {
+        viewsEl.innerHTML = visibleViews.map(v => {
+          const active = state.activeViewId === v.id;
+          const dirty = active && isViewDirty();
+          const cnt = getViewMatchCount(v);
+          const ico = v.icon || layIcon[v.layout] || 'layers';
+          const tone = v.tone || 'ink';
+          const summary = viewSummary(v);
+          return `
+            <div class="rv-view-row ${active ? 'is-active' : ''}">
+              <button type="button" data-view-id="${v.id}" aria-pressed="${active}" class="rv-view-open" title="${escapeViewText(summary || v.name)}">
+                <span class="rv-view-ico" data-tone="${tone}"><i data-lucide="${ico}" class="w-3 h-3"></i></span>
+                <span class="rv-view-name">${escapeViewText(v.name)}</span>
+              </button>
+              <span class="rv-view-right">
+                ${dirty ? '<span class="rv-view-dirty-dot" title="筛选或布局已调整"></span>' : ''}
+                ${layShort[v.layout] ? `<span class="rv-view-layout-tag">${layShort[v.layout]}</span>` : ''}
+                <span class="rv-view-count">${cnt}</span>
+              </span>
+              <div class="rv-view-hover">
+                <button type="button" data-view-menu="${v.id}" class="rv-view-more-btn" title="重命名、排序或删除视图" aria-label="视图操作">
+                  <i data-lucide="more-horizontal" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            </div>`;
+        }).join('');
+      } else {
+        viewsEl.innerHTML = `
+          <button type="button" id="btn-empty-view-add" class="rv-empty-add">
+            <i data-lucide="plus" class="w-3 h-3"></i>
+            <span>将当前筛选存为视图</span>
           </button>`;
-      }).join('');
+      }
 
       const specials = [
         { id: 'archived', label: '归档', icon: 'archive', bg: 'bg-stone-200/70 text-stone-600' },
@@ -1046,7 +1378,7 @@
         { id: 'triage', label: '需要处理', icon: 'alert-circle', bg: 'bg-amber-100 text-amber-700' }
       ];
       document.getElementById('nav-special').innerHTML = specials.map(s => {
-        const active = state.scope === s.id;
+        const active = state.scope === s.id && !state.activeViewId;
         const cnt = getScopeCount(s.id);
         return `
           <button data-scope="${s.id}" class="sb-item w-full px-2 py-1.5 flex items-center justify-between text-[12.5px] ${active ? 'is-active' : 'text-neutral-600'}">
@@ -1072,6 +1404,7 @@
           : 'hidden';
         bd.classList.toggle('hidden', !state.mobileSidebarOpen);
         gutter.classList.add('hidden');
+        document.getElementById('inline-quick-controls')?.classList.add('hidden');
 
         if (state.readingOverlayOpen && state.selectedItemId && !state.emptyMode) {
           bp.classList.add('hidden');
@@ -1086,15 +1419,17 @@
 
       // Desktop Wide Mode
       bd.classList.add('hidden');
-      sb.className = state.sidebarOpen ? 'w-[206px] shrink-0 flex flex-col pr-2 pt-1 pb-1 overflow-hidden' : 'hidden';
+      sb.className = state.sidebarOpen ? 'w-[206px] shrink-0 flex flex-col pr-2.5 pt-1.5 pb-1 overflow-hidden' : 'hidden';
 
       const inlineScopes = document.getElementById('inline-scope-pills');
+      const inlineQuick = document.getElementById('inline-quick-controls');
       const brandEl = document.getElementById('titlebar-brand');
-      if (inlineScopes && brandEl) {
+      if (inlineScopes && brandEl && inlineQuick) {
         const showInline = !state.sidebarOpen;
         brandEl.classList.toggle('hidden', showInline);
         brandEl.classList.toggle('sm:inline', !showInline);
         inlineScopes.className = showInline ? 'hidden md:flex items-center gap-0.5 mac-groove p-[3px] rounded-[9px]' : 'hidden';
+        inlineQuick.className = showInline ? 'hidden md:flex items-center gap-1.5' : 'hidden';
         if (showInline) {
           const quickScopes = [
             { id: 'all', label: '全部' },
@@ -1106,6 +1441,28 @@
             const active = state.scope === s.id && !state.activeViewId;
             return `<button data-scope="${s.id}" class="px-2 py-1 rounded-[7px] text-[11.5px] transition whitespace-nowrap ${active ? 'mac-seg-active' : 'text-neutral-600 hover:text-neutral-900'}">${s.label}</button>`;
           }).join('');
+
+          const activeView = state.views.find(v => v.id === state.activeViewId);
+          const viewBtn = document.getElementById('btn-inline-views');
+          const viewLabel = document.getElementById('inline-views-label');
+          const viewDirtyDot = document.getElementById('inline-views-dirty');
+          if (viewBtn && viewLabel && viewDirtyDot) {
+            viewBtn.classList.toggle('is-active', Boolean(activeView));
+            viewLabel.textContent = activeView ? activeView.name : '视图';
+            viewDirtyDot.classList.toggle('hidden', !(activeView && isViewDirty()));
+          }
+
+          const orgBtn = document.getElementById('btn-inline-organize');
+          const orgLabel = document.getElementById('inline-organize-label');
+          const orgBadge = document.getElementById('inline-triage-badge');
+          const triageCnt = getScopeCount('triage');
+          const isSpecialScope = ['archived', 'abandoned', 'triage'].includes(state.scope) && !state.activeViewId;
+          if (orgBtn && orgLabel && orgBadge) {
+            orgBtn.classList.toggle('is-active', isSpecialScope);
+            orgLabel.textContent = isSpecialScope ? ({ archived: '归档', abandoned: '放弃', triage: '需处理' }[state.scope]) : '整理';
+            orgBadge.classList.toggle('hidden', !(triageCnt > 0));
+            orgBadge.textContent = triageCnt > 0 ? String(triageCnt) : '';
+          }
         }
       }
 
@@ -1136,34 +1493,35 @@
         archived: '归档', abandoned: '放弃', triage: '需要处理'
       };
       let title = scopeNames[state.scope] || '阅读';
-      if (state.scope.startsWith('copy:')) {
-        const d = DESTINATIONS.find(x => x.id === state.scope.slice(5));
-        title = d ? d.name : '已保存副本';
-      }
       const activeView = state.views.find(v => v.id === state.activeViewId);
       if (activeView) title = activeView.name;
 
       document.getElementById('sheet-title').textContent = title;
 
       const items = getFilteredItems();
-      const hasFilters = state.filterTime !== 'all' || state.filterMedia !== 'all' || state.filterTags.length > 0 || state.search.trim().length > 0;
+      const hasFilters = state.filterTime !== 'all' || state.filterMedia !== 'all' || state.filterDest !== 'all' || state.filterTags.length > 0 || state.search.trim().length > 0;
       const base = getSourceCount(state.source);
       const countEl = document.getElementById('sheet-count');
       if (state.emptyMode) countEl.textContent = '0';
       else if (hasFilters) countEl.textContent = `命中 ${items.length} / ${base.toLocaleString()}`;
       else countEl.textContent = state.scope === 'all' ? base.toLocaleString() : `${items.length}`;
 
-      // Dirty View Actions
-      const dirtyBox = document.getElementById('dirty-view-actions');
-      if (activeView && isViewDirty()) {
-        dirtyBox.className = 'inline-flex items-center gap-1';
-        dirtyBox.innerHTML = `
-          <button id="btn-view-update" class="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[11px] font-medium hover:bg-blue-700">更新</button>
-          <button id="btn-view-saveas" class="px-1.5 py-0.5 rounded bg-black/[0.05] text-neutral-700 text-[11px] font-medium hover:bg-black/10">另存</button>
-          <button id="btn-view-revert" class="p-0.5 text-neutral-400 hover:text-neutral-800" title="还原"><i data-lucide="rotate-ccw" class="w-3 h-3"></i></button>`;
-      } else {
-        dirtyBox.className = 'hidden';
-        dirtyBox.innerHTML = '';
+      // Dirty View Contextual Bar (cleanly placed below header, zero overlap with title or layout switcher)
+      const dirtyBar = document.getElementById('view-dirty-bar');
+      if (dirtyBar) {
+        if (activeView && isViewDirty()) {
+          dirtyBar.classList.remove('hidden');
+          dirtyBar.innerHTML = `
+            <span class="text-blue-700 font-medium truncate">视图「${escapeViewText(activeView.name)}」条件已变更</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" data-view-action="update" class="px-2 py-0.5 rounded bg-blue-600 text-white text-[11px] font-medium hover:bg-blue-700">更新视图</button>
+              <button type="button" data-view-action="saveas" class="px-2 py-0.5 rounded bg-white text-neutral-700 border border-black/10 text-[11px] font-medium hover:bg-neutral-50">另存</button>
+              <button type="button" data-view-action="revert" class="p-0.5 text-neutral-500 hover:text-neutral-900" title="还原原视图"><i data-lucide="rotate-ccw" class="w-3 h-3"></i></button>
+            </div>`;
+        } else {
+          dirtyBar.classList.add('hidden');
+          dirtyBar.innerHTML = '';
+        }
       }
 
       // Layout Bar (4 layouts: Stream / Table / Board / Gallery)
@@ -1190,6 +1548,14 @@
       const chips = [];
       if (state.filterTime !== 'all') chips.push({ k: 'time', l: `近 ${state.filterTime} 天` });
       if (state.filterMedia !== 'all') chips.push({ k: 'media', l: { image: '含图片', video: '含视频', link: '含外链' }[state.filterMedia] });
+      if (state.filterDest !== 'all') {
+        if (state.filterDest === 'local_only') {
+          chips.push({ k: 'dest', l: '副本：仅本机未导出', dot: '#64748B' });
+        } else {
+          const d = DESTINATIONS.find(x => x.id === state.filterDest);
+          chips.push({ k: 'dest', l: `已存：${d ? d.short : state.filterDest}`, dot: d?.color || '#007AFF' });
+        }
+      }
       state.filterTags.forEach(t => chips.push({ k: `tag:${t}`, l: `#${t}` }));
       if (state.search.trim()) chips.push({ k: 'search', l: `“${state.search.trim()}”` });
 
@@ -1198,7 +1564,8 @@
       strip.classList.remove('hidden');
       document.getElementById('filter-chips').innerHTML = chips.map(c => `
         <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-black/[0.08] text-neutral-700 text-[11.5px]">
-          ${c.l}
+          ${c.dot ? `<span class="rv-filter-chip-dot" style="background:${c.dot}"></span>` : ''}
+          ${escapeViewText(c.l)}
           <button data-rm-filter="${c.k}" class="text-neutral-400 hover:text-neutral-800"><i data-lucide="x" class="w-2.5 h-2.5"></i></button>
         </span>`).join('');
     }
@@ -1365,7 +1732,7 @@
         { id: 'abandoned', label: '放弃', dot: 'bg-neutral-400' }
       ];
       const pool = state.scope === 'all'
-        ? state.items.filter(i => i.lifecycle === 'normal' && (state.source === 'all' || i.source === state.source))
+        ? items.concat(computeItemsForConfig({ ...currentViewConfig(), scope: 'abandoned' }, state.search))
         : items;
 
       el.innerHTML = `
@@ -1446,7 +1813,7 @@
 
     // 3-Track Codex Triage View
     function renderTriage(el) {
-      const list = state.items.filter(i => i.triage !== null);
+      const list = getFilteredItems();
       if (!list.length) {
         el.innerHTML = `<div class="h-full flex flex-col items-center justify-center p-10 text-center"><p class="text-[14.5px] font-medium text-neutral-900">所有待处理项已清零</p><p class="text-[12.5px] text-neutral-400 mt-1">当前没有待确认方案、未核对回执或同步异常。</p></div>`;
         return;
@@ -1794,7 +2161,7 @@
     const SCENARIOS = [
       { id: 1, title: '1. 空库首次进入 vs 1,248 条高密度态', run: () => { state.emptyMode = true; state.activeDemoName = '场景 1 · 空库'; renderAll(); } },
       { id: 2, title: '2. X 书签 + 近 7 天 + 有图片 + 双标签筛选', run: () => { state.emptyMode = false; state.scope = 'all'; state.source = 'x_bookmark'; state.filterTime = '7'; state.filterMedia = 'image'; state.filterTags = ['交互设计', '本地优先']; state.layout = 'stream'; state.activeDemoName = '场景 2 · 复合筛选'; renderAll(); } },
-      { id: 3, title: '3. 全宽表格视图探索态 & 切画廊保留查询', run: () => { state.emptyMode = false; state.activeViewId = 'v-table'; state.source = 'x_bookmark'; state.filterMedia = 'image'; state.layout = 'gallery'; state.readingOverlayOpen = false; state.activeDemoName = '场景 3 · 视图探索'; renderAll(); toast('已保留筛选切至全宽画廊；标题旁可更新或另存'); } },
+      { id: 3, title: '3. 全宽表格视图探索态 & 切画廊保留查询', run: () => { state.emptyMode = false; state.activeViewId = 'v-gallery'; state.source = 'x_bookmark'; state.filterMedia = 'image'; state.layout = 'gallery'; state.readingOverlayOpen = false; state.activeDemoName = '场景 3 · 视图探索'; renderAll(); toast('已保留筛选切至全宽画廊；标题旁可更新或另存'); } },
       { id: 4, title: '4. Telegram 转发（视频未下载 + 缩略图）', run: () => { state.emptyMode = false; state.scope = 'all'; state.source = 'all'; state.layout = 'stream'; state.selectedItemId = 'item-102'; state.inspectorOpen = false; state.assistantOpen = false; state.activeDemoName = '场景 4 · TG 转发'; renderAll(); } },
       { id: 5, title: '5. 全宽看板移到进行中 & 模拟保存失败回弹', run: () => { state.emptyMode = false; state.scope = 'all'; state.source = 'all'; state.layout = 'board'; state.readingOverlayOpen = false; state.simBoardFail = true; state.activeDemoName = '场景 5 · 看板回弹'; renderAll(); toast('已开启保存失败模拟，拖动卡片体验原地回弹', 'warn'); } },
       { id: 6, title: '6. 放弃 X 书签 & 请求发出前撤销回写', run: () => { state.emptyMode = false; const it = state.items.find(x => x.id === 'item-101'); it.status = 'abandoned'; it.pendingRemoteUndo = true; state.scope = 'abandoned'; state.layout = 'stream'; state.selectedItemId = 'item-101'; state.activeDemoName = '场景 6 · 放弃撤销'; renderAll(); } },
@@ -1935,6 +2302,10 @@
         </div>`, 480);
     }
 
+    function menuOption(attr, value, label, active = false) {
+      return `<button ${attr}="${value}" class="rv-menu-option" aria-pressed="${active}"><span>${escapeViewText(label)}</span>${active ? '✓' : ''}</button>`;
+    }
+
     function openViewsMgr() {
       openModal(`
         <div class="px-5 py-4 hair-b flex items-center justify-between">
@@ -1944,8 +2315,10 @@
         <div class="p-4 divide-y divide-black/[0.05] text-[13px] max-h-[60vh] overflow-y-auto">
           ${state.views.map(v => `
             <div class="py-2.5 flex items-center justify-between gap-2">
-              <div><div class="font-medium text-neutral-900">${v.name} ${v.hidden ? '<span class="text-[11px] text-neutral-400 font-normal">(已隐藏)</span>' : ''}</div><div class="text-[11.5px] text-neutral-400">布局：${v.layout}</div></div>
+              <div><div class="font-medium text-neutral-900">${escapeViewText(v.name)} ${v.hidden ? '<span class="text-[11px] text-neutral-400 font-normal">(已隐藏)</span>' : ''}</div><div class="text-[11.5px] text-neutral-400">${viewSummary(v)}</div></div>
               <div class="flex items-center gap-1.5">
+                <button data-rename-view="${v.id}">改名</button>
+                <button data-move-view="${v.id}" ${state.views[0] === v ? 'disabled' : ''}>上移</button>
                 <button data-hide-view="${v.id}" class="px-2 py-1 rounded-[6px] border border-black/10 text-[11.5px] text-neutral-600 hover:bg-neutral-50">${v.hidden ? '恢复显示' : '隐藏'}</button>
                 <button data-del-view="${v.id}" class="px-2 py-1 rounded-[6px] text-[11.5px] text-red-600 hover:bg-red-50">删除</button>
               </div>
@@ -2007,6 +2380,7 @@
       if (t.dataset.source) { sweepProgress(); state.source = t.dataset.source; renderAll(); return; }
       if (t.dataset.scope) {
         sweepProgress();
+        closePopover();
         state.scope = t.dataset.scope;
         state.activeViewId = null;
         state.mobileSidebarOpen = false;
@@ -2014,9 +2388,9 @@
         renderAll();
         return;
       }
-      if (t.dataset.viewId) {
+      if (t.dataset.viewId || t.dataset.viewAction === 'revert') {
         sweepProgress();
-        const v = state.views.find(x => x.id === t.dataset.viewId);
+        const v = state.views.find(x => x.id === (t.dataset.viewId || state.activeViewId));
         if (v) {
           state.activeViewId = v.id;
           state.scope = v.config.scope;
@@ -2024,9 +2398,11 @@
           state.filterTime = v.config.time;
           state.filterMedia = v.config.media;
           state.filterTags = [...v.config.tags];
+          state.filterDest = v.config.dest || 'all';
           state.layout = v.layout;
           state.mobileSidebarOpen = false;
           state.readingOverlayOpen = false;
+          closePopover();
           renderAll();
         }
         return;
@@ -2037,21 +2413,64 @@
         renderAll();
         return;
       }
-      if (t.id === 'btn-copies-fold') { state.copiesExpanded = !state.copiesExpanded; renderSidebar(); if (window.lucide) lucide.createIcons(); return; }
-      if (t.id === 'btn-views-mgr') { openViewsMgr(); return; }
-      if (t.id === 'btn-view-add' || t.id === 'btn-view-saveas') {
-        const nv = { id: 'v-' + Date.now(), name: `自定义视图 ${state.views.length + 1}`, layout: state.layout, hidden: false, config: { source: state.source, scope: 'all', time: state.filterTime, media: state.filterMedia, tags: [...state.filterTags] } };
-        state.views.push(nv); state.activeViewId = nv.id; renderAll(); toast(`已保存视图「${nv.name}」`, 'ok'); return;
-      }
-      if (t.id === 'btn-view-update') {
-        const v = state.views.find(x => x.id === state.activeViewId);
-        if (v) { v.layout = state.layout; v.config = { ...v.config, source: state.source, time: state.filterTime, media: state.filterMedia, tags: [...state.filterTags] }; renderAll(); toast(`已更新视图「${v.name}」`, 'ok'); }
+      if (t.id === 'btn-inline-views') {
+        const options = state.views.filter(v => !v.hidden).map(v => menuOption('data-view-id', v.id, v.name, state.activeViewId === v.id));
+        options.push(menuOption('data-view-action', 'saveas', '保存当前视图…'), menuOption('data-view-action', 'manage', '管理视图…'));
+        openPopover(t, options.join(''), 212);
         return;
       }
-      if (t.id === 'btn-view-revert') {
-        const v = state.views.find(x => x.id === state.activeViewId);
-        if (v) { state.source = v.config.source; state.filterTime = v.config.time; state.filterMedia = v.config.media; state.filterTags = [...v.config.tags]; state.layout = v.layout; renderAll(); }
+      if (t.id === 'btn-inline-organize') {
+        openPopover(t, [['archived','归档'], ['abandoned','放弃'], ['triage','需要处理']].map(([id, name]) =>
+          menuOption('data-scope', id, name, state.scope === id)).join('') + menuOption('data-organize', 'settings', '收集与保存…'), 168);
         return;
+      }
+      if (t.dataset.organize === 'settings') {
+        closePopover();
+        document.getElementById('btn-collect-cfg').click();
+        return;
+      }
+      if (t.id === 'btn-views-mgr' || t.dataset.viewMenu || t.dataset.viewAction === 'manage') {
+        closePopover();
+        openViewsMgr();
+        if (t.dataset.viewMenu) document.querySelector(`[data-rename-view="${t.dataset.viewMenu}"]`)?.focus();
+        return;
+      }
+      if (t.id === 'btn-view-add' || t.id === 'btn-empty-view-add' || t.dataset.viewAction === 'saveas' || t.dataset.renameView) {
+        closePopover();
+        const existing = state.views.find(v => v.id === t.dataset.renameView);
+        if (!existing && state.views.length >= 30) { toast('已达到 30 个视图上限'); return; }
+        openModal(`<form id="name-view-form" class="p-4 space-y-3">
+          <label for="view-name" class="font-medium">${existing ? '重命名视图' : '保存当前视图'}</label>
+          <input id="view-name" class="w-full border p-2 rounded" maxlength="60" required autocomplete="off">
+          <div class="flex justify-end gap-3"><button type="button" data-close-modal>取消</button><button type="submit" class="text-blue-600">保存</button></div></form>`, 360);
+        const input = document.getElementById('view-name');
+        input.value = existing?.name || suggestedViewName();
+        input.select();
+        input.form.onsubmit = event => {
+          event.preventDefault();
+          const name = input.value.trim();
+          if (!name) { input.focus(); return; }
+          if (existing) existing.name = name;
+          else {
+            const id = 'v-' + Date.now();
+            state.views.push({ id, name, layout: state.layout, config: currentViewConfig(), hidden: false });
+            state.activeViewId = id;
+          }
+          closeModal();
+          renderAll();
+          if (existing) openViewsMgr();
+        };
+        return;
+      }
+      if (t.dataset.viewAction === 'update') {
+        const v = state.views.find(x => x.id === state.activeViewId);
+        if (v) { v.layout = state.layout; v.config = currentViewConfig(); renderAll(); }
+        return;
+      }
+      if (t.dataset.moveView) {
+        const i = state.views.findIndex(v => v.id === t.dataset.moveView);
+        if (i > 0) state.views.splice(i - 1, 0, state.views.splice(i, 1)[0]);
+        renderAll(); openViewsMgr(); return;
       }
       if (t.dataset.hideView) { const v = state.views.find(x => x.id === t.dataset.hideView); if (v) { v.hidden = !v.hidden; renderAll(); openViewsMgr(); } return; }
       if (t.dataset.delView) { state.views = state.views.filter(x => x.id !== t.dataset.delView); if (state.activeViewId === t.dataset.delView) state.activeViewId = null; renderAll(); openViewsMgr(); toast('已删除视图配置，条目均保留'); return; }
@@ -2071,6 +2490,11 @@
               <div class="flex gap-1 flex-wrap">${[['all','全部'],['image','有图片'],['video','有视频'],['link','有外链']].map(([k,l])=>`<button data-f-media="${k}" class="px-2 py-1 rounded-[6px] text-[12px] ${state.filterMedia===k?'bg-neutral-900 text-white':'bg-neutral-100 text-neutral-700'}">${l}</button>`).join('')}</div>
             </div>
             <div>
+              <div class="text-[11px] font-medium text-neutral-400 mb-1.5">保存位置</div>
+              <select id="reading-destination" aria-label="保存位置" class="w-full text-[12px]">
+                ${[{ id: 'all', short: '不限' }, { id: 'local_only', short: '仅本机，未导出' }, ...DESTINATIONS].map(d => `<option value="${d.id}" ${state.filterDest === d.id ? 'selected' : ''}>${d.short}</option>`).join('')}
+              </select>
+            </div><div>
               <div class="text-[11px] font-medium text-neutral-400 mb-1.5">多标签（同时满足）</div>
               <div class="flex gap-1 flex-wrap">${ALL_TAGS.map(tg=>`<button data-f-tag="${tg}" class="px-2 py-1 rounded-[6px] text-[12px] ${state.filterTags.includes(tg)?'bg-neutral-900 text-white':'bg-neutral-100 text-neutral-700'}">#${tg}</button>`).join('')}</div>
             </div>
@@ -2088,11 +2512,12 @@
         const k = t.dataset.rmFilter;
         if (k === 'time') state.filterTime = 'all';
         else if (k === 'media') state.filterMedia = 'all';
+        else if (k === 'dest') state.filterDest = 'all';
         else if (k === 'search') { state.search = ''; state.searchOpen = false; }
         else if (k.startsWith('tag:')) state.filterTags = state.filterTags.filter(x => x !== k.slice(4));
         renderAll(); return;
       }
-      if (t.id === 'btn-clear-filters' || t.id === 'btn-empty-reset') { state.filterTime = 'all'; state.filterMedia = 'all'; state.filterTags = []; state.search = ''; state.searchOpen = false; renderAll(); return; }
+      if (t.id === 'btn-clear-filters' || t.id === 'btn-empty-reset') { state.filterDest = 'all'; state.filterTime = 'all'; state.filterMedia = 'all'; state.filterTags = []; state.search = ''; state.searchOpen = false; renderAll(); return; }
       if (t.id === 'btn-sort') {
         openPopover(t, `
           <div class="text-[11px] font-medium text-neutral-400 mb-1.5">排序方式</div>
@@ -2372,13 +2797,13 @@
         if (e.target.checked) state.checkedIds.add(id); else state.checkedIds.delete(id);
         renderBatchPill();
       }
+      if (e.target.id === 'reading-destination') { state.filterDest = e.target.value; closePopover(); renderAll(); }
       if (e.target.id === 'chk-board-fail') state.simBoardFail = e.target.checked;
     });
 
     document.getElementById('search-input').addEventListener('input', (e) => {
       state.search = e.target.value;
-      renderBrowseHeader(); renderFilterStrip(); renderBrowseBody();
-      if (window.lucide) lucide.createIcons();
+      renderAll();
     });
 
     document.getElementById('popover-bg').addEventListener('click', closePopover);
@@ -2425,7 +2850,8 @@
 
     // Keyboard Shortcuts
     document.addEventListener('keydown', (e) => {
-      if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+      if (e.key === 'Escape' && !document.getElementById('modal-root').classList.contains('hidden')) { closeModal(); return; }
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
       if (e.key === 'Escape') {
         if (!document.getElementById('modal-root').classList.contains('hidden')) { closeModal(); return; }
         if (!document.getElementById('popover-root').classList.contains('hidden')) { closePopover(); return; }
