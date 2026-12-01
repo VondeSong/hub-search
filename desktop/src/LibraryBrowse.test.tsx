@@ -373,6 +373,65 @@ it("uses root and page identities for exact Craft page search and opens a naviga
   } finally {await act(async()=>root.unmount());invoke.mockReset();}
 });
 
+it.each(["cards", "columns"])("shows direct children and keeps the reader independent in desktop %s mode", async mode => {
+  profile.set(LIBRARY_BROWSE_STATE_KEY, JSON.stringify({mode, navigationOpen: false}));
+  const library: LibrarySummary = {id: "craft", provider: "craft", name: "资料库", connected: true, documentCount: 3, excludedPaths: []};
+  invoke.mockResolvedValue({
+    folders: [
+      {id: "folder", name: "文件夹"},
+      {id: "root-pages", name: "根文档", parentId: "folder"},
+      {id: "nested-pages", name: "子页", parentId: "root-pages"},
+    ],
+    documents: [
+      {id: "separate", title: "普通文档", path: "普通文档"},
+      {id: "root", title: "根文档", path: "根文档", folderId: "root-pages"},
+      {id: "craft-subpage:root:nested", title: "子页", path: "根文档/子页", folderId: "nested-pages", documentId: "root", pageId: "nested"},
+      {id: "craft-subpage:root:leaf", title: "叶页", path: "根文档/子页/叶页", folderId: "nested-pages", documentId: "root", pageId: "leaf"},
+    ],
+    pageFolders: {"root-pages": "root", "nested-pages": "craft-subpage:root:nested"},
+    craftLocationsSynced: true,
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const onPosition = vi.fn(), onPreview = vi.fn(), onClosePreview = vi.fn();
+  const render = (folderId: string) => act(async () => root.render(<LibraryBrowse libraries={[library]}
+    position={{libraryId: library.id, folderId}} onPosition={onPosition} onPreview={onPreview} onClosePreview={onClosePreview} />));
+  const titles = () => Array.from(container.querySelectorAll(".library-paper-documents .library-paper-document"), row => row.getAttribute("title"));
+  const press = (selector: string) => act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
+  try {
+    await render("");
+    expect(titles()).toEqual(["普通文档"]);
+    expect(container.querySelector(".library-paper-folders .library-paper-folder-stats")?.textContent).toBe("1");
+    await press(".library-paper-folders .library-paper-folder");
+    expect(onPosition).toHaveBeenLastCalledWith({libraryId: "craft", folderId: "folder", documentId: undefined});
+
+    await render("folder");
+    expect(titles()).toEqual(["根文档"]);
+    await press(".library-paper-document");
+    expect(onPreview).toHaveBeenLastCalledWith(expect.objectContaining({documentId: "root"}));
+    await press(".library-paper-children-link");
+    expect(onPosition).toHaveBeenLastCalledWith({libraryId: "craft", folderId: "root-pages", documentId: undefined});
+
+    await render("root-pages");
+    expect(titles()).toEqual(["根文档/子页"]);
+    expect(container.querySelector(".library-compact-directory-count")?.textContent).toBe("1");
+    await press(".library-paper-children-link");
+    expect(onPosition).toHaveBeenLastCalledWith({libraryId: "craft", folderId: "nested-pages", documentId: undefined});
+
+    await render("nested-pages");
+    expect(titles()).toEqual(["根文档/子页/叶页"]);
+    expect(container.querySelector(".library-paper-children-link")).toBeNull();
+    expect(container.querySelector(".library-paper-breadcrumbs")?.textContent).toContain("资料库/文件夹/根文档/子页");
+    await press('.library-paper-breadcrumbs [aria-label="返回上级"]');
+    expect(onPosition).toHaveBeenLastCalledWith({libraryId: "craft", folderId: "root-pages", documentId: undefined});
+    expect(onPreview).toHaveBeenCalledTimes(1);
+    expect(onClosePreview).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    invoke.mockReset();
+  }
+});
+
 it("persists a real topic reference and view state without writing to any source", async () => {
   Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});
   const library={id:"vault",provider:"obsidian",name:"本地库",connected:true,documentCount:3,excludedPaths:[]} as LibrarySummary;
@@ -382,7 +441,7 @@ it("persists a real topic reference and view state without writing to any source
   try {
     await act(async()=>root.render(<LibraryBrowse libraries={[library]} position={{libraryId:"vault",folderId:""}} onPosition={vi.fn()} onPreview={vi.fn()} onClosePreview={vi.fn()}/>));
     await act(async()=>button("卡片").click());
-    expect(container.querySelector(".library-card-view .library-browser-result button small")?.textContent).toBeTruthy();
+    expect(container.querySelector(".library-card-view .library-paper-format")?.textContent).toBe("MD");
     await act(async()=>button("层级").click());
     await act(async()=>button("新建专题").click());
     const input=container.querySelector<HTMLInputElement>('[aria-label="专题名称"]')!;
