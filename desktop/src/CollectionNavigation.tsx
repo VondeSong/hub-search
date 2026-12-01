@@ -1,26 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { AlignLeft, Archive, Ban, Check, CircleCheck, CircleDot, Clock3, FileText, FolderCog, Gem, Inbox, SquareCheck, ChevronDown, ChevronRight, CircleAlert, Columns3, Eye, EyeOff, Keyboard, LayoutGrid, MoreHorizontal, Pencil, Plus, Settings2, Table2, Trash2, ArrowUp, ArrowDown, X } from "lucide-react";
-import { LibraryIcon } from "./LibraryIcon";
-import { providerName } from "./ProviderLabels";
+import { AlignLeft, Archive, Ban, Check, CircleCheck, CircleDot, Clock3, FolderCog, Inbox, CircleAlert, Columns3, Eye, EyeOff, Keyboard, LayoutGrid, MoreHorizontal, Pencil, Plus, Settings2, Table2, Trash2, ArrowUp, ArrowDown, X } from "lucide-react";
 import type { LibrarySummary } from "./SearchTypes";
 import { collectionEntryLabels, useCollectionViews, type CollectionBuiltinEntry, type CollectionSavedView } from "./CollectionViews";
 import "./CollectionNavigation.css";
 
 const builtinIcons = { all: Inbox, unread: CircleDot, in_progress: Clock3, read: CircleCheck, archived: Archive, abandoned: Ban, attention: CircleAlert };
-const copyIcons = { craft: FileText, obsidian: Gem, dida365: SquareCheck };
 const viewLayoutIcons = { list: AlignLeft, table: Table2, board: Columns3, gallery: LayoutGrid };
 const sourceLabels = { all: "全部来源", bookmarks: "X 书签", likes: "X 喜欢", telegram: "Telegram", dida: "滴答稍后读" };
 
-function savedCopyLabel(library: LibrarySummary): string {
-  const provider = providerName(library.provider);
-  return library.name === provider ? provider : `${provider} · ${library.name}`;
-}
 
 function viewSummary(view: CollectionSavedView): string {
   return [sourceLabels[view.source], view.attentionOnly ? "需要处理" : view.status !== "all" ? collectionEntryLabels[view.status] : "", view.tags.length ? view.tags.join("、") : "", view.media !== "all" ? ({ photo: "有图片", video: "有视频", links: "有外链" }[view.media]) : "", view.dateFilter !== "any" ? `最近 ${view.dateFilter} 天` : "", view.query ? `搜索：${view.query}` : ""].filter(Boolean).join(" · ");
 }
 
-export function CollectionNavigation({ libraries = [], onOpenSettings }: { libraries?: LibrarySummary[]; onOpenSettings?: () => void }) {
+export function CollectionNavigation({ onOpenSettings }: { libraries?: LibrarySummary[]; onOpenSettings?: () => void }) {
   const navigation = useCollectionViews();
   const { activeEntry, counts, views } = navigation;
   const [editor, setEditor] = useState<{ kind: "new" | "rename"; id?: string; name: string } | null>(null);
@@ -28,8 +21,6 @@ export function CollectionNavigation({ libraries = [], onOpenSettings }: { libra
   const [manageViews, setManageViews] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  const copies = new Map(counts.savedCopies.map(copy => [copy.libraryId, copy.count]));
-  const copyLibraries = libraries.filter(library => ["craft", "obsidian", "dida365"].includes(library.provider));
   const visibleViews = views.filter(view => !view.hidden);
   useEffect(() => {
     if (!openMenu) return;
@@ -61,7 +52,7 @@ export function CollectionNavigation({ libraries = [], onOpenSettings }: { libra
         {(["all", "unread", "in_progress", "read"] as const).map(builtin)}
       </section>
       <section className="collection-nav-section" aria-label="我的视图">
-        <div className="collection-nav-heading"><span>视图</span><div>
+        <div className="collection-nav-heading"><span>常用视图</span><div>
           {views.length > 0 && <button type="button" aria-label="管理我的视图" title="管理我的视图" aria-expanded={manageViews} onClick={() => { setManageViews(!manageViews); setOpenMenu(null); }}><Settings2 size={14} /></button>}
           <button type="button" aria-label="保存当前筛选为视图" title={views.length >= 30 ? "最多保存 30 个视图" : "保存当前筛选为视图"} disabled={views.length >= 30} onClick={() => { setEditor({ kind: "new", name: "" }); setOpenMenu(null); }}><Plus size={16} /></button>
         </div></div>
@@ -93,21 +84,6 @@ export function CollectionNavigation({ libraries = [], onOpenSettings }: { libra
         {manageViews && <div className="collection-nav-manage" role="group" aria-label="显示或隐藏视图">
           <strong>显示或隐藏视图</strong>
           {views.map(view => <label key={view.id}><input type="checkbox" checked={!view.hidden} onChange={event => navigation.setViewHidden(view.id, !event.target.checked)} />{view.hidden ? <EyeOff size={13} /> : <Eye size={13} />}<span>{view.name}</span></label>)}
-        </div>}
-      </section>
-      <section className="collection-nav-section" aria-label="已保存副本">
-        <button type="button" className="collection-nav-disclosure" aria-label={navigation.librariesCollapsed ? "展开已保存副本" : "折叠已保存副本"} aria-expanded={!navigation.librariesCollapsed} onClick={() => navigation.setLibrariesCollapsed(!navigation.librariesCollapsed)}>
-          <span>资料库副本</span>{navigation.librariesCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-        </button>
-        {!navigation.librariesCollapsed && <div className="collection-nav-copies">
-          {copyLibraries.map(library => {
-            const label = savedCopyLabel(library);
-            const Icon = copyIcons[library.provider as keyof typeof copyIcons] ?? FileText;
-            return <button type="button" key={library.id} aria-label={`已保存到 ${label}`} className={`collection-nav-item collection-nav-copy${activeEntry.kind === "library" && activeEntry.id === library.id ? " active" : ""}`} aria-pressed={activeEntry.kind === "library" && activeEntry.id === library.id} title={`已保存到 ${label} 的收藏副本`} onClick={() => { closeTransient(); navigation.selectLibrary(library.id); }}>
-              <span className="reading-nav-icon library-icon" data-kind={library.provider} title={label}>{library.iconSvg?<LibraryIcon provider={library.provider} name={library.name} iconSvg={library.iconSvg} compact/>:<Icon size={12}/>}</span><span>{label}</span><small>{(copies.get(library.id) || 0).toLocaleString("en-US")}</small>
-            </button>;
-          })}
-          {!copyLibraries.length && <p className="collection-nav-empty">添加资料库后，可查看已保存的收藏副本。</p>}
         </div>}
       </section>
       <section className="collection-nav-section collection-nav-secondary" aria-label="整理与处理">

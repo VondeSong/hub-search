@@ -1,3 +1,6 @@
+import { LibraryIcon } from "./LibraryIcon";
+import type { LibrarySummary } from "./SearchTypes";
+import { providerName } from "./ProviderLabels";
 import { ArrowDown, ArrowUp, ArrowUpDown, ListFilter, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -65,6 +68,7 @@ function ReadingPopover({ label, width, active, icon, children }: {
 }
 
 type QueryProps = {
+  libraries?: LibrarySummary[];
   view: CollectionView;
   onChange: (patch: Partial<CollectionView>) => void;
 };
@@ -76,8 +80,8 @@ function FilterGroup({ title, children }: { title: string; children: ReactNode }
   </div>;
 }
 
-export function ReadingFilterTools({ view, tags, onChange }: QueryProps & { tags: string[] }) {
-  const active = view.dateFilter !== "any" || view.media !== "all" || view.tags.length > 0;
+export function ReadingFilterTools({ libraries = [], view, tags, onChange }: QueryProps & { tags: string[] }) {
+  const active = !!view.destinationId || view.dateFilter !== "any" || view.media !== "all" || view.tags.length > 0;
   const availableTags = [...new Set([...tags, ...view.tags])];
   return <ReadingPopover label="筛选" width={276} active={active} icon={<ListFilter size={14}/>}>
     {close => {
@@ -89,6 +93,14 @@ export function ReadingFilterTools({ view, tags, onChange }: QueryProps & { tags
         <FilterGroup title="内容类型">{mediaChoices.map(([value, label]) =>
           <button key={value} type="button" aria-pressed={view.media === value} onClick={() => pick({ media: value })}>{label}</button>
         )}</FilterGroup>
+        <FilterGroup title="保存位置">{libraries.filter(lib => ["craft","obsidian","dida365"].includes(lib.provider)).map(lib => {
+          const provider = providerName(lib.provider);
+          const label = provider === lib.name ? provider : provider + " · " + lib.name;
+          return <button key={lib.id} type="button" aria-label={"已保存到 " + label} aria-pressed={view.destinationId === lib.id}
+            onClick={() => pick({ destinationId: view.destinationId === lib.id ? "" : lib.id })}>
+            <LibraryIcon provider={lib.provider} name={lib.name} iconSvg={lib.iconSvg} compact/><span>{label}</span>
+          </button>;
+        })}</FilterGroup>
         {availableTags.length > 0 && <FilterGroup title="多标签（同时满足）">{availableTags.map(tag =>
           <button key={tag} type="button" aria-pressed={view.tags.includes(tag)}
             onClick={() => pick({ tags: view.tags.includes(tag) ? view.tags.filter(value => value !== tag) : [...view.tags, tag] })}>#{tag}</button>
@@ -114,8 +126,9 @@ export function ReadingSortTools({ rule, onChange }: { rule?: CollectionSortRule
   </ReadingPopover>;
 }
 
-export function ReadingActiveFilters({ view, onChange, onClear, onClearQuery }: QueryProps & { onClear: () => void; onClearQuery: () => void }) {
+export function ReadingActiveFilters({ libraries = [], view, onChange, onClear, onClearQuery }: QueryProps & { onClear: () => void; onClearQuery: () => void }) {
   const filters = [
+    ...(view.destinationId ? [{ label: "已存至 " + (libraries.find(lib => lib.id === view.destinationId)?.name || view.destinationId), clear: () => onChange({ destinationId: "" }) }] : []),
     ...(view.dateFilter !== "any" ? [{ label: "近 " + view.dateFilter + " 天", clear: () => onChange({ dateFilter: "any" }) }] : []),
     ...(view.media !== "all" ? [{ label: mediaTags[view.media], clear: () => onChange({ media: "all" }) }] : []),
     ...view.tags.map(tag => ({ label: "#" + tag, clear: () => onChange({ tags: view.tags.filter(value => value !== tag) }) })),

@@ -933,13 +933,13 @@ it("resizes each table column without changing its neighbors and persists widths
  const item={key:"x:width",collectedAt:1791165600000,read:false,savedMedia:[],post:{id:"width",text:"表格列宽验证",authorName:"作者",authorHandle:"reader",publishedAt:"2026-10-05",url:"https://x.com/reader/status/width",quotedText:"",contentStatus:"complete",links:[],media:[],source:"bookmarks"}};
  invoke.mockImplementation(async(command:string)=>command==="list_collection_items"?{...initial,items:[item],total:1,matched:1,unread:1}:storage);
  await mount();await click("表格");
- const handles=container.querySelectorAll('[role="separator"]');expect(handles.length).toBe(7);
+ const handles=container.querySelectorAll('.collection-table-wrap [role="separator"]');expect(handles.length).toBe(7);
  const resize=container.querySelector<HTMLElement>('[aria-label="调整内容列宽"]')!;
  async function pointer(type:string,x:number){await act(async()=>{const event=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,button:0});Object.defineProperty(event,"pointerId",{value:1});(type==="pointerdown"?resize:document).dispatchEvent(event);});}
  await pointer("pointerdown",100);await pointer("pointermove",220);await pointer("pointerup",220);
  expect(document.body.style.cursor).toBe("");expect(document.body.style.userSelect).toBe("");
  const columns=container.querySelectorAll<HTMLTableColElement>("col");expect(columns[1].style.width).toBe("540px");expect(columns[3].style.width).toBe("200px");
- expect(container.querySelector('[aria-label="阅读详情"]')).toBeNull();
+ expect(container.querySelector('[aria-label="阅读详情"]')).toBeTruthy();
  await pointer("pointermove",500);expect(columns[1].style.width).toBe("540px");
  await act(async()=>root.unmount());root=createRoot(container);await mount();
  expect(container.querySelectorAll<HTMLTableColElement>("col")[1].style.width).toBe("540px");

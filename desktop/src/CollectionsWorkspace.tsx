@@ -84,7 +84,7 @@ const DEFAULT_BROWSE_WIDTH = 356;
 const readingStatusShortcuts: Record<string,string> = { "1": "unread", "2": "in_progress", "3": "read" };
 const readingLayouts = [
   { id: "list", label: "精简阅读流（双栏分屏）", icon: LayoutList },
-  { id: "table", label: "全宽属性表格", icon: Table2 },
+  { id: "table", label: "属性表格", icon: Table2 },
   { id: "board", label: "阅读进度看板", icon: Columns3 },
   { id: "gallery", label: "视觉灵感画廊", icon: LayoutGrid },
 ] as const;
@@ -198,7 +198,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   const maximumPreviewWidth=bodyWidth>0?Math.min(MAX_PREVIEW_WIDTH,Math.max(MIN_READING_PANEL,bodyWidth-MIN_READING_PANEL-PREVIEW_DIVIDER_WIDTH)):MAX_PREVIEW_WIDTH;
   const defaultReaderWidth=bodyWidth>0?bodyWidth-DEFAULT_BROWSE_WIDTH-PREVIEW_DIVIDER_WIDTH:DEFAULT_PREVIEW_WIDTH;
   const effectivePreviewWidth=Math.min(maximumPreviewWidth,Math.max(MIN_READING_PANEL,previewWidth||defaultReaderWidth));
-  const useSplitReading=!compactPreview&&view.layout==="list"&&!view.attentionOnly;
+  const useSplitReading=!compactPreview;
   useEffect(()=>{
     const body=bodyRef.current;if(!body)return;
     const measure=()=>setBodyWidth(Math.round(body.getBoundingClientRect().width));
@@ -534,6 +534,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   const row=page?.items.find(item=>item.key===selectedKey)||(useSplitReading&&!searchItemKey?page?.items[0]:undefined);
   const selectedSource=row?.post.source||"bookmarks";
   const detailOpen=!!row&&previewEnabled&&!useSplitReading&&(runtimeCapabilities.mobile||openReadingKey===row.key||searchItemKey===row.key);
+  const reservePreview=useSplitReading&&previewEnabled;
   const showReading=!!row&&previewEnabled&&(useSplitReading||detailOpen);
   const bodyKey = showReading && row?.summaryRevision !== undefined ? row.key : undefined;
   const bodyRevision = row?.summaryRevision;
@@ -707,8 +708,8 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
     }
   };
   const pause=async()=>{try {await invoke("cancel_x_bookmark_sync");setNotice("正在暂停，已完成的内容会保留。");await load();}catch(e){setError(String(e));}};
-  const resetFilters=()=>{setSearchOpen(false);changeView({media:"all",query:"",tags:[],dateFilter:"any"});};
-  const hasQueryFilters=!!query||view.media!=="all"||view.dateFilter!=="any"||view.tags.length>0;
+  const resetFilters=()=>{setSearchOpen(false);changeView({media:"all",query:"",tags:[],dateFilter:"any",destinationId:""});};
+  const hasQueryFilters=!!view.destinationId||!!query||view.media!=="all"||view.dateFilter!=="any"||view.tags.length>0;
   const needsAttention=(operation:CollectionLibraryOperation)=>!operation.parked&&operation.phase!=="cancelled"&&(!!operation.error||["failed","partial","unknown","needs_review"].includes(operation.phase));
   const issues=(item:CollectionItem)=>item.attentionOperations||operations.filter(o=>o.key===item.key&&needsAttention(o));
   const renderIssues=(item:CollectionItem)=>view.attentionOnly&&<div className="collection-attention-actions">{issues(item).map(o=><button key={o.target} onClick={e=>{e.stopPropagation();openReview(item.key,o.target);}}><span>{libraries.find(l=>l.id===o.target)?.name||o.plan?.libraryName||"资料库"}</span>：{o.phase==="unknown"?"待核对":o.phase==="needs_review"?"需要补充":o.phase==="partial"?"继续补齐":"查看失败记录"}</button>)}{item.attentionIssues?.map(issue=><button key={issue.kind} onClick={e=>{e.stopPropagation();setSyncMenu(true);}}>{issue.kind==="sourceCancellation"?"来源取消失败":"内容更新失败"}：查看同步记录</button>)}{issues(item).length===0&&!item.attentionIssues?.length&&<span>来源或附件处理需要检查，可查看同步与连接记录。</span>}</div>;
@@ -914,7 +915,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
     <div className="reading-workspace-body">
     {shellHeader?.readingNavigation}
     {shellHeader?.readingNavigation && shellHeader.navigationResizer}
-    <div ref={bodyRef} className={`collection-body ${showReading?"has-preview":""} ${detailOpen?"compact-preview":""}${!runtimeCapabilities.mobile&&showReading&&readingFocusMode?" reading-focus-mode":""}`} style={{"--reading-preview-width":`${resizeCleanup.current?previewWidthRef.current:effectivePreviewWidth}px`} as CSSProperties}>
+    <div ref={bodyRef} className={`collection-body ${(reservePreview||showReading)?"has-preview":""} ${detailOpen?"compact-preview":""}${!runtimeCapabilities.mobile&&showReading&&readingFocusMode?" reading-focus-mode":""}`} style={{"--reading-preview-width":`${resizeCleanup.current?previewWidthRef.current:effectivePreviewWidth}px`} as CSSProperties}>
       <div className="reading-browse-paper" hidden={detailOpen}>
         {!runtimeCapabilities.mobile&&<>
     <div className="task-view-toolbar collection-toolbar">
@@ -926,12 +927,12 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
       <div className="task-secondary-actions">
         <div className="reading-layout-segment" role="group" aria-label="阅读布局">{readingLayouts.map(({id,label,icon:Icon})=><button type="button" key={id} aria-label={label} title={label} aria-pressed={view.layout===id} onClick={()=>changeLayout(id)}><Icon size={14}/></button>)}</div>
         
-        <ReadingFilterTools view={view} tags={pageState?.availableTags||[]} onChange={changeView}/>
+        <ReadingFilterTools libraries={libraries} view={view} tags={pageState?.availableTags||[]} onChange={changeView}/>
         <ReadingSortTools rule={sorts[0]} onChange={changeSorts}/>
 
       </div>
     </div>
-    <ReadingActiveFilters view={view} onChange={changeView} onClear={resetFilters} onClearQuery={dismissSearch}/>
+    <ReadingActiveFilters libraries={libraries} view={view} onChange={changeView} onClear={resetFilters} onClearQuery={dismissSearch}/>
     {syncOverview==="source"&&<ReadingSourceConnections sources={sources} loading={!pageState} tdlReady={!!storage.tdl?.ready}
       didaSession={didaSession} onDidaSession={setDidaSession}
       local={{...storage.localSources,path:storage.config.mode==="obsidian"?storage.config.vaultPath:"",running:checkingSources||storage.localSources?.running,
@@ -988,7 +989,9 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
       </div>
       </div>
       {!runtimeCapabilities.mobile&&!detailOpen&&batchItems.length>=2&&<div className="reading-batch-bar" role="group" aria-label="批量阅读操作"><strong>已选 {batchItems.length} 篇</strong><button disabled={propertyBusy} onClick={()=>void applyBatch("read")}>已读</button><button disabled={propertyBusy} onClick={()=>void applyBatch("in_progress")}>进行中</button><button disabled={propertyBusy||batchItems.some(item=>item.lifecycle==="archived"||item.lifecycle==="deleting")} onClick={()=>void applyBatch("archived")}>归档</button><button aria-label="清除选择" onClick={()=>setCheckedKeys(new Set())}><X size={14}/></button></div>}
-      {selected&&showReading&&<>{useSplitReading&&<div className="reading-preview-resizer" role="separator" tabIndex={compactPreview?-1:0} aria-label="调整阅读预览宽度" aria-orientation="vertical" aria-valuemin={MIN_READING_PANEL} aria-valuemax={maximumPreviewWidth} aria-valuenow={effectivePreviewWidth} title="拖动调整预览宽度；双击恢复默认" onPointerDown={resizePreview} onKeyDown={resizePreviewWithKeyboard} onDoubleClick={resetPreviewWidth}/>}<PreviewFrame className={`collection-detail${!runtimeCapabilities.mobile&&readingWideText?" preview-wide-text":""}`} label="阅读详情">
+      {reservePreview&&<div className="reading-preview-resizer" role="separator" tabIndex={compactPreview?-1:0} aria-label="调整阅读预览宽度" aria-orientation="vertical" aria-valuemin={MIN_READING_PANEL} aria-valuemax={maximumPreviewWidth} aria-valuenow={effectivePreviewWidth} title="拖动调整预览宽度；双击恢复默认" onPointerDown={resizePreview} onKeyDown={resizePreviewWithKeyboard} onDoubleClick={resetPreviewWidth}/>}
+      {reservePreview&&!selected&&<aside className="collection-detail collections-empty" role="status">{page?"暂无可预览的条目":"正在读取阅读条目…"}</aside>}
+      {selected&&showReading&&<PreviewFrame className={`collection-detail${!runtimeCapabilities.mobile&&readingWideText?" preview-wide-text":""}`} label="阅读详情">
         {runtimeCapabilities.mobile?<>
         <PreviewHeading source={<>{badge(selected)}<span className="preview-path" title={selected.post.authorName}>{selected.post.authorName}{selected.post.authorHandle&&` / @${selected.post.authorHandle}`}</span></>} actions={<PreviewToolbar
           copied={previewLink.copiedKey===selected.key} onCopy={()=>previewLink.copy(selected.key,()=>selected.post.url)}
@@ -1046,7 +1049,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
         }}
         enabled={!runtimeCapabilities.mobile}
       />
-      </PreviewFrame></>}
+      </PreviewFrame>}
     </div>
     </div>
 

@@ -109,9 +109,7 @@ it("passes a saved-copy library filter while preserving source and revealing its
   await mount();
   await act(async () => container.querySelector<HTMLButtonElement>(".collection-chip-likes")!.click());
   await act(async () => vi.advanceTimersByTimeAsync(160));
-  await clickNavigation("资料库副本");
-  const libraryButton = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="阅读导航"] button')].find(button => button.textContent?.includes("Craft") && button.textContent.includes("Main"));
-  expect(libraryButton).toBeTruthy(); await act(async () => libraryButton!.click());
+  await clickButton("筛选"); await clickButton("Craft · Main");
   await act(async () => vi.advanceTimersByTimeAsync(160));
   expect(latestQuery()).toMatchObject({ source: "likes", status: "all", filters: { libraryId: "craft-main" } });
   expect(container.querySelector(".reading-view-title h2")?.textContent).toBe("Main");
