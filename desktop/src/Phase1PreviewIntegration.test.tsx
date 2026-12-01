@@ -450,7 +450,7 @@ it("keeps an indexed Craft page editor mounted while a sibling hit reloads the s
   })}/>));
   try {
     await render(false);
-    const button = Array.from(host.querySelectorAll("button")).find(b => b.textContent === "编辑正文块");
+    const button = host.querySelector<HTMLButtonElement>('button[aria-label="编辑正文块"]');
     expect(button).toBeDefined();
     await act(async () => button!.click());
     const editor = host.querySelector(".preview-block-editor");

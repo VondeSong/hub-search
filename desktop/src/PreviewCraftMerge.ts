@@ -45,6 +45,10 @@ export function mergeCraft(local: Draft, remote: Draft) {
     if (!wanted) return row;
     const prior = local.conflicts?.[id];
     const base = prior?.base ?? local.base![wanted.id].markdown;
+    if (prior && row.text !== wanted.text) {
+      conflicts[id] = { ...prior, local: wanted.text, remote: row.text };
+      return row;
+    }
     if (base === undefined || wanted.text === base) return row;
     const merged = mergeText(base, wanted.text, row.text);
     if (merged !== null && row.group !== null) return { ...row, text: merged };

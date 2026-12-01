@@ -775,22 +775,3 @@ html:not([data-runtime-platform="android"]) .library-browser .preview-pane.previ
 .library-browser .preview-library-paper button.preview-deriv-pill.interactive svg { color: inherit; }
 .library-browser .preview-library-paper .preview-derivatives-footer button.preview-deriv-pill.interactive:hover { background: var(--hub-accent-soft); color: var(--hub-accent); }
 .library-browser .preview-library-paper .preview-derivatives-hint { color: var(--hub-text-tertiary); font-size: 11px; }
-
-.library-browser .preview-library-paper .preview-block-editor { font-size: 13.5px; line-height: 1.5; }
-.library-browser .preview-library-paper .preview-block-editor legend { margin-bottom: 8.1px; }
-.library-browser .preview-library-paper .preview-block-editor fieldset > button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border: .5px solid transparent;
-  border-radius: 999px;
-  background: var(--hub-bg-subtle);
-  color: var(--hub-text-secondary);
-  font-size: 12px;
-  line-height: 1.5;
-  cursor: pointer;
-}
-.library-browser .preview-library-paper .preview-block-editor fieldset > button + button { margin-inline-start: 5px; }
-.library-browser .preview-library-paper .preview-block-editor fieldset > button:hover:not(:disabled) { background: var(--hub-bg-hover); color: var(--hub-text-primary); }
-.library-browser .preview-library-paper .preview-block-editor fieldset > button:disabled { opacity: .5; cursor: default; }

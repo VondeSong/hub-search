@@ -1,3 +1,4 @@
+import { runtimeCapabilities } from "./RuntimePlatform";
 import { checkpointPreviewEdits, startPreviewSync } from "./PreviewEditSync";
 import React from "react";
 import ReactDOM from "react-dom/client";
@@ -27,7 +28,7 @@ async function finishRequestedExit() {
   try {
     // Before hydration the app has not rendered and cannot own pending edits.
     if (getUserProfileStorageStatus().ready) {
-      checkpointPreviewEdits();
+      if (runtimeCapabilities.desktop) checkpointPreviewEdits();
       await flushUserProfileStorage();
     }
     await invoke("confirm_user_profile_exit", { requestId });
@@ -83,7 +84,7 @@ async function start() {
       if (pending.requestId) { exitRequestId = pending.requestId; void finishRequestedExit(); }
     }
     await initializeUserProfileStorage();
-    if (!quickAssistant) startPreviewSync();
+    if (!quickAssistant && runtimeCapabilities.desktop) startPreviewSync();
     renderApplication();
   } catch (error) {
     root.render(<div role="alert" style={{ padding: 24 }}><p>个人数据未能打开，已保留原有数据。</p><p>{String(error)}</p><button type="button" onClick={() => void start()}>重试打开</button></div>);

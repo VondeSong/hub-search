@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { editableTarget, PreviewEditableBody } from "./PreviewEditableBody";
 import { AgentCitationPreview, type CitationLocation } from "./AgentCitationPreview";
 import { PreviewFrame, PreviewHeading, PreviewTitle, PreviewToolbar } from "./PreviewFrame";
@@ -211,8 +212,9 @@ export const PreviewPane = memo(function PreviewPane({
   const canOpenSource = canOpenResultSource(selected, spaces, runtimeCapabilities.platform);
   const supportsFavorites = Boolean(selected && selected.provider !== "hub");
   const showMoreMenu = Boolean(journalDate || moreMenuItems || (runtimeCapabilities.platform !== "android" && onTogglePreviewFocus));
+  const [editHost, setEditHost] = useState<HTMLSpanElement | null>(null);
   const titleContent = (actions?: ReactNode) => selected && <>
-    <PreviewTitle agentSource={{result:selected}} key={selected.id} text={resultDisplayTitle(selected)} className={taskPreview ? "preview-dida-heading" : undefined} actions={actions}>
+    <PreviewTitle agentSource={{result:selected}} key={selected.id} text={resultDisplayTitle(selected)} className={taskPreview ? "preview-dida-heading" : undefined} actions={actions ?? (editTarget && !libraryPaper ? <span ref={setEditHost} /> : undefined)}>
       {taskPreview && <SharedTaskPreviewStatus result={selected} fallbackStatus={didaStatus}/>}
       {selected.provider === "dida365" && /\[[^\]]+\]\([^)]+\)/.test(didaTitle)
         ? <Suspense fallback={<HighlightedText text={resultDisplayTitle(selected)} terms={selectedMatchTerms} navigable />}>
@@ -338,7 +340,7 @@ export const PreviewPane = memo(function PreviewPane({
                 {libraryUpdated && <span>更新于 {libraryUpdated}</span>}
               </div>}
               {libraryPaper ? !editTarget && libraryHeader() : contentBefore}
-              {editTarget ? <PreviewEditableBody key={JSON.stringify(editTarget)} target={editTarget} result={selected} renderHeader={libraryPaper ? libraryHeader : undefined} onOpenOriginal={result => openSelectedResult(result, "preview")}>
+              {editTarget ? <PreviewEditableBody key={JSON.stringify(editTarget)} target={editTarget} result={selected} renderHeader={libraryPaper ? libraryHeader : action => editHost && createPortal(action, editHost)} onOpenOriginal={result => openSelectedResult(result, "preview")}>
                 {previewLoading ? <div className="preview-loading"><LoaderCircle className="spin" />正在加载预览…</div> : renderedPreviewMarkdown}
               </PreviewEditableBody> : isPdfContent(selected.contentType) ? <PdfPreviewPanel key={selected.sourceItemId ?? selected.id} selected={selected} query={pdfQuery} page={pdfPreviewPage ?? pdfPreview?.pageNumber ?? selected.pageNumber ?? 1} preview={pdfPreview} loading={previewLoading} error={previewMarkdown} terms={selectedMatchTerms} onPageChange={setPdfPreviewPage}/> : previewLoading ? (
                 <div className="preview-loading"><LoaderCircle className="spin" />正在加载预览…</div>

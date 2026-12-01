@@ -10,11 +10,15 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
   const region = useRef<HTMLElement>(null);
   const initial = sections.map((section, id) => ({ ...section, id }));
   const [saved, setSaved] = useState<Row[]>(initial);
+  const [editing, setEditing] = useState(false);
+  const pencil = useRef<HTMLButtonElement>(null);
+  const [redoRows, setRedoRows] = useState<Row[][]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [history, setHistory] = useState<Row[][]>([]);
   const [drag, setDrag] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const [message, setMessage] = useState("");
+  const [compare, setCompare] = useState<{version:string; remote:Row[]; ids:number[]} | null>(null);
   const [conflict, setConflict] = useState(false);
   const active = useRef<Draft | null>(null);
   const dirty = useRef(false);
@@ -44,10 +48,11 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
       const order = (list: Row[]) => list.map(r => r.id).join(",");
       const localMoved = order(base) !== order(local.rows);
       if (localMoved && order(base) !== order(remote) && order(remote) !== order(local.rows)) {
-        setConflict(true); setMessage("示例两端调整了顺序"); return;
+        setCompare(null); setConflict(true); setMessage("示例两端调整了顺序"); return;
       }
       const layout = localMoved ? local.rows : remote;
       let blocked = false;
+      const overlap:number[] = [];
       const merged = layout.map(r => {
         const old = base.find(b => b.id === r.id);
         const own = local.rows.find(b => b.id === r.id);
@@ -55,14 +60,14 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
         if (!old || !own || !other) { blocked = true; return r; }
         if (own.text === old.text || own.text === other.text) return other;
         if (other.text === old.text) return own;
-        blocked = true; return own;
+        overlap.push(r.id); blocked = true; return own;
       });
-      if (blocked) { setConflict(true); setMessage("两端修改了同一段"); return; }
+      if (blocked) { setCompare({version:source,remote,ids:overlap}); setConflict(true); setMessage("两端修改了同一段"); return; }
       const next = JSON.stringify(merged);
       if (next !== source) localStorage.setItem(key, next);
       active.current = {base:next,rows:merged}; dirty.current = false;
       localStorage.removeItem(key + ".draft"); cancel(); setDraft(active.current); setSaved(merged);
-      setConflict(false); setMessage("已同步到浏览器示例");
+      setCompare(null); setConflict(false); setMessage("已同步到浏览器示例");
     } catch { setMessage("浏览器存储不可用，修改保留在内存中"); }
   }
   function schedule() {
@@ -88,11 +93,17 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
   function open() {
     const current = localStorage.getItem(key) ?? JSON.stringify(initial);
     active.current ??= {base:current,rows:JSON.parse(current)};
-    setDraft(active.current); setHistory([]); setMessage("浏览器示例 · 可在两个标签页编辑同一页");
+    setDraft(active.current); setEditing(true); setHistory([]); setRedoRows([]);
+    if (!dirty.current) setMessage("浏览器示例 · 可在两个标签页编辑同一页");
+  }
+  function close() {
+    checkpoint(); setEditing(false);
+    requestAnimationFrame(() => pencil.current?.focus());
   }
   function persist(rows: Row[], undo = false) {
     if (!draft) return;
     active.current = {...draft, rows}; dirty.current = true;
+    if (!undo) setRedoRows([]);
     setHistory(undo ? history.slice(0,-1) : [...history.slice(-49),draft.rows]);
     setDraft(active.current); setMessage("待同步"); schedule();
   }
@@ -105,7 +116,7 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
     const rows = draft.rows.slice();
     rows.splice(to, 0, rows.splice(from, 1)[0]);
     persist(rows);
-    region.current?.focus();
+    requestAnimationFrame(() => region.current?.querySelector<HTMLTextAreaElement>(`[data-block="${rows[to].id}"] textarea`)?.focus());
   }
   function useLatest() {
     try {
@@ -113,32 +124,69 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
       const rows: Row[] = JSON.parse(latest);
       localStorage.removeItem(key + ".draft");
       cancel(); dirty.current = false; active.current = {base:latest,rows}; setDraft(active.current); setSaved(rows); setHistory([]);
-      setConflict(false); setMessage("已读取最新示例");
+      setCompare(null); setConflict(false); setMessage("已读取最新示例");
     } catch { setMessage("无法读取最新示例，草稿已保留"); }
   }
-  const rows = draft?.rows ?? saved;
+  function undo() {
+    if (!draft || !history.length) return;
+    setRedoRows([...redoRows, draft.rows]); persist(history[history.length - 1], true);
+  }
+  function redo() {
+    if (!draft || !redoRows.length) return;
+    const next = redoRows[redoRows.length - 1];
+    active.current = {...draft,rows:next}; setDraft(active.current); dirty.current=true;
+    setHistory([...history,draft.rows]); setRedoRows(redoRows.slice(0,-1)); setMessage("待同步"); schedule();
+  }
+  const rows = editing && draft ? draft.rows : saved;
   return <section ref={region} tabIndex={-1} aria-label="正文块" onKeyDown={e => {
+    if (!editing || e.nativeEvent.isComposing) return;
+    if (e.key === "Escape") { e.preventDefault(); close(); return; }
+    if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || e.shiftKey && e.key.toLowerCase() === "z")) { e.preventDefault(); redo(); return; }
+    if (draft && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); refresh(); return; }
     if (draft && history.length && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault(); persist(history[history.length - 1], true);
+      e.preventDefault(); undo();
     }
   }}>
-    {draft ? <div>
-      <button disabled={!history.length} onClick={() => persist(history[history.length - 1], true)}>撤销</button>
-      <button onClick={() => { refresh(); if (!dirty.current) {active.current=null; setDraft(null);} }}>返回阅读</button></div> : <button onClick={open}>编辑正文块</button>}
+    {editing && draft ? <div>
+      <button disabled={!dirty.current || conflict} onClick={refresh}>立即同步</button>
+      <button disabled={!history.length} onClick={undo}>撤销</button>
+      <button disabled={!redoRows.length} onClick={redo}>重做</button>
+      <button onClick={close}>返回阅读</button></div> : <button ref={pencil} aria-label="编辑正文块" onClick={open}>编辑正文块</button>}
     <div role="status">{message}</div>
-    {draft && conflict && <button onClick={useLatest}>放弃当前草稿并读取最新示例</button>}
-    {rows.map((row, i) => row.type === "p" && draft ? <div key={row.id}
+    {editing && draft && conflict && <button onClick={useLatest}>放弃当前草稿并读取最新示例</button>}
+    {editing && draft && conflict && compare && compare.ids.length > 0 && <form onSubmit={e => {
+      e.preventDefault();
+      if ((localStorage.getItem(key) ?? JSON.stringify(initial)) !== compare.version) { refresh(); return; }
+      const data = new FormData(e.currentTarget);
+      const base:Row[] = JSON.parse(draft.base);
+      const localMoved = draft.rows.some((r,i) => r.id !== base[i]?.id);
+      const layout = localMoved ? draft.rows : compare.remote;
+      const next = layout.map(r => {
+        const source = compare.remote.find(s => s.id === r.id)!;
+        const own = draft.rows.find(s => s.id === r.id);
+        const previous = base.find(s => s.id === r.id);
+        if (compare.ids.includes(r.id)) return {...source,text:String(data.get(String(r.id)) ?? source.text)};
+        return own && own.text !== previous?.text ? own : source;
+      });
+      active.current = {base:compare.version,rows:next}; setDraft(active.current); dirty.current = true; refresh();
+    }}>
+      {compare.ids.map(id => <label key={id}>同段冲突
+        <span>来源：{compare.remote.find(r => r.id === id)?.text}</span>
+        <input name={String(id)} defaultValue={draft.rows.find(r => r.id === id)?.text} aria-label="合并后的示例段落" />
+      </label>)}<button>应用合并文本</button>
+    </form>}
+    {rows.map((row, i) => row.type === "p" && draft && editing ? <div key={row.id} data-block={row.id} onKeyDown={e=>{if (!e.nativeEvent.isComposing && e.altKey && ["ArrowUp","ArrowDown"].includes(e.key)) {e.preventDefault(); move(i,i+(e.key==="ArrowUp"?-1:1));}}}
       style={{ borderTop: over === i && drag !== null && drag > i ? "2px solid currentColor" : "2px solid transparent",
         borderBottom: over === i && drag !== null && drag < i ? "2px solid currentColor" : "2px solid transparent" }}
       onDragOver={e => { if (drag !== null && movable(drag, i)) { e.preventDefault(); setOver(i); } }}
       onDrop={e => { e.preventDefault(); if (drag !== null) move(drag, i); setDrag(null); setOver(null); }}>
-      <button draggable aria-label="拖动段落" onDragStart={e => { e.dataTransfer.setData("text/plain", String(row.id)); setDrag(i); }}
+      <button draggable aria-label={`拖动第 ${i+1} 段`} onDragStart={e => { e.dataTransfer.setData("text/plain", String(row.id)); setDrag(i); }}
         onDragEnd={() => { setDrag(null); setOver(null); }}>⠿</button>
       <button disabled={!movable(i, i-1)} onClick={() => move(i, i-1)}>上移</button>
       <button disabled={!movable(i, i+1)} onClick={() => move(i, i+1)}>下移</button>
       <textarea onCompositionStart={() => {composing.current=true; cancel();}} onCompositionEnd={() => {composing.current=false; schedule();}} aria-label={`第 ${i+1} 块正文`} value={row.text ?? ""} style={{ width: "100%" }}
         onChange={e => { if (/[\r\n]/.test(e.target.value)) { setMessage("每个块只支持一段文字，请分段输入。"); return; } persist(rows.map(r => r.id === row.id ? { ...r, text: e.target.value } : r)); }}/>
-    </div> : <div key={row.id}>{draft && <small>只读块</small>}
+    </div> : <div key={row.id}>{editing && draft && <small>只读块</small>}
       {row.type === "h2" ? <h2>{row.text}</h2> : row.items ? <ul>{row.items.map((item,j) => <li key={j}>{item}</li>)}</ul> :
         row.type === "quote" ? <blockquote>{row.text}</blockquote> : row.type === "callout" ? <aside className="lb-callout">{row.text}</aside> : <p>{row.text}</p>}
     </div>)}
