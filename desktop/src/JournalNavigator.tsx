@@ -133,7 +133,6 @@ export function JournalNavigator({ availableDates, selectedDate, onSelectDate, d
           popoverTarget="journal-period-picker" title="快速切换年份和月份" onClick={() => {if(!pickerOpen)setPickerYear(String(year));}}>
           {!desktop&&<CalendarDays size={15} aria-hidden="true" />}<strong>{desktop ? `${year} 年 ${month} 月` : monthLabel}</strong>{!desktop&&<ChevronDown size={12} aria-hidden="true"/>}
         </button>
-        {desktop&&<small className="journal-recorded-days">{recordedDays} 天有记</small>}
         <div className="journal-month-actions">
           <button type="button" disabled={previousMonth===visibleMonth} onClick={()=>browseMonth(previousMonth)} aria-label="上个月" title="上个月"><ChevronLeft size={desktop ? 12 : 16} aria-hidden="true" /></button>
           <button type="button" className="journal-today-button" onClick={goToToday} aria-label="回到今天" title="回到今天"><CircleDot size={desktop ? 12 : 16} aria-hidden="true" /></button>
@@ -171,7 +170,9 @@ export function JournalNavigator({ availableDates, selectedDate, onSelectDate, d
           })}
         </div>)}
       </div>
-      {!desktop&&<div className="journal-heat-legend" aria-label="记录热力图图例：0条、1条、2条、3到4条、5条及以上"><span>记录条数</span><span>少</span>{[0,1,2,3,4].map(level=><i key={level} data-heat={level} aria-hidden="true"/>)}<span>多</span><small>0 · 1 · 2 · 3–4 · 5+ 条，不含任务</small></div>}
+      {desktop
+        ? <small className="journal-recorded-days">{recordedDays} 天有记</small>
+        : <div className="journal-heat-legend" aria-label="记录热力图图例：0条、1条、2条、3到4条、5条及以上"><span>记录条数</span><span>少</span>{[0,1,2,3,4].map(level=><i key={level} data-heat={level} aria-hidden="true"/>)}<span>多</span><small>0 · 1 · 2 · 3–4 · 5+ 条，不含任务</small></div>}
     </section>
   </div>;
 }

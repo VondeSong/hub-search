@@ -8,6 +8,8 @@
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <link rel="stylesheet" href="workspace.css" />
+  <link rel="stylesheet" href="journal-mini-calendar.css" />
+  <script src="journal-mini-calendar.js"></script>
 </head>
 <body class="ambient-bg select-none">
 
@@ -3112,20 +3114,37 @@
     }
 
     function renderJournalsView(stage) {
+      const activity = Object.fromEntries(state.journals.map(day => [day.date, {
+        entries: day.entries.length, tasks: 0, doneTasks: 0
+      }]));
+      const navCalendar = createJournalMiniCalendar(state, activity, renderMain);
+      const previousInput = stage.querySelector('#journal-quick-input');
+      const range = journalCalendarRange(state);
+      const days = state.journals.filter(day => day.date.startsWith(range));
       stage.innerHTML = `
-        <div class="flex-1 overflow-y-auto p-6 lg:p-8 select-text animate-view">
+        <div class="journal-mini-layout">
+          <aside class="journal-mini-sidebar">${navCalendar.html}</aside>
+          <div class="flex-1 overflow-y-auto p-6 lg:p-8 select-text animate-view">
           <div class="max-w-[720px] mx-auto space-y-6">
             <div class="paper-sheet p-4 space-y-2.5">
               <textarea id="journal-quick-input" rows="2" placeholder="记录今天的思考或工程备忘（⌘+Enter 保存）..." class="w-full bg-transparent outline-none resize-none text-[14px]"></textarea>
               <div class="flex items-center justify-between pt-2 hairline-t"><span class="text-[11.5px]" style="color:var(--ink-tertiary)">追加至：今天 · 11月22日</span><button id="btn-add-journal" class="primary-btn px-3.5 py-1 text-[12px]">记录到今日</button></div>
             </div>
-            ${state.journals.map(day => `<section class="paper-sheet p-6 space-y-4"><div class="flex items-center justify-between pb-3 hairline-b"><h2 class="text-[16px] font-semibold">${day.label}</h2><span class="pill-btn text-[11px]">${day.mood}</span></div><div class="space-y-4">${day.entries.map(en => `<div class="flex gap-3.5"><span class="font-mono-eng text-[11.5px] pt-0.5 shrink-0" style="color:var(--ink-tertiary)">${en.time}</span><div class="flex-1 text-[14px] leading-relaxed">${escapeHtml(en.text)}</div></div>`).join('')}</div></section>`).join('')}
+            ${!days.length ? `<p>${range.length === 7 ? `${escapeHtml(range)} 本月暂无日志。` : '当天暂无日志。'}</p>` : ''}
+            ${days.map(day => `<section class="paper-sheet p-6 space-y-4"><div class="flex items-center justify-between pb-3 hairline-b"><h2 class="text-[16px] font-semibold">${day.label}</h2><span class="pill-btn text-[11px]">${day.mood}</span></div><div class="space-y-4">${day.entries.map(en => `<div class="flex gap-3.5"><span class="font-mono-eng text-[11.5px] pt-0.5 shrink-0" style="color:var(--ink-tertiary)">${en.time}</span><div class="flex-1 text-[14px] leading-relaxed">${escapeHtml(en.text)}</div></div>`).join('')}</div></section>`).join('')}
+          </div>
           </div>
         </div>
       `;
-      const add = () => { const inp = document.getElementById('journal-quick-input'); if (!inp.value.trim()) return; const now = new Date(); state.journals[0].entries.unshift({ id: 'j-' + Date.now(), time: String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0'), text: inp.value.trim(), tags: ['daily'] }); showToast('已写入今日日志', 'calendar-days'); renderMain(); };
+      navCalendar.bind(stage);
+      const inp = stage.querySelector('#journal-quick-input');
+      if (previousInput) {
+        inp.value = previousInput.value;
+        inp.setSelectionRange(previousInput.selectionStart, previousInput.selectionEnd, previousInput.selectionDirection);
+      }
+      const add = () => { if (!inp.value.trim()) return; const now = new Date(); state.journals[0].entries.unshift({ id: 'j-' + Date.now(), time: String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0'), text: inp.value.trim(), tags: ['daily'] }); inp.value = ''; showToast('已写入今日日志', 'calendar-days'); renderMain(); };
       document.getElementById('btn-add-journal').addEventListener('click', add);
-      document.getElementById('journal-quick-input').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') add(); });
+      inp.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') add(); });
     }
 
     function renderFlashcardsView(stage) {
