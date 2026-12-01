@@ -225,15 +225,25 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .study-today-a
 .study-deck-start { min-width:44px; min-height:38px; margin-right:12px; border:1px solid var(--mobile-separator); border-radius:9px; background:var(--mobile-surface); color:var(--mobile-ink); }
 
 #android-flashcards .mobile-flashcard-tabs {
-  display: flex; flex-wrap: nowrap; gap: 2px; padding: 3px;
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 2px; padding: 3px; margin: 0 0 12px;
   border: 1px solid var(--mobile-separator); border-radius: 11px; background: var(--mobile-fill);
 }
 #android-flashcards .mobile-flashcard-tabs button {
   flex: 1 1 0; min-width: 0; min-height: 36px; padding: 5px 6px;
-  border: 0; border-radius: 8px; color: var(--mobile-secondary); background: transparent; font-size: 13px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  border: 0; border-radius: 8px; color: var(--mobile-secondary); background: transparent;
+  font-size: 13px; font-weight: 550; line-height: 1.3; white-space: nowrap;
+}
+#android-flashcards .mobile-flashcard-tabs button small {
+  font-size: 11.5px; font-weight: 500; color: var(--mobile-secondary); opacity: .75;
+  font-variant-numeric: tabular-nums;
 }
 #android-flashcards .mobile-flashcard-tabs button[aria-pressed="true"] {
-  background: var(--mobile-surface); color: var(--mobile-ink); box-shadow: 0 1px 2px #0002;
+  background: var(--mobile-surface); color: var(--mobile-ink); font-weight: 620;
+  box-shadow: 0 1px 3px rgb(15 23 42 / .08), 0 .5px 1px rgb(15 23 42 / .04);
+}
+#android-flashcards .mobile-flashcard-tabs button[aria-pressed="true"] small {
+  color: var(--mobile-secondary); opacity: .85;
 }
 #android-flashcards .study-paused { margin-left: auto; padding: 3px 8px; border-radius: 99px; background: var(--mobile-fill); }
 #android-flashcards .study-today-actions { display: flex; align-items: stretch; gap: 8px; }

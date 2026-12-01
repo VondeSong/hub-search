@@ -185,10 +185,15 @@ it("opens the first card editor from an empty Android library", async () => {
   await render();
   expect(host.querySelector("#android-flashcards")).toBeTruthy();
   expect(host.querySelector(".mobile-flashcard-today h2")?.textContent).toBe("还没有闪卡");
+  expect(host.textContent).not.toContain("学习计划与统计");
+  await act(async () => find("牌库").click());
+  await vi.waitFor(() => expect(host.querySelector(".study-library-tools")).toBeTruthy());
+  expect(host.textContent).not.toContain("管理牌组");
+  expect(find("质量与制卡偏好")).toBeTruthy();
   await act(async () => find("数据").click());
   await vi.waitFor(() => expect(host.querySelector(".flashcards-mobile-topbar strong")?.textContent).toBe("学习统计"));
   expect(host.querySelector(".flashcards-overview")).toBeNull();
-  await act(async () => find("今日复习").click());
+  await act(async () => find("今日").click());
   await vi.waitFor(() => expect(host.querySelector(".study-today-actions .mobile-flashcard-primary")).toBeTruthy());
   const start = host.querySelector<HTMLButtonElement>(".study-today-actions .mobile-flashcard-primary")!;
   expect(start.textContent).toBe("新建卡片");

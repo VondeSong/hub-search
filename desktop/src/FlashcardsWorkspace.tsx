@@ -2523,7 +2523,7 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
     else { inboxOrigin.current = mobilePage === "stats" ? "stats" : "review"; setMobilePage("inbox"); void openView("inbox"); }
   };
   const mobileIntro = () => <MobileFlashcardIntro active={mobilePage === "stats" ? "stats" : mobilePage === "library" ? "library" : mobilePage === "inbox" ? "inbox" : "review"} inboxCount={drafts.length} dueCount={totalDueCount} deckCount={decks.length} onSelect={changeMobileTab} />;
-  const mobileManagement = () => <MobileFlashcardManagement onBackup={() => setBackupOpen(true)} onSync={openCloudSyncSettings} />;
+  const mobileManagement = () => <MobileFlashcardManagement onQuality={() => openQuality()} onBackup={() => setBackupOpen(true)} onSync={openCloudSyncSettings} />;
   const deckCreationFields = <>
         {creatingDeck && <label className="flashcards-parent-picker">父牌组<select aria-label="新牌组的父牌组" value={newDeckParentId} disabled={savingNewDeck} onChange={event => setNewDeckParentId(event.target.value)}><option value="">无（根目录）</option>{decks.map(deck => <option key={deck.id} value={deck.id}>{deck.name}</option>)}</select></label>}
         {creatingDeck && <div className="flashcards-new-folder-editor">
@@ -2706,9 +2706,9 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
               <button onClick={beginCreateCard}>新建卡片</button><button onClick={() => { setCreatingDeck(false); setCreatingDeckFolder(true); }}>新建文件夹</button></div>
             {deckCreationFields}
           <label className="study-library-search"><Search size={16}/><input value={mobileDeckSearch} onChange={event => setMobileDeckSearch(event.target.value)} placeholder="搜索牌组名称或父级" aria-label="搜索牌组名称"/></label></section>
-          <MobileFlashcardDecks title="牌组" decks={mobileLibraryDecks} onOpen={deck => { setSelectedDeckId(deck.id); setMobilePage("deck"); void openView("deck", deck.id); }} />
+          <MobileFlashcardDecks title="牌组" decks={mobileLibraryDecks} currentDeckId={reviewQueue.length ? reviewSession.getSnapshot().deckId : null}
+            onStart={deck => void startMobileDeck(deck)} onOpen={deck => { setSelectedDeckId(deck.id); setMobilePage("deck"); void openView("deck", deck.id); }} />
           {mobileManagement()}
-          <details className="mobile-flashcard-more mobile-flashcard-deck-management"><summary>管理牌组</summary>{deckSidebarContents}</details>
         </> : deckSidebarContents}
       </aside>
 
@@ -2816,13 +2816,7 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
             <MobileFlashcardDecks title="按牌组复习" decks={decks.filter(deck => deck.dueCount > 0)} today currentDeckId={reviewQueue.length ? reviewSession.getSnapshot().deckId : null}
               onStart={deck => void startMobileDeck(deck)} onOpen={deck => { setSelectedDeckId(deck.id); setMobilePage("deck"); void openView("deck",deck.id); }} />
             {dashboardStats && <MobileStudyForecast stats={dashboardStats}/>}
-            <details className="mobile-flashcard-more"><summary>学习计划与统计</summary>
-              {mobileManagement()}
-
-          {activeView === "due" && isAndroid && <section className="flashcard-mobile-plan" aria-label="今日与本轮学习计划"><p>{!reviewPlanReady ? "正在核对本轮计划…" : <>今日待学习 {reviewPlan.eligibleCount} 张 · 本轮 {reviewQueue.length ? reviewSessionTotal : plannedSessionCount} 张</>}</p>{plannedSessionCount > 0 && <small>{plannedMinutes === null ? "计时样本不足，完成至少 5 次有效计时后显示预计用时。" : `本轮约 ${plannedMinutes} 分钟 · 依近30天有效计时估算，不含超过5分钟的单次记录。`}</small>}{extraNewCount > 0 && reviewQueue.length === 0 && <><button disabled={savingExtraNew || !extraNewReady} onClick={() => void addExtraNew()}>{savingExtraNew ? "正在保存…" : `今日临时增加 ${extraNewCount} 张新卡额度`}</button><small>{extraNewReady ? "仅本机今日有效，计入今日新卡；不改每日偏好。" : "更新安卓原生程序后可使用临时额度。"}</small></>}</section>}
-          {activeView === "due" && dashboardStats && <FlashcardTodayProgress stats={dashboardStats} dailyNewLimit={dailyNewLimit} mobile={isAndroid} separateForecast={isAndroid} onOpenStats={() => { if (isAndroid) setMobilePage("stats"); void openView("stats"); }} />}
-
-            </details>
+            {extraNewCount > 0 && reviewQueue.length === 0 && <section className="flashcard-mobile-plan" aria-label="今日临时新卡额度"><button disabled={savingExtraNew || !extraNewReady} onClick={() => void addExtraNew()}>{savingExtraNew ? "正在保存…" : `今日临时增加 ${extraNewCount} 张新卡额度`}</button><small>{extraNewReady ? "仅本机今日有效，计入今日新卡；不改每日偏好。" : "更新安卓原生程序后可使用临时额度。"}</small></section>}
           </>}
           {activeView !== "inbox" && !(isAndroid && (activeView === "due" || activeView === "stats")) && <section className={`flashcards-overview${activeView === "due" ? " flashcards-overview-due" : ""}`}>
             {activeView === "due" ? <div><div className="flashcards-overview-eyebrow"><span>闪卡</span><ChevronRight size={13} aria-hidden="true" /><strong>今日</strong><span className="flashcard-today-date">{new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "long" }).format(new Date())}</span></div><h1>{loading ? "正在读取复习进度…" : totalDueCount > 0 ? <>今天还有 <strong className="flashcard-today-remaining">{totalDueCount}</strong> 张</> : dailyNewLimit > 0 && remainingNew === 0 && (dashboardStats?.newDueCards ?? 0) > 0 ? "今日新卡已达上限" : "今天已完成"}</h1><p>{dashboardStats?.reviewedToday ? `今天已复习 ${dashboardStats.reviewedToday} 次，可以继续保持节奏` : totalDueCount > 0 ? "完成一轮短复习，保持知识活跃" : dailyNewLimit > 0 && remainingNew === 0 && (dashboardStats?.newDueCards ?? 0) > 0 ? "已到期的新卡明天继续，已学卡片到期后仍可复习" : "没有到期卡片，可以浏览牌库或查看学习统计"}</p><div className="flashcards-daily-new-progress" role="status">{dashboardStats && dailyNewLimit > 0 ? <>今日新卡 {isAndroid ? (dashboardStats.newStudiedToday ?? 0) : Math.min(dailyNewLimit, dashboardStats.newStudiedToday ?? 0)} / {isAndroid ? effectiveDailyNewLimit : dailyNewLimit}{(dashboardStats.newDueCards ?? 0) > 0 && remainingNew === 0 ? " · 其余新卡明天继续" : ""}</> : loading ? "正在准备今日学习计划" : "按自己的节奏学习新卡"}</div></div>

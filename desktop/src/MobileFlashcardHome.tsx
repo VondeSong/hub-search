@@ -1,4 +1,4 @@
-import { ChevronRight, CircleCheck, Cloud, FolderOpen, Layers3 } from "lucide-react";
+import { ChevronRight, CircleCheck, Cloud, FolderOpen, Layers3, SlidersHorizontal } from "lucide-react";
 import type { ReactNode } from "react";
 import type { FlashcardDeckSummary } from "./FlashcardTypes";
 
@@ -10,8 +10,8 @@ export function MobileFlashcardIntro({ active, inboxCount, dueCount, deckCount, 
   return <header className="mobile-flashcard-intro">
     <h1>复习</h1><p>翻卡评分，也能回到牌库与收件箱。</p>
     <nav className="mobile-flashcard-tabs" aria-label="闪卡导航">
-      {([["review", `今日复习${dueCount==null?"":` (${dueCount})`}`], ["library", `牌库${deckCount==null?"":` (${deckCount})`}`], ["stats", "数据"]] as const).map(([key, label]) =>
-        <button type="button" key={key} aria-label={key==="library"?"牌库":key==="stats"?"数据":"今日复习"} aria-pressed={active === key} onClick={() => onSelect(key)}>{label}</button>)}
+      {([["review", "今日", dueCount], ["library", "牌库", deckCount], ["stats", "数据", undefined]] as const).map(([key, label, count]) =>
+        <button type="button" key={key} aria-label={label} aria-pressed={active === key} onClick={() => onSelect(key)}>{label}{count != null && <small>{count}</small>}</button>)}
     </nav>
     {(active === "stats" || (active === "review" && inboxCount > 0)) && <button className="study-inbox" onClick={() => onSelect("inbox")}>{inboxCount} 张 AI 候选卡待确认 <span>去审核 ›</span></button>}
   </header>;
@@ -23,22 +23,26 @@ export function MobileFlashcardDecks({ title, decks, onOpen, onStart, today = fa
 }) {
   return <section className="mobile-flashcard-section">
     <h2>{title}</h2><div className="mobile-flashcard-group">
-      {decks.map(deck => <div className="study-deck-row" key={deck.id}><button type="button" className="mobile-flashcard-row" key={deck.id} onClick={() => onOpen(deck)}
+      {decks.map(deck => <div className="study-deck-row" key={deck.id}><button type="button" className="mobile-flashcard-row" data-deck-drop-before={deck.id} onClick={() => onOpen(deck)}
         title={today && continuing ? "继续当前一轮，不替换已有进度" : undefined}>
         <span className="mobile-flashcard-tile"><Layers3 size={18} aria-hidden="true" /></span>
         <span><strong>{deck.name}</strong><small>{!today && `${deck.cardCount} 张 · `}{deck.dueCount} 张待复习{today && continuing ? " · 继续当前一轮" : ""}</small></span>
         <ChevronRight size={17} aria-hidden="true" />
-      </button>{onStart && <button className="study-deck-start" onClick={() => onStart(deck)}>{currentDeckId === deck.id ? "继续" : "开始"}</button>}</div>)}
+      </button>{onStart && (today || deck.dueCount > 0) && <button className="study-deck-start" aria-label={`开始复习 ${deck.name}`} onClick={() => onStart(deck)}>{currentDeckId === deck.id ? "继续" : "开始"}</button>}</div>)}
       {!decks.length && <p className="mobile-flashcard-empty">{today ? "暂无到期牌组，可以到牌库浏览。" : "暂无牌组。"}</p>}
     </div>{today && <p className="mobile-flashcard-inbox-note">牌组数量包含等待安排的新卡，今日计划另受每日新卡额度限制。</p>}
   </section>;
 }
 
-export function MobileFlashcardManagement({ onBackup, onSync, children }: {
-  onBackup: () => void; onSync: () => void; children?: ReactNode;
+export function MobileFlashcardManagement({ onQuality, onBackup, onSync, children }: {
+  onQuality?: () => void; onBackup: () => void; onSync: () => void; children?: ReactNode;
 }) {
   return <section className="mobile-flashcard-section mobile-flashcard-management"><h2>管理</h2>
     <div className="mobile-flashcard-group">
+      {onQuality && <button type="button" className="mobile-flashcard-row" onClick={onQuality} aria-label="质量与制卡偏好">
+        <span className="mobile-flashcard-tile"><SlidersHorizontal size={18} aria-hidden="true" /></span>
+        <span><strong>质量与制卡偏好</strong><small>查看反馈记录、制卡规则与整理建议</small></span><ChevronRight size={17} aria-hidden="true" />
+      </button>}
       <button type="button" className="mobile-flashcard-row" onClick={onBackup} aria-label="闪卡备份与恢复">
         <span className="mobile-flashcard-tile"><FolderOpen size={18} aria-hidden="true" /></span>
         <span><strong>备份与恢复</strong><small>保存与恢复本机的闪卡和复习进度</small></span><ChevronRight size={17} aria-hidden="true" />
