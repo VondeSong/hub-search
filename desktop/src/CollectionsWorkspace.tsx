@@ -23,6 +23,7 @@ import { CollectionGalleryCover } from "./CollectionGalleryCover";
 import { CollectionSort, normalizeCollectionSorts, type CollectionSortRule } from "./CollectionSort";
 import { ReadingActiveFilters, ReadingFilterTools, ReadingSortTools } from "./ReadingQueryTools";
 import { ReadingCloudOverview, ReadingSourceConnections, type ReadingDidaSession } from "./ReadingSyncTools";
+import { useCollectionGalleryPage } from "./useCollectionGalleryPage";
 import { CollectionPostBody, collectionAttachments } from "./CollectionPostBody";
 import { ReadingArticleTools, type ReadingArticleToolsHandle } from "./ReadingArticleTools";
 import { ReadingInvestigation } from "./AgentInvestigation";
@@ -121,7 +122,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   const sortingKey = JSON.stringify(sorts.map(({field,ascending})=>({field,ascending})));
   const tagsKey=JSON.stringify(view.tags);
   const includeAbandoned = view.layout === "board" && view.status === "all" && !view.attentionOnly;
-  const compactList = !runtimeCapabilities.mobile && view.layout !== "gallery" && !searchItemKey;
+  const compactList = !runtimeCapabilities.mobile && !searchItemKey;
   const countKey = JSON.stringify([query,includeAbandoned,view.source,view.status,view.attentionOnly,view.destinationId,view.dateFilter,view.media,view.sort,view.ascending,sortingKey,tagsKey,searchItemKey]);
   const loadKey = JSON.stringify([countKey,offset]);
   const requestKey = JSON.stringify([loadKey,compactList]);
@@ -147,6 +148,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   const [rowsState, setPage] = useState<CollectionPage | null>(() => pageSnapshot.current?.key === loadKey ? pageSnapshot.current.page : null);
   const pageState = useMemo(()=>rowsState && {...overview,...rowsState},[rowsState,overview]);
   const page = pageLoadKey.current === loadKey ? pageState : null;
+  const gallery = useCollectionGalleryPage(page ? rowsState : null, view.layout === "gallery", cards.cover);
   const latestPage=useRef(page);latestPage.current=page;
   const latestLoad=useRef<(fresh?: boolean)=>Promise<void>>(async()=>{});
   const latestCheck=useRef<(afterWrite?: boolean)=>Promise<void>>(async()=>{});
@@ -816,13 +818,13 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   const statusIcon=(status:string)=>status==="archived"?<Archive size={16}/>:status==="read"?<CompletedStatusIcon size={19}/>:status==="abandoned"?<CircleSlash size={19}/>:status==="in_progress"?<svg width="19" height="19" viewBox="0 0 20 20" aria-label="进行中"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" strokeWidth="1.5"/><path d="M10 2 A8 8 0 0 1 18 10 H10 Z" fill="currentColor"/></svg>:<Circle size={19}/>;
   const checkItem=(item:CollectionItem)=><input className="reading-item-checkbox" type="checkbox" aria-label={"选择："+title(item)} checked={checkedKeys.has(item.key)} onClick={event=>event.stopPropagation()} onChange={()=>toggleChecked(item.key)}/>;
   const downloaded=(item:CollectionItem)=>collectionAttachments(item.post).filter(asset=>item.savedMedia?.includes(asset.url)).length;
-  const galleryCover = (item: CollectionItem) => {
+  const galleryCover = (item: CollectionItem, waiting: boolean) => {
     const original = collectionAttachments(item.post)[0];
     const preview = original?.previewUrl;
     const previewAvailable = !!preview && (item.savedMedia?.includes(preview) || item.cloudPreviewUrls?.includes(preview));
     const media = original ? { ...original, previewUrl: previewAvailable ? preview : undefined } : undefined;
     const url = media?.previewUrl || media?.url || "";
-    return <CollectionGalleryCover itemKey={item.key} media={media} saved={!!url && !!item.savedMedia?.includes(url)} cloudPreview={!!media?.previewUrl && !!item.cloudPreviewUrls?.includes(media.previewUrl)} text={item.post.text}/>;
+    return <CollectionGalleryCover itemKey={item.key} media={media} saved={!waiting && !!url && !!item.savedMedia?.includes(url)} cloudPreview={!!media?.previewUrl && !!item.cloudPreviewUrls?.includes(media.previewUrl)} text={item.post.text}/>;
   };
   const copyLibraries=(item:CollectionItem)=>libraries.filter(l=>(item.destinationIds||[item.destinationId]).includes(l.id));
   const copyBadges=(item:CollectionItem)=><>{copyLibraries(item).map(l=><CollectionLibraryBadge key={l.id} library={l}/>)}</>;
@@ -996,11 +998,17 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
           <div className="collection-board-card-heading"><button className="collection-board-title" onPointerDown={event=>event.stopPropagation()} draggable onDragStart={event=>{event.dataTransfer.effectAllowed="copy";event.dataTransfer.setData("application/x-hub-agent-source",JSON.stringify({itemKey:item.key,title:title(item)}));}} onClick={()=>openItem(item.key)}>{title(item)}</button><button className="collection-board-drag" aria-label={`移动阅读卡片：${title(item)}`} title="拖到另一列；方向键或 Home / End 更改状态" disabled={propertyBusy||item.lifecycle==="archived"||item.lifecycle==="deleting"} onKeyDown={event=>moveBoardWithKeyboard(event,item)}><GripVertical size={14}/></button></div>
           {view.columns.author&&<p data-reading-property="author">{item.post.authorName}</p>}{renderIssues(item)}<footer>{readControl(item)}{view.columns.source&&badge(item)}{view.columns.destination&&copyBadges(item)}{view.columns.media&&<small data-reading-property="media">{collectionAttachments(item.post).length?`${collectionAttachments(item.post).length} 个附件`:"文字"}</small>}{view.columns.published&&<small data-reading-property="published">{date(item.post.publishedAt)}</small>}{view.columns.collected&&<small data-reading-property="collected" title="创建日期">{date(item.collectedAt)}</small>}{view.columns.liked&&<small data-reading-property="liked">喜欢：{fields(item,"liked")}</small>}</footer></article>)}</section>)}</div>}
         {boardDragPreview&&<div className="collection-board-drag-preview" aria-hidden="true" style={{left:boardDragPreview.x+14,top:boardDragPreview.y+14}}>{boardDragPreview.title}</div>}
-        {view.layout==="gallery"&&<div className={`collection-gallery card-size-${cards.size} ${cards.fullTitle?"full-title":""} ${cards.wrap?"wrap-properties":""} ${cards.compact&&!cards.names?"compact-properties":""} cover-${cards.coverMode}`}>{page?.items.map(item=><article key={item.key} style={cardStyle(item)} className={`collection-gallery-card ${selected?.key===item.key?"selected":""}`} role="button" tabIndex={0} aria-label={`阅读：${title(item)}`} draggable onDragStart={event=>{event.dataTransfer.effectAllowed="copy";event.dataTransfer.setData("application/x-hub-agent-source",JSON.stringify({itemKey:item.key,title:title(item)}));}} onClick={()=>openItem(item.key)} onKeyDown={event=>{if(event.target===event.currentTarget&&(event.key==="Enter"||event.key===" ")){event.preventDefault();openItem(item.key);}}}>
-          {cards.cover && galleryCover(item)}
-          <div className="collection-gallery-copy"><strong>{title(item)}</strong>{renderIssues(item)}</div>
+        {view.layout==="gallery"&&<div ref={gallery.grid} className={`collection-gallery card-size-${cards.size} ${cards.fullTitle?"full-title":""} ${cards.wrap?"wrap-properties":""} ${cards.compact&&!cards.names?"compact-properties":""} cover-${cards.coverMode}`}>{page?.items.map(summary=>{
+          const card = gallery.state(summary);
+          const extra = card.extra;
+          const item = extra ? {...summary, post:extra.text === undefined ? summary.post : {...summary.post,text:extra.text},
+            cloudPreviewUrls:extra.cover ? [collectionAttachments(summary.post)[0].previewUrl!] : summary.cloudPreviewUrls} : summary;
+          const heading = card.pendingTitle ? "正在读取题名" : card.titleFailed ? "题名暂不可用" : extra?.text === undefined && extra?.title ? extra.title.slice(0,160) : title(item);
+          return <article key={item.key} aria-busy={card.pendingTitle || card.pendingText || undefined} style={cardStyle(item)} className={`collection-gallery-card ${selected?.key===item.key?"selected":""}`} role="button" tabIndex={0} aria-label={`阅读：${heading}`} draggable onDragStart={event=>{event.dataTransfer.effectAllowed="copy";event.dataTransfer.setData("application/x-hub-agent-source",JSON.stringify({itemKey:item.key,title:heading}));}} onClick={()=>openItem(item.key)} onKeyDown={event=>{if(event.target===event.currentTarget&&(event.key==="Enter"||event.key===" ")){event.preventDefault();openItem(item.key);}}}>
+          {cards.cover && galleryCover(item,card.waitForCover)}
+          <div className="collection-gallery-copy"><strong>{heading}</strong>{card.canRetry && <button type="button" onClick={event=>{event.stopPropagation();gallery.retry(summary);}}>重试读取卡片</button>}{renderIssues(item)}</div>
           <div className="collection-gallery-properties">{(Object.keys(cardFields) as CardField[]).filter(field=>!cards.hidden.includes(field)).map(field=><div key={field} data-field={field} title={cardValue(item,field)}>{cards.names&&<span className="collection-property-name">{cardFields[field]}</span>}{field==="destination"?copyBadges(item):field==="status"?readControl(item):field==="source"?badge(item):<span>{cardValue(item,field)}</span>}</div>)}</div>
-        </article>)}</div>}
+        </article>;})}</div>}
         </>}
         {page&&page.matched>60&&<nav className="collections-pagination" aria-label="阅读分页"><button disabled={offset===0} onClick={()=>setOffset(Math.max(0,offset-60))}>上一页</button><span>{Math.floor(offset/60)+1} / {Math.ceil(page.matched/60)} · 每页 60 条</span><button disabled={offset+60>=page.matched} onClick={()=>setOffset(offset+60)}>下一页</button></nav>}
       </div>

@@ -7,6 +7,7 @@ pub(crate) mod library;
 pub(crate) mod local_sources;
 pub(super) mod properties;
 pub(crate) mod public_web;
+pub(crate) mod gallery;
 mod query;
 pub(crate) use query::saved_copies as search_saved_copies;
 pub(crate) use query::{evidence_entries, evidence_link_identities, EvidenceEntry};

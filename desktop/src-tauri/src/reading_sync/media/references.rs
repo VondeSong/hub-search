@@ -95,13 +95,23 @@ pub(crate) fn ready_previews_page<'a>(
     posts: impl IntoIterator<Item = (&'a str, &'a str)>,
     ns: &str,
 ) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
-    let p = match policy(c) {
-        Ok(p) => p,
-        Err(_) => return Ok(Default::default()),
-    };
-    if !p.enabled || cloud_sync::require_reading(c, false).is_err() {
+    let Some(p) = preview_policy(c) else {
         return Ok(Default::default());
-    }
+    };
+    verified_page(c, posts, ns, &p)
+}
+
+fn preview_policy(c: &Connection) -> Option<Policy> {
+    let p = policy(c).ok()?;
+    (p.enabled && cloud_sync::require_reading(c, false).is_ok()).then_some(p)
+}
+
+fn verified_page<'a>(
+    c: &Connection,
+    posts: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ns: &str,
+    p: &Policy,
+) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
     let mut references = std::collections::HashMap::new();
     for (key, raw) in posts {
         references.insert(
@@ -141,7 +151,7 @@ pub(crate) fn ready_previews_page<'a>(
             && m.state == "ready"
             && m.mime.starts_with("image/")
             && m.size <= MAX_PREVIEW
-            && allowed(&p, &m.mime, m.size, false)
+            && allowed(p, &m.mime, m.size, false)
         {
             manifests.push((key, url, m.hash));
         }
@@ -164,4 +174,44 @@ pub(crate) fn ready_previews_page<'a>(
         urls.sort();
     }
     Ok(result)
+}
+
+/// A compact card needs only its first attachment's cover. Hydrate a full body
+/// for verification only if a ready manifest exists for that exact key and URL.
+pub(crate) fn ready_gallery_covers(
+    c: &Connection,
+    covers: &[(String, String)],
+    ns: &str,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let Some(p) = preview_policy(c) else {
+        return Ok(Default::default());
+    };
+    let selected = serde_json::to_string(covers).map_err(|e| e.to_string())?;
+    let mut s = c.prepare("SELECT i.item_key,i.post_json FROM json_each(?2) cover
+        JOIN collection_x_items i ON i.item_key=json_extract(cover.value,'$[0]')
+        WHERE EXISTS(SELECT 1 FROM reading_media_manifests m
+            WHERE m.namespace=?1 AND m.item_key=i.item_key AND m.url=json_extract(cover.value,'$[1]')
+            AND CASE WHEN json_valid(m.body) THEN json_extract(m.body,'$.state')='ready' END)")
+        .map_err(|e| e.to_string())?;
+    let posts = s
+        .query_map(params![ns, selected], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    if posts.is_empty() {
+        return Ok(Default::default());
+    }
+    let ready = verified_page(
+        c,
+        posts.iter().map(|(key, raw)| (key.as_str(), raw.as_str())),
+        ns,
+        &p,
+    )?;
+    Ok(covers
+        .iter()
+        .filter(|(key, url)| ready.get(key).is_some_and(|urls| urls.contains(url)))
+        .cloned()
+        .collect())
 }

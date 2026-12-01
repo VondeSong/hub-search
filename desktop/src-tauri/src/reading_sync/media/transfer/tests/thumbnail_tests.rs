@@ -147,6 +147,26 @@ fn reading_thumbnail_batch_projection_preserves_current_policy_and_eviction_chec
         Some(&vec![COVER.to_string()])
     );
     assert_eq!(batch.len(), 1);
+    let covers: Vec<_> = posts
+        .iter()
+        .map(|(key, _)| (key.clone(), COVER.to_string()))
+        .collect();
+    let gallery =
+        crate::reading_sync::media::ready_gallery_covers(&c, &covers, &namespace).unwrap();
+    assert_eq!(gallery.len(), 1);
+    assert_eq!(
+        gallery
+            .get("telegram:test-account:first")
+            .map(String::as_str),
+        Some(COVER)
+    );
+    assert!(crate::reading_sync::media::ready_gallery_covers(
+        &c,
+        &[(covers[0].0.clone(), OTHER_COVER.to_string())],
+        &namespace
+    )
+    .unwrap()
+    .is_empty());
     assert_eq!(c.total_changes(), writes);
     c.execute_batch("PRAGMA query_only=OFF").unwrap();
     meta(&c, "cloud_sync_reading", "0").unwrap();

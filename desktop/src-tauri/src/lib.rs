@@ -34927,6 +34927,7 @@ pub fn run() {
                 x_bookmarks::reading_collection_overview,
                 x_bookmarks::reading_collection_changes,
                 x_bookmarks::reading_collection_post,
+                x_bookmarks::gallery::reading_gallery_cards,
                 x_bookmarks::set_collection_read,
                 x_bookmarks::properties::set_collection_properties,
                 x_bookmarks::library::set_collection_lifecycle,
