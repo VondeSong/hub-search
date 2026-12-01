@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CollectionGalleryCover } from "./CollectionGalleryCover";
+import { LifecycleVideo } from "./LifecycleVideo";
 import { CollectionAttachment } from "./CollectionAttachment";
 import { PreviewMarkdownMedia } from "./PreviewMarkdown";
 import { CollectionPostBody, type CollectionPost } from "./CollectionPostBody";
@@ -68,9 +69,48 @@ it("gallery loads local video only near the viewport and never autoplays",async(
   expect(host.querySelector("video")?.src).toBe("http://craft-media.localhost/collection/13");
   expect(host.querySelector("video")?.autoplay).toBe(false);
   expect(host.querySelector("video")?.preload).toBe("metadata");
-  expect(host.textContent).not.toContain("视频");
+  const element=host.querySelector("video")!;
+  expect(host.textContent).toContain("打开卡片查看视频");
+  await act(async()=>{element.dispatchEvent(new Event("loadedmetadata"));});
+  expect(host.textContent).toContain("打开卡片查看视频");
+  Object.defineProperty(element,"readyState",{configurable:true,value:HTMLMediaElement.HAVE_CURRENT_DATA});
+  await act(async()=>{element.dispatchEvent(new Event("loadeddata"));});
+  expect(host.textContent).not.toContain("打开卡片查看视频");
+  await act(async()=>{element.dispatchEvent(new Event("emptied"));});
+  expect(host.textContent).toContain("打开卡片查看视频");
   expect(host.querySelector('.collection-gallery-video[title="视频"] svg')).not.toBeNull();
+  await act(async()=>{element.dispatchEvent(new Event("error"));});
+  expect(host.textContent).toContain("视频封面不可用");
+  expect(invoke).toHaveBeenCalledTimes(1);
 });
+it("keeps sources during StrictMode effect replay and releases only the departed element", async () => {
+  const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  try {
+    await act(async () => root.render(<StrictMode><LifecycleVideo key="direct" src="/first.mp4"/></StrictMode>));
+    const first = host.querySelector("video")!;
+    expect(first.getAttribute("src")).toBe("/first.mp4");
+    expect(load).not.toHaveBeenCalled();
+
+    await act(async () => root.render(<StrictMode><LifecycleVideo key="direct" src="/next.mp4"/></StrictMode>));
+    expect(host.querySelector("video")).toBe(first);
+    expect(first.getAttribute("src")).toBe("/next.mp4");
+
+    await act(async () => root.render(<StrictMode><LifecycleVideo key="nested"><source src="/child.mp4"/></LifecycleVideo></StrictMode>));
+    const child = host.querySelector("video source")!;
+    expect(child.getAttribute("src")).toBe("/child.mp4");
+    expect(first.getAttribute("src")).toBeNull();
+    expect(load).toHaveBeenCalledTimes(1);
+
+    await act(async () => root.render(null));
+    expect(child.getAttribute("src")).toBeNull();
+    expect(load).toHaveBeenCalledTimes(2);
+  } finally {
+    load.mockRestore();
+    pause.mockRestore();
+  }
+});
+
 it.each(["photo","video","animated_gif"])("gallery leaves unsaved %s attachments as placeholders",async kind=>{
   await act(async()=>root.render(<CollectionGalleryCover itemKey="item" saved={false} text="正文有附件" media={{url:"https://pbs.twimg.com/media",kind}}/>));
   expect(invoke).not.toHaveBeenCalled();expect(host.querySelector("img,video")).toBeNull();

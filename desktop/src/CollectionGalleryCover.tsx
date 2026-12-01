@@ -17,6 +17,7 @@ export function CollectionGalleryCover({itemKey, media, saved, cloudPreview = fa
   const [source, setSource] = useState<CoverSource | null>(null);
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [videoHasFrame, setVideoHasFrame] = useState(false);
   const url = media?.previewUrl || media?.url;
   const isPreview = !!media?.previewUrl;
   const available = saved || (cloudPreview && isPreview);
@@ -28,7 +29,7 @@ export function CollectionGalleryCover({itemKey, media, saved, cloudPreview = fa
     return () => window.removeEventListener("hub:reading-attachment-ready", refresh);
   }, [itemKey]);
   useEffect(() => {
-    setSource(null); setFailed(false);
+    setSource(null); setFailed(false); setVideoHasFrame(false);
     const element = ref.current;
     if (!element || !url || !available || (!isPreview && !["photo","video","animated_gif"].includes(media?.kind || ""))) return;
     let cancelled = false;
@@ -57,8 +58,13 @@ export function CollectionGalleryCover({itemKey, media, saved, cloudPreview = fa
   return <div ref={ref} className={`collection-gallery-cover${textOnly ? " collection-gallery-cover-text" : ""}`} aria-hidden={!textOnly}>
     {textOnly ? <div className="collection-gallery-text">{text}</div> : source&&!failed ? source.mediaType === "image"
       ? <img src={source.source} alt="" loading="lazy" decoding="async" onError={()=>setFailed(true)}/>
-      : <LifecycleVideo src={source.source} preload="metadata" muted playsInline onError={()=>setFailed(true)}/>
-      : <span>{failed?<ImageOff size={26}/>:media&&["video","animated_gif"].includes(media.kind)?<Film size={26}/>:<FileText size={26}/>}<small>{failed?"封面不可用":!media?"文字":available&&isPreview?"正在载入缩略图":media.kind==="document"?"文件":media.kind==="audio"?"音频":!available?"附件未下载":media.kind==="photo"?"正在载入图片":"视频"}</small></span>}
+      : <>
+        <LifecycleVideo src={source.source} preload="metadata" muted playsInline
+          onLoadedData={event=>setVideoHasFrame(event.currentTarget.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)}
+          onEmptied={()=>setVideoHasFrame(false)} onError={()=>setFailed(true)}/>
+        {!videoHasFrame&&<span className="collection-gallery-video-feedback"><Film size={26}/><small>打开卡片查看视频</small></span>}
+      </>
+      : <span>{failed?<ImageOff size={26}/>:media&&["video","animated_gif"].includes(media.kind)?<Film size={26}/>:<FileText size={26}/>}<small>{failed?(source?.mediaType==="video"?"视频封面不可用":"封面不可用"):!media?"文字":available&&isPreview?"正在载入缩略图":media.kind==="document"?"文件":media.kind==="audio"?"音频":!available?"附件未下载":media.kind==="photo"?"正在载入图片":"视频"}</small></span>}
     {media&&["video","animated_gif"].includes(media.kind)&&<span className="collection-gallery-video" title="视频"><Film size={13}/></span>}
   </div>;
 }
