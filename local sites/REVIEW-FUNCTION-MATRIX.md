@@ -42,3 +42,42 @@
 - [review.js](review.js) 实现复习各页面、表单、弹窗和事件。
 - [review-store.js](review-store.js) 实现迁移、计划、FSRS 计算、统计、备份校验和文件合并。
 - [review.css](review.css) 定义复习页面与弹窗样式。[review-fsrs-license.txt](review-fsrs-license.txt) 保存 FSRS 算法移植的上游许可。
+
+
+## Astra 复习页复刻交接（2026-12-01）
+
+以同目录 mobile.html 加载的 mobile.css、review.css、review-store.js、review.js 为准。桌面入口是 index.html 的手机链接，手机演示框架顶部可返回 index.html。Android 端对应 FlashcardsWorkspace.tsx、MobileFlashcardHome.tsx、MobileFlashcardPreview.tsx 和 FlashcardReviewSession.ts。
+
+| 复刻项 | 尺寸及操作 |
+| --- | --- |
+| 顶部 | 工具栏最小高度 48 px，退出和编辑点击区至少 44 × 44 px。牌组名与当前张数居中。2.5 px 进度条按已处理张数更新，翻面不推进。 |
+| 题面 | 正文区独立滚动，左右留白 14 px，卡片内边距上下 20、左右 18 px。常规题面字号 18 px。问答、填空和遮挡可点卡翻面，选择、输入、排序通过各自的作答控件揭晓。 |
+| 答案与评分 | 全题型可翻回题面。长题揭晓时将视野移至答案开头。底部查看答案按钮高至少 48 px；四项评分等宽，高至少 56 px，常规间距 7 px。390 × 844 下问答评分区从 y=763 至屏底，已包含底部 14 px 留白。 |
+| 返回与二级操作 | 退出暂停本轮，继续时保留题卡、答面和进度。顶部编辑，卡下打开来源或展开更多操作，可稍后再看、暂停单卡、反馈、撤销评分。今日页可预览、修改偏好或结束本轮。 |
+| 完成 | 最后一张评分后显示本轮已评数、下次到期、返回今日和可用的撤销操作。今日无到期卡时显示空态及牌库入口。 |
+
+Chromium 用原型自带九张待复习卡走完六题型、四档评分，核验了翻回再揭晓、进度推进、暂停后刷新续接、来源返回、编辑长题、预览前后切换、偏好与反馈弹窗、延后和暂停单卡、取消结束本轮、末次评分撤销与今日清空。图片遮挡页的原图加载成功；320 × 844 长题揭晓后正文无横向溢出。以上为本地 HTML 浏览器验证，Android 实机体验另行验收。
+
+390 × 844 同宽截图见 [今日](media/review-handoff/today.png)、[题面](media/review-handoff/question.png)、[揭晓与评分](media/review-handoff/answer.png)、[二级操作](media/review-handoff/more.png)、[暂停](media/review-handoff/paused.png)、[长题揭晓](media/review-handoff/long-answer.png)、[遮挡揭晓](media/review-handoff/image-answer.png)、[完成](media/review-handoff/complete.png)、[今日清空](media/review-handoff/after-round.png)。
+
+## 手机助手交接矩阵（2026-12-01）
+
+**还原入口。** 桌面工作台 [index.html](index.html) 与 [手机原型](mobile.html) 双向相连。在手机底栏选「助手」。交互逻辑位于手机 HTML 内联脚本，样式来自 [mobile.css](mobile.css)。下一阶段按这两个文件及下列状态截图对照。Android 底栏经 [App.tsx](../desktop/src/App.tsx) 的 agents 路由，加载 [MobilePersonalAgents](../desktop/src/MobilePersonalAgents.tsx)，实际渲染 [CloudAgents](../desktop/src/CloudAgents.tsx)。通用交互与验收口径沿用 [Agents UI 主方案](../desktop/docs/AGENTS_UI_INTERACTION_PLAN.md)。
+
+| 状态 | 原型位置和操作 | Android 依据、数据与验收边界 |
+| --- | --- | --- |
+| 首次打开与已配置空态 | `renderAgentsTab`。首次展示欢迎卡和配置按钮；可以先写草稿。设置保存后显示「从一个问题开始」，草稿留在输入区，由用户发送。 | CloudAgents 分别渲染读取连接、欢迎、设置、列表、聊天。Android 首配前即可选择范围、准备材料及编辑草稿。草稿保存在本机，首配成功后由个人模型接续，点击发送才提交。切换提供商优先恢复该提供商自己的草稿与附件。 |
+| 密钥、账号模型与速度 | `openPersonalModelSheet`、`PERSONAL_PROVIDERS`。选提供商、填演示值并验证后才能选择样例模型。切换模型重置速度。标准模式始终可见，支持快速模式时才出现第二项。 | [设置组件](../desktop/src/PersonalModelSettings.tsx) 调用 models；[Rust 目录](../desktop/src-tauri/src/cloud_agents/personal/catalog.rs) 向提供商读取当前密钥可访问的模型，再过滤兼容型号。连接时再次检查模型与速度。[请求实现](../desktop/src-tauri/src/cloud_agents/personal.rs) 对 OpenAI 设置 service_tier，对 DeepSeek 快速模式关闭思考。原型不查询账号、余额或费用；保留的推理深度选项仅作示意。 |
+| 已配置会话与旧网关 | `openAgentSessionSheet` 支持按标题、归档状态筛选，切换、新建、归档、恢复。历史旧交接带原始归属，保留报告、引用与另开个人 API 会话入口，禁用历史输入。 | 会话按个人服务绑定。会话弹层可只读查看尚存的旧网关草稿、交接文件选择和[本机历史快照](../desktop/src-tauri/src/cloud_agents/retired.rs)，并从草稿另开个人会话。原生启动继续删除退役凭据。旧版已清除的缓存、未下载且没有本机快照的内容无法从此设备恢复。 |
+| 上下文与范围 | `inSearchScope` 同时用于搜索和自动关联。助手可打开范围选择器；本地关键词匹配仅取当前范围内命中的文档，空范围或无命中返回零篇。手动选择与纯直连仍可独立使用。 | 空范围直接提交问题，跳过本机检索。其它自动范围按 selectedLibraryIds 检索，发送片段受 48,000 字节预算限制。原型在样例文档上估算 KB，可演示到文件夹的范围；客户端助手传入的是资料库 ID。 |
+| 材料、照片、技能 | `openMaterialPickerSheet` 可预览、勾选资料、选照片、移除附件、添加示例帧与挂载示例技能；照片仅使用名称和大小。附件在草稿、发送轮、撤回和重试之间保留。本轮可只发附件。 | [CloudAgentMedia](../desktop/src/CloudAgentMedia.ts) 和 CloudAgents 处理真实图片、视频帧与总大小。原型没有进行图片压缩、视频解码、真实技能执行或上传；媒体上限为 6 项、合计 12 MiB。 |
+| 超时、401、离线与重试 | `setApiSimState` 和 `sendOriginalApiTurn`。在宽屏检查器切换模型故障，发送后查看原请求与材料。超时可重试；401 更换原服务商演示密钥后重试；离线可撤回或恢复后逐条送达。 | CloudAgents 分开处理本机待确认请求与已接受的模型轮次，分别提供原编号重试、重新请求本轮模型。发件箱固定原模型、速度、附件及材料。缺少原配置的旧待确认记录只能核对或由用户取回草稿。原型按请求 ID 生成示例回执，实际服务幂等与故障恢复须单验。 |
+| 输入、键盘、返回 | 草稿支持多行、Ctrl/Cmd + Enter 发送、Escape 收起输入焦点。范围、材料、设置和会话弹层沿用浏览器 history；底栏与输入区同时可达。 | 浏览器缩短视口只覆盖布局。Android IME、硬件返回、手势边缘、安全区、长文选区和恢复前台需在开发版实测。 |
+| 仍需单独比对 | 已有的引用、过程展开、保存笔记、转任务、复制回答和历史报告入口均保留。 | 客户端的生成中停止、进程中断后的待确认请求、真实照片预览、技能版本绑定和真实材料或成果写入，均需真实运行条件。原型立即生成示例回复，没有复现这些运行阶段。 |
+
+**本地浏览器核验。** 使用同一套操作检查 320 × 844 和 390 × 844，禁止 HTTP(S) 请求。核对欢迎、首配前后、型号支持的速度、草稿保留、范围清空、示例帧添加移除、超时重试、离线撤回、401 换钥重试、会话搜索无结果和历史只读；页面宽度均等于视口宽度。输入区另以 460 px 高度检查焦点退出与草稿保留。此阶段交付的是本地原型，Android 开发版的同宽截图、系统键盘和真实账号模型列表留给后续验收。
+
+| 宽度 | 状态截图 |
+| --- | --- |
+| 320 px | [欢迎](media/assistant-handoff/welcome-320.png)、[密钥](media/assistant-handoff/key-320.png)、[模型](media/assistant-handoff/model-320.png)、[已配置](media/assistant-handoff/configured-320.png)、[超时](media/assistant-handoff/timeout-320.png)、[会话列表](media/assistant-handoff/sessions-320.png)、[旧交接](media/assistant-handoff/legacy-320.png) |
+| 390 px | [欢迎](media/assistant-handoff/welcome-390.png)、[密钥](media/assistant-handoff/key-390.png)、[模型](media/assistant-handoff/model-390.png)、[已配置](media/assistant-handoff/configured-390.png)、[超时](media/assistant-handoff/timeout-390.png)、[会话列表](media/assistant-handoff/sessions-390.png)、[旧交接](media/assistant-handoff/legacy-390.png) |

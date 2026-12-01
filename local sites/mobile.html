@@ -2,13 +2,13 @@
 <html lang="zh-CN" data-theme="light" data-accent="blue" data-frame="phone">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>axis 移动端原型 · Base White Mobile</title>
   <link rel="stylesheet" href="tailwind-local.css" />
   <script>
     const iconScript = document.createElement("script");
-    iconScript.src = location.protocol === "file:" ? "../sites/hub-workspace/public/reading-workspace/lucide.min.js"
-      : "https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js";
+    iconScript.src = location.protocol === "file:" ? "vendor/lucide.min.js"
+      : "vendor/lucide.min.js";
     iconScript.onload = () => window.lucide.createIcons();
     document.head.append(iconScript);
   </script>
@@ -665,8 +665,8 @@
         defaultDemoKey: "demo-ds-valid",
         rotateDemoKey: "demo-ds-next",
         models: [
-          { id: "deepseek-flash", name: "DeepSeek V4.1 Flash", levels: ["none","low","high","max"], initial: "high" },
-          { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", levels: ["none","low","high","max"], initial: "high" }
+          { id: "deepseek-flash", name: "DeepSeek V4.1 Flash", fast: true, levels: ["none","low","high","max"], initial: "high" },
+          { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", fast: true, levels: ["none","low","high","max"], initial: "high" }
         ]
       },
       openai: {
@@ -676,10 +676,12 @@
         defaultDemoKey: "demo-oa-valid",
         rotateDemoKey: "demo-oa-next",
         models: [
-          { id: "gpt-5.4", name: "GPT-5.4", fast: true, levels: ["none","low","medium","high","xhigh"], initial: "none" },
-          { id: "gpt-5.4-mini", name: "GPT-5.4 Mini", fast: true, levels: ["none","low","medium","high","xhigh"], initial: "none" },
-          { id: "gpt-4.1", name: "GPT-4.1", fast: true },
-          { id: "chat-latest", name: "ChatGPT Instant（滚动别名）" }
+          { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", fast: true },
+          { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", fast: true },
+          { id: "gpt-5.4", name: "GPT-5.4", levels: ["none","low","medium","high","xhigh"], initial: "none" },
+          { id: "gpt-5.4-mini", name: "GPT-5.4 Mini", levels: ["none","low","medium","high","xhigh"], initial: "none" },
+          { id: "gpt-4.1", name: "GPT-4.1" },
+          { id: "chatgpt-4o-latest", name: "chatgpt-4o-latest" }
         ]
       }
     };
@@ -705,8 +707,7 @@
       }
       const labels = [];
       if (effortLabels[cfg.effort]) labels.push("推理" + effortLabels[cfg.effort]);
-      const supportsFast = PERSONAL_PROVIDERS.openai.models.some(m => m.id === cfg.modelId && m.fast);
-      if (cfg.provider === "openai" && supportsFast) labels.push(cfg.speed === "fast" ? "Fast" : "标准");
+      labels.push(cfg.speed === "fast" ? "Fast" : "标准");
       return labels.join(" · ") || "模型默认";
     }
 
@@ -1069,15 +1070,12 @@
       document.getElementById("btn-open-conn-sheet").onclick = () => openConnectionSheet();
       document.getElementById("btn-open-space-menu").onclick = () => openSpaceMenuSheet();
 
-      // Hide FAB on Agents chat or Review study to avoid blocking composer / rating buttons
+      // Hide FAB on Agents chat or Review to avoid blocking composer / rating buttons
       const fab = document.getElementById("btn-fab-capture");
-      if (state.activeTab === "agents" || state.activeTab === "review" || getActivePushView()) {
-        fab.style.opacity = "0";
-        fab.style.pointerEvents = "none";
-      } else {
-        fab.style.opacity = "1";
-        fab.style.pointerEvents = "auto";
-      }
+      const hideFab = state.activeTab === "agents" || state.activeTab === "review" || Boolean(getActivePushView());
+      fab.hidden = hideFab;
+      fab.style.opacity = hideFab ? "0" : "1";
+      fab.style.pointerEvents = hideFab ? "none" : "auto";
     }
 
     function renderTabBar() {
@@ -1229,14 +1227,7 @@
         { key: "flashcard", label: "闪卡", count: FLASHCARDS.length }
       ];
 
-      const scopedItems = getUnifiedSearchItems().filter(item => {
-        if (state.selectedFolder) {
-          if (item.libraryId !== state.selectedFolder.libId || item.folderId !== state.selectedFolder.folderId) return false;
-        } else if (state.selectedLibIds !== null) {
-          if (!state.selectedLibIds.includes(item.libraryId)) return false;
-        }
-        return true;
-      });
+      const scopedItems = getUnifiedSearchItems().filter(inSearchScope);
       const filteredDocs = scopedItems.flatMap(item => searchPassages(item, state.searchQuery));
 
       const dueRemaining = review.dueCount();
@@ -1656,9 +1647,16 @@
       return ((doc.title.length + doc.snippet.length + doc.content.join("").length) * 0.032 + 4.8).toFixed(1);
     }
 
+    function inSearchScope(item) {
+      if (state.selectedFolder) {
+        return item.libraryId === state.selectedFolder.libId && item.folderId === state.selectedFolder.folderId;
+      }
+      return state.selectedLibIds === null || state.selectedLibIds.includes(item.libraryId);
+    }
+
     function autoRecallDocsForPrompt(promptText) {
       const q = (promptText || "").toLowerCase();
-      const scored = DOCUMENTS.map(d => {
+      const scored = DOCUMENTS.filter(inSearchScope).map(d => {
         let s = 0;
         const hay = `${d.title} ${d.snippet} ${d.libraryName} ${d.tags.join(" ")}`.toLowerCase();
         if (q.includes("检索") && hay.includes("检索")) s += 5;
@@ -1672,7 +1670,7 @@
         return { doc: d, score: s };
       }).sort((a, b) => b.score - a.score);
       const top = scored.filter(x => x.score > 0).slice(0, 2).map(x => x.doc);
-      return top.length ? top : [DOCUMENTS[0], DOCUMENTS[3]];
+      return top;
     }
 
     function completeApiTurn(session, userMsg) {
@@ -1683,7 +1681,7 @@
       const sLabel = configurationLabel(cfg);
       const turnDocs = (userMsg.recalledDocIds || []).map(id => DOCUMENTS.find(d => d.id === id)).filter(Boolean);
       const kbTotal = userMsg.recalledKb || "0.0 KB";
-      const thinkingOff = cfg.effort === "none" || cfg.modelId === "deepseek-chat" || (cfg.modelId === "deepseek-reasoner" && cfg.speed === "fast");
+      const thinkingOff = (cfg.provider === "deepseek" && cfg.speed === "fast") || cfg.effort === "none" || cfg.modelId === "deepseek-chat" || (cfg.modelId === "deepseek-reasoner" && cfg.speed === "fast");
       const isOpenAiFast = cfg.provider === "openai" && cfg.speed === "fast";
       const replyId = "a-" + userMsg.requestId;
 
@@ -1732,7 +1730,7 @@
         localRagSummary: userMsg.contextMode === "auto-rag" ? `本机召回 ${turnDocs.length} 篇` : userMsg.contextMode === "manual" ? `指定材料 ${turnDocs.length} 篇` : "纯直连对话",
         cotSteps,
         cotDuration: thinkingOff ? "0.4s" : isOpenAiFast ? "0.5s" : "1.1s",
-        text: `${retriedNote}针对您的提问「**${userMsg.text}**」：\n${modeBody}\n${speedBody}`,
+        text: `演示回复 · ${retriedNote}针对您的提问「**${userMsg.text}**」：\n${modeBody}\n${speedBody}`,
         citations: turnDocs.map(d => d.id)
       });
       return true;
@@ -1804,15 +1802,12 @@
           </div>
         </div>
       ` : !activeApi ? `
-        <div class="m-api-banner is-warn" id="api-setup-banner">
-          <div class="m-api-banner-body">
-            <div class="m-api-banner-title">尚未配置个人模型 API</div>
-            <div class="m-api-banner-sub">配置 DeepSeek 或 OpenAI 演示密钥后即可直连对话，不依赖桌面开机；首配保存后保留当前草稿不自动发出。</div>
-          </div>
-          <div class="m-api-banner-actions">
-            <button type="button" id="btn-first-setup-api" class="m-scope-trigger is-filtered" style="height:30px;font-size:11.5px;">去配置模型 API</button>
-          </div>
-        </div>
+        <section class="agent-welcome" id="api-setup-banner">
+          <i data-lucide="sparkles" aria-hidden="true"></i>
+          <h2>欢迎使用手机助手</h2>
+          <p>可以直接提问，也可以带上选中的笔记。先用演示密钥选择模型，草稿会保留在这里。</p>
+          <button type="button" id="btn-first-setup-api">配置模型 API</button>
+        </section>
       ` : state.apiFault === "401" ? `
         <div class="m-api-banner is-error" id="api-fault-banner">
           <div class="m-api-banner-body">
@@ -1908,7 +1903,7 @@
 
         <!-- Single-Stream Conversation Messages -->
         <div style="display:flex;flex-direction:column;gap:14px;padding-bottom:16px;">
-          ${state.agentMessages.length ? "" : '<p class="flow-empty">此会话暂无消息，可输入问题并选择自动召回、手动指定材料或纯直连对话。</p>'}
+          ${(state.agentMessages.length || !activeApi || isReadOnly) ? "" : '<p class="flow-empty">从一个问题开始</p>'}
           ${state.agentMessages.map(msg => {
             if (msg.role === "user") {
               const turnDocs = (msg.recalledDocIds || []).map(id => DOCUMENTS.find(d => d.id === id)).filter(Boolean);
@@ -1936,7 +1931,8 @@
                       </button>
                     `).join("")}
                   </div>
-                  <div class="m-chat-bubble-user">${escapeHtml(msg.text)}</div>
+                  ${msg.attachments?.length ? `<small class="agent-files">附件示意 · ${msg.attachments.map(f => escapeHtml(f.name)).join("、")}</small>` : ""}
+                  <div class="m-chat-bubble-user">${escapeHtml(msg.text || "附件")}</div>
                   ${msg.deliveryState === "legacyPending" || (!msg.requestId && msg.pendingOffline) ? `
                     <div class="m-turn-status is-warn">历史暂存 · 保留原文</div>
                   ` : isReadOnly ? "" : !msg.replyId && isRetiredModel(locked) ? `<div class="m-turn-status is-warn">原模型已退役 · ${escapeHtml(locked.modelName)}
@@ -2058,36 +2054,34 @@
         </div>
 
         <!-- Sticky Bottom Composer Dock: 3-Mode Context Switcher -->
-        <div style="position:sticky;bottom:0;background:var(--m-glass-heavy);backdrop-filter:blur(18px);padding:9px 10px;border-radius:16px;border:0.5px solid var(--m-hairline-strong);box-shadow:var(--m-shadow-float);">
-          <div class="m-rag-mode-bar" role="tablist" aria-label="上下文协同模式">
-            <button type="button" class="m-rag-mode-btn ${state.agentContextMode === "auto-rag" ? "is-active" : ""}" data-rag-mode="auto-rag">
-              <span>🔍 自动关联本机资料</span>
+        <div class="agent-composer">
+          <div class="m-rag-mode-bar" role="group" aria-label="上下文协同模式">
+            <button type="button" class="m-rag-mode-btn ${state.agentContextMode === "auto-rag" ? "is-active" : ""}" aria-pressed="${state.agentContextMode === "auto-rag"}" ${isReadOnly ? "disabled" : ""} data-rag-mode="auto-rag">
+              <span>自动关联</span>
             </button>
-            <button type="button" class="m-rag-mode-btn ${state.agentContextMode === "manual" ? "is-active" : ""}" data-rag-mode="manual">
+            <button type="button" class="m-rag-mode-btn ${state.agentContextMode === "manual" ? "is-active" : ""}" aria-pressed="${state.agentContextMode === "manual"}" ${isReadOnly ? "disabled" : ""} data-rag-mode="manual">
               <span>📎 手动指定 (${attachedDocs.length})</span>
             </button>
-            <button type="button" class="m-rag-mode-btn ${state.agentContextMode === "cloud-only" ? "is-active" : ""}" data-rag-mode="cloud-only">
+            <button type="button" class="m-rag-mode-btn ${state.agentContextMode === "cloud-only" ? "is-active" : ""}" aria-pressed="${state.agentContextMode === "cloud-only"}" ${isReadOnly ? "disabled" : ""} data-rag-mode="cloud-only">
               <span>🌐 纯直连对话</span>
             </button>
           </div>
 
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:7px;font-size:11px;color:var(--m-ink-2);">
             ${state.agentContextMode === "auto-rag" ? `
-              <span class="m-truncate" style="color:var(--m-ink-2);">
-                ⚡ 提问时在本机召回片段并直连个人 API（范围：<strong>${escapeHtml(getScopeSummaryLabel())}</strong>）
-              </span>
-              <button type="button" id="btn-open-material-picker" class="m-scope-trigger" style="height:23px;font-size:10.5px;padding:0 7px;">
+              <button type="button" id="agent-scope" class="m-scope-trigger m-truncate">范围 · ${escapeHtml(getScopeSummaryLabel())}</button>
+              <button type="button" id="btn-open-material-picker" ${isReadOnly ? "disabled" : ""} class="m-scope-trigger" style="height:23px;font-size:10.5px;padding:0 7px;">
                 + 照片/技能
               </button>
             ` : state.agentContextMode === "manual" ? `
               <div style="display:flex;align-items:center;gap:5px;overflow-x:auto;flex:1;">
-                <button type="button" id="btn-open-material-picker" class="m-scope-trigger is-filtered" style="height:24px;font-size:11px;">
+                <button type="button" id="btn-open-material-picker" ${isReadOnly ? "disabled" : ""} class="m-scope-trigger is-filtered" style="height:24px;font-size:11px;">
                   + 选资料/照片 (${totalManualKb}/48 KB)
                 </button>
                 ${attachedDocs.map(d => `
                   <span style="display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:6px;background:var(--m-surface-subtle);border:0.5px solid var(--m-hairline-strong);white-space:nowrap;font-size:10.5px;">
                     <span>${escapeHtml(d.title.slice(0, 8))}..</span>
-                    <button type="button" data-remove-mat="${d.id}" style="background:none;border:none;color:var(--m-ink-3);cursor:pointer;padding:0;">×</button>
+                    <button type="button" ${isReadOnly ? "disabled" : ""} data-remove-mat="${d.id}" style="background:none;border:none;color:var(--m-ink-3);cursor:pointer;padding:0;">×</button>
                   </span>
                 `).join("")}
               </div>
@@ -2095,7 +2089,7 @@
               <span class="m-truncate" style="color:var(--m-ink-3);">
                 🌐 不检索本机资料，直接使用个人 API（${activeApi ? escapeHtml(providerLabel(activeApi.provider)) : "DeepSeek / OpenAI"}）对话
               </span>
-              <button type="button" id="btn-open-material-picker" class="m-scope-trigger" style="height:23px;font-size:10.5px;padding:0 7px;">
+              <button type="button" id="btn-open-material-picker" ${isReadOnly ? "disabled" : ""} class="m-scope-trigger" style="height:23px;font-size:10.5px;padding:0 7px;">
                 + 照片/技能
               </button>
             `}
@@ -2104,19 +2098,20 @@
           ${state.activeSkill ? `
             <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 8px;margin-bottom:6px;border-radius:8px;background:var(--m-accent-soft);color:var(--m-accent-ink);font-size:11px;">
               <span>✨ 已挂载技能：<strong>/${escapeHtml(state.activeSkill.name)}</strong>（${escapeHtml(state.activeSkill.title)} · 首次发送锁定版本）</span>
-              <button type="button" id="btn-clear-skill" style="background:none;border:none;color:var(--m-accent-ink);font-weight:700;cursor:pointer;">×</button>
+              <button type="button" ${isReadOnly ? "disabled" : ""} id="btn-clear-skill" style="background:none;border:none;color:var(--m-accent-ink);font-weight:700;cursor:pointer;">×</button>
             </div>
           ` : ""}
 
+          ${state.attachedPhotos.length ? `<div class="agent-files">待发送 · ${state.attachedPhotos.map(f => escapeHtml(f.name)).join("、")}</div>` : ""}
           <form id="form-agent-send" style="display:flex;align-items:center;gap:7px;">
-            <input
-              type="text"
-              id="input-agent-prompt" value="${escapeHtml(state.promptDraft)}"
+            <textarea
+              rows="1" maxlength="20000"
+              aria-label="问题草稿" enterkeyhint="enter" id="input-agent-prompt"
               class="m-search-input"
               placeholder="${isLegacy ? "历史旧交接只读保留，请点击上方新建个人 API 会话..." : activeSess.archived ? "已归档只读会话，点击上方恢复后可继续提问..." : !activeApi ? "可先输入草稿，发送前完成模型 API 首配（草稿不会丢失）..." : state.agentContextMode === "auto-rag" ? "输入问题，手机本机召回片段并直连个人 API..." : "输入问题直连个人模型 API..."}"
               ${isReadOnly ? "disabled" : ""}
               style="background:var(--m-surface-subtle);padding:8px 11px;border-radius:11px;font-size:13px;"
-            />
+            >${escapeHtml(state.promptDraft)}</textarea>
             <button type="submit" ${isReadOnly ? "disabled" : ""} style="width:36px;height:36px;border-radius:11px;border:none;background:var(--m-accent);color:#FFF;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;" aria-label="发送消息">
               <i data-lucide="arrow-up" style="width:16px;height:16px;"></i>
             </button>
@@ -2291,7 +2286,17 @@
       });
 
       container.querySelectorAll("[data-agent-copy]").forEach(btn => {
-        btn.onclick = () => showToast("已复制回答正文与引用出处");
+        btn.onclick = async () => {
+          const msg = state.agentMessages.find(m => m.id === btn.dataset.agentCopy);
+          if (!msg) return;
+          const titles = (msg.citations || []).map(id => DOCUMENTS.find(d => d.id === id)?.title).filter(Boolean);
+          try {
+            await navigator.clipboard.writeText([msg.text, ...titles].join("\n"));
+            showToast("已复制回答与引用");
+          } catch {
+            showToast("浏览器未允许复制，请长按正文复制");
+          }
+        };
       });
 
       container.querySelectorAll("[data-retired-draft]").forEach(btn => btn.onclick = () => {
@@ -2313,6 +2318,10 @@
           }
           state.agentMessages = state.agentMessages.filter(m => m.id !== id);
           state.promptDraft = target.text;
+          state.attachedPhotos = [...(target.attachments || []), ...state.attachedPhotos];
+          state.agentContextMode = target.contextMode || state.agentContextMode;
+          if (target.contextMode === "manual") state.attachedMaterialIds = [...new Set([...(target.recalledDocIds || []), ...state.attachedMaterialIds])];
+          if (target.skill) state.activeSkill = {...target.skill};
           renderAll();
           const input = document.getElementById("input-agent-prompt");
           if (input) input.focus();
@@ -2355,6 +2364,8 @@
         btn.onclick = () => openPersonalModelSheet({ returnToAgents: true });
       });
 
+      const scopeButton = container.querySelector("#agent-scope");
+      if (scopeButton) scopeButton.onclick = openScopeFilterSheet;
       const matPickerBtn = document.getElementById("btn-open-material-picker");
       if (matPickerBtn) matPickerBtn.onclick = () => openMaterialPickerSheet();
 
@@ -2366,12 +2377,24 @@
 
       const sendForm = document.getElementById("form-agent-send");
       if (sendForm) {
-        sendForm.querySelector("input").oninput = e => { state.promptDraft = e.target.value; persist(); };
+        const prompt = sendForm.querySelector("textarea");
+        const submit = sendForm.querySelector("button[type=submit]");
+        function updateSubmit() {
+          submit.disabled = isReadOnly || (!prompt.value.trim() && !state.attachedPhotos.length);
+        }
+        updateSubmit();
+        prompt.oninput = () => { state.promptDraft = prompt.value; updateSubmit(); persist(); };
+        prompt.onkeydown = e => {
+          if (e.key === "Enter" && !e.isComposing && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            sendForm.requestSubmit();
+          }
+        };
         sendForm.onsubmit = (e) => {
           e.preventDefault();
           const input = document.getElementById("input-agent-prompt");
           const val = input.value.trim();
-          if (!val || isReadOnly) return;
+          if ((!val && !state.attachedPhotos.length) || isReadOnly) return;
 
           // First-time setup guard: keep draft intact and open model settings without sending!
           if (!state.personalApi?.active) {
@@ -2383,7 +2406,7 @@
           }
 
           state.promptDraft = "";
-          if (activeSess.title === "新会话") activeSess.title = val.slice(0, 24);
+          if (activeSess.title === "新会话") activeSess.title = val.slice(0, 24) || "附件对话";
           activeSess.updated = "刚刚";
 
           let turnDocs = [];
@@ -2404,6 +2427,8 @@
           };
 
           const userMsg = {
+            attachments: state.attachedPhotos.splice(0),
+            skill: state.activeSkill ? {...state.activeSkill} : null,
             id: userMsgId,
             role: "user",
             requestId,
@@ -4624,13 +4649,17 @@
 
             <!-- Quick Media & Skill Row -->
             <div style="padding:8px 16px;display:flex;gap:6px;border-bottom:0.5px solid var(--m-hairline);">
-              <button type="button" class="m-scope-trigger" id="mat-add-photo">📷 拍照/相册 (≤6张)</button>
-              <button type="button" class="m-scope-trigger" id="mat-add-keyframes">🎬 30s 视频关键帧</button>
+              <button type="button" class="m-scope-trigger" id="mat-add-photo">📷 选择照片</button>
+              <button type="button" class="m-scope-trigger" id="mat-add-keyframes">🎬 视频关键帧示意</button>
               <button type="button" class="m-scope-trigger ${state.activeSkill ? "is-filtered" : ""}" id="mat-toggle-skill">
                 ✨ ${state.activeSkill ? `/${state.activeSkill.name}` : "挂载 /技能"}
               </button>
             </div>
 
+            <input type="file" id="agent-image-files" accept="image/*" multiple hidden>
+            <div class="agent-files">附件演示仅保留名称。最多 6 项，合计 12 MiB。
+              ${state.attachedPhotos.map((f,i) => `<button type="button" data-remove-photo="${i}" aria-label="移除 ${escapeHtml(f.name)}">${escapeHtml(f.name)} ×</button>`).join("")}
+            </div>
             ${previewDoc ? `
               <div style="padding:12px 16px;background:var(--m-surface-subtle);border-bottom:0.5px solid var(--m-hairline);">
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
@@ -4662,16 +4691,28 @@
           `;
 
           box.querySelector("#mat-done").onclick = () => {
-            state.agentContextMode = "manual";
             closeSheet();
             renderAll();
           };
-          box.querySelector("#mat-add-photo").onclick = () => {
-            showToast("已附加上传照片预览（源码服务支持 6 张 × 4 MiB）");
-          };
-          box.querySelector("#mat-add-keyframes").onclick = () => {
-            showToast("已采样 ≤30 秒视频的 3 张带时间戳关键帧");
-          };
+          const files = box.querySelector("#agent-image-files");
+          function appendFiles(items) {
+            const next = [...state.attachedPhotos, ...items];
+            if (next.length > 6 || next.reduce((sum, f) => sum + f.size, 0) > 12 * 1024 * 1024) {
+              showToast("附件最多 6 项，合计不超过 12 MiB");
+              return;
+            }
+            state.attachedPhotos = next;
+            renderPicker();
+            renderAll();
+          }
+          box.querySelector("#mat-add-photo").onclick = () => files.click();
+          files.onchange = () => appendFiles(Array.from(files.files, f => ({ name: f.name, size: f.size })));
+          box.querySelector("#mat-add-keyframes").onclick = () => appendFiles(["00:00","00:15","00:30"].map(t => ({ name: "示例帧 " + t, size: 0 })));
+          box.querySelectorAll("[data-remove-photo]").forEach(btn => btn.onclick = () => {
+            state.attachedPhotos.splice(Number(btn.dataset.removePhoto), 1);
+            renderPicker();
+            renderAll();
+          });
           box.querySelector("#mat-toggle-skill").onclick = () => {
             if (state.activeSkill) {
               state.activeSkill = null;
@@ -4695,6 +4736,11 @@
             cb.onchange = () => {
               const id = cb.getAttribute("data-pick-mat");
               if (cb.checked) {
+                if (usedKb + Number(getDocKb(DOCUMENTS.find(d => d.id === id))) > 48) {
+                  cb.checked = false;
+                  showToast("本轮资料超过 48 KB，请先移除其他资料");
+                  return;
+                }
                 if (!state.attachedMaterialIds.includes(id)) state.attachedMaterialIds.push(id);
               } else {
                 state.attachedMaterialIds = state.attachedMaterialIds.filter(x => x !== id);
@@ -4790,12 +4836,12 @@
                     </details>
                   </div>
 
-                  ${selected.levels ? `<label class="pm-row"><span class="pm-label">推理深度</span>
+                  ${selected.levels ? `<label class="pm-row"><span class="pm-label">推理深度（原型示意）</span>
                     <select id="pm-effort">${selected.levels.map(level => `<option value="${level}" ${level === effort ? "selected" : ""}>${effortLabels[level]}${level === selected.initial ? "（默认）" : ""}</option>`).join("")}</select></label>` : ""}
-                  ${selected.fast ? `<div class="pm-row"><span class="pm-label">回复速度</span>
-                    <div class="pm-segment" role="group" aria-label="回复速度">${["standard","fast"].map(value => `<label class="${value === speed ? "is-checked" : ""}"><input type="radio" name="pm-speed" value="${value}" ${value === speed ? "checked" : ""}>${value === "fast" ? "Fast" : "标准"}</label>`).join("")}</div></div>` : ""}
+                  <div class="pm-row"><span class="pm-label">回复速度</span>
+                    <div class="pm-segment" role="group" aria-label="回复速度">${(selected.fast ? ["standard","fast"] : ["standard"]).map(value => `<label class="${value === speed ? "is-checked" : ""}"><input type="radio" name="pm-speed" value="${value}" ${value === speed ? "checked" : ""}>${value === "fast" ? "Fast" : "标准"}</label>`).join("")}</div></div>
                 </div>
-                <p class="pm-note">${selected.fast ? "Fast 使用较高费率。" : selected.id === "chat-latest" ? "随 ChatGPT Instant 更新的 API 模型别名。" : "关闭推理后直接回答。"}</p>
+                <p class="pm-note">${provider === "openai" ? (speed === "fast" ? "Fast 使用较高费率。" : "使用标准费率。") : (speed === "fast" ? "快速模式关闭 DeepSeek 思考。" : "沿用模型默认思考模式。")}</p>
               ` : `
                 <div class="pm-card">
                   <div class="pm-row" role="group" aria-label="提供商">
@@ -4843,7 +4889,7 @@
                   ${busy ? "正在读取模型…" : verified ? "保存配置" : "验证密钥"}
                 </button>
               </div>
-              ${verified ? `<p class="pm-note">发送消息时，对话和所选材料会直接发给 ${escapeHtml(spec.label)}。本机不展示实时余额数字。</p>` : ""}
+              ${verified ? `<p class="pm-note">客户端会将对话和本轮材料发给 ${escapeHtml(spec.label)}。此原型仅在本地演示。</p>` : ""}
             </form>
           `;
 
@@ -5069,6 +5115,8 @@
 
     // 6. SPACE QUICK MENU & APPEARANCE SHEET + 7. AGENT SESSION SWITCHER SHEET
     function openAgentSessionSheet() {
+      let query = "";
+      let group = "all";
       openSheet((box) => {
         function renderSessList() {
           box.innerHTML = `
@@ -5080,7 +5128,12 @@
               <button type="button" id="sess-new-btn" class="m-scope-trigger is-filtered">+ 新会话</button>
             </div>
             <div style="padding:10px 16px;display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow-y:auto;">
-              ${state.agentSessions.map(s => `
+              <div class="agent-history-filter">
+              <input type="search" aria-label="搜索会话" placeholder="搜索会话" value="${escapeHtml(query)}">
+              <select aria-label="会话范围"><option value="all">全部会话</option><option value="active">未归档</option><option value="archived">已归档</option></select>
+            </div>
+            <p id="agent-history-empty" hidden>没有符合条件的会话</p>
+            ${state.agentSessions.map(s => `
                 <div class="m-card m-card-padded" style="display:flex;align-items:center;justify-content:space-between;gap:8px;border-color:${s.id === state.activeSessionId ? "var(--m-accent)" : "var(--m-hairline)"};">
                   <button type="button" data-select-sess="${s.id}" style="background:none;border:none;text-align:left;padding:0;flex:1;min-width:0;cursor:pointer;color:inherit;">
                     <div style="font-size:13.5px;font-weight:600;color:var(--m-ink);display:flex;align-items:center;gap:6px;">
@@ -5097,6 +5150,25 @@
               `).join("")}
             </div>
           `;
+          const filter = box.querySelector(".agent-history-filter");
+          const search = filter.querySelector("input");
+          const select = filter.querySelector("select");
+          select.value = group;
+          function filterSessions() {
+            query = search.value;
+            group = select.value;
+            let matches = 0;
+            box.querySelectorAll("[data-select-sess]").forEach(button => {
+              const session = state.agentSessions.find(s => s.id === button.dataset.selectSess);
+              const visible = session.title.toLowerCase().includes(query.trim().toLowerCase())
+                && (group === "all" || session.archived === (group === "archived"));
+              button.parentElement.style.display = visible ? "flex" : "none";
+              if (visible) matches++;
+            });
+            box.querySelector("#agent-history-empty").hidden = matches > 0;
+          }
+          search.oninput = select.onchange = filterSessions;
+          filterSessions();
           box.querySelector("#sess-new-btn").onclick = () => {
             const newId = "sess-" + Date.now();
             state.agentSessions.unshift({ id: newId, title: "新会话", updated: "刚刚", archived: false, hasHandoff: false, legacyHandoff: false });
@@ -5246,6 +5318,10 @@
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         if (review.dialogOpen()) return;
+        if (state.activeTab === "agents" && document.activeElement?.matches("#input-agent-prompt, #pm-key-input")) {
+          document.activeElement.blur();
+          return;
+        }
         const sheetLayer = document.getElementById("m-sheet-layer");
         if (sheetLayer && sheetLayer.classList.contains("is-open")) {
           history.back();
@@ -5253,6 +5329,15 @@
         }
         if (state.pushStack.length > 0) {
           closePushView();
+          return;
+        }
+        if (state.activeTab === "review" && state.reviewSubTab !== "today") {
+          if (state.reviewSubTab === "study") {
+            review.pauseRound();
+            renderAll();
+          } else {
+            history.back();
+          }
         }
       }
     });

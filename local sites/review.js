@@ -212,10 +212,26 @@ window.createAxisReview = function (options) {
     return card.tags.length?'<div class="rv-tags">'+card.tags.map(tag=>'<span>'+esc(tag)+'</span>').join("")+'</div>':"";
   }
 
+  function clozeHtml(card, revealed=false) {
+    if (card.cardType!=="cloze") return esc(card.front);
+    const re=/\{\{c\d+::([^{}]+)\}\}|\{\{([^{}]+)\}\}/gi;
+    let out="", last=0, match;
+    while ((match=re.exec(card.front))) {
+      out+=esc(card.front.slice(last,match.index));
+      const parts=match[1]?match[1].split("::"):[match[2]];
+      const answer=parts[0] ?? "", hint=parts[1];
+      out+=revealed
+        ? '<mark class="rv-cloze-reveal">'+esc(answer)+'</mark>'
+        : '<span class="rv-cloze-blank">'+(hint?'［'+esc(hint)+'］':'［…］')+'</span>';
+      last=re.lastIndex;
+    }
+    return out+esc(card.front.slice(last));
+  }
+
   function cardContent(card,{details=false,answer=true}={}) {
     const image=card.cardType==="image_occlusion";
     return '<article class="rv-paper rv-card-content"><small>'+esc(types[card.cardType])+
-      (card.deckId ? ' · '+esc(nameOf(card.deckId)) : '')+'</small><h2>'+esc(answer && card.cardType==="cloze" ? card.front : data.front(card))+'</h2>'+
+      (card.deckId ? ' · '+esc(nameOf(card.deckId)) : '')+'</small><h2>'+clozeHtml(card,answer)+'</h2>'+
       media(card,"question",image)+(image?occlusion(card,answer):"")+
       (answer?'<section class="rv-answer"><h3>答案</h3>'+info(card.back)+media(card,"answer",image)+'</section>':"")+
       (answer && card.cardType==="multiple_choice" ? '<ol class="rv-objective">'+(card.cardData.options || []).map((item,index)=>
@@ -437,8 +453,6 @@ window.createAxisReview = function (options) {
   function today() {
     const stats=data.stats(state,cards), plan=todayPlan(), round=state.reviewRound;
     const hasRound=Boolean(round?.queue.length), dueDecks=state.reviewDecks.filter(deck=>todayPlan(deck.id).eligible>0);
-    const labelText=hasRound?"继续本轮":plan.cards.length?"开始复习":plan.newWaiting?"再学 "+Math.min(5,plan.newWaiting)+" 张新卡":"查看牌库";
-    const actionKey=hasRound||plan.cards.length?"start":plan.newWaiting?"extra":"decks";
     const roundPct=hasRound && round.total ? Math.round((round.total-round.queue.length)/round.total*100) : 0;
     const undoCard=rateUndoAvailable() ? cardOf(state.reviewRound?.last?.id) : null;
     const length=round?.queue.length || plan.cards.length;
@@ -450,37 +464,58 @@ window.createAxisReview = function (options) {
     const inboxBanner = inboxCount
       ? '<button type="button" class="rv-inbox-banner" data-rv="inbox">'+
         '<span class="rv-inbox-banner-left"><span class="rv-inbox-banner-dot" aria-hidden="true"></span>'+
-        '<span><strong class="rv-mono">'+inboxCount+'</strong> 张 AI 候选卡待确认</span></span>'+
+        '<span><strong class="rv-num">'+inboxCount+'</strong> 张 AI 候选卡待确认</span></span>'+
         '<span class="rv-inbox-banner-cta">去审核 ›</span></button>'
       : "";
     const weekTotal = Array.from({length:7},(_,i)=>stats.future.get(data.day(dateAt(i))) ?? 0).reduce((a,b)=>a+b,0);
+    const isEmpty = !hasRound && plan.eligible === 0;
+    const checkIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+    const heroBody = isEmpty
+      ? '<div class="rv-today-empty">'+
+          '<div class="rv-empty-badge'+(cards.length?' is-done':'')+'">'+checkIcon+'</div>'+
+          '<h2>'+(cards.length===0?"还没有闪卡":plan.newWaiting?"今日额度已学完":"今日复习已全部清空")+'</h2>'+
+          note(cards.length===0
+            ? "从资料库文档提炼，或手动新建第一张闪卡。"
+            : plan.newWaiting
+              ? "还有 "+plan.newWaiting+" 张新卡等候，可临时追加本机当日额度。"
+              : (Number.isFinite(stats.nextDue)?"下一批到期："+timeText(stats.nextDue):"当前没有已安排的待复习卡片。"))+
+          '<div class="rv-today-cta">'+
+            (cards.length===0
+              ? action("new-card","新建卡片",{primary:true})+action("decks","查看牌库",{sm:true})
+              : plan.newWaiting
+                ? action("extra","再学 "+Math.min(5,plan.newWaiting)+" 张新卡",{primary:true})+action("decks","查看牌库",{sm:true})
+                : action("decks","查看牌库",{primary:true})+action("stats","学习数据",{sm:true}))+
+          '</div></div>'
+      : '<div class="rv-today-count"><strong>'+plan.eligible+'</strong><span>张待复习</span></div>'+
+        note(summaryLine)+
+        (hasRound?'<div class="rv-progress-track" aria-hidden="true"><div class="rv-progress-fill" style="width:'+roundPct+'%"></div></div>':"")+
+        '<div class="rv-today-cta">'+
+          action("start",hasRound?"继续本轮":"开始复习",{primary:true})+
+          (length?action("preview","预览",{sm:true}):"")+
+          (plan.newWaiting && !hasRound ? action("extra","+"+Math.min(5,plan.newWaiting)+" 新卡",{sm:true}) : "")+
+          (hasRound?action("end","结束",{ghost:true,danger:true,sm:true}):"")+
+        '</div>';
     return inboxBanner+'<section class="rv-paper rv-today rv-today-hero">'+
       '<div class="rv-eyebrow-row"><span class="rv-eyebrow">'+esc(new Intl.DateTimeFormat("zh-CN",{month:"long",day:"numeric",weekday:"long"}).format(new Date()))+'</span>'+
-      action("prefs","偏好",{ghost:true,sm:true})+'</div>'+
-      '<div class="rv-today-count"><strong>'+plan.eligible+'</strong><span>张待复习</span></div>'+
-      note(summaryLine)+
-      (hasRound?'<div class="rv-progress-track" aria-hidden="true"><div class="rv-progress-fill" style="width:'+roundPct+'%"></div></div>':"")+
-      toolbar(action(actionKey,labelText,{primary:true})+
-        (length?action("preview","预览",{ghost:true,sm:true}):"")+
-        (plan.newWaiting && !hasRound ? action("extra","+"+Math.min(5,plan.newWaiting)+" 新卡",{ghost:true,sm:true}) : "")+
-        '<span class="rv-toolbar-spacer"></span>'+
-        (hasRound?action("end","结束",{ghost:true,danger:true,sm:true}):""))+
+      '<div class="rv-actions" style="gap:6px;">'+(hasRound?'<span class="rv-status-dot is-active">已暂停</span>':'')+action("prefs","偏好",{ghost:true,sm:true})+'</div></div>'+
+      heroBody+
       (undoCard?'<div class="rv-undo-bar"><span>上次评分 · '+esc(undoCard.front.slice(0,22))+'</span>'+action("undo","撤销",{ghost:true,sm:true})+'</div>':"")+
       '<div class="rv-stat-strip">'+
         '<div class="rv-stat-cell"><strong>'+esc(plan.studied+(plan.dailyLimit?"/"+plan.dailyLimit:""))+'</strong><small>今日新卡</small></div>'+
         '<div class="rv-stat-cell"><strong>'+esc(stats.todayReviews)+'</strong><small>今日评分</small></div>'+
         '<div class="rv-stat-cell"><strong>'+esc(timeText(stats.nextDue))+'</strong><small>下一批到期</small></div>'+
       '</div></section>'+
-      (dueDecks.length?'<section class="rv-group"><div class="rv-section-label"><span>按牌组复习</span><span class="rv-mono">'+dueDecks.length+'</span></div>'+
+      (dueDecks.length?'<section class="rv-group"><div class="rv-section-label"><span>按牌组复习</span><span class="rv-num">'+dueDecks.length+'</span></div>'+
         '<div class="rv-inset-list">'+dueDecks.map(deck=>{
           const count=todayPlan(deck.id).eligible;
-          return '<div class="rv-inset-row">'+
+          const isCurrent=hasRound && round.deck===deck.id;
+          return '<div class="rv-inset-row'+(isCurrent?' is-active-round':'')+'">'+
             '<button type="button" class="rv-inset-row-btn" data-deck="'+attr(deck.id)+'">'+
             '<span class="rv-inset-row-title">'+esc(nameOf(deck.id))+'</span>'+
-            '<span class="rv-inset-row-sub">待复习 '+count+' 张</span></button>'+
-            action("direct-deck",(hasRound&&round.deck===deck.id?"继续":"开始"),{id:deck.id,sm:true,primary:hasRound&&round.deck===deck.id})+'</div>';
+            '<span class="rv-inset-row-sub">待复习 '+count+' 张'+(isCurrent?' · 进行中':'')+'</span></button>'+
+            action("direct-deck",(isCurrent?"继续":"开始"),{id:deck.id,sm:true,primary:isCurrent})+'</div>';
         }).join("")+'</div></section>':"")+
-      '<section class="rv-paper rv-week-card"><div class="rv-head"><h3>未来 7 天节奏</h3><small class="rv-mono">预计 '+weekTotal+' 张</small></div>'+
+      '<section class="rv-paper rv-week-card"><div class="rv-head"><h3>未来 7 天节奏</h3><small class="rv-num">预计 '+weekTotal+' 张</small></div>'+
       futureDays(stats)+'</section>';
   }
 
@@ -500,8 +535,7 @@ window.createAxisReview = function (options) {
       const response=round.response ?? data.initialResponse(card);
       return '<ol class="rv-order">'+response.map((item,index)=>'<li><span>'+esc(item)+'</span>'+
         '<button type="button" class="rv-btn" data-rv="order-up" data-rv-id="'+index+'" aria-label="上移 '+attr(item)+'"'+(index===0?" disabled":"")+' data-rv-focus="order-up-'+index+'">↑</button>'+
-        '<button type="button" class="rv-btn" data-rv="order-down" data-rv-id="'+index+'" aria-label="下移 '+attr(item)+'"'+(index===response.length-1?" disabled":"")+' data-rv-focus="order-down-'+index+'">↓</button></li>').join("")+'</ol>'+
-        action("reveal","检查顺序",{primary:true});
+        '<button type="button" class="rv-btn" data-rv="order-down" data-rv-id="'+index+'" aria-label="下移 '+attr(item)+'"'+(index===response.length-1?" disabled":"")+' data-rv-focus="order-down-'+index+'">↓</button></li>').join("")+'</ol>';
     }
     return "";
   }
@@ -518,45 +552,71 @@ window.createAxisReview = function (options) {
     const round=state.reviewRound, card=roundCurrent();
     if (!card) {
       const stats=data.stats(state,cards), extra=todayPlan(round.deck,round.includeSubdecks).newWaiting;
-      return '<section class="rv-paper"><small>'+esc(roundLabel(round))+'</small><h2>本轮复习完成</h2>'+
-        note("已评分 "+round.ratedCount+" 张。评分已保存在本机。")+
-        note(Number.isFinite(stats.nextDue)?"下一批已学卡片到期："+timeText(stats.nextDue):"当前没有已安排的下一批已学卡片。")+
-        group(action("home","返回今日计划",{primary:true})+(rateUndoAvailable()?action("undo","撤销上一次评分"):"")+
-          (extra?action("extra","今日临时增加 "+Math.min(5,extra)+" 张新卡额度",{id:round.deck}):""))+'</section>';
+      const checkIcon='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+      return '<div class="rv-study-header"><div class="rv-study-topbar">'+action("home","‹ 返回",{ghost:true,sm:true})+
+        '<div class="rv-study-progress-meta"><span>'+esc(roundLabel(round))+'</span><strong>已完成</strong></div>'+
+        '<span class="rv-study-topbar-slot" aria-hidden="true"></span></div>'+
+        '<div class="rv-progress-track" aria-hidden="true"><div class="rv-progress-fill" style="width:100%"></div></div></div>'+
+        '<div class="rv-study-stage"><section class="rv-paper rv-complete-card">'+
+        '<div class="rv-empty-badge is-done">'+checkIcon+'</div>'+
+        '<small class="rv-eyebrow">'+esc(roundLabel(round))+'</small>'+
+        '<h2>本轮复习完成</h2>'+
+        note("评分与复习进度已保存在本机。")+
+        '<div class="rv-stat-strip rv-stat-strip-2">'+
+          '<div class="rv-stat-cell"><strong>'+round.ratedCount+' 张</strong><small>本轮已评</small></div>'+
+          '<div class="rv-stat-cell"><strong>'+esc(Number.isFinite(stats.nextDue)?timeText(stats.nextDue):"暂无")+'</strong><small>下一批到期</small></div>'+
+        '</div>'+
+        '<div class="rv-complete-actions">'+
+          action("home","返回今日计划",{primary:true})+
+          (extra?action("extra","再学 "+Math.min(5,extra)+" 张新卡",{id:round.deck}):"")+
+          (rateUndoAvailable()?action("undo","撤销上一次评分",{ghost:true}):"")+
+        '</div></section></div>';
     }
     const revealed=round.face==="answer", result=objective(card,round);
     const image=card.cardType==="image_occlusion";
     const clickFlip=["qa","cloze","image_occlusion"].includes(card.cardType);
-    const customReveal=(card.cardType==="multiple_choice" && card.cardData.options?.length>=2) ||
-      (card.cardType==="ordering" && data.ordering(card).length>1) || card.cardType==="typed_answer";
-    const answered=revealed ? '<div class="rv-answer"><h3>答案</h3>'+
+    const isOrdering=card.cardType==="ordering" && data.ordering(card).length>1;
+    const isChoice=card.cardType==="multiple_choice" && card.cardData.options?.length>=2;
+    const customReveal=isChoice || isOrdering || card.cardType==="typed_answer";
+    const undoCard=rateUndoAvailable() ? cardOf(round.last?.id) : null;
+    const answered=revealed ? '<div class="rv-answer"><div class="rv-answer-head"><h3>答案</h3>'+
+      action("hide-answer","翻回题面",{ghost:true,sm:true})+'</div>'+
       (result===null?"":'<p class="rv-result '+(result?"is-correct":"is-wrong")+'">'+(result?"作答正确":"作答有误，请对照答案")+
         (card.cardType==="typed_answer" && !result?" · 你的答案："+esc(round.response):"")+'</p>')+
       (card.cardType==="qa" && typeof round.response==="string" && round.response ? note("我的回答 · "+round.response):"")+
-      (card.cardType==="ordering" ? '<ol>'+data.ordering(card).map(item=>'<li>'+esc(item)+'</li>').join("")+'</ol>':info(card.back))+
+      (card.cardType==="ordering" ? '<ol class="rv-objective">'+data.ordering(card).map(item=>'<li>'+esc(item)+'</li>').join("")+'</ol>':info(card.back))+
       media(card,"answer",image)+(card.explanation?'<blockquote>'+esc(card.explanation)+'</blockquote>':"")+media(card,"explanation",image)+
       (card.sourceChanged?note("来源笔记曾变化，建议核对内容。"):"")+'</div>' : "";
     const currentNum=Math.min(round.total,round.total-round.queue.length+1);
     const pct=round.total ? Math.round((round.total-round.queue.length)/round.total*100) : 0;
-    return '<div class="rv-study-topbar">'+action("pause","‹ 退出",{ghost:true,sm:true})+
-      '<div class="rv-study-progress-meta"><span>'+esc(roundLabel(round))+'</span><strong>'+currentNum+' / '+round.total+'</strong></div>'+
-      action("edit","编辑",{id:card.id,ghost:true,sm:true})+'</div>'+
-      '<div class="rv-progress-track" role="progressbar" aria-label="本轮进度" aria-valuemin="0" aria-valuemax="'+round.total+'" aria-valuenow="'+(round.total-round.queue.length)+'"><div class="rv-progress-fill" style="width:'+pct+'%"></div></div>'+
-      '<article class="rv-paper rv-study-card" id="flashcard-surface" data-card-type="'+card.cardType+'"'+(clickFlip?' data-rv-flip':'')+'>'+
-      '<div class="rv-study-card-meta"><span>'+esc(types[card.cardType])+'</span><span class="rv-mono">'+(revealed?"答案":"问题")+' · 剩余 '+round.queue.length+'</span></div>'+
-      '<h2 class="rv-study-question">'+esc(revealed && card.cardType==="cloze"?card.front:data.front(card))+'</h2>'+
-      media(card,"question",image)+(image?occlusion(card,revealed):"")+answerUI(card,round)+answered+
-      (!revealed && !customReveal?action("reveal",image?"揭晓原图":"查看答案",{primary:true}):"")+'</article>'+
-      (revealed?'<div class="rv-rating-dock">'+(result===null?"":note("客观题判定：建议"+(result?rateName(3):rateName(1))))+
+    const dockContent=revealed
+      ? (result===null?"":note("客观题判定：建议"+(result?rateName(3):rateName(1))))+
         '<div class="rv-ratings" role="group" aria-label="复习评分">'+ratings.map((name,index)=>{
           const rank=index+1, next=data.nextSchedule(card,rank);
           return '<button type="button" data-rate-card="'+rank+'" class="rating-'+rank+((result===true&&rank===3 || result===false&&rank===1)?' recommended':'')+'">'+
             '<strong>'+name+'</strong><small>'+interval(next.intervalDays)+'</small></button>';
-        }).join("")+'</div></div>':"")+
+        }).join("")+'</div>'
+      : (!customReveal
+          ? action("reveal",image?"揭晓原图":"查看答案",{primary:true,cls:"rv-dock-primary"})
+          : isOrdering
+            ? action("reveal","检查顺序",{primary:true,cls:"rv-dock-primary"})
+            : "");
+    return '<div class="rv-study-header"><div class="rv-study-topbar">'+action("pause","‹ 退出",{ghost:true,sm:true})+
+      '<div class="rv-study-progress-meta"><span>'+esc(roundLabel(round))+'</span><strong>'+currentNum+' / '+round.total+'</strong></div>'+
+      action("edit","编辑",{id:card.id,ghost:true,sm:true})+'</div>'+
+      '<div class="rv-progress-track" role="progressbar" aria-label="本轮进度" aria-valuemin="0" aria-valuemax="'+round.total+'" aria-valuenow="'+(round.total-round.queue.length)+'"><div class="rv-progress-fill" style="width:'+pct+'%"></div></div></div>'+
+      '<div class="rv-study-stage">'+
+      (undoCard?'<div class="rv-undo-bar"><span>刚评完 · '+esc(undoCard.front.slice(0,20))+'</span>'+action("undo","撤销",{ghost:true,sm:true})+'</div>':"")+
+      '<article class="rv-paper rv-study-card" id="flashcard-surface" data-card-type="'+card.cardType+'"'+(clickFlip?' data-rv-flip':'')+'>'+
+      '<div class="rv-study-card-meta"><span>'+esc(types[card.cardType])+'</span><span class="rv-num">'+(revealed?"答案":"问题")+' · 剩余 '+round.queue.length+'</span></div>'+
+      '<h2 class="rv-study-question">'+clozeHtml(card,revealed)+'</h2>'+
+      media(card,"question",image)+(image?occlusion(card,revealed):"")+answerUI(card,round)+answered+
+      (!revealed && clickFlip?'<p class="rv-flip-hint">轻点卡片或下方按钮查看答案</p>':"")+'</article>'+
       '<div class="rv-tools">'+source(card,false)+'<details class="rv-disclosure" data-rv-study-more'+(studyMore?" open":"")+'><summary>更多复习操作</summary>'+
       group(action("later","稍后再看",{disabled:round.queue.length<2,sm:true})+action("pause","暂停复习",{sm:true})+
         action("suspend","暂停此卡",{id:card.id,sm:true})+action("feedback","反馈",{id:card.id,sm:true})+
-        (rateUndoAvailable()?action("undo","撤销评分",{sm:true}):""))+'</details></div>';
+        (rateUndoAvailable()?action("undo","撤销评分",{sm:true}):""))+'</details></div></div>'+
+      (dockContent?'<div class="rv-study-dock rv-rating-dock">'+dockContent+'</div>':"");
   }
 
 
@@ -974,7 +1034,7 @@ window.createAxisReview = function (options) {
       (hasRound && round.deck!==(deck?.id || "") ? action("start","继续原轮",{ghost:true,sm:true}) : "")+
       (plan.cards.length?action("preview","预览",{id:deck?.id || "",ghost:true,sm:true}):"")+
       reviewBtn+'</div></div>'+
-
+      (hasSubdecks?'<label class="rv-check rv-subdeck-toggle"><input type="checkbox" data-rv-subdecks'+checked(current.subdecks)+'><span>包含子牌组（计入卡片列表与本轮计划）</span></label>':"")+
       '</section>'+
       (state.reviewSourceId ? '<section class="rv-paper"><div class="rv-head"><h3>来源 · '+esc(documents.find(doc=>doc.id===state.reviewSourceId)?.title || state.reviewSourceId)+'</h3></div>'+
         note("精确匹配 "+filterCards().length+" 张卡片")+
@@ -2194,7 +2254,7 @@ window.createAxisReview = function (options) {
       if (rating) {rate(roundCurrent(),Number(rating.dataset.rateCard));return;}
       const button=event.target.closest("[data-rv]");
       if (!button) {
-        if (event.target.closest("[data-rv-flip]") && !event.target.closest("button, input, a, video, audio, summary, textarea")) {
+        if (event.target.closest("[data-rv-flip]") && !window.getSelection()?.toString() && !event.target.closest("button, input, a, video, audio, summary, textarea")) {
           const round=state.reviewRound;
           round.face=round.face==="question"?"answer":"question";
           renderAll();
@@ -2232,6 +2292,7 @@ window.createAxisReview = function (options) {
           },{confirmText:"结束本轮",danger:true});
           break;
         case "reveal": if (current && round.face==="question") {round.face="answer";renderAll();}break;
+        case "hide-answer": if (current && round.face==="answer") {round.face="question";renderAll();}break;
         case "choice":
           if (current && round.face==="question") {round.response=Number(id);round.face="answer";renderAll();}
           break;
@@ -2387,6 +2448,11 @@ window.createAxisReview = function (options) {
         };
         form.onsubmit=event=>{event.preventDefault();if (round.response?.trim()) {round.face="answer";renderAll();}};
       }
+    }
+    if (active==="study" && state.reviewRound?.face==="answer") {
+      const stage=container.querySelector(".rv-study-stage"), answer=stage?.querySelector(".rv-answer");
+      if (answer && answer.getBoundingClientRect().top >= stage.getBoundingClientRect().bottom - 48)
+        stage.scrollTop += answer.getBoundingClientRect().top - stage.getBoundingClientRect().top - 14;
     }
     optButtons(container,"[data-rv-pref]",event=>{
       const input=event.target, key=input.dataset.rvPref,value=Number(input.value);

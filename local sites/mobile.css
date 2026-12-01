@@ -2670,3 +2670,27 @@ html, body {
 
 .rv-paper #flashcard-surface { display:block; width:100%; min-height:44px; text-align:start; padding:0; border:0; background:transparent; color:inherit; font:inherit; }
 .rv-work .task-switch [aria-pressed=true] small { color:inherit; }
+
+/* Mobile assistant */
+.agent-welcome { padding:24px 18px; border:1px solid var(--m-hairline); border-radius:16px; background:var(--m-surface); }
+.agent-welcome > svg { width:25px; height:25px; color:var(--m-ink-2); }
+.agent-welcome h2 { font-size:21px; line-height:1.35; margin:14px 0 8px; }
+.agent-welcome p { font-size:14px; line-height:1.65; color:var(--m-ink-2); margin:0 0 16px; }
+.agent-welcome button { min-height:44px; padding:0 18px; border:0; border-radius:22px; background:var(--m-ink); color:var(--m-surface); font-weight:650; }
+.agent-composer { position:sticky; bottom:0; margin-top:10px; background:var(--m-surface); padding:10px; border-radius:16px; border:1px solid var(--m-hairline-strong); }
+.agent-composer .m-rag-mode-btn { min-width:0; min-height:36px; }
+.agent-composer #agent-scope { display:block; min-width:0; max-width:65%; }
+.agent-composer #input-agent-prompt { min-width:0; }
+.agent-files { padding:6px 10px; overflow-wrap:anywhere; color:var(--m-ink-2); font-size:12px; }
+.agent-files button { margin:3px; padding:4px 8px; border:1px solid var(--m-hairline); border-radius:8px; background:var(--m-surface); color:inherit; }
+#m-sheet-content:has(#mat-done) div:has(> #mat-add-photo) { flex-wrap:wrap; }
+#m-main:has(> .agent-composer) { display:flex; flex-direction:column; padding-bottom:calc(76px + env(safe-area-inset-bottom)); }
+#m-main:has(> .agent-composer) > * { flex-shrink:0; }
+#m-main > .agent-composer { margin-top:auto; bottom:0; }
+.agent-history-filter { display:flex; gap:6px; }
+.agent-history-filter input,.agent-history-filter select { min-width:0; min-height:40px; border:1px solid var(--m-hairline); border-radius:10px; background:var(--m-surface); color:var(--m-ink); padding:0 8px; }
+.agent-history-filter input { flex:1; }
+body:has(.agent-composer) #m-toast { pointer-events:none; }
+body:has(.agent-composer) #m-toast-action { pointer-events:auto; }
+.agent-composer textarea { resize:none; max-height:6em; min-height:40px; field-sizing:content; }
+.agent-composer button[type=submit]:disabled { opacity:.45; }
