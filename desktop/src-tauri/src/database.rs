@@ -2338,6 +2338,14 @@ pub(crate) fn initialize_database(path: &PathBuf) -> Result<Connection, String> 
         local_database_maintenance::SEQUENCE_TABLES,
     )?;
     crate::task_dates::install_schema(&connection)?;
+    // Match the Markdown fallback in unified_task_read. SQLite maintains this
+    // sparse index when a document gains or loses its last checkbox.
+    connection
+        .execute_batch(
+            "CREATE INDEX IF NOT EXISTS documents_task_checkboxes ON documents(space_id,provider,id)
+             WHERE instr(markdown,'[ ]')>0 OR instr(markdown,'[x]')>0 OR instr(markdown,'[X]')>0",
+        )
+        .map_err(|error| format!("无法初始化 Markdown 任务索引：{error}"))?;
     crate::user_profile::ensure_schema(&connection)?;
     crate::library_browse::install_schema(&connection)?;
     if schema_version < DATABASE_SCHEMA_VERSION {

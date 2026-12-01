@@ -389,6 +389,37 @@ pub(super) fn capture_source_history(
     if stable.is_empty() {
         return Ok(());
     }
+    // Most dashboard reads repeat the same source snapshot. Probe the receipt
+    // index before taking the writer lock, including Hub completions to reopen.
+    let mut probes = Vec::new();
+    for task in &stable {
+        let key = (&task.provider, &task.library_id, &task.source_id);
+        if task.status == "open" {
+            probes.push((key.0, key.1, key.2, None));
+        }
+        for event in &task.completion_history {
+            if event.source == "source" {
+                if let Some(at) = valid_date(&event.at) {
+                    probes.push((key.0, key.1, key.2, Some(at)));
+                }
+            }
+        }
+    }
+    let probes = serde_json::to_string(&probes).map_err(|e| e.to_string())?;
+    let needs_write: bool = connection.query_row(
+        "WITH candidates AS (
+            SELECT value->>0 AS provider,value->>1 AS library_id,value->>2 AS source_id,value->>3 AS at
+            FROM json_each(?1)
+         ) SELECT EXISTS(SELECT 1 FROM candidates c WHERE CASE WHEN c.at IS NULL THEN
+            EXISTS(SELECT 1 FROM task_activity a WHERE a.provider=c.provider AND a.library_id=c.library_id
+                   AND a.source_id=c.source_id AND a.state='completed' AND a.reopened=0)
+         ELSE NOT EXISTS(SELECT 1 FROM task_activity a WHERE a.provider=c.provider AND a.library_id=c.library_id
+                   AND a.source_id=c.source_id AND a.at=c.at AND a.state='completed' AND a.origin='source') END)",
+        [probes], |row| row.get(0),
+    ).map_err(|e| format!("无法核对任务完成记录：{e}"))?;
+    if !needs_write {
+        return Ok(());
+    }
     let _writer = database::lock_database_writer()?;
     let transaction = connection
         .unchecked_transaction()
@@ -885,7 +916,9 @@ mod tests {
             ),
         );
         capture_source_history(&connection, std::slice::from_ref(&task)).unwrap();
+        connection.execute_batch("PRAGMA query_only=ON").unwrap();
         capture_source_history(&connection, std::slice::from_ref(&task)).unwrap();
+        connection.execute_batch("PRAGMA query_only=OFF").unwrap();
         assert_eq!(
             connection
                 .query_row("SELECT COUNT(*) FROM task_activity", [], |row| row
