@@ -966,40 +966,6 @@ html, body {
   box-shadow: var(--m-shadow-card);
 }
 
-.m-rag-mode-bar {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  background: var(--m-surface-subtle);
-  padding: 3px;
-  border-radius: 10px;
-  border: 0.5px solid var(--m-hairline-strong);
-  margin-bottom: 7px;
-}
-
-.m-rag-mode-btn {
-  border: none;
-  background: transparent;
-  color: var(--m-ink-2);
-  font-size: 11px;
-  font-weight: 600;
-  padding: 5px 4px;
-  border-radius: 7px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  white-space: nowrap;
-  transition: all 0.14s ease;
-}
-
-.m-rag-mode-btn.is-active {
-  background: var(--m-surface);
-  color: var(--m-accent-ink);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
-}
-
 .m-inline-receipt-btn {
   height: 27px;
   padding: 0 9px;
@@ -1039,43 +1005,43 @@ html, body {
   transition: width 0.2s ease;
 }
 
-.m-cot-card {
-  background: var(--m-surface-subtle);
-  border: 0.5px solid var(--m-hairline-strong);
-  border-radius: 12px;
-  margin: 8px 0;
-  overflow: hidden;
+.m-activity { margin: 4px 0; color: var(--m-ink-2); }
+.m-activity summary {
+  display: flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%;
+  min-height: 26px; border-radius: 5px; cursor: pointer; list-style: none;
 }
-
-.m-cot-header {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 11px;
-  background: transparent;
-  border: none;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--m-ink-2);
-  cursor: pointer;
+.m-activity summary::-webkit-details-marker { display: none; }
+.m-activity > summary {
+  min-height: 24px; margin-inline-start: -8px; padding: 4px 8px; border-radius: 8px;
+  font: 500 11.5px/16px var(--m-font-mono); font-variant-numeric: tabular-nums;
 }
-
-.m-cot-steps {
-  padding: 4px 11px 10px;
-  border-top: 0.5px solid var(--m-hairline);
-  font-size: 11.5px;
-  color: var(--m-ink-2);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.m-activity summary:focus-visible, .m-activity button:focus-visible { outline: 2px solid var(--m-accent); outline-offset: 2px; }
+@media (hover: hover) {
+  .m-activity summary:hover { background: var(--m-surface-subtle); color: var(--m-ink); }
 }
-
-.m-cot-step {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
+@media (pointer: coarse) {
+  .m-activity summary, .m-activity > summary, .m-activity [data-activity-replay] { min-height: 44px; }
 }
+.m-activity-mark { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: var(--m-green); }
+.m-activity.is-running .m-activity-mark { background: var(--m-accent); }
+.m-activity small, .m-activity time { color: var(--m-ink-3); font-size: 10.5px; }
+.m-activity svg { width: 14px; height: 14px; flex: none; color: var(--m-ink-3); }
+.m-activity .m-activity-caret { opacity: .7; }
+.m-activity[open] > summary > .m-activity-caret,
+.m-activity-receipt[open] > summary > .m-activity-caret { transform: rotate(90deg); }
+.m-activity-events {
+  margin: 8px 0 0; padding-inline-start: 12px; border-inline-start: 1px solid var(--m-hairline-strong);
+  list-style: none; font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere;
+}
+.m-activity-events li + li { margin-top: 10px; }
+.m-activity-receipt summary { font-size: 12px; font-weight: 500; }
+.m-activity-receipt p { margin: 4px 0; padding-inline-start: 16px; border-inline-start: 1px solid var(--m-hairline-strong); }
+.m-activity-progress { color: var(--m-ink); }
+.m-activity [data-activity-replay] {
+  margin: 4px 0 0 12px; padding: 4px 0; border: 0; background: transparent;
+  color: var(--m-accent-ink); font: inherit; font-size: 11.5px; cursor: pointer;
+}
+.m-activity [data-activity-replay]:disabled { color: var(--m-ink-3); }
 
 /* ==========================================================================
    Bottom 5-Tab Bar + Floating Quick Capture Pill
@@ -2677,14 +2643,40 @@ html, body {
 .agent-welcome h2 { font-size:21px; line-height:1.35; margin:14px 0 8px; }
 .agent-welcome p { font-size:14px; line-height:1.65; color:var(--m-ink-2); margin:0 0 16px; }
 .agent-welcome button { min-height:44px; padding:0 18px; border:0; border-radius:22px; background:var(--m-ink); color:var(--m-surface); font-weight:650; }
-.agent-composer { position:sticky; bottom:0; margin-top:10px; background:var(--m-surface); padding:10px; border-radius:16px; border:1px solid var(--m-hairline-strong); }
-.agent-composer .m-rag-mode-btn { min-width:0; min-height:36px; }
-.agent-composer #agent-scope { display:block; min-width:0; max-width:65%; }
-.agent-composer #input-agent-prompt { min-width:0; }
+.agent-composer { position:sticky; bottom:0; background:var(--m-surface); padding:4px; border-radius:16px; border:1px solid var(--m-hairline-strong); }
+.agent-compose-line,.agent-readonly-bar { display:flex; align-items:center; gap:2px; }
+.agent-composer button,.agent-mode-sheet button { font:inherit; color:var(--m-ink-2); border:0; background:transparent; cursor:pointer; }
+.agent-compose-line button { flex:none; min-height:44px; display:inline-flex; align-items:center; justify-content:center; border-radius:12px; }
+.agent-compose-icon { width:44px; }
+.agent-compose-icon svg { width:19px; height:19px; }
+.agent-composer .agent-compose-send { background:var(--m-accent); color:white; }
+.agent-composer #input-agent-prompt { min-width:0; width:0; padding:10px 3px; font:inherit; font-size:14px; line-height:22px; }
+.agent-composer:focus-within { border-color:var(--m-accent-border); }
+.agent-composer .agent-mode-trigger { gap:2px; padding:0 5px; color:var(--m-accent-ink); font-size:11.5px; font-weight:650; white-space:nowrap; }
+.agent-mode-trigger svg { width:12px; height:12px; }
+.agent-readonly-bar { justify-content:space-between; padding-left:8px; }
+.agent-readonly-bar > span,.agent-readonly-bar button { display:inline-flex; gap:6px; align-items:center; font-size:12px; }
+.agent-readonly-bar > span { color:var(--m-ink-2); }
+.agent-readonly-bar svg,.agent-mode-option svg { width:16px; height:16px; flex:none; }
+.agent-readonly-bar button { color:var(--m-accent-ink); font-weight:650; min-height:44px; padding:0 8px; }
+.agent-attachments { display:flex; gap:4px; align-items:center; overflow-x:auto; padding:2px 4px; scrollbar-width:thin; }
+.agent-attachments button { display:inline-flex; flex:none; align-items:center; gap:4px; max-width:min(165px,80%); min-height:32px; padding:2px 8px; border-radius:8px; background:var(--m-surface-subtle); font-size:11px; }
+.agent-attachments svg { flex:none; width:13px; height:13px; }
+.agent-attachments span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.agent-mode-sheet { padding:4px 16px 12px; }
+.agent-mode-sheet header,.agent-mode-option { display:flex; align-items:center; gap:10px; min-height:44px; }
+.agent-mode-sheet header { justify-content:space-between; }
+.agent-mode-sheet header h2 { margin:0; font-size:16px; }
+.agent-mode-sheet header button { min-height:44px; padding:0 6px; font-size:13px; }
+.agent-mode-sheet .agent-mode-option { width:100%; padding:6px; border-top:1px solid var(--m-hairline); text-align:left; font-size:14px; }
+.agent-mode-option[aria-pressed="true"] { color:var(--m-accent-ink); }
+.agent-mode-option > span:first-of-type { flex:1; }
+.agent-mode-detail > span:nth-child(2) { max-width:60%; font-size:12px; }
 .agent-files { padding:6px 10px; overflow-wrap:anywhere; color:var(--m-ink-2); font-size:12px; }
 .agent-files button { margin:3px; padding:4px 8px; border:1px solid var(--m-hairline); border-radius:8px; background:var(--m-surface); color:inherit; }
 #m-sheet-content:has(#mat-done) div:has(> #mat-add-photo) { flex-wrap:wrap; }
-#m-main:has(> .agent-composer) { display:flex; flex-direction:column; padding-bottom:calc(76px + env(safe-area-inset-bottom)); }
+#m-main:has(> .agent-composer) { display:flex; flex-direction:column; min-height:0; margin-bottom:8px; padding-bottom:0; }
+#m-main:has(> .agent-composer) ~ .m-tabbar-wrap { position:relative; flex:none; padding-bottom:calc(16px + env(safe-area-inset-bottom)); }
 #m-main:has(> .agent-composer) > * { flex-shrink:0; }
 #m-main > .agent-composer { margin-top:auto; bottom:0; }
 .agent-history-filter { display:flex; gap:6px; }

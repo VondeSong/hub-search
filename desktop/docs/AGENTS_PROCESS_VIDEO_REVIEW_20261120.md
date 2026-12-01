@@ -16,6 +16,18 @@ Hub 的搜索批次收起时露出首条查询及其余数量。展开后，单�
 
 ![Hub 实窗的顶部用时、更多菜单与分组，以及同一条 18 秒真实短答收起、展开的局部](process-video-20261120/hub-current-layout.png)
 
+<a id="axis-mobile-process"></a>
+
+### Axis 本地手机原型
+
+手机聊天把公开过程放在所属回答的开头。手机页的 `renderActivityRow` 与 `updateActivityRow` 对照桌面 `OperationPhase`、`ActivityTimeline` 的事件顺序与展开层级，使用当前会话已有的演示步骤。运行时显示当前动作。完成后显示本轮用时，父行和各条回执可分别展开。公开进展直接显示原文；点击「回放过程」后可以看着历史答复，按原型记录的时间顺序复看步骤。[桌面过程源码](../src/AgentActivity.tsx) · [Axis 手机页面源码](<../../local sites/mobile.html>)
+
+用户提供的 Android 截图在没有摘要时仍出现「本轮没有可显示的模型摘要」，并在等待或完成阶段重复显示状态。手机原型的验收点是短答不被占位行挤下去，带检索的答复可以找回相关步骤，手动展开阅读时能保持上下文。对应 UI-A90 和[移动端 Agents #32](https://github.com/VondeSong/hub-search/issues/32)。[手机输入与阅读规则](AGENTS_UI_INTERACTION_PLAN.md#2430-axis-手机原型的输入与阅读)
+
+![Axis 本地原型在 390 × 844 视口下展开历史过程，底部显示只读状态与新建入口](process-video-20261120/12-mobile-history.png)
+
+**UI-A90 浏览器实测。** 在 390 × 844 视口打开历史轮次、展开单项回执并读到该轮的具体资料。回放期间原答复保持可见，阅读位置稳定。刷新后可恢复原展开选择，回放须手动启动。在新的个人 API 演示会话发送问题，也能看到当前动作切换到完成答复。
+
 <a id="reply-code-blocks"></a>
 
 ### 回答里的代码块
