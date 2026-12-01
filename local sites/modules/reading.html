@@ -71,6 +71,7 @@
     /* Redesigned "常用视图" (Saved Views) & Compact Topbar Controls */
     .rv-menu-option { display:flex; align-items:center; justify-content:space-between; width:100%; padding:7px 9px; border-radius:6px; font-size:12px; text-align:left; }
     .rv-menu-option:hover, .rv-menu-option[aria-pressed="true"] { background:var(--paper-well); color:var(--accent-ink); }
+    #browse-body [aria-current="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
     .rv-sec-head {
       display: flex;
       align-items: center;
@@ -1234,7 +1235,7 @@
     }
 
     function isSplitReadingActive() {
-      return !state.narrowMode && !state.emptyMode && state.layout === 'stream' && state.scope !== 'triage' && getFilteredItems().length > 0;
+      return !state.narrowMode && !state.emptyMode;
     }
 
     function sweepProgress() {
@@ -1270,10 +1271,9 @@
     // 3. RENDERERS
     // =========================================================================
     function renderAll() {
-      if (state.layout === 'stream' && state.scope !== 'triage') {
-        const visible = getFilteredItems();
-        if (!visible.some(item => item.id === state.selectedItemId)) state.selectedItemId = visible[0]?.id || null;
-      }
+      const items = getFilteredItems();
+      const visible = state.layout === 'board' && state.scope !== 'triage' ? boardItems(items) : items;
+      if (!visible.some(item => item.id === state.selectedItemId)) state.selectedItemId = visible[0]?.id || null;
       renderTitlebar();
       renderSidebar();
       renderStageLayout();
@@ -1467,23 +1467,17 @@
       }
 
       if (isSplitReadingActive()) {
-        // Default Calm Split: Stream (left) + Spacious Claude Reading Paper (right)
+        // Shared split: collection (left) + Spacious Claude Reading Paper (right)
         bp.className = 'craft-paper flex flex-col min-w-0 overflow-hidden relative shrink-0';
         bp.style.width = state.browseWidthPx + 'px';
         gutter.classList.remove('hidden');
         rp.className = 'claude-paper flex-1 flex flex-col min-w-0 overflow-hidden relative';
       } else {
-        // Full-Width Mode for Table / Board / Gallery / Triage / Empty!
+        // Empty workspace
         bp.className = 'craft-paper flex-1 flex flex-col min-w-0 overflow-hidden relative';
         bp.style.width = '';
         gutter.classList.add('hidden');
-        if (state.readingOverlayOpen && state.selectedItemId && !state.emptyMode) {
-          // Craft-style Slide-Over Reading Sheet on top of full-width view
-          rp.className = 'claude-paper flex flex-col min-w-0 overflow-hidden absolute inset-y-0 right-0 w-[56%] max-w-[740px] z-20';
-          rp.style.boxShadow = 'var(--shadow-sheet)';
-        } else {
-          rp.className = 'hidden';
-        }
+        rp.className = 'hidden';
       }
     }
 
@@ -1531,7 +1525,7 @@
       } else {
         const modes = [
           { id: 'stream', icon: 'align-left', title: '精简阅读流（双栏分屏）' },
-          { id: 'table', icon: 'table-2', title: '全宽属性表格' },
+          { id: 'table', icon: 'table-2', title: '属性表格' },
           { id: 'board', icon: 'kanban', title: '阅读进度看板' },
           { id: 'gallery', icon: 'layout-grid', title: '视觉灵感画廊' }
         ];
@@ -1685,7 +1679,7 @@
     // Full-Width Table (Never Cramped!)
     function renderTable(el, items) {
       el.innerHTML = `
-        <table class="w-full table-fixed text-left border-collapse">
+        <table style="min-width:640px" class="w-full table-fixed text-left border-collapse">
           <thead class="sticky top-0 bg-white/95 backdrop-blur-sm z-10 hair-b text-[11.5px] text-neutral-400 font-medium">
             <tr>
               <th class="py-2.5 pl-4 pr-1 w-9"></th>
@@ -1702,7 +1696,7 @@
               const sm = STATUS_META[item.status] || STATUS_META.unread;
               const checked = state.checkedIds.has(item.id);
               return `
-                <tr data-open-item="${item.id}" class="cursor-pointer hover:bg-black/[0.02] transition ${state.selectedItemId === item.id && state.readingOverlayOpen ? 'bg-blue-50/60' : ''}">
+                <tr data-open-item="${item.id}" class="cursor-pointer hover:bg-black/[0.02] transition ${state.selectedItemId === item.id ? 'bg-blue-50/60' : ''}">
                   <td class="py-3 pl-4 pr-1"><input type="checkbox" data-check="${item.id}" ${checked ? 'checked' : ''} class="hub-chk" /></td>
                   <td class="py-3 px-2">
                     <button data-quick-status="${item.id}" class="inline-flex items-center gap-1.5 text-[12px] ${sm.text} hover:underline whitespace-nowrap">
@@ -1724,6 +1718,12 @@
     }
 
     // Full-Width Kanban Board
+    function boardItems(items) {
+      return state.scope === 'all'
+        ? items.concat(computeItemsForConfig({ ...currentViewConfig(), scope: 'abandoned' }, state.search))
+        : items;
+    }
+
     function renderBoard(el, items) {
       const cols = [
         { id: 'unread', label: '待读', dot: 'bg-blue-600' },
@@ -1731,9 +1731,7 @@
         { id: 'read', label: '已读', dot: 'bg-teal-600' },
         { id: 'abandoned', label: '放弃', dot: 'bg-neutral-400' }
       ];
-      const pool = state.scope === 'all'
-        ? items.concat(computeItemsForConfig({ ...currentViewConfig(), scope: 'abandoned' }, state.search))
-        : items;
+      const pool = boardItems(items);
 
       el.innerHTML = `
         <div class="px-4 py-2 hair-b bg-neutral-50/70 flex items-center justify-between text-[12px]">
@@ -1743,7 +1741,7 @@
             <span>模拟下次保存失败（验证回弹）</span>
           </label>
         </div>
-        <div class="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 h-[calc(100%-38px)] overflow-y-auto">
+        <div style="grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))" class="p-4 grid gap-3.5 h-[calc(100%-38px)] overflow-y-auto">
           ${cols.map(c => {
             const list = pool.filter(i => i.status === c.id);
             return `
@@ -1754,7 +1752,7 @@
                 </div>
                 <div class="space-y-2 flex-1">
                   ${list.map(item => `
-                    <div data-board-card="${item.id}" draggable="true" class="bg-white rounded-[10px] p-3 hair-box shadow-[0_1px_2px_rgba(0,0,0,0.03)] cursor-grab hover:shadow-md transition">
+                    <div data-board-card="${item.id}" aria-current="${state.selectedItemId === item.id}" draggable="true" class="bg-white rounded-[10px] p-3 hair-box shadow-[0_1px_2px_rgba(0,0,0,0.03)] cursor-grab hover:shadow-md transition">
                       <div class="text-[13px] font-medium text-neutral-900 leading-snug line-clamp-2 mb-2">${item.title}</div>
                       <div class="flex items-center justify-between text-[11.5px] text-neutral-400">
                         <span>${item.author} · ${sourceShort(item.source)}</span>
@@ -1777,12 +1775,12 @@
     // Full-Width Gallery
     function renderGallery(el, items) {
       el.innerHTML = `
-        <div class="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div style="grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))" class="p-5 grid gap-4">
           ${items.map(item => {
             const hasVid = item.attachments.some(a => a.kind === 'video');
             const vidMissing = item.attachments.some(a => a.kind === 'video' && !a.localReady);
             return `
-              <article data-open-item="${item.id}" class="rounded-[12px] hair-box bg-white overflow-hidden cursor-pointer hover:shadow-md transition flex flex-col">
+              <article aria-current="${state.selectedItemId === item.id}" data-open-item="${item.id}" class="rounded-[12px] hair-box bg-white overflow-hidden cursor-pointer hover:shadow-md transition flex flex-col">
                 ${item.hasImage || item.hasVideo ? `
                   <div class="h-36 p-4 flex flex-col justify-between ${hasVid ? 'bg-neutral-900 text-white' : 'bg-[#F5F7FA] text-neutral-700'}">
                     <div class="flex items-center justify-between text-[11px]">
@@ -1872,7 +1870,12 @@
     // Claude Desktop + Craft Editorial Reading Paper
     function renderReadingPaper() {
       const item = state.items.find(i => i.id === state.selectedItemId);
-      if (!item) return;
+      if (!item) {
+        document.getElementById('reading-topbar').textContent = '';
+        document.getElementById('reading-scroll').textContent = '暂无可预览的条目';
+        for (const id of ['inspector-panel', 'assistant-panel']) document.getElementById(id).classList.add('hidden');
+        return;
+      }
 
       const sm = STATUS_META[item.status] || STATUS_META.unread;
       const destNames = Object.entries(item.destinations)
@@ -2161,9 +2164,9 @@
     const SCENARIOS = [
       { id: 1, title: '1. 空库首次进入 vs 1,248 条高密度态', run: () => { state.emptyMode = true; state.activeDemoName = '场景 1 · 空库'; renderAll(); } },
       { id: 2, title: '2. X 书签 + 近 7 天 + 有图片 + 双标签筛选', run: () => { state.emptyMode = false; state.scope = 'all'; state.source = 'x_bookmark'; state.filterTime = '7'; state.filterMedia = 'image'; state.filterTags = ['交互设计', '本地优先']; state.layout = 'stream'; state.activeDemoName = '场景 2 · 复合筛选'; renderAll(); } },
-      { id: 3, title: '3. 全宽表格视图探索态 & 切画廊保留查询', run: () => { state.emptyMode = false; state.activeViewId = 'v-gallery'; state.source = 'x_bookmark'; state.filterMedia = 'image'; state.layout = 'gallery'; state.readingOverlayOpen = false; state.activeDemoName = '场景 3 · 视图探索'; renderAll(); toast('已保留筛选切至全宽画廊；标题旁可更新或另存'); } },
+      { id: 3, title: '3. 表格视图探索态 & 切画廊保留查询', run: () => { state.emptyMode = false; state.activeViewId = 'v-gallery'; state.source = 'x_bookmark'; state.filterMedia = 'image'; state.layout = 'gallery'; state.readingOverlayOpen = false; state.activeDemoName = '场景 3 · 视图探索'; renderAll(); toast('已保留筛选切至画廊；标题旁可更新或另存'); } },
       { id: 4, title: '4. Telegram 转发（视频未下载 + 缩略图）', run: () => { state.emptyMode = false; state.scope = 'all'; state.source = 'all'; state.layout = 'stream'; state.selectedItemId = 'item-102'; state.inspectorOpen = false; state.assistantOpen = false; state.activeDemoName = '场景 4 · TG 转发'; renderAll(); } },
-      { id: 5, title: '5. 全宽看板移到进行中 & 模拟保存失败回弹', run: () => { state.emptyMode = false; state.scope = 'all'; state.source = 'all'; state.layout = 'board'; state.readingOverlayOpen = false; state.simBoardFail = true; state.activeDemoName = '场景 5 · 看板回弹'; renderAll(); toast('已开启保存失败模拟，拖动卡片体验原地回弹', 'warn'); } },
+      { id: 5, title: '5. 看板移到进行中 & 模拟保存失败回弹', run: () => { state.emptyMode = false; state.scope = 'all'; state.source = 'all'; state.layout = 'board'; state.readingOverlayOpen = false; state.simBoardFail = true; state.activeDemoName = '场景 5 · 看板回弹'; renderAll(); toast('已开启保存失败模拟，拖动卡片体验原地回弹', 'warn'); } },
       { id: 6, title: '6. 放弃 X 书签 & 请求发出前撤销回写', run: () => { state.emptyMode = false; const it = state.items.find(x => x.id === 'item-101'); it.status = 'abandoned'; it.pendingRemoteUndo = true; state.scope = 'abandoned'; state.layout = 'stream'; state.selectedItemId = 'item-101'; state.activeDemoName = '场景 6 · 放弃撤销'; renderAll(); } },
       { id: 7, title: '7. 归档恢复 & 独立永久删除确认', run: () => { state.emptyMode = false; state.scope = 'archived'; state.layout = 'stream'; state.selectedItemId = 'item-108'; state.activeDemoName = '场景 7 · 归档恢复'; renderAll(); } },
       { id: 8, title: '8. 同时保存到两库（1 成功 + 1 待确认方案）', run: () => { state.emptyMode = false; state.scope = 'triage'; state.selectedItemId = 'item-103'; state.activeDemoName = '场景 8 · 多库方案'; renderAll(); openSavePlanModal('item-103'); } },
@@ -2535,7 +2538,7 @@
         if (e.target.tagName === 'INPUT') return;
         state.scrollTop = document.getElementById('browse-body').scrollTop;
         state.selectedItemId = t.dataset.openItem || t.dataset.boardCard;
-        state.readingOverlayOpen = true;
+        state.readingOverlayOpen = state.narrowMode;
         renderAll();
         return;
       }
