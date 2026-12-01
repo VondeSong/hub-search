@@ -12,7 +12,10 @@ import {
   pendingMessage,
   flushDocument,
   readSource,
-  resolveFromSource,
+  discardDraft,
+  getSyncSnapshot,
+  syncNow,
+  retryPreviewIndex,
   refreshPausedCraft,
   reviewNoteRecovery,
   noteNeedsReview,
@@ -33,12 +36,14 @@ const schema = [
 function ParagraphInput({
   row,
   sourceBlockId,
+  paragraph,
   change,
   finish,
   report,
 }: {
   row: Row;
   sourceBlockId: string;
+  paragraph: number;
   change: (text: string) => void;
   finish: () => void;
   report: (message: string) => void;
@@ -73,7 +78,7 @@ function ParagraphInput({
       },
       attributes: {
         role: "textbox",
-        "aria-label": "编辑段落",
+        "aria-label": `编辑第 ${paragraph} 段正文`,
         "aria-multiline": "false",
       },
     },
@@ -111,7 +116,7 @@ function ParagraphInput({
   return (
     <>
       <EditorContent editor={editor} />
-      <button onClick={finish}>结束输入</button>
+      <button aria-label={`结束第 ${paragraph} 段输入`} onClick={finish}>结束输入</button>
     </>
   );
 }
@@ -121,12 +126,15 @@ export default function PreviewBlockEditor({
   documentId,
   pageId,
   provider,
+  onOpenOriginal,
+  focusStatus = false,
   onClose,
 }: {
   libraryId: string;
   documentId: string;
   pageId: string;
   provider: "craft" | "obsidian";
+  focusStatus?: boolean;
   onOpenOriginal: () => void | Promise<void>;
   onClose: () => void;
 }) {
@@ -136,20 +144,26 @@ export default function PreviewBlockEditor({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [message, setMessage] = useState("");
   const [review, setReview] = useState<Awaited<ReturnType<typeof reviewNoteRecovery>>>();
+  const [legacy, setLegacy] = useState(false);
+  const [reviewLoading, setReviewLoading] = useState(false);
   const [pending, setPending] = useState(false);
   const [confirmReload, setConfirmReload] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const [over, setOver] = useState<number | null>(null);
+  const reloadButton = useRef<HTMLButtonElement>(null);
   const region = useRef<HTMLElement>(null);
   const dragDraft = useRef<Draft | null>(null);
   const drag = useRef<number | null>(null);
   const history = useRef<Row[][]>([]);
+  const redoStack = useRef<Row[][]>([]);
   const composing = useRef(false);
   const current = useRef<Draft | null>(null);
   const target = { provider, libraryId, documentId, pageId };
   const viewKeys = useRef(new Map<number, string>());
   const edited = useRef(false);
   useEffect(() => {
+    const initialFocus = focusStatus ? region.current?.querySelector<HTMLElement>(".preview-edit-sync-message") : region.current;
+    initialFocus?.focus({preventScroll:true});
     let live = true,
       reading = false,
       failures = 0;
@@ -157,6 +171,10 @@ export default function PreviewBlockEditor({
     const t = { provider, libraryId, documentId, pageId };
     function show(next: Draft) {
       const old = current.current;
+      if (old && (old.version !== next.version || old.identity !== next.identity)) {
+        history.current = [];
+        redoStack.current = [];
+      }
       if (old && provider === "obsidian" && old.version !== next.version) {
         const oldKeys = viewKeys.current;
         const sameShape =
@@ -188,11 +206,10 @@ export default function PreviewBlockEditor({
       if (d.key !== editKey(t)) return;
       if (d.draft && !composing.current) {
         show(d.draft);
-        history.current = [];
         userProfileStorage.removeItem(key);
       }
       setMessage(d.message);
-      setReview(undefined);
+      if (d.draft) setReview(undefined);
     }
     async function pull() {
       clearTimeout(timer);
@@ -239,31 +256,38 @@ export default function PreviewBlockEditor({
     } else if (old) {
       try {
         show(JSON.parse(old));
-        setMessage("已恢复旧版草稿，继续编辑后自动同步");
+        setLegacy(true);
+        setMessage("已恢复上次未同步草稿");
       } catch (e) {
         setMessage(String(e));
       }
     }
+    if (!restored && !old) setMessage(getSyncSnapshot(t).message);
     if (!old || restored) void pull();
     window.addEventListener("hub:preview-sync", update);
     window.addEventListener("focus", pull);
     document.addEventListener("visibilitychange", pull);
     return () => {
       live = false;
+      if (composing.current && document.activeElement instanceof HTMLElement && region.current?.contains(document.activeElement)) document.activeElement.blur();
       clearTimeout(timer);
       flushDocument(t);
       window.removeEventListener("hub:preview-sync", update);
       window.removeEventListener("focus", pull);
       document.removeEventListener("visibilitychange", pull);
     };
-  }, [key, libraryId, documentId, pageId, provider]);
+  }, [key, libraryId, documentId, pageId, provider, focusStatus]);
   function apply(rows: Row[], undo = false) {
     const previous = current.current;
     if (!previous) return;
-    if (!undo) history.current = [...history.current.slice(-49), previous.rows];
+    if (!undo) {
+      history.current = [...history.current.slice(-49), previous.rows];
+      redoStack.current = [];
+    }
     const next = { ...previous, rows };
     current.current = next;
     setDraft(next);
+    setLegacy(false);
     edited.current = true;
     if (!composing.current) queueEdit(target, next);
   }
@@ -285,22 +309,36 @@ export default function PreviewBlockEditor({
     const rows = current.current!.rows.slice();
     rows.splice(to, 0, rows.splice(from, 1)[0]);
     apply(rows);
-    region.current?.focus();
+    focusRow(to);
+  }
+  function focusRow(index: number) {
+    const previous = document.activeElement;
+    requestAnimationFrame(() => {
+      if (document.activeElement === previous || document.activeElement === document.body)
+        region.current?.querySelector<HTMLButtonElement>(`[data-row-index="${index}"] .preview-edit-text`)?.focus();
+    });
+  }
+  function save() {
+    if (composing.current || !current.current) return;
+    if (!pendingDraft(target) && userProfileStorage.getItem(key)) queueEdit(target, current.current);
+    setLegacy(false);
+    syncNow(target);
   }
   async function reload() {
-    if (!confirmReload) {
+    if (!confirmReload && (pendingDraft(target) || userProfileStorage.getItem(key))) {
+      setActive(null);
       setConfirmReload(true);
       return;
     }
     setPending(true);
     try {
-      const fresh = await readSource(target);
-      resolveFromSource(target);
-      userProfileStorage.removeItem(key);
+      const fresh = await discardDraft(target);
+      redoStack.current = [];
       current.current = fresh;
       setDraft(fresh);
       setActive(null);
       history.current = [];
+      setLegacy(false);
       setMessage("已读取最新来源");
       setReview(undefined);
     } catch (error) {
@@ -313,25 +351,79 @@ export default function PreviewBlockEditor({
   function undo() {
     if (composing.current) return;
     const previous = history.current.pop();
-    if (previous) {
+    if (previous && current.current) {
+      redoStack.current.push(current.current.rows);
       setActive(null);
       apply(previous, true);
     }
   }
+  function redo() {
+    const next = redoStack.current.pop();
+    if (next && current.current) { history.current.push(current.current.rows); setActive(null); apply(next, true); }
+  }
+  function conflictCard(row: Row, i: number) {
+    const id = draft?.base?.[row.id]?.id;
+    const conflict = id && draft?.conflicts?.[id];
+    if (!id || !conflict) return null;
+    function choose(text: string) {
+      const next = {
+        ...draft!,
+        conflicts: { ...draft!.conflicts },
+        rows: draft!.rows.map((r) =>
+          r.id === row.id ? { ...r, text } : r,
+        ),
+      };
+      delete next.conflicts[id!];
+      current.current = next;
+      setDraft(next);
+      queueEdit(target, next);
+    }
+    return (
+      <aside>
+        <button type="button" onClick={event => {
+          const cards = region.current?.querySelectorAll<HTMLButtonElement>(".preview-conflict-next");
+          if (cards?.length) cards[(Array.from(cards).indexOf(event.currentTarget) + 1) % cards.length].focus();
+        }} className="preview-conflict-next" aria-label={`从第 ${i + 1} 段跳到下一处冲突`}>下一处冲突</button>
+        <p>基线：{conflict.base}</p><p>来源版本：{conflict.remote}</p><p>本机：{row.text}</p>
+        {row.group !== null && <><form onSubmit={event => { event.preventDefault(); const text = new FormData(event.currentTarget).get("merged"); if (typeof text === "string") choose(text); }}>
+          <input name="merged" aria-label={`合并第 ${i + 1} 段`} defaultValue={row.text} /><button aria-label={`应用第 ${i + 1} 段合并文本`}>应用合并文本</button>
+        </form>
+        <button aria-label={`保留第 ${i + 1} 段本机修改`} onClick={() => choose(row.text)}>
+          保留此段本机修改
+        </button></>}
+        <button aria-label={`采用第 ${i + 1} 段来源版本`} onClick={() => choose(conflict.remote)}>
+          采用此段来源版本
+        </button>
+      </aside>
+    );
+  }
   return (
     <section
       ref={region}
+      data-hub-keyboard-scope="preview-block-editor"
       tabIndex={-1}
       className="preview-block-editor"
       aria-label="原件块编辑"
       onKeyDownCapture={(event) => {
-        if (
-          pending ||
-          composing.current ||
-          event.nativeEvent.isComposing ||
-          event.keyCode === 229
-        )
+        if (pending || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) {
+          if (event.key === "Escape") event.stopPropagation();
           return;
+        }
+        const command = event.ctrlKey || event.metaKey;
+        const row = (event.target as Element).closest<HTMLElement>("[data-row-index]");
+        const index = Number(row?.dataset.rowIndex);
+        if (event.key === "Escape" || (event.key === "Enter" && active && (event.target as Element).closest("[contenteditable]"))) {
+          event.preventDefault(); event.stopPropagation();
+          if (confirmReload) { setConfirmReload(false); reloadButton.current?.focus(); }
+          else if (active) { setActive(null); focusRow(index); }
+          else onClose();
+          return;
+        }
+        if (command && event.key.toLowerCase() === "s") { event.preventDefault(); event.stopPropagation(); save(); return; }
+        if (command && (event.key.toLowerCase() === "y" || event.shiftKey && event.key.toLowerCase() === "z")) { event.preventDefault(); redo(); return; }
+        if (event.altKey && row && ["ArrowUp", "ArrowDown"].includes(event.key)) {
+          event.preventDefault(); setActive(null); move(index, index + (event.key === "ArrowUp" ? -1 : 1)); return;
+        }
         if (
           (event.ctrlKey || event.metaKey) &&
           !event.shiftKey &&
@@ -356,22 +448,34 @@ export default function PreviewBlockEditor({
           {provider === "craft" ? "编辑 Craft 原文" : "编辑 Obsidian 原件"}
         </legend>
         <button onClick={onClose}>返回阅读</button>
+        <button onClick={() => void onOpenOriginal()}>在 {provider === "craft" ? "Craft" : "Obsidian"} 中打开</button>
+        <button disabled={!getSyncSnapshot(target).canSyncNow && !userProfileStorage.getItem(key)} onClick={save}>{getSyncSnapshot(target).canRetry ? "立即重试" : "立即同步"}</button>
+        {getSyncSnapshot(target).phase === "synced_index_warn" && <button onClick={async () => {
+          setPending(true);
+          try { await retryPreviewIndex(target); } catch (e) { setMessage(String(e)); } finally { setPending(false); }
+        }}>重试刷新索引</button>}
+        <button disabled={!redoStack.current.length} onClick={redo}>重做</button>
         <button disabled={!history.current.length} onClick={undo}>
           撤销
         </button>
-        <button onClick={() => void reload()}>
+        <button ref={reloadButton} onClick={() => void reload()}>
           {confirmReload ? "确认用原件替换草稿" : "重新读取原件"}
         </button>
         {confirmReload && (
-          <button onClick={() => setConfirmReload(false)}>保留草稿</button>
+          <button onClick={() => { setConfirmReload(false); reloadButton.current?.focus(); }}>保留草稿</button>
         )}
-        <div role="status">{message || (!draft ? "正在读取原件…" : "")}</div>
+        {legacy && <div><button onClick={() => { setLegacy(false); region.current?.querySelector<HTMLButtonElement>(".preview-edit-text")?.focus(); }}>继续编辑</button><button onClick={() => void reload()}>放弃草稿并读取原件</button></div>}
+        {draft && draft.rows.every(row => row.group === null) && <p>此文档没有可直接编辑的纯文本段落。</p>}
+        <div tabIndex={-1} className="preview-edit-sync-message" role={["conflict","blocked"].includes(getSyncSnapshot(target).phase) ? "alert" : "status"}>{message || (!draft ? "正在读取原件…" : "")}</div>
         {noteNeedsReview(target) && (
-          <button onClick={async () => {
+          <button disabled={reviewLoading} onClick={async () => {
+            setReviewLoading(true);
             try { setReview(await reviewNoteRecovery(target)); }
             catch (error) { setMessage(String(error)); }
-          }}>查看原件与草稿差异</button>
+            finally { setReviewLoading(false); }
+          }}>{reviewLoading ? "正在读取原件…" : "查看原件与草稿差异"}</button>
         )}
+        {(review || draft?.structureConflict || Object.keys(draft?.conflicts ?? {}).length > 0) && <button onClick={async () => { try { await navigator.clipboard.writeText([draft?.structureConflict, ...(draft?.rows.map(r => r.text) ?? [])].filter(Boolean).join("\n")); setMessage("已复制本机文本"); } catch { setMessage("剪贴板不可用，请选择并复制本机文本"); } }}>复制本机文本</button>}
         {review && (
           <aside>
             {review.differences.map(d => <div key={d.paragraph}>
@@ -419,17 +523,17 @@ export default function PreviewBlockEditor({
         )}
         {draft?.rows.map((row, i) =>
           row.group === null ? (
-            <pre
+            <div key={draft.base?.[row.id]?.id ?? row.id}><pre
               key={
                 draft.base?.[row.id]?.id ??
                 viewKeys.current.get(row.id) ??
                 String(row.id)
               }
-              aria-label="只读块"
+              aria-label={`第 ${i + 1} 块只读内容，保留原格式不可直接编辑`}
               style={{ whiteSpace: "pre-wrap" }}
             >
-              {row.text}
-            </pre>
+              <small title="保留来源排版">只读</small> {draft.conflicts?.[draft.base?.[row.id]?.id ?? ""]?.remote ?? row.text}
+            </pre>{conflictCard(row, i)}</div>
           ) : (
             <div
               className="preview-edit-row"
@@ -452,7 +556,7 @@ export default function PreviewBlockEditor({
             >
               <button
                 style={{ touchAction: "none" }}
-                aria-label="拖动段落"
+                aria-label={`拖动第 ${i + 1} 段`}
                 onPointerDown={(event) => {
                   if (!event.isPrimary || event.button !== 0) return;
                   event.currentTarget.setPointerCapture(event.pointerId);
@@ -479,52 +583,24 @@ export default function PreviewBlockEditor({
                 ⠿
               </button>
               <button
-                disabled={!allowed(i, i - 1)}
+                aria-label={`上移第 ${i + 1} 段`} disabled={!allowed(i, i - 1)}
                 onClick={() => move(i, i - 1)}
               >
                 上移
               </button>
               <button
-                disabled={!allowed(i, i + 1)}
+                aria-label={`下移第 ${i + 1} 段`} disabled={!allowed(i, i + 1)}
                 onClick={() => move(i, i + 1)}
               >
                 下移
               </button>
-              {draft.conflicts?.[draft.base?.[row.id]?.id ?? ""] &&
-                (() => {
-                  const id = draft.base![row.id].id,
-                    conflict = draft.conflicts![id];
-                  function choose(text: string) {
-                    const next = {
-                      ...draft!,
-                      conflicts: { ...draft!.conflicts },
-                      rows: draft!.rows.map((r) =>
-                        r.id === row.id ? { ...r, text } : r,
-                      ),
-                    };
-                    delete next.conflicts[id];
-                    current.current = next;
-                    setDraft(next);
-                    queueEdit(target, next);
-                  }
-                  return (
-                    <aside>
-                      来源版本：{conflict.remote}
-                      <button onClick={() => choose(row.text)}>
-                        保留此段本机修改
-                      </button>
-                      <button onClick={() => choose(conflict.remote)}>
-                        采用此段来源版本
-                      </button>
-                    </aside>
-                  );
-                })()}
+              {conflictCard(row, i)}
               {active === (draft.base?.[row.id]?.id ?? String(row.id)) ? (
                 <ParagraphInput
-                  row={row}
+                  row={row} paragraph={i + 1}
                   sourceBlockId={draft.base?.[row.id]?.id ?? String(row.id)}
                   report={setMessage}
-                  finish={() => setActive(null)}
+                  finish={() => { setActive(null); focusRow(i); }}
                   change={(text) =>
                     apply(
                       current.current!.rows.map((r) =>
@@ -536,6 +612,7 @@ export default function PreviewBlockEditor({
               ) : (
                 <button
                   className="preview-edit-text"
+                  aria-label={`编辑第 ${i + 1} 段：${row.text || "空段落"}`}
                   onClick={() =>
                     setActive(draft.base?.[row.id]?.id ?? String(row.id))
                   }

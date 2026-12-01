@@ -74,7 +74,7 @@ export class PreviewDocumentCache {
       try { loaded = request.loader(); } catch (error) { loaded = Promise.reject(error); }
       void loaded.then(value => {
         const size = value.length * 2;
-        if (size <= this.maxBytes && this.limit > 0) {
+        if (this.pending.get(request.key) === request && size <= this.maxBytes && this.limit > 0) {
           this.values.set(request.key, value); this.bytes += size;
           while (this.values.size > this.limit || this.bytes > this.maxBytes) {
             const oldest = this.values.keys().next().value; if (oldest === undefined) break;
@@ -86,8 +86,21 @@ export class PreviewDocumentCache {
     }
   }
 
+  invalidate(prefix: string) {
+    for (const [key, value] of this.values) {
+      if (key.startsWith(prefix)) { this.bytes -= value.length * 2; this.values.delete(key); }
+    }
+    for (const [key, request] of this.pending) {
+      if (key.startsWith(prefix)) {
+        if (!request.started) request.cancel?.();
+        else this.pending.delete(key);
+      }
+    }
+  }
+
   private finish(request: Request) {
     request.signal?.removeEventListener("abort", request.cancel!);
-    this.pending.delete(request.key); this.active--; this.drain();
+    if (this.pending.get(request.key) === request) this.pending.delete(request.key);
+    this.active--; this.drain();
   }
 }

@@ -16,7 +16,7 @@ const draft = {
   ],
 };
 const openOriginal = vi.fn();
-const render = async (provider: "craft" | "obsidian" = "craft") => {
+const render = async (provider: "craft" | "obsidian" = "craft", documentId = "document") => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -25,7 +25,7 @@ const render = async (provider: "craft" | "obsidian" = "craft") => {
       <Editor
         provider={provider}
         libraryId="space"
-        documentId="document"
+        documentId={documentId}
         pageId="page"
         onOpenOriginal={openOriginal}
         onClose={() => {}}
@@ -157,11 +157,38 @@ it("retains the live editor and its selection when a preceding note paragraph gr
 });
 
 
+it("keeps keyboard sorting, undo, redo and Escape inside the editor", async () => {
+  vi.mocked(invoke).mockResolvedValue(draft);
+  const view = await render("obsidian", "keyboard");
+  const region = view.container.querySelector<HTMLElement>("[data-hub-keyboard-scope]")!;
+  const first = () => region.querySelector<HTMLButtonElement>(".preview-edit-text")!;
+  const press = (element: HTMLElement, key: string, options: KeyboardEventInit = {}) =>
+    act(async () => { element.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles:true, cancelable:true, ...options})); });
+  try {
+    await press(first(), "ArrowDown", {altKey:true});
+    expect(first().textContent).toBe("second");
+    await press(region, "z", {ctrlKey:true});
+    expect(first().textContent).toBe("first");
+    await press(region, "z", {ctrlKey:true,shiftKey:true});
+    expect(first().textContent).toBe("second");
+    await view.click("second");
+    await view.click("重新读取原件");
+    const cancel = Array.from(region.querySelectorAll("button")).find(b => b.textContent === "保留草稿")!;
+    cancel.focus();
+    await press(cancel, "Escape");
+    expect(document.activeElement?.textContent).toBe("重新读取原件");
+    expect(first().getAttribute("aria-label")).toContain("第 1 段");
+    await view.click("second");
+    await press(region.querySelector<HTMLElement>("[contenteditable=true]")!, "Escape");
+    expect(region.querySelector("[contenteditable=true]")).toBeNull();
+  } finally { await view.close(); }
+});
+
 it("uses the row under the released pointer even while the handle owns capture", async () => {
   vi.mocked(invoke).mockResolvedValue(draft);
   const view = await render("obsidian");
   const rows = view.container.querySelectorAll<HTMLElement>("[data-row-index]");
-  const handle = rows[1].querySelector<HTMLElement>('[aria-label="拖动段落"]')!;
+  const handle = rows[1].querySelector<HTMLElement>('[aria-label="拖动第 2 段"]')!;
   let captured = false;
   handle.setPointerCapture = () => { captured = true; };
   handle.hasPointerCapture = () => captured;

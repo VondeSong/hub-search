@@ -96,9 +96,27 @@ fn blocks(body: &str) -> Vec<Block> {
     rows
 }
 
+async fn flush_preview_index(
+    app: &AppHandle,
+    state: &tauri::State<'_, crate::AppState>,
+    library: &str,
+    document: &str,
+) -> Result<(), String> {
+    crate::flush_index_jobs(app, state).await?;
+    let conn = open_database(&database_path(app)?)?;
+    // Completed jobs are pruned. A successful flush leaves no outstanding job for the document.
+    let complete: bool = conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM index_jobs WHERE space_id=?1 AND source_id=?2 AND job_type='upsert_lexical' AND status<>'completed')", params![library,document], |row| row.get(0)).map_err(|e| e.to_string())?;
+    if complete {
+        Ok(())
+    } else {
+        Err("此文档仍待索引".into())
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn load_preview_blocks(
     app: AppHandle,
+    state: tauri::State<'_, crate::AppState>,
     library_id: String,
     document_id: String,
     refresh_cache: Option<bool>,
@@ -107,15 +125,33 @@ pub(crate) async fn load_preview_blocks(
     let db = database_path(&app)?;
     let c = open_database(&db)?;
     let base = files::snapshot(&c, &library_id, &document_id)?;
+    let mut warning = None;
+    let mut cache_updated = false;
     if refresh_cache == Some(true) && known_version.as_ref() != Some(&base.hash) {
         let (root, file, _) = files::path(&c, &library_id, &document_id)?;
-        sync_obsidian_changed_paths_database(&db, &library_id, &root, &HashSet::from([file]))?;
+        warning = match sync_obsidian_changed_paths_database(
+            &db,
+            &library_id,
+            &root,
+            &HashSet::from([file]),
+        ) {
+            Ok(summary) if summary.failed == 0 => {
+                cache_updated = true;
+                flush_preview_index(&app, &state, &library_id, &document_id)
+                    .await
+                    .err()
+            }
+            Ok(_) => Some("缓存刷新失败".into()),
+            Err(error) => Some(error),
+        };
     }
     if !base.utf8 {
         return Err("仅支持 UTF-8 笔记".into());
     }
     let (_, body) = files::split(&base.before)?;
-    Ok(serde_json::json!({"version":base.hash,"identity":base.file_identity,"rows":blocks(body)}))
+    Ok(
+        serde_json::json!({"version":base.hash,"identity":base.file_identity,"rows":blocks(body),"cacheUpdated":cache_updated,"indexWarning":warning,"indexFlushed":refresh_cache == Some(true) && warning.is_none()}),
+    )
 }
 
 #[tauri::command]
@@ -127,7 +163,7 @@ pub(crate) async fn commit_preview_blocks(
     version: String,
     identity: String,
     rows: Vec<Block>,
-) -> Result<String, String> {
+) -> Result<serde_json::Value, String> {
     let db = database_path(&app)?;
     let c = open_database(&db)?;
     let base = files::snapshot(&c, &library_id, &document_id)?;
@@ -135,6 +171,7 @@ pub(crate) async fn commit_preview_blocks(
         return Err("原件身份已变化，草稿已保留".into());
     }
     c.execute_batch("CREATE TABLE IF NOT EXISTS preview_note_edits(library TEXT,document TEXT,identity TEXT,version TEXT,proposal TEXT,before_bytes TEXT,after_hash TEXT, PRIMARY KEY(library,document,identity,version,proposal))").map_err(|e|e.to_string())?;
+    let mut written_version = base.hash.clone();
     let proposal = files::hash(&serde_json::to_vec(&rows).map_err(|e| e.to_string())?);
     let (root, file, _) = files::path(&c, &library_id, &document_id)?;
     if base.hash != version {
@@ -177,33 +214,38 @@ pub(crate) async fn commit_preview_blocks(
             return Err("修改改变了 Markdown 结构".into());
         }
         let after = format!("{prefix}{result}");
-        if after == base.before {
-            return Ok("原件无修改".into());
+        if after != base.before {
+            let mut locked = files::LockedNote::open(&c, &base)?;
+            c.execute(
+                "INSERT OR IGNORE INTO preview_note_edits VALUES(?,?,?,?,?,?,?)",
+                params![
+                    library_id,
+                    document_id,
+                    identity,
+                    version,
+                    proposal,
+                    base.raw_base64,
+                    files::hash(after.as_bytes())
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            locked.write(&after)?;
+            written_version = files::hash(after.as_bytes());
         }
-        let mut locked = files::LockedNote::open(&c, &base)?;
-        c.execute(
-            "INSERT OR IGNORE INTO preview_note_edits VALUES(?,?,?,?,?,?,?)",
-            params![
-                library_id,
-                document_id,
-                identity,
-                version,
-                proposal,
-                base.raw_base64,
-                files::hash(after.as_bytes())
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-        locked.write(&after)?;
     }
-    match sync_obsidian_changed_paths_database(&db, &library_id, &root, &HashSet::from([file])) {
-        Err(e) => Ok(format!("原件已保存，索引待刷新：{e}")),
-        Ok(summary) if summary.failed > 0 => Ok("原件已保存，索引刷新失败".into()),
-        Ok(_) => match crate::flush_index_jobs(&app, &state).await {
-            Ok(()) => Ok("原件已保存，目标索引状态尚未核实".into()),
-            Err(e) => Ok(format!("原件已保存，索引待刷新：{e}")),
-        },
-    }
+    let (cache_updated, warning) =
+        match sync_obsidian_changed_paths_database(&db, &library_id, &root, &HashSet::from([file]))
+        {
+            Err(e) => (false, Some(e)),
+            Ok(summary) if summary.failed > 0 => (false, Some("索引刷新失败".to_string())),
+            Ok(_) => match flush_preview_index(&app, &state, &library_id, &document_id).await {
+                Ok(()) => (true, None),
+                Err(e) => (true, Some(e)),
+            },
+        };
+    Ok(
+        serde_json::json!({"version": written_version, "cacheUpdated": cache_updated, "indexFlushed": warning.is_none(), "indexWarning": warning}),
+    )
 }
 
 #[cfg(test)]

@@ -22,6 +22,57 @@ afterEach(() => {
   vi.resetAllMocks();
   localStorage.clear();
 });
+it("reports a verified write with an outstanding index without replaying the note", async () => {
+  vi.useFakeTimers();
+  const sync = await import("./PreviewEditSync");
+  const phases: string[] = [];
+  const unsubscribe = sync.subscribePreviewSync(target, snapshot => phases.push(snapshot.phase));
+  vi.mocked(invoke).mockImplementation(async name => name === "commit_preview_blocks"
+    ? { version:"v2", cacheUpdated:true, indexFlushed:false, indexWarning:"索引待刷新" }
+    : draft("new", "v2"));
+  sync.queueEdit(target, draft("new"));
+  await vi.advanceTimersByTimeAsync(1100);
+  sync.syncNow(target);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(phases).toEqual(["dirty", "saved_local", "syncing", "synced_index_warn"]);
+  expect(sync.pendingDraft(target)).toBeUndefined();
+  const reads = vi.mocked(invoke).mock.calls.filter(([name]) => name === "load_preview_blocks");
+  expect(reads).toHaveLength(1);
+  expect(reads[0][1]).toMatchObject({refreshCache:true, knownVersion:"v2"});
+  sync.syncNow(target);
+  expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "commit_preview_blocks")).toHaveLength(1);
+  unsubscribe();
+});
+
+it("restores an offline Craft draft and confirms the source when connectivity returns", async () => {
+  vi.useFakeTimers();
+  const sync = await import("./PreviewEditSync");
+  const craft = {...target, provider:"craft" as const};
+  const base = {identity:"page", version:"one", base:[{id:"native",markdown:"old"}], rows:[{id:0,text:"old",group:0}]};
+  let source = base;
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  vi.mocked(invoke).mockImplementation(async name => {
+    if (name === "commit_craft_preview_blocks") {
+      source = {...base, version:"two", base:[{id:"native",markdown:"new"}], rows:[{id:0,text:"new",group:0}]};
+      return;
+    }
+    return source;
+  });
+  try {
+    sync.startPreviewSync();
+    sync.queueEdit(craft, {...base,rows:[{id:0,text:"new",group:0}]});
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(sync.getSyncSnapshot(craft).phase).toBe("offline");
+    expect(sync.pendingDraft(craft)?.rows[0].text).toBe("new");
+    expect(invoke).not.toHaveBeenCalled();
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sync.getSyncSnapshot(craft).phase).toBe("synced");
+    expect(sync.pendingDraft(craft)).toBeUndefined();
+  } finally { online.mockRestore(); }
+});
+
 it.each(["removed", "reordered"])(
   "retains an unconfirmed Craft operation across receipt recovery and continued typing (%s)",
   async (kind) => {

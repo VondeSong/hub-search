@@ -32,3 +32,19 @@ html[data-runtime-platform="android"] :is(.preview-heading,.collection-detail-co
   opacity: 1; pointer-events: auto; flex-basis: 44px; width: 44px; min-width: 44px;
   height: 44px; min-height: 44px; margin-top: 0;
 }
+
+.preview-title-row .library-paper-edit, .preview-title-row .preview-edit-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--hub-text-secondary);
+  cursor: pointer;
+}
+.preview-title-row .preview-edit-status { background: var(--hub-bg-subtle); }
+.preview-title-row :is(.library-paper-edit,.preview-edit-status):hover { background: var(--hub-bg-hover); }
+.preview-title-row :is(.library-paper-edit,.preview-edit-status):focus-visible { outline: 2px solid var(--hub-accent); }

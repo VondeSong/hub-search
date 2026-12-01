@@ -8,7 +8,8 @@ import {
 } from "./UserProfileStorage";
 
 export type Row = { id: number; text: string; group: number | null };
-export type Draft = {
+type IndexReceipt = { version?: string; cacheUpdated?: boolean; indexFlushed?: boolean; indexWarning?: string };
+export type Draft = IndexReceipt & {
   identity: string;
   version: string;
   rows: Row[];
@@ -25,6 +26,7 @@ export type Target = {
   pageId: string;
 };
 type Job = {
+  indexReceipt?: IndexReceipt;
   reviewedVersion?: string;
   noteRejections?: number;
   pausedMessage?: string;
@@ -40,6 +42,7 @@ type Job = {
     returned?: boolean;
   };
   confirmed?: Draft;
+  confirmedWithoutWrite?: boolean;
   confirmedConflicts?: Record<string, Conflict>;
   confirmedTextIds?: string[];
   confirmedRevision?: number;
@@ -70,14 +73,89 @@ type Slot = {
   paused: boolean;
   localAt: number;
   remoteAt: number;
+  retryAt?: number;
   local?: ReturnType<typeof setTimeout>;
   remote?: ReturnType<typeof setTimeout>;
 };
 const slots = new Map<string, Slot>();
-const changed = (key: string, message: string, draft?: Draft) =>
-  window.dispatchEvent(
-    new CustomEvent("hub:preview-sync", { detail: { key, message, draft } }),
-  );
+type Phase = "idle" | "dirty" | "saved_local" | "syncing" | "synced" | "synced_index_warn" | "offline" | "retry_scheduled" | "conflict" | "blocked";
+export type PreviewSyncSnapshot = { key: string; phase: Phase; message: string; updatedAt: number; hasDraft: boolean; canSyncNow: boolean; canRetry: boolean; needsReview: boolean; hasCraftConflicts: boolean; indexWarning?: string; retryAt?: number; lastCommittedVersion?: string };
+const observedVersions = new Map<string, string>();
+export const observedVersion = (target: Target) => observedVersions.get(editKey(target));
+export function observeVersion(target: Target, version: string) {
+  const key = editKey(target);
+  if (observedVersions.get(key) === version) return false;
+  observedVersions.delete(key);
+  observedVersions.set(key, version);
+  if (observedVersions.size > 128) observedVersions.delete(observedVersions.keys().next().value!);
+  return true;
+}
+const snapshots = new Map<string, PreviewSyncSnapshot>();
+function changed(key: string, message: string, draft?: Draft, phase: Phase = "dirty") {
+  const slot = slots.get(key);
+  const snapshot = { key, phase, message, updatedAt: Date.now(), hasDraft: !!slot,
+    canSyncNow: !!slot && !slot.paused && phase !== "syncing",
+    canRetry: phase === "retry_scheduled" || phase === "offline",
+    needsReview: !!slot?.paused && slot.job.target.provider === "obsidian",
+    hasCraftConflicts: !!slot?.job.draft.structureConflict || !!Object.keys(slot?.job.draft.conflicts ?? {}).length,
+    retryAt: phase === "retry_scheduled" ? slot?.retryAt : undefined,
+    lastCommittedVersion: phase === "synced" || phase === "synced_index_warn" ? draft?.version ?? snapshots.get(key)?.lastCommittedVersion : snapshots.get(key)?.lastCommittedVersion,
+    indexWarning: phase === "synced_index_warn" ? message : phase === "synced" ? undefined : snapshots.get(key)?.indexWarning };
+  snapshots.delete(key);
+  snapshots.set(key, snapshot);
+  if (snapshots.size > slots.size + 128) {
+    for (const recent of snapshots.keys()) {
+      if (!slots.has(recent)) { snapshots.delete(recent); break; }
+    }
+  }
+  window.dispatchEvent(new CustomEvent("hub:preview-sync", { detail: { key, message, draft, snapshot } }));
+}
+export function getSyncSnapshot(target: Target): PreviewSyncSnapshot {
+  const key = editKey(target);
+  return snapshots.get(key) ?? { key, phase: "idle", message: "", updatedAt: 0, hasDraft: false, canSyncNow: false, canRetry: false, needsReview: false, hasCraftConflicts: false };
+}
+export function subscribePreviewSync(target: Target, listener: (snapshot: PreviewSyncSnapshot, draft?: Draft) => void) {
+  const key = editKey(target);
+  function receive(event: Event) {
+    const {detail} = event as CustomEvent;
+    if (detail.key === key) listener(detail.snapshot, detail.draft);
+  }
+  window.addEventListener("hub:preview-sync", receive);
+  return () => window.removeEventListener("hub:preview-sync", receive);
+}
+export function reportIndexRefresh(target: Target, fresh: Draft) {
+  if (pendingDraft(target)) return;
+  if (fresh.indexWarning) changed(editKey(target), "原件已保存 · 索引待刷新：" + fresh.indexWarning, undefined, "synced_index_warn");
+  else if (fresh.indexFlushed && getSyncSnapshot(target).phase === "synced_index_warn") changed(editKey(target), "已同步", undefined, "synced");
+}
+export async function retryPreviewIndex(target: Target) {
+  if (pendingDraft(target)) return;
+  const fresh = await readSource(target, true);
+  if (pendingDraft(target)) return;
+  observeVersion(target, fresh.version);
+  reportIndexRefresh(target, fresh);
+  window.dispatchEvent(new CustomEvent("hub:preview-blocks-committed", { detail: {target, version:fresh.version, source:"index", indexFlushed:fresh.indexFlushed, indexWarning:fresh.indexWarning} }));
+}
+export function listPendingTargets() {
+  return Array.from(slots.values(), s => getSyncSnapshot(s.job.target));
+}
+export function syncNow(target: Target) {
+  const key = editKey(target), slot = slots.get(key);
+  if (slot && !slot.busy && !slot.paused) {
+    clearTimeout(slot.remote);
+    void deliver(key, slot);
+  }
+}
+export async function discardDraft(target: Target) {
+  const slot = slots.get(editKey(target)), revision = slot?.job.revision;
+  if (slot?.busy) throw Error("正在同步，请稍后重读");
+  const fresh = await readSource(target);
+  if (slots.get(editKey(target)) !== slot || slot?.job.revision !== revision) throw Error("草稿已变化，请重新核对");
+  resolveFromSource(target);
+  userProfileStorage.removeItem("hub.preview-edit." + editKey(target));
+  await flushUserProfileStorage();
+  return fresh;
+}
 const errorMessage = (e: unknown) => String(e);
 function persist(key: string, s: Slot) {
   if (!s.dirty) return;
@@ -98,10 +176,11 @@ function checkpoint(key: string, s: Slot) {
     const revision = s.job.revision;
     void flushUserProfileStorage()
       .then(() => {
-        if (slots.get(key) === s && s.job.revision === revision && !s.paused)
+        if (slots.get(key) === s && s.job.revision === revision && !s.paused && !s.busy)
           changed(
             key,
-            navigator.onLine ? "本机已保存 · 待同步" : "离线 · 本机已保存",
+            s.job.target.provider === "craft" && !navigator.onLine ? "离线 · 本机已保存" : "本机已保存 · 待同步",
+            undefined, s.job.target.provider === "craft" && !navigator.onLine ? "offline" : "saved_local",
           );
       })
       .catch((e) => changed(key, errorMessage(e)));
@@ -141,10 +220,10 @@ export function queueEdit(target: Target, draft: Draft) {
   );
   if (!s.busy && !s.paused)
     later(key, s, Math.max(0, Math.min(3000, s.remoteAt + 15000 - now)));
-  changed(key, "待同步");
+  changed(key, "待同步 · 正在保存本机草稿");
 }
 export function pendingMessage(t: Target) {
-  return slots.get(editKey(t))?.job.pausedMessage ?? "本机已保存 · 待同步";
+  return slots.get(editKey(t))?.job.pausedMessage ?? (getSyncSnapshot(t).message || "本机已保存 · 待同步");
 }
 export function pendingDraft(t: Target) {
   return slots.get(editKey(t))?.job.draft;
@@ -159,7 +238,8 @@ export function refreshPausedCraft(t: Target) {
     t.provider === "craft" &&
     slot?.paused &&
     !slot.busy &&
-    (slot.job.draft.conflicts || slot.job.draft.structureConflict)
+    (slot.job.draft.conflicts || slot.job.draft.structureConflict ||
+      (slot.job.inFlight?.returned && slot.job.pausedMessage?.includes("提交后来源段落已变化")))
   ) {
     slot.paused = false;
     later(key, slot, 0);
@@ -178,6 +258,7 @@ export function resolveFromSource(t: Target) {
   clearTimeout(s?.local);
   slots.delete(key);
   userProfileStorage.removeItem(prefix + key);
+  changed(key, "", undefined, "idle");
 }
 function sameLayout(a: Draft, b: Draft) {
   return (
@@ -230,6 +311,10 @@ function alignOrder(plan: Draft, order: string[]): Draft {
     rows: plan.rows.map((r) => ({ ...r, id: ids.get(plan.base![r.id].id)! })),
   };
 }
+function uniqueParagraphAt(rows: Row[], text: string, index: number) {
+  return rows[index]?.text === text && rows.findIndex(row => row.text === text) === index &&
+    !rows.slice(index + 1).some(row => row.text === text);
+}
 function mergeNote(local: Draft, remote: Draft): Draft {
   const base = local.originalRows!;
   if (
@@ -249,8 +334,7 @@ function mergeNote(local: Draft, remote: Draft): Draft {
     if (
       !current ||
       (r.text !== base[i].text &&
-        current.text !== base[i].text &&
-        current.text !== r.text)
+        (!uniqueParagraphAt(base, base[i].text, i) || !uniqueParagraphAt(remote.rows, base[i].text, i)))
     )
       throw Error("冲突：同一段落已修改");
     return {
@@ -272,6 +356,7 @@ function retainedNoteEdits(ack: Draft, fresh: Draft) {
   return orderedNote(ack) && sameNoteShape(ack, fresh) &&
     ack.rows.every((r, i) => r.text === ack.originalRows![i].text || r.text === fresh.rows[i].text);
 }
+const reviewedNotes = new WeakMap<Job, Draft>();
 export async function reviewNoteRecovery(t: Target) {
   const slot = slots.get(editKey(t));
   if (t.provider !== "obsidian" || !slot?.paused || slot.busy) throw Error("请等待来源核对完成");
@@ -289,9 +374,6 @@ export async function reviewNoteRecovery(t: Target) {
   const baseline = (ack ?? local).originalRows ?? [];
   // Markdown offsets change after an external save. Match a unique known
   // paragraph at the destination before offering to replace its text.
-  const uniqueAt = (list: Draft["rows"], text: string, i: number) =>
-    list[i]?.text === text && list.findIndex(r => r.text === text) === i &&
-    !list.slice(i + 1).some(r => r.text === text);
   let canApply = aligned;
   for (let i = 0; i < Math.max(local.rows.length, fresh.rows.length); i++) {
     const base = (ack ?? local).originalRows?.[i]?.text;
@@ -302,21 +384,53 @@ export async function reviewNoteRecovery(t: Target) {
     if (wanted !== remote || remote !== base)
       differences.push({ paragraph: i + 1, base, remote, local: wanted });
     if (canApply && restore && wanted !== remote) {
-      canApply = remote !== undefined && uniqueAt(fresh.rows, remote, i) &&
-        (uniqueAt(baseline, remote, i) || (!!ack && uniqueAt(ack.rows, remote, i)));
+      canApply = base !== undefined && uniqueParagraphAt(baseline, base, i) &&
+        remote !== undefined && uniqueParagraphAt(fresh.rows, remote, i) &&
+        (uniqueParagraphAt(baseline, remote, i) || (!!ack && uniqueParagraphAt(ack.rows, remote, i)));
       if (canApply) rows[i] = { ...rows[i], text: wanted! };
     }
   }
-  return { differences, merged: canApply ? { ...fresh, rows } : undefined, job };
+  const merged = canApply ? { ...fresh, rows } : undefined;
+  if (merged) reviewedNotes.set(job, merged);
+  else reviewedNotes.delete(job);
+  return { differences, merged, job };
 }
 export function applyNoteRecovery(t: Target, review: Awaited<ReturnType<typeof reviewNoteRecovery>>) {
   const slot = slots.get(editKey(t));
-  if (!review.merged || !slot?.paused || slot.busy || slot.job !== review.job)
+  if (!review.merged || reviewedNotes.get(review.job) !== review.merged || !slot?.paused || slot.busy || slot.job !== review.job)
     throw Error("草稿已变化，请重新查看差异");
   slot.job = { target: t, revision: slot.job.revision, draft: review.merged, reviewedVersion: review.merged.version };
   queueEdit(t, review.merged);
   flushDocument(t);
   changed(editKey(t), "待同步", review.merged);
+}
+// Compare acknowledged writes by native block ID, including receipts recovered after restart.
+async function pauseChangedCraftWrites(key: string, slot: Slot, step: Draft, remote: Draft, ids: Iterable<string>, original: Draft) {
+  if (step.identity !== remote.identity) throw Error("冲突：来源身份已变化");
+  const latest = slot.job.draft;
+  let draft: Draft | undefined;
+  for (const id of ids) {
+    const written = step.rows.find(row => step.base![row.id].id === id);
+    const observed = remote.base!.find(block => block.id === id);
+    if (!written || observed?.markdown === written.text) continue;
+    draft ??= mergeCraft(latest, remote).draft;
+    if (!observed) {
+      draft.structureConflict ??= "已写入段落已移出此页。本机保留的文字：" + written.text;
+      continue;
+    }
+    const wanted = latest.rows.find(row => latest.base![row.id].id === id);
+    const row = draft.rows.find(row => draft!.base![row.id].id === id);
+    if (!wanted || !row) throw Error("冲突：来源段落已变化");
+    row.text = wanted.text;
+    draft.conflicts![id] = {base: original.base!.find(b => b.id === id)?.markdown ?? "", local: wanted.text, remote: observed.markdown ?? ""};
+  }
+  if (!draft) return false;
+  slot.job = {target:slot.job.target, revision:slot.job.revision, draft, pausedMessage:"冲突 · 请核对来源"};
+  slot.paused = slot.dirty = true;
+  persist(key, slot);
+  changed(key, "冲突 · 请核对来源", draft, "conflict");
+  await flushUserProfileStorage();
+  return true;
 }
 async function deliver(key: string, s: Slot) {
   if (
@@ -328,11 +442,13 @@ async function deliver(key: string, s: Slot) {
   const sent = s.job,
     t = sent.target;
   let rejectedBeforeWrite = false;
+  let fileLocked = false;
   try {
     persist(key, s);
     await flushUserProfileStorage();
     if (t.provider === "craft" && !navigator.onLine)
       throw Error("离线 · 待同步");
+    changed(key, "正在同步", undefined, "syncing");
     const batch = sent.inFlight ?? {
       draft: sent.draft,
       revision: sent.revision,
@@ -348,8 +464,15 @@ async function deliver(key: string, s: Slot) {
         remote = await readSource(t, !!sent.inFlight);
         let plan = sent.inFlight?.plan ?? batch.draft;
         let step = sent.inFlight?.step;
-        if (step && sent.inFlight?.returned) verifyCraftStep(step, remote);
+        let returned = !!sent.inFlight?.returned;
         while (true) {
+          if (step) {
+            const ids = new Set(observedTextIds);
+            const edited = craftTextStep(step);
+            if (returned && edited) ids.add(step.base![edited.id].id);
+            if (await pauseChangedCraftWrites(key, s, step, remote, ids, batch.draft)) return;
+            if (returned) verifyCraftStep(step, remote);
+          }
           // A text receipt covers only the native block changed by this step.
           if (step) {
             const edited = craftTextStep(step);
@@ -405,12 +528,12 @@ async function deliver(key: string, s: Slot) {
           persist(key, s);
           await flushUserProfileStorage();
           const fresh = await readSource(t, true);
-          verifyCraftStep(step, fresh);
+          returned = true;
           remote = fresh;
         }
       } else {
         ack = sent.inFlight?.step ?? batch.draft;
-        if (ack.originalRows) {
+        if (ack.originalRows || sent.inFlight) {
           remote = await readSource(t);
           if (ack.identity !== remote.identity)
             throw Error("冲突：文件身份已变化，提交状态待核对");
@@ -419,20 +542,29 @@ async function deliver(key: string, s: Slot) {
           if (sent.inFlight && sameLayout(ack, remote)) needsWrite = false;
           else if (sent.inFlight)
             throw Error("冲突：写入结果未知，原件已有其他版本");
-          else if (remote.version !== ack.version) ack = mergeNote(ack, remote);
+          else {
+            const unchanged = ack.originalRows && ack.rows.length === ack.originalRows.length &&
+              ack.rows.every((row, i) => row.id === ack.originalRows![i].id && row.text === ack.originalRows![i].text);
+            if (unchanged) ack = remote;
+            else if (remote.version !== ack.version) ack = mergeNote(ack, remote);
+            needsWrite = !sameLayout(ack, remote);
+          }
         }
-        s.job = { ...s.job, inFlight: { ...batch, step: ack } };
-        s.dirty = true;
-        persist(key, s);
-        await flushUserProfileStorage();
         if (needsWrite) {
+          s.job = { ...s.job, inFlight: { ...batch, step: ack } };
+          s.dirty = true;
+          persist(key, s);
+          await flushUserProfileStorage();
           try {
-            await invoke("commit_preview_blocks", {
+            const receipt = await invoke<IndexReceipt>("commit_preview_blocks", {
               ...t,
               ...ack,
               proposal: ack.rows,
             });
+            s.job = { ...s.job, indexReceipt: receipt };
           } catch (e) {
+            fileLocked = ["笔记正在被其他程序使用，请关闭该文件的占用后重试", "笔记正被其他程序写入，请稍后重试",
+              "无法锁定资料库位置", "无法锁定笔记所在目录"].includes(e instanceof Error ? e.message : String(e));
             // Both native preconditions return before any bytes are written.
             rejectedBeforeWrite = !sent.inFlight && !!ack.originalRows && [
               "原件内容已变化，草稿已保留",
@@ -449,13 +581,14 @@ async function deliver(key: string, s: Slot) {
         persist(key, s);
         await flushUserProfileStorage();
         if (s.job.revision === batch.revision)
-          changed(key, "冲突 · 请核对来源", conflictDraft);
+          changed(key, "冲突 · 请核对来源", conflictDraft, "conflict");
         else later(key, s, 100);
         return;
       }
       s.job = {
         ...s.job,
         confirmed: ack,
+        confirmedWithoutWrite: !needsWrite && !sent.inFlight,
         reviewedVersion: undefined,
         noteRejections: undefined,
         inFlight: undefined,
@@ -467,9 +600,14 @@ async function deliver(key: string, s: Slot) {
       s.dirty = true;
       persist(key, s);
       await flushUserProfileStorage();
-      if (remote && t.provider === "craft") verified = remote;
+      if (remote && t.provider === "craft") {
+        // A no-op merge can finish before any step requests a cache refresh.
+        verified = remote.indexFlushed === false && !remote.indexWarning ? await readSource(t, true) : remote;
+      }
     }
-    const fresh = verified ?? (await readSource(t, true));
+    const receipt = s.job.indexReceipt;
+    const refreshCache = t.provider === "craft" || !receipt || typeof receipt !== "object" || !!receipt.version;
+    const fresh = verified ?? (await readSource(t, refreshCache, receipt?.version));
     const newer = s.job.revision !== (s.job.confirmedRevision ?? sent.revision);
     if (t.provider === "obsidian" && !sameLayout(ack, fresh) && !retainedNoteEdits(ack, fresh))
       throw Error(
@@ -477,6 +615,9 @@ async function deliver(key: string, s: Slot) {
           ? "冲突：提交返回成功，回读文件身份已变化"
           : "冲突：提交返回成功，回读正文已有后续修改",
       );
+    if (t.provider === "craft" && sent.confirmed && await pauseChangedCraftWrites(
+      key, s, ack, fresh, sent.confirmedTextIds ?? [], sent.confirmedIntent ?? sent.draft
+    )) return;
     if (t.provider === "craft" && !newer && !verified) {
       const check = mergeCraft(ack, fresh);
       if (
@@ -524,14 +665,19 @@ async function deliver(key: string, s: Slot) {
       }
       // Obsidian offsets change after writing. Rebind only to the verified written layout.
       const intent = s.job.confirmedIntent ?? ack;
+      const layoutChanged = !sameLayout(ack, fresh);
       const mapping = new Map(
-        intent.rows.map((row, i) => [row.id, { row, fresh: fresh.rows[i], written: ack.rows[i] }]),
+        intent.rows.map((row, i) => [row.id, { row, index: i, fresh: fresh.rows[i], written: ack.rows[i] }]),
       );
       const draft = {
         ...fresh,
         rows: s.job.draft.rows.map((r) => {
           const aligned = mapping.get(r.id);
           if (!aligned) throw Error("冲突：待提交段落身份变化");
+          if (r.text !== aligned.row.text && aligned.fresh.text !== r.text && layoutChanged &&
+              (!uniqueParagraphAt(ack.rows, aligned.written.text, aligned.index) ||
+               !uniqueParagraphAt(fresh.rows, aligned.written.text, aligned.index)))
+            throw Error("冲突：继续输入期间段落位置或身份不明确");
           if (r.text !== aligned.row.text && aligned.fresh.text !== r.text &&
               (aligned.fresh.text !== aligned.written.text || aligned.written.text !== aligned.row.text))
             throw Error("冲突：继续输入期间同一段落已修改");
@@ -550,8 +696,12 @@ async function deliver(key: string, s: Slot) {
       clearTimeout(s.local);
       slots.delete(key);
       userProfileStorage.removeItem(prefix + key);
-      changed(key, "已同步", fresh);
-      window.dispatchEvent(new Event("hub:preview-blocks-committed"));
+      const receipt = t.provider === "obsidian" && s.job.indexReceipt && typeof s.job.indexReceipt === "object" && (!s.job.indexReceipt.version || s.job.indexReceipt.version === fresh.version) ? s.job.indexReceipt : fresh;
+      const cacheRecovered = !!getSyncSnapshot(t).indexWarning && fresh.cacheUpdated && !receipt.indexWarning;
+      changed(key, receipt.indexWarning ? "原件已保存 · 索引待刷新：" + receipt.indexWarning : "已同步", fresh, receipt.indexWarning ? "synced_index_warn" : "synced");
+      const versionChanged = observeVersion(t, fresh.version);
+      const versionSource = s.job.confirmedWithoutWrite ? "external" : "local";
+      if (versionChanged || cacheRecovered) window.dispatchEvent(new CustomEvent("hub:preview-blocks-committed", {detail:{target:t, version:fresh.version, source:versionChanged ? versionSource : "index", indexFlushed:receipt.indexFlushed, indexWarning:receipt.indexWarning}}));
     }
     s.failure = 0;
   } catch (e) {
@@ -576,7 +726,7 @@ async function deliver(key: string, s: Slot) {
       ) &&
       !message.includes("提交后");
     s.paused = invalid || (rejectedBeforeWrite ? rejectionLimit : conflict && !craftRecheck);
-    if ((invalid || rejectedBeforeWrite) && s.job.inFlight) {
+    if ((invalid || rejectedBeforeWrite || fileLocked) && s.job.inFlight) {
       s.job = { ...s.job, noteRejections: rejectionCount, inFlight: undefined };
       s.dirty = true;
       persist(key, s);
@@ -589,9 +739,10 @@ async function deliver(key: string, s: Slot) {
       s.dirty = true;
       persist(key, s);
     }
-    changed(key, status);
-    if (!s.paused)
-      later(key, s, Math.min(120000, 3000 * 2 ** Math.min(6, s.failure++)));
+    const retryDelay = Math.min(120000, 3000 * 2 ** Math.min(6, s.failure));
+    s.retryAt = s.paused ? undefined : Date.now() + retryDelay;
+    changed(key, status, undefined, s.paused ? (invalid ? "blocked" : "conflict") : t.provider === "craft" && !navigator.onLine ? "offline" : "retry_scheduled");
+    if (!s.paused) { s.failure++; later(key, s, retryDelay); }
   } finally {
     s.busy = false;
   }
@@ -617,6 +768,7 @@ export function startPreviewSync() {
         remoteAt: 0,
       };
       slots.set(editKey(job.target), s);
+      changed(editKey(job.target), job.pausedMessage ?? "本机已保存 · 待同步", undefined, s.paused ? "conflict" : "saved_local");
       if (!s.paused) later(editKey(job.target), s, 500);
     } catch {
       /* Keep unreadable records for recovery. */

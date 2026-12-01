@@ -1,3 +1,4 @@
+import { contentPageId, contentPrefix, resultContentPrefix } from "./PreviewContentDependency";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { providerName } from "./ProviderLabels";
@@ -14,7 +15,7 @@ import { isPdfContent } from "./PdfPreviewModel";
 export function previewDocumentKey(result: SearchResult): string {
   const taskStatus = result.provider === "dida365" ? `\u0000${result.taskStatus ?? "unknown"}` : "";
   const fileVersion = result.contentType === "file_attachment" ? `\u0000${result.id}` : "";
-  return `${result.spaceId}\u0000${result.documentId}\u0000${result.entityKey || result.blockId || result.documentId}\u0000${result.modifiedAt ?? 0}${taskStatus}${fileVersion}`;
+  return `${resultContentPrefix(result)}${result.spaceId}\u0000${result.entityKey || result.blockId || result.documentId}\u0000${result.modifiedAt ?? 0}${taskStatus}${fileVersion}`;
 }
 
 export function mcpToolText(result: unknown): string {
@@ -34,7 +35,7 @@ function requestLocalPreviewDocument(result: SearchResult): Promise<string> {
   return invoke<string>("local_document", {
     spaceId: result.spaceId,
     documentId: result.documentId,
-    pageId: result.provider === "craft" ? result.blockId ?? result.documentId : undefined,
+    pageId: result.provider === "craft" ? contentPageId(result) : undefined,
     resultId: result.id,
   });
 }
@@ -99,13 +100,17 @@ export function usePreviewController({
   const previewCard = useRef<HTMLElement>(null);
   const [editRevision, setEditRevision] = useState(0);
   useEffect(() => {
-    function refreshEditedDocument() {
-      previewDocumentCache.current = new PreviewDocumentCache(24);
+    function refreshEditedDocument(event: Event) {
+      const target = (event as CustomEvent).detail?.target;
+      if (target) {
+        previewDocumentCache.current.invalidate(contentPrefix(target));
+        if (!selected || !resultContentPrefix(selected).startsWith(contentPrefix(target))) return;
+      } else previewDocumentCache.current = new PreviewDocumentCache(24);
       setEditRevision(value => value + 1);
     }
     window.addEventListener("hub:preview-blocks-committed", refreshEditedDocument);
     return () => window.removeEventListener("hub:preview-blocks-committed", refreshEditedDocument);
-  }, []);
+  }, [selected]);
   const previewDocumentCache = useRef(new PreviewDocumentCache(24));
   const pendingPreviewDirection = useRef<number | null>(null);
   const visible = useDocumentVisible();
@@ -213,7 +218,7 @@ export function usePreviewController({
       })
       .finally(() => { if (!cancelled) setPreviewLoading(false); });
     return () => { cancelled = true; requestAbort.abort(); };
-  }, [editRevision, pdfPreviewPage, selected?.blockId, selected?.contentType, selected?.documentId, selected?.entityKey, selected?.id, selected?.modifiedAt, selected?.provider, selected?.sourceItemId, selected?.spaceId, selected?.taskStatus, showPreviewPane, taskVersion]);
+  }, [editRevision, pdfPreviewPage, selected?.pageId, selected?.libraryId, selected?.blockId, selected?.contentType, selected?.documentId, selected?.entityKey, selected?.id, selected?.modifiedAt, selected?.provider, selected?.sourceItemId, selected?.spaceId, selected?.taskStatus, showPreviewPane, taskVersion]);
 
   useEffect(() => {
     if (!showPreviewPane || !results.length || !visible) return;

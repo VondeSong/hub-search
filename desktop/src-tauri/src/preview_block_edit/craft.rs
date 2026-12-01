@@ -166,19 +166,31 @@ pub(crate) async fn load_craft_preview_blocks(
         other => other?,
     };
     let version = digest(&base)?;
+    let mut index_warning = None;
+    let mut cache_updated = false;
     if refresh_cache == Some(true) && known_version.as_ref() != Some(&version) {
-        let blobs = blob_store_for(&app, &state)?;
-        if let CraftFetchedDocument::Content(content) =
-            fetch_craft_document(&client, &session, library_id, candidate, true).await?
-        {
-            tokio::task::spawn_blocking(move || {
-                persist_document_batch(&path, &blobs, vec![content])
-            })
-            .await
-            .map_err(|e| e.to_string())??;
+        let refresh = async {
+            let blobs = blob_store_for(&app, &state)?;
+            if let CraftFetchedDocument::Content(content) =
+                fetch_craft_document(&client, &session, library_id.clone(), candidate, true).await?
+            {
+                tokio::task::spawn_blocking(move || {
+                    persist_document_batch(&path, &blobs, vec![content])
+                })
+                .await
+                .map_err(|e| e.to_string())??;
+            } else {
+                return Err("未取得完整 Craft 缓存".to_string());
+            }
+            cache_updated = true;
+            super::flush_preview_index(&app, &state, &library_id, &document_id).await
         }
+        .await;
+        index_warning = refresh.err();
     }
-    Ok(json!({"identity":page_id,"version":version,"rows":rows(&base),"base":base}))
+    Ok(
+        json!({"identity":page_id,"version":version,"rows":rows(&base),"base":base,"cacheUpdated":cache_updated,"indexWarning":index_warning,"indexFlushed":refresh_cache == Some(true) && index_warning.is_none()}),
+    )
 }
 // Craft exposes no atomic version/parent precondition for block updates or moves.
 #[tauri::command]
@@ -214,9 +226,22 @@ pub(crate) async fn commit_craft_preview_blocks(
             return Err("无法应用跨结构修改".into());
         }
     }
-    let session = session_for_space(&state, &library_id)?;
+    let mut session = match session_for_space(&state, &library_id) {
+        Ok(session) => session,
+        Err(_) => {
+            refresh_craft_session(&library_id, &state).await?;
+            session_for_space(&state, &library_id)?
+        }
+    };
     let client = reqwest::Client::new();
-    let mut live = read(&client, &session, &document_id, &page_id).await?;
+    let mut live = match read(&client, &session, &document_id, &page_id).await {
+        Err(e) if is_remote_authentication_error(&e) => {
+            refresh_craft_session(&library_id, &state).await?;
+            session = session_for_space(&state, &library_id)?;
+            read(&client, &session, &document_id, &page_id).await?
+        }
+        result => result?,
+    };
     let mut conflicts = Vec::new();
     for wanted in &proposal {
         let old = &original[wanted.id];

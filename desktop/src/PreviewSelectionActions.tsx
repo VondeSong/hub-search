@@ -69,7 +69,7 @@ export function PreviewSelectionActions({
         return;
       }
       const anchorEl = anchor instanceof Element ? anchor : anchor.parentElement;
-      if (anchorEl?.closest("input, textarea, select, [contenteditable='true'], .agent-panel, .preview-toc-popover")) {
+      if (anchorEl?.closest("input, textarea, select, [contenteditable='true'], .agent-panel, .preview-toc-popover, .preview-block-editor")) {
         setSelection(null);
         return;
       }
