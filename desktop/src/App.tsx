@@ -506,7 +506,7 @@ const { results, searching, resultsCurrent, selectedIndex, setSelectedIndex } = 
       setPreviewHistoryActive(false);
     }
   }, [desktopSidebarView, visibleResults]);
-  const showPreviewPane = librariesActive ? Boolean(browsingPreview) : previewOpen && (!isMobileLayout || mobilePreviewOpen) && (!showingTagOverview || previewHistoryActive) && (!!previewSelected || visibleResults.length > 0);
+  const showPreviewPane = librariesActive ? Boolean(browsingPreview) : !collectionsActive && !tasksActive && !insightsActive && !flashcardsActive && previewOpen && (!isMobileLayout || mobilePreviewOpen) && (!showingTagOverview || previewHistoryActive) && (!!previewSelected || visibleResults.length > 0);
   const activeResult = (showPreviewPane ? previewSelected : undefined) ?? selected;
   useEffect(() => {
     if (!showPreviewPane) setPreviewFocusMode(false);

@@ -119,15 +119,21 @@ export function PreviewMarkdownMedia({
       documentId,
       source: src,
     };
-    void invoke<MarkdownResourceInfo>("local_markdown_resource_info", arguments_)
-      .then(value => value, () => undefined)
+    // The image command already validates the attachment and rejects passive video reads.
+    const didaImage = provider === "dida365" && /^[a-f\d]{24}\/[^/]+\.(?:png|jpe?g|gif|webp|bmp|avif)(?:[?#].*)?$/i.test(src);
+    const metadata = didaImage ? Promise.resolve(undefined) :
+      invoke<MarkdownResourceInfo>("local_markdown_resource_info", arguments_).catch(() => undefined);
+    void metadata
       .then((resolvedInfo) => {
         if (cancelled) return;
         if (resolvedInfo) setInfo(resolvedInfo);
         if (resolvedInfo?.resourceType === "video") return;
         return invoke<MarkdownMediaPreview>("local_markdown_image", arguments_)
           .then((resolvedMedia) => {
-            if (!cancelled) setMedia(resolvedMedia);
+            if (cancelled) return;
+            if (resolvedMedia.mediaType === "video") {
+              setInfo({ title: alt || "播放视频", mimeType: resolvedMedia.mimeType, resourceType: "video" });
+            } else setMedia(resolvedMedia);
           });
       }).catch((reason) => {
       if (cancelled) return;

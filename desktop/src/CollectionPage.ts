@@ -20,7 +20,8 @@ export type CollectionChanges = {
   property?: CollectionPropertyChange | null;
 };
 export type CollectionPage = { navigationCounts?: CollectionNavigationCounts; archived?: number; availableTags?: string[]; pendingCancellations?: number; items: CollectionItem[]; total: number; unread: number; matched: number; sources?: CollectionSyncSource[]; connected: boolean; running: boolean; canResume: boolean; status: string; viewRevision?: CollectionVersion };
-export type CollectionPageSnapshot = { key: string; page: CollectionPage; overview?: Partial<CollectionPage>; overviewSource?: string; compact?: boolean; readMinute?: number };
+export type ReadingBody = { key: string; revision?: string; post?: CollectionItem["post"]; error?: string };
+export type CollectionPageSnapshot = { key: string; page: CollectionPage; body?: ReadingBody; overview?: Partial<CollectionPage>; overviewSource?: string; compact?: boolean; readMinute?: number };
 
 export function patchCollectionStatus(page: CollectionPage, change: CollectionPropertyChange, version: CollectionVersion) {
   const current = page.items.find(item => item.key === change.key);

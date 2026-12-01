@@ -7,7 +7,7 @@ import { CollectionSyncPanel, type CollectionSyncSource, type CollectionSyncJob 
 import { CollectionDestination, CollectionLibraryBadge, CollectionConversionPreview, type CollectionLibraryOperation } from "./CollectionDestination";
 import type { LibrarySummary } from "./SearchTypes";
 import { collectionEntryLabels, useCollectionViews, type CollectionBuiltinEntry, type CollectionView as View } from "./CollectionViews";
-import { patchCollectionStatus, type CollectionChanges, type CollectionItem, type CollectionPage, type CollectionVersion } from "./CollectionPage";
+import { patchCollectionStatus, type CollectionChanges, type CollectionItem, type CollectionPage, type CollectionVersion, type ReadingBody } from "./CollectionPage";
 import { CollectionColumnResize } from "./CollectionColumnResize";
 import { CollectionProperties } from "./CollectionProperties";
 import { publishCodexNotice } from "./CodexSuite";
@@ -325,7 +325,9 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   },[dataRevision]);
 
   const acceptPage = useCallback((value: CollectionPage, readMinute: number) => {
-    pageSnapshot.current = { key:loadKey, page:value, overview:overviewRef.current,
+    const previousBody = pageSnapshot.current?.body;
+    const body = previousBody && value.items.some(item => item.key === previousBody.key && item.summaryRevision === previousBody.revision) ? previousBody : undefined;
+    pageSnapshot.current = { key:loadKey, page:value, body, overview:overviewRef.current,
       overviewSource:loadedOverviewSource.current, compact:compactList, readMinute };
     pageLoadKey.current = loadKey;
     setPage(value);
@@ -538,17 +540,30 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   const showReading=!!row&&previewEnabled&&(useSplitReading||detailOpen);
   const bodyKey = showReading && row?.summaryRevision !== undefined ? row.key : undefined;
   const bodyRevision = row?.summaryRevision;
-  const [body,setBody] = useState<{key:string;revision?:string;post?:CollectionItem["post"];error?:string}>();
+  const [body,setBody] = useState<ReadingBody>(() => pageSnapshot.current?.body ?? { key: "" });
   const [retryBody,setRetryBody] = useState(0);
   useEffect(()=>{
     if(!bodyKey)return;
+    const restored = pageSnapshot.current?.body;
+    if (restored?.key === bodyKey && restored.revision === bodyRevision && restored.post) {
+      setBody(restored);
+      return;
+    }
     let current=true;
     invoke<CollectionItem["post"]>("reading_collection_post",{key:bodyKey}).then(
-      post=>{if(current)setBody({key:bodyKey,revision:bodyRevision,post});},
+      post=>{
+        if (!current) return;
+        const loaded = { key: bodyKey, revision: bodyRevision, post };
+        const latest = pageSnapshot.current;
+        if (latest?.page.items.some(item => item.key === bodyKey && item.summaryRevision === bodyRevision)) {
+          latest.body = loaded;
+        }
+        setBody(loaded);
+      },
       error=>{if(current)setBody({key:bodyKey,revision:bodyRevision,error:String(error)});}
     );
     return ()=>{current=false;};
-  },[bodyKey,bodyRevision,retryBody]);
+  },[bodyKey,bodyRevision,retryBody,pageSnapshot]);
   const detail = bodyKey && body?.key===bodyKey && body.revision===bodyRevision ? body : undefined;
   const selected = row && detail?.post ? {...row,post:detail.post} : row;
   useEffect(()=>{if(!showReading)setReadingFocusMode(false);},[showReading]);

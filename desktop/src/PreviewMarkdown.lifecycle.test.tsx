@@ -18,10 +18,22 @@ function mediaHarness() {
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   return {
     host,
-    render: async (src: string) => act(async () => root.render(<PreviewMarkdownMedia src={src} provider="craft" spaceId="library" documentId="note" />)),
+    render: async (src: string, provider: "craft" | "dida365" = "craft") => act(async () => root.render(<PreviewMarkdownMedia src={src} provider={provider} spaceId="library" documentId="note" />)),
     close: async () => { await act(async () => root.unmount()); host.remove(); globalThis.IntersectionObserver = originalObserver; delete (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT; },
   };
 }
+
+it("opens a named Dida image directly but waits for activation if its bytes are video", async () => {
+  const harness = mediaHarness();
+  invokeMock.mockReset();
+  invokeMock.mockResolvedValue({ source: "local.mp4", mediaType: "video", mimeType: "video/mp4" });
+  try {
+    await harness.render("abcdef0123456789abcdef01/attachment.png", "dida365");
+    expect(invokeMock.mock.calls.map(call => call[0])).toEqual(["local_markdown_image"]);
+    expect(harness.host.querySelector(".preview-video-poster")).not.toBeNull();
+    expect(harness.host.querySelector("video")).toBeNull();
+  } finally { await harness.close(); }
+});
 
 it("does not issue a second image download after the image request fails", async () => {
   const harness = mediaHarness();

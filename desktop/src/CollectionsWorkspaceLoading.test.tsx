@@ -49,6 +49,25 @@ it("shows local rows and source counts before slow storage, library and copy sta
   await act(async () => status.resolve([]));
 });
 
+it("reuses the visible article on return and reloads it after its revision changes", async () => {
+  let revision = "one";
+  const bodyRead = vi.fn(() => ({ ...item.post, text: "完整正文 " + revision }));
+  invoke.mockImplementation(async command => {
+    if (command === "list_collection_items") return { ...page, items: [{ ...item, summaryRevision: revision }] };
+    if (command === "reading_collection_post") return bodyRead();
+    return command === "get_collection_storage" ? storage : [];
+  });
+  await mount();
+  expect(container.querySelector(".collection-posts")?.textContent).toContain("完整正文 one");
+  await click("离开阅读"); await click("回到阅读");
+  expect(container.querySelector(".collection-posts")?.textContent).toContain("完整正文 one");
+  expect(bodyRead).toHaveBeenCalledTimes(1);
+  revision = "two";
+  await act(async () => vi.advanceTimersByTimeAsync(165));
+  expect(container.querySelector(".collection-posts")?.textContent).toContain("完整正文 two");
+  expect(bodyRead).toHaveBeenCalledTimes(2);
+});
+
 it("restores the same reading page and scroll position immediately, then accepts the fresh local read", async () => {
   await mount();
   const database = container.querySelector<HTMLElement>(".collection-database")!;
