@@ -109,13 +109,14 @@ it("opens personal settings without probing the gateway and sends only on explic
     }
     expect(request.binding).toBe(profile.binding);
     if (request.op === "list") return { threads: [], threadManagement: true, account: { state: "ready" } };
-    if (request.op === "send") { expect(request.message.text).toBe("个人会话"); return { delivery: "accepted", id: request.turn }; }
+    if (request.op === "send") { expect(request.message.text).toBe("个人会话"); expect(request.message.selection).toEqual({ model: profile.model, speed: "fast" }); return { delivery: "accepted", id: request.turn }; }
     return { thread: null };
   });
   await act(async () => root.render(<MobilePersonalAgents />));
   expect(node.textContent).toContain("欢迎使用手机助手");
-  expect(node.textContent).not.toContain("旧网关");
+  expect(node.querySelector(".retired-agent-drafts[open]")).toBeNull();
   expect(node.querySelector('input[type="password"]')).toBeNull();
+  await type(node.querySelector("textarea")!, "第一行\n第二行");
   await click("配置模型 API");
   await androidBack();
   expect(node.textContent).toContain("欢迎使用手机助手");
@@ -145,7 +146,7 @@ it("opens personal settings without probing the gateway and sends only on explic
   await click("保存配置");
   expect(node.querySelector('input[type="password"]')).toBeNull();
   expect(loadComposerDrafts).toHaveBeenCalledWith(profile.binding);
-  await click("新对话");
+  expect(node.querySelector("textarea")?.value).toBe("第一行\n第二行");
   await type(node.querySelector("textarea")!, "个人会话");
   expect(requests).not.toContain("send");
   await click("发送");
@@ -686,6 +687,8 @@ it("exits cleanly to list from session sheet, and shows each turn's own model", 
   // Session sheet -> "全部会话与搜索" cleanly pops both sheet and chat back to list.
   await click("切换或管理会话");
   expect(node.querySelector('[role="dialog"]')).not.toBeNull();
+  await type(node.querySelector('input[aria-label="搜索会话"]')!, "不存在的会话");
+  expect(node.textContent).toContain("没有符合条件的会话");
   await click("返回会话列表");
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
   expect(node.querySelector(".cloud-agents-home")).not.toBeNull();
@@ -744,13 +747,18 @@ it("respects selectedLibraryIds in auto-rag, blocks zero-library recall without 
   await type(node.querySelector("textarea")!, "请查一下架构笔记");
   await click("发送");
   expect(recallCalls).toHaveLength(0);
-  expect(node.textContent).toContain("0 个资料库");
-  expect(node.querySelector("textarea")?.value).toBe("请查一下架构笔记");
+  const sent = invoke.mock.calls.find(([,args]) => args.action.op === "send");
+  expect(sent?.[1].action.message).toMatchObject({text:"请查一下架构笔记"});
+  expect(sent?.[1].action.message.material).toBeUndefined();
+  await act(async () => root.unmount());
+  root = createRoot(node);
 
   // 2) Subset scope passes spaceIds to recallMaterials.
   await act(async () => root.render(
     <CloudAgents selectedLibraryIds={["craft-1"]} scopeLabel="Craft" onOpenScope={openScope} />,
   ));
+  if (!node.querySelector("textarea")) await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
+  await type(node.querySelector("textarea")!, "再次检索");
   await click("发送");
   expect(recallCalls).toHaveLength(1);
   expect(recallCalls[0].spaceIds).toEqual(["craft-1"]);

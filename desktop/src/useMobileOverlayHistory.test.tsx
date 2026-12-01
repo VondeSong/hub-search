@@ -17,6 +17,16 @@ it("uses one preview history entry and closes it before applying the base route"
   await act(async()=>window.dispatchEvent(new PopStateEvent("popstate",{state:{hubMobileRoute:"journals",hubMobileTag:"tag"}})));
   expect(route).toHaveBeenCalledWith("journals");expect(setters.setSelectedTag).toHaveBeenCalledWith("tag");
 });
+it("restores the review overlay after reload without adding another history entry", async () => {
+  window.history.replaceState({ hubMobileRoute: "search", hubFlashcards: true }, "");
+  const push = vi.spyOn(window.history, "pushState");
+  await act(async () => root.render(<Harness />));
+  expect(setters.setFlashcardsOpen).toHaveBeenLastCalledWith(true);
+  await act(async () => owner.openFlashcards());
+  expect(push).not.toHaveBeenCalled();
+  await act(async () => window.dispatchEvent(new PopStateEvent("popstate", { state: { hubMobileRoute: "search" } })));
+  expect(setters.setFlashcardsOpen).toHaveBeenLastCalledWith(false);
+});
 it("keeps native back handling ahead of route navigation and removes its listener on unmount",async()=>{
   const route=vi.fn();await act(async()=>root.render(<Harness/>));owner.bindRoute(route);setters.consumeSearchBack.mockReturnValueOnce(true);
   await act(async()=>window.dispatchEvent(new PopStateEvent("popstate",{state:{hubMobileRoute:"history"}})));expect(route).not.toHaveBeenCalled();

@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {exactPackedMaterialBytes,formatMaterialKb,MAX_MATERIAL_BYTES,utf8ByteLength,type MaterialSelectionKey,type MaterialSnapshot} from './CloudAgentMedia';
 import {localJournalDate} from './JournalViews';
@@ -13,15 +13,34 @@ type Candidate={key:Key;title:string;source:string;chars:number;bytes?:number;pr
 const MAX_MULTI_MATERIALS=8;
 const keyId=(key:Key)=>`${key.kind}\u0000${key.libraryId??''}\u0000${key.id}`;
 const materialMatchesKey=(item:MaterialSnapshot,key:Key)=>Boolean(item.key&&keyId(item.key)===keyId(key));
-export function CloudAgentSheet({title,onClose,children,busy=false,compact=false,expanded=false,onBack,headerAction,subtitle,closeLabel,covered=false}:{headerAction?:ReactNode;subtitle?:string;title:string;onClose:()=>void;children:ReactNode;busy?:boolean;compact?:boolean;expanded?:boolean;onBack?:()=>void;closeLabel?:string;covered?:boolean}){
+const mountedDialogIds = new Set<string>();
+
+export function currentCloudHistoryState() {
+ const state = window.history.state;
+ if (!state?.hubCloudDialog || mountedDialogIds.has(state.hubCloudDialog)) return state;
+ // Reload and browser Forward can revisit a sheet whose component no longer exists.
+ const { hubCloudDialog: _closed, ...route } = state;
+ window.history.replaceState(route, "");
+ return route;
+}
+export function CloudAgentSheet({title,onClose,children,busy=false,compact=false,expanded=false,onBack,headerAction,subtitle,closeLabel,closeInContent=false,covered=false}:{headerAction?:ReactNode;subtitle?:string;title:string;onClose:()=>void;children:ReactNode;busy?:boolean;compact?:boolean;expanded?:boolean;onBack?:()=>void;closeLabel?:string;closeInContent?:boolean;covered?:boolean}){
  const ref=useRef<HTMLElement>(null);
+ const layer=useRef<HTMLDivElement>(null);
+ const backdropPress=useRef(false);
+ useLayoutEffect(()=>{
+  const node=layer.current;
+  if(!runtimeCapabilities.mobile||covered||!node?.showPopover)return;
+  node.showPopover();
+  return ()=>node.hidePopover();
+ },[covered]);
  const dismiss=useRef(onClose),locked=useRef(busy);dismiss.current=onClose;locked.current=busy;
  const previous=useRef(onBack);previous.current=onBack;
  const mounted=useRef(false),entry=useRef<{id:string;parent:Record<string,unknown>|null}|null>(null);
  useEffect(()=>{
   if(!runtimeCapabilities.mobile)return;
   mounted.current=true;
-  const {id,parent}=entry.current??(entry.current={id:crypto.randomUUID(),parent:window.history.state});
+  const {id,parent}=entry.current??(entry.current={id:crypto.randomUUID(),parent:currentCloudHistoryState()});
+  mountedDialogIds.add(id);
   const push=()=>window.history.pushState({...parent,hubCloudDialog:id},'');
   if(window.history.state?.hubCloudDialog!==id)push();
   const back=(event:PopStateEvent)=>{
@@ -31,13 +50,13 @@ export function CloudAgentSheet({title,onClose,children,busy=false,compact=false
   };
   window.addEventListener('popstate',back,true);
   return()=>{
-   window.removeEventListener('popstate',back,true);mounted.current=false;
+   window.removeEventListener('popstate',back,true);mounted.current=false;mountedDialogIds.delete(id);
    // StrictMode replays effects before this microtask; only a real unmount releases the entry.
    queueMicrotask(()=>{if(!mounted.current&&window.history.state?.hubCloudDialog===id)window.history.back();});
   };
  },[]);
  useModalFocus({active:!covered,containerRef:ref,onDismiss:onBack||onClose,suspended:busy});
- return <div className="cloud-agents-sheet-layer" hidden={covered} onPointerDown={event=>{if(event.target===event.currentTarget&&!busy)onClose();}}><section className={`cloud-agents-sheet${compact?' is-compact':''}${expanded?' is-expanded':''}`} role="dialog" aria-modal="true" aria-label={title} ref={ref} tabIndex={-1}><header>{onBack&&<button type="button" className="cloud-sheet-back" aria-label="返回上一级" onClick={onBack} disabled={busy}><ArrowLeft size={20}/></button>}{subtitle ? <div><h2>{title}</h2><small>{subtitle}</small></div> : <h2>{title}</h2>}{headerAction}<button type="button" className="cloud-sheet-close" aria-label={closeLabel ?? "关闭"} onClick={onClose} disabled={busy}>{closeLabel ?? <X size={20}/>}</button></header>{children}</section></div>;
+ return <div ref={layer} popover={runtimeCapabilities.mobile ? "manual" : undefined} className="cloud-agents-sheet-layer" hidden={covered} onPointerDown={event=>{backdropPress.current=event.target===event.currentTarget;}} onClick={event=>{if(backdropPress.current&&event.target===event.currentTarget&&!busy)onClose();backdropPress.current=false;}}><section className={`cloud-agents-sheet${compact?' is-compact':''}${expanded?' is-expanded':''}`} role="dialog" aria-modal="true" aria-label={title} ref={ref} tabIndex={-1}><header>{onBack&&<button type="button" className="cloud-sheet-back" aria-label="返回上一级" onClick={onBack} disabled={busy}><ArrowLeft size={20}/></button>}{subtitle ? <div><h2>{title}</h2><small>{subtitle}</small></div> : <h2>{title}</h2>}{headerAction}{!closeInContent && <button type="button" className="cloud-sheet-close" aria-label={closeLabel ?? "关闭"} onClick={onClose} disabled={busy}>{closeLabel ?? <X size={20}/>}</button>}</header>{children}</section></div>;
 }
 export function CloudMaterialPicker({
  onClose,

@@ -3,6 +3,7 @@ import type { AgentContextMode, Upload, MaterialSnapshot } from "./CloudAgentMed
 import type { ModelSelection } from "./CloudAgentPreferences";
 
 export type ComposerDraft = {
+  keepsEmptyText?: boolean;
   text: string;
   attachments: Upload[];
   material?: MaterialSnapshot;
@@ -23,8 +24,27 @@ export async function loadComposerDrafts(binding: string): Promise<Map<string, C
   try {
     return await new Promise((resolve, reject) => {
       const result = new Map<string, ComposerDraft>();
-      const tx = db.transaction("pending", "readonly");
-      const cursor = tx.objectStore("pending").openCursor(IDBKeyRange.bound(prefix(binding), prefix(binding) + "\uffff"));
+      // A successful native connect can precede WebView suspension. Claim the first
+      // composer in the same transaction as reading the new provider's drafts.
+      const personal = binding.startsWith("personal-api-v1-");
+      const tx = db.transaction("pending", personal ? "readwrite" : "readonly");
+      const store = tx.objectStore("pending");
+      if (personal) {
+        const welcomeKey = composerDraftKey("unconfigured", "new");
+        const targetKey = composerDraftKey(binding, "new");
+        const welcome = store.get(welcomeKey);
+        welcome.onsuccess = () => {
+          if (!welcome.result) return;
+          const target = store.get(targetKey);
+          target.onsuccess = () => {
+            if (target.result) return;
+            store.put(welcome.result, targetKey);
+            store.delete(welcomeKey);
+            result.set("new", welcome.result);
+          };
+        };
+      }
+      const cursor = store.openCursor(IDBKeyRange.bound(prefix(binding), prefix(binding) + "\uffff"));
       cursor.onsuccess = () => {
         const row = cursor.result;
         if (!row) return;
@@ -43,7 +63,7 @@ export async function loadComposerDrafts(binding: string): Promise<Map<string, C
 
 function shouldPersistDraft(draft: ComposerDraft): boolean {
   return Boolean(
-    draft.text
+    draft.text || draft.keepsEmptyText
     || draft.attachments.length
     || draft.material
     || (draft.materials && draft.materials.length > 0)

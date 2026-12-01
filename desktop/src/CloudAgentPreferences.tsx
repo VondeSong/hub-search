@@ -2,7 +2,7 @@ import { Check, Info, Search, X } from "lucide-react";
 import { useState } from "react";
 import { CloudAgentSheet } from "./CloudAgentMaterials";
 
-export type ModelSelection = { model: string; effort?: string };
+export type ModelSelection = { model: string; speed?: "standard" | "fast"; effort?: string };
 export type CloudAccount = { state: "unknown" | "ready" | "login" | "quota"; plan?: string; model?: string; limits?: { usedPercent?: number; windowDurationMins?: number; resetsAt?: number }[] };
 export type SkillChoice = { name: string; title: string; description?: string; methodVersion: string; paths: string[] };
 export type BoundSkill = { name: string; version: string; paths: string[] };

@@ -2,12 +2,13 @@ import { useEffect, useRef } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 /** Observe committed sync data without replacing an editor or active review session. */
-export function useFlashcardDataRefresh(refresh: () => Promise<unknown> | unknown, initialize?: () => Promise<unknown> | unknown, initialDelay = 0) {
+export function useFlashcardDataRefresh(refresh: () => Promise<unknown> | unknown, initialize?: () => Promise<unknown> | unknown, initialDelay = 0, enabled = true) {
   const initialRef = useRef(initialize);
   initialRef.current = initialize;
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   useEffect(() => {
+    if (!enabled) return;
     let disposed = false;
     let running = false;
     let queued = false;
@@ -60,5 +61,5 @@ export function useFlashcardDataRefresh(refresh: () => Promise<unknown> | unknow
       window.removeEventListener("hub:cloud-data-changed", changed);
       unlisten?.();
     };
-  }, [initialDelay]);
+  }, [initialDelay, enabled]);
 }

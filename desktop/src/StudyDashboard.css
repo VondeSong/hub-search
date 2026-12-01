@@ -44,3 +44,7 @@
 .flashcards-workspace .flashcards-today-summary > .study-progress { display:flex; padding:10px 14px; gap:10px; }.flashcards-workspace .flashcards-today-summary > .study-progress > span { display:grid; grid-column:auto; }.flashcards-workspace .flashcards-today-summary .study-progress svg { width:45px; height:45px; }
 @container (max-width:720px) { .study-grid { grid-template-columns:minmax(0,1fr); }.study-wide { grid-column:auto; }.study-quota .study-progress { min-height:105px; }.study-deck-load button { grid-template-columns:18px minmax(0,1fr) 60px auto 12px; gap:7px; } }
 @media (max-width:600px) { .study-grid { grid-template-columns:minmax(0,1fr); }.study-panel { padding:15px; }.study-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }.study-metric-icon { width:28px; height:28px; }.study-metrics article { padding:13px; }.study-metrics article > strong { font-size:24px; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .study-progress-ring { transition: stroke-dashoffset .6s cubic-bezier(0,.7,.5,1); }
+}

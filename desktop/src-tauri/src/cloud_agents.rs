@@ -4,10 +4,12 @@ use tauri::AppHandle;
 
 mod materials;
 mod personal;
+mod retired;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub(crate) enum Action {
+    RetiredSnapshots,
     Personal {
         request: Value,
     },
@@ -61,6 +63,7 @@ fn id(value: &str) -> Result<&str, String> {
 #[tauri::command]
 pub(crate) async fn cloud_agents(app: AppHandle, action: Action) -> Result<Value, String> {
     match action {
+        Action::RetiredSnapshots => retired::snapshots(&crate::active_data_root(&app)?),
         Action::Personal { request } => personal::run(&app, request).await,
         Action::Materials {
             kind,
@@ -104,13 +107,7 @@ pub(crate) async fn cloud_agents(app: AppHandle, action: Action) -> Result<Value
 }
 
 pub(crate) fn clear_retired_vps(app: &AppHandle, root: &std::path::Path) -> Result<(), String> {
-    let cache = clear_retired_cache(root);
-    let credential = clear_retired_credential(app, root);
-    match (cache, credential) {
-        (Err(cache), Err(credential)) => Err(format!("缓存：{cache}；凭据：{credential}")),
-        (Err(error), _) | (_, Err(error)) => Err(error),
-        _ => Ok(()),
-    }
+    clear_retired_credential(app, root)
 }
 
 fn clear_retired_credential(app: &AppHandle, _root: &std::path::Path) -> Result<(), String> {
@@ -132,39 +129,5 @@ fn clear_retired_credential(app: &AppHandle, _root: &std::path::Path) -> Result<
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(error.to_string()),
         }
-    }
-}
-
-fn clear_retired_cache(root: &std::path::Path) -> Result<(), String> {
-    let cache = root.join("cloud-agents-cache");
-    crate::craft_backup::reject_links(&cache)?;
-    match std::fs::remove_dir_all(cache) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn retirement_removes_only_the_vps_cache_and_can_run_twice() {
-        let root =
-            std::env::temp_dir().join(format!("hub-retirement-{:032x}", rand::random::<u128>()));
-        let cache = root.join("cloud-agents-cache").join("old-binding");
-        std::fs::create_dir_all(&cache).unwrap();
-        std::fs::write(cache.join("thread.json"), b"{}").unwrap();
-        let personal = root.join("personal-model-credentials");
-        std::fs::create_dir(&personal).unwrap();
-        let personal_file = personal.join("entry");
-        std::fs::write(&personal_file, b"preserved").unwrap();
-
-        clear_retired_cache(&root).unwrap();
-        clear_retired_cache(&root).unwrap();
-        assert!(!root.join("cloud-agents-cache").exists());
-        assert_eq!(std::fs::read(personal_file).unwrap(), b"preserved");
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

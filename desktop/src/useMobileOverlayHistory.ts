@@ -81,6 +81,10 @@ export function useMobileOverlayHistory(options: Options) {
   }, []);
   useEffect(() => {
     if (!options.enabled) return;
+    if (window.history.state?.hubFlashcards && !entries.current.flashcards) {
+      entries.current.flashcards = true;
+      latest.current.setFlashcardsOpen(true);
+    }
     if (!window.history.state?.hubMobileRoute) window.history.replaceState({ ...(window.history.state ?? {}), hubMobileRoute: "search" }, "");
     const pop = (event: PopStateEvent) => {
       const state = entries.current, current = latest.current;

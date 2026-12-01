@@ -17,20 +17,24 @@ beforeEach(()=>{
 });
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;});
 it("fetches only the requested native preview and hides every new card answer without rating",async()=>{
-  await act(async()=>root.render(<MobileFlashcardPreview disabled={false}/>));
+  await act(async()=>root.render(<MobileFlashcardPreview renderFace={(card, response) => <>{card.question}{response.answerVisible && card.answer}</>} disabled={false}/>));
   expect(plan).not.toHaveBeenCalled();
-  await act(async()=>button("卡片堆预览").click());
+  await act(async()=>button("预览").click());
   expect(plan).toHaveBeenCalledWith(null,5);expect(cards).toHaveBeenCalledWith(["a","b"]);
   expect(host.textContent).toContain("First");expect(host.textContent).not.toContain("Hidden A");
   await act(async()=>button("揭晓答案").click());expect(host.textContent).toContain("Hidden A");
+  const dock = host.querySelector("dialog footer")!;
+  expect(dock.contains(button("翻回题面"))).toBe(true);
+  await act(async()=>button("翻回题面").click());expect(host.textContent).not.toContain("Hidden A");
+  await act(async()=>button("揭晓答案").click());
   await act(async()=>button("下一张").click());expect(host.textContent).toContain("Second");expect(host.textContent).not.toContain("Hidden B");
   await act(async()=>button("关闭").click());expect(host.querySelector("dialog")).toBeNull();
 });
 it("keeps a failed native read visible and allows retry",async()=>{
   plan.mockRejectedValueOnce(new Error("offline"));
-  await act(async()=>root.render(<MobileFlashcardPreview disabled={false}/>));
-  await act(async()=>button("卡片堆预览").click());expect(host.querySelector('[role="alert"]')?.textContent).toContain("offline");
-  await act(async()=>button("卡片堆预览").click());expect(host.querySelector("dialog")?.open).toBe(true);
+  await act(async()=>root.render(<MobileFlashcardPreview renderFace={(card, response) => <>{card.question}{response.answerVisible && card.answer}</>} disabled={false}/>));
+  await act(async()=>button("预览").click());expect(host.querySelector('[role="alert"]')?.textContent).toContain("offline");
+  await act(async()=>button("预览").click());expect(host.querySelector("dialog")?.open).toBe(true);
 });
 it("renders exact rhythm counts and date details while keeping sparse timings explicit",async()=>{
   const stats:FlashcardDashboardStats={totalCards:3,dueCards:3,newCards:0,learningCards:3,masteredCards:0,totalReviews:321,reviewedToday:320,retentionRate:0,ratingCounts:[0,0,0,0],studyDay:"2026-11-15",dailyActivity:[{date:"2026-11-14",count:1},{date:"2026-11-15",count:320}],futureDue:[{date:"2026-11-16",count:2}],timedReviewCount:4,averageReviewMs:10000};

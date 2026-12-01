@@ -37,8 +37,9 @@ it('requires save confirmation and distinguishes local, uploaded and OS receipts
  await click('同步并核对回执');expect(host.textContent).toContain('OS 已确认写入');
  expect(invoke.mock.calls.filter(c=>c[0]==='capture_quick_journal')).toHaveLength(1);
 });
-it('Android Back dismisses the material dialog before the underlying conversation',async()=>{
+it('Android Back dismisses the material dialog and preserves its route after a stale sheet entry',async()=>{
  runtimeCapabilities.mobile=true;invoke.mockResolvedValue({items:[],more:false});
+ window.history.replaceState({...window.history.state,hubCloudDialog:'sheet-from-before-reload'},'');
  function Screen(){const[open,setOpen]=useState(true);return open?<CloudMaterialPicker onClose={()=>setOpen(false)} onConfirm={()=>{}}/>:<p>Conversation remains</p>;}
  const parent=vi.fn();window.addEventListener('popstate',parent);
  try{

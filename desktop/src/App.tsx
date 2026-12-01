@@ -101,7 +101,16 @@ const LazyInsightsWorkspace = lazy(() => import("./InsightsWorkspace").then((mod
 const LazyTaskWorkspace = lazy(() => import("./ActionWorkspace").then((module) => ({ default: module.TaskWorkspace })));
 const LazyCollectionsWorkspace = lazy(() => import("./CollectionsWorkspace").then((module) => ({ default: module.CollectionsWorkspace })));
 const LazyCloudAgents = lazy(() => import("./MobilePersonalAgents"));
-const LazyFlashcardsWorkspace = lazy(() => import("./FlashcardsWorkspace").then((module) => ({ default: module.FlashcardsWorkspace })));
+const LazyFlashcardsWorkspace = lazy(async () => {
+  try {
+    return { default: (await import("./FlashcardsWorkspace")).FlashcardsWorkspace };
+  } catch (error) {
+    console.error("闪卡模块加载失败", error);
+    return { default: () => <div role="alert" className="workspace-lazy-loading">
+      闪卡未能加载。<button type="button" onClick={() => window.location.reload()}>重新加载</button>
+    </div> };
+  }
+});
 
 function indexJobTypeLabel(jobType: string): string {
   const labels: Record<string, string> = {
@@ -412,7 +421,7 @@ const { results, searching, resultsCurrent, selectedIndex, setSelectedIndex } = 
   const flashcardsActive = flashcardsStandaloneOpen || desktopSidebarView === "flashcards";
   const showMobileHeader = isMobileLayout && !mobilePreviewOpen
     && (flashcardsActive || (!mobileAgentsOpen && desktopSidebarView !== "journals"));
-  const { flashcardDueCount, taskOpenCount, updateFlashcardDueCount, updateTaskOpenCount } = useNavigationBadges({ ready });
+  const { flashcardDueCount, taskOpenCount, updateFlashcardDueCount, updateTaskOpenCount } = useNavigationBadges({ ready: ready && !(isMobileLayout && flashcardsActive) });
 
   const insightsActive = desktopSidebarView === "insights" && !flashcardsStandaloneOpen;
   const tasksActive = desktopSidebarView === "tasks" && !flashcardsStandaloneOpen;

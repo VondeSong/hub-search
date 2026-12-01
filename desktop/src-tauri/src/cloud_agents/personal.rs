@@ -171,7 +171,7 @@ fn summary(db: &Connection, thread: &str) -> Result<Value> {
 }
 fn read(db: &Connection, thread: &str, before: i64) -> Result<Value> {
     let mut result = summary(db, thread)?;
-    let mut stmt=db.prepare("SELECT seq,id,created,model,json_extract(payload,'$.text'),json_extract(payload,'$.material'),status,answer,error,owner FROM turns WHERE thread=?1 AND seq<?2 ORDER BY seq DESC LIMIT 31")?;
+    let mut stmt=db.prepare("SELECT seq,id,created,model,json_extract(payload,'$.text'),json_extract(payload,'$.material'),status,answer,error,owner,json_extract(payload,'$.personalReplySpeed') FROM turns WHERE thread=?1 AND seq<?2 ORDER BY seq DESC LIMIT 31")?;
     let mut rows = stmt.query(params![thread, before])?;
     let mut turns = Vec::new();
     let mut older = false;
@@ -183,7 +183,7 @@ fn read(db: &Connection, thread: &str, before: i64) -> Result<Value> {
         let tid: String = r.get(1)?;
         let mut files=db.prepare("SELECT key,json_extract(value,'$.name'),json_extract(value,'$.seconds') FROM turns,json_each(turns.payload,'$.attachments') WHERE turns.id=?1")?;
         let attachments=files.query_map([&tid],|a|Ok(json!({"id":format!("{tid}:{}",a.get::<_,i64>(0)?),"name":a.get::<_,String>(1)?,"seconds":a.get::<_,Option<f64>>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        turns.push(json!({"seq":r.get::<_,i64>(0)?,"id":tid,"created":r.get::<_,i64>(2)?,"selection":{"model":r.get::<_,String>(3)?},"text":r.get::<_,String>(4)?,"material":r.get::<_,Option<String>>(5)?.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()?,"status":r.get::<_,String>(6)?,"answer":r.get::<_,String>(7)?,"error":r.get::<_,String>(8)?,"attachments":attachments,"attempt":r.get::<_,String>(9)?}));
+        turns.push(json!({"seq":r.get::<_,i64>(0)?,"id":tid,"created":r.get::<_,i64>(2)?,"selection":{"model":r.get::<_,String>(3)?,"speed":r.get::<_,Option<String>>(10)?},"text":r.get::<_,String>(4)?,"material":r.get::<_,Option<String>>(5)?.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()?,"status":r.get::<_,String>(6)?,"answer":r.get::<_,String>(7)?,"error":r.get::<_,String>(8)?,"attachments":attachments,"attempt":r.get::<_,String>(9)?}));
     }
     turns.reverse();
     result["before"] = if older {
@@ -528,6 +528,24 @@ fn dispatch(app: &AppHandle, a: Value) -> Result<Value> {
             }
             if tx.query_row("SELECT EXISTS(SELECT 1 FROM threads WHERE id=?1 AND archived=1) OR EXISTS(SELECT 1 FROM turns WHERE thread=?1 AND status='running')",[thread],|r|r.get::<_,bool>(0))?{return Err("会话已归档或已有回复正在生成。".into())}
             let mut payload = a["message"].clone();
+            // Existing turns above are acknowledged even for legacy outbox records.
+            if a["requireSelection"] == true
+                && (payload["selection"]["model"]
+                    .as_str()
+                    .is_none_or(|m| m.trim().is_empty())
+                    || payload["selection"]["speed"].is_null())
+            {
+                return Ok(
+                    json!({"delivery":"rejected","error":"旧记录缺少原模型或速度，请放回输入框后重新确认。"}),
+                );
+            }
+            let mut profile = profile.clone();
+            if let Some(model) = payload["selection"]["model"].as_str() {
+                profile.model = model.to_owned();
+                profile.speed = Some(serde_json::from_value(
+                    payload["selection"]["speed"].clone(),
+                )?);
+            }
             let title = field(&payload, "text")?
                 .trim()
                 .chars()

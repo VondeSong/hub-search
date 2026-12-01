@@ -90,7 +90,7 @@ html[data-runtime-platform="android"] .flashcards-workspace.flashcards-android .
 .mobile-flashcard-study-intro { margin-top: 9px; }
 .mobile-flashcard-face-label { margin: 28px 0 10px; }
 html[data-runtime-platform="android"] .flashcards-workspace.flashcards-android .flashcards-review-card { display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 22px; min-height: 300px; box-sizing: border-box; overflow: visible; padding: 29px 24px; border: 0; border-radius: 24px; background: var(--mobile-fill); box-shadow: none; }
-html[data-runtime-platform="android"] .flashcards-workspace.flashcards-android .flashcards-review-card > small { align-self: flex-start; width: auto; margin: 0; padding: 4px 8px; border-radius: 7px; background: var(--mobile-selected); color: var(--mobile-accent); font-size: 12px; line-height: 1.4; }
+html[data-runtime-platform="android"] .flashcards-workspace.flashcards-android .flashcards-review-card > small { align-self: flex-start; width: auto; margin: 0; padding: 4px 8px; border-radius: 7px; background: var(--mobile-selected); color: var(--mobile-accent); font-size: 12px; line-height: 1.55; }
 html[data-runtime-platform="android"] .flashcards-workspace.flashcards-android .flashcards-review-card > small::before { display: none; }
 html[data-runtime-platform="android"] .flashcards-workspace.flashcards-android .flashcards-review-card h2,
 html[data-runtime-platform="android"] .flashcards-workspace.flashcards-android .flashcards-answer > p { margin: 0; font-size: 21px; line-height: 1.7; letter-spacing: -.01em; font-weight: 400; color: var(--mobile-ink); overflow-wrap: anywhere; }

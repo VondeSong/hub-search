@@ -88,6 +88,33 @@ describe("review continuity", () => {
     expect(s.getSnapshot().queue.map(c => c.id)).toEqual(["1", "2"]);
     expect(s.getSnapshot().lastRated).toBeNull();
   });
+  it("can undo the final grade once after a reload, reopening the saved answer", async () => {
+    const source = createFlashcardReviewSession();
+    source.start([card("1")], "今日");
+    source.patch({ answerVisible: true, typedResponse: "原作答" });
+    await source.rate(3, async () => ({ reviewId: "saved" }));
+    let value: string | null = null;
+    const storage = {getItem: () => value, setItem: (_key: string, saved: string) => { value = saved; }, removeItem: () => { value = null; }};
+    saveFlashcardReviewSession(storage, source.storedSnapshot());
+    const recovered = createFlashcardReviewSession();
+    recovered.restoreStored(loadFlashcardReviewSession(storage)!, []);
+    const submit = vi.fn(async () => card("1"));
+    await Promise.all([recovered.undo(submit, true), recovered.undo(submit, true)]);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(recovered.getSnapshot()).toMatchObject({ reviewing: true, answerVisible: true, typedResponse: "原作答", queue: [card("1")], lastRated: null });
+    expect(await recovered.undo(submit, true)).toBe(false);
+  });
+  it("keeps a transient undo retryable and drops an expired native review ID", async () => {
+    const session = createFlashcardReviewSession();
+    session.start([card("1")], "复习");
+    session.patch({ answerVisible: true });
+    await session.rate(3, async () => ({ reviewId: "old" }));
+    await session.undo(async () => { throw Error("database busy"); }, true);
+    expect(session.storedSnapshot()?.lastRated?.reviewId).toBe("old");
+    await session.undo(async () => { throw Error("只能撤销这张卡片最近一次保存的评分"); }, true);
+    expect(session.storedSnapshot()).toBeNull();
+    expect(session.getSnapshot().queue).toEqual([]);
+  });
   it("persists and restores a paused round without storing full card content", () => {
     const values = new Map<string, string>();
     const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) };
@@ -114,5 +141,20 @@ describe("review continuity", () => {
     const s = createFlashcardReviewSession(); s.start([card("1"), card("2")], "复习"); s.pause();
     await s.resume(async () => [{ ...card("1"), status: "suspended" }, card("2")]);
     expect(s.getSnapshot().queue.map(item => item.id)).toEqual(["2"]);
+  });
+  it("persists and restores deck scope for focused review isolation", () => {
+    const values = new Map<string, string>();
+    const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) };
+    const source = createFlashcardReviewSession(() => 99);
+    source.start([{ ...card("1"), deckId: "deck-a" }], "牌组 A", { deckId: "deck-a", includeSubdecks: true });
+    saveFlashcardReviewSession(storage, source.storedSnapshot());
+    const stored = loadFlashcardReviewSession(storage)!;
+    expect(stored.deckId).toBe("deck-a");
+    expect(stored.includeSubdecks).toBe(true);
+    const restored = createFlashcardReviewSession();
+    restored.restoreStored(stored, [{ ...card("1"), deckId: "deck-a" }]);
+    expect(restored.getSnapshot()).toMatchObject({ deckId: "deck-a", includeSubdecks: true, label: "牌组 A" });
+    restored.discard();
+    expect(restored.getSnapshot()).toMatchObject({ deckId: null, includeSubdecks: false, queue: [] });
   });
 });

@@ -12,8 +12,10 @@ export const personalCall = <T,>(op: string, fields: Record<string, unknown> = {
   invoke<T>("cloud_agents", { action: { op: "personal", request: { ...fields, op } } });
 export const providerLabel = (value?: string) => value === "openai" ? "OpenAI" : "DeepSeek";
 
-export function PersonalModelSettings({ connection, onSaved, onCancel }: {
+export function PersonalModelSettings({ connection, onSaved, onCancel, openModel = false, onStage }: {
   connection?: PersonalConnection | null;
+  openModel?: boolean;
+  onStage?: (model: boolean) => void;
   onSaved: (connection: PersonalConnection) => void;
   onCancel: () => void;
 }) {
@@ -21,6 +23,7 @@ export function PersonalModelSettings({ connection, onSaved, onCancel }: {
   const [profiles, setProfiles] = useState<Partial<Record<PersonalProvider, SavedModel>>>(
     connection ? { [connection.provider]: connection } : {},
   );
+  const [visible, setVisible] = useState(false);
   const [key, setKey] = useState("");
   const [models, setModels] = useState<ModelOption[]>();
   const [modelId, setModelId] = useState("");
@@ -37,7 +40,7 @@ export function PersonalModelSettings({ connection, onSaved, onCancel }: {
   const verified = Boolean(selected);
   const saved = profiles[provider];
   const speedHint = provider === "openai"
-    ? speed === "fast" ? "使用 OpenAI Fast，费用高于标准速度。" : "使用 OpenAI 标准费率。"
+    ? speed === "fast" ? "请求 OpenAI Fast，费用高于标准速度。可用性取决于项目的服务层级权限。" : "使用 OpenAI 标准费率。"
     : speed === "fast" ? "关闭 DeepSeek 思考，以更快获得回复。" : "沿用 DeepSeek 模型的默认思考模式。";
   const query = filter.trim().toLowerCase();
   const visibleModels = models?.filter(model => `${model.name} ${model.id}`.toLowerCase().includes(query));
@@ -50,9 +53,24 @@ export function PersonalModelSettings({ connection, onSaved, onCancel }: {
     return () => { mounted.current = false; };
   }, []);
 
+  useEffect(() => { onStage?.(verified); }, [verified, onStage]);
+  useEffect(() => {
+    if (!openModel || !connection) return;
+    let live = true;
+    setBusy(true);
+    void personalCall<ModelOption[]>("models", {provider: connection.provider, key: ""}).then(list => {
+      if (!live) return;
+      const current = list.find(item => item.id === connection.model) ?? list[0];
+      if (!current) return;
+      setModels(list); setModelId(current.id);
+      setSpeed(current.fast && current.id === connection.model ? connection.speed ?? "standard" : "standard");
+    }).catch(e => { if (live) setError(String(e)); }).finally(() => { if (live) setBusy(false); });
+    return () => { live = false; };
+  }, [openModel, connection]);
   function chooseProvider(next: PersonalProvider) {
     if (next === provider) return;
     setProvider(next);
+    setVisible(false);
     setKey("");
     setError("");
   }
@@ -86,7 +104,7 @@ export function PersonalModelSettings({ connection, onSaved, onCancel }: {
       if (!mounted.current) return;
       setKey("");
       window.dispatchEvent(new Event("hub:personal-model-changed"));
-      onSaved(value);
+      await onSaved(value);
     } catch (e) {
       if (mounted.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -152,13 +170,14 @@ export function PersonalModelSettings({ connection, onSaved, onCancel }: {
               aria-pressed={provider === value} onClick={() => chooseProvider(value)}>{providerLabel(value)}</button>)}
           </div>
         </div>
-        <label className="personal-model-row personal-model-key">
-          <span className="personal-model-label">API 密钥</span>
-          <input type="password" value={key} disabled={busy} required={!saved} maxLength={2048}
+        <div className="personal-model-row personal-model-key">
+          <label htmlFor={keyHint + "-input"} className="personal-model-label">API 密钥</label>
+          <input id={keyHint + "-input"} type={visible ? "text" : "password"} value={key} disabled={busy} required={!saved} maxLength={2048}
             onChange={event => { setKey(event.target.value); setError(""); }} autoComplete="off"
             autoCapitalize="none" spellCheck={false} aria-describedby={keyHint}
             placeholder={saved ? "已保存，留空沿用" : "粘贴密钥"} />
-        </label>
+          <button type="button" disabled={busy} aria-label={visible ? "隐藏密钥" : "显示密钥"} aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? "隐藏" : "显示"}</button>
+        </div>
       </div>
       <p className="personal-model-note" id={keyHint}>验证后显示可用模型。密钥保存在本机。</p>
     </>}

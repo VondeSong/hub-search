@@ -149,11 +149,17 @@ it.each([
   await act(async () => button(editor!, "取消").click());
   expect(container.querySelector('[aria-label="编辑闪卡"]')).toBeNull();
   expect(container.querySelector(".flashcards-main")?.hasAttribute("inert")).toBe(false);
-  if (android) await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="返回牌库"]')!.click());
+  if (android) {
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="返回牌库"]')!.click());
+    await vi.waitFor(() => expect(container.querySelector(".mobile-page-library .mobile-flashcard-tabs")).not.toBeNull());
+  }
   const todayNavigation = android ? container.querySelector<HTMLElement>(".mobile-flashcard-tabs")! : container;
   await act(async () => button(todayNavigation, "今日").click());
   await settle();
   if (android) {
+    expect(container.querySelector(".mobile-flashcard-today")).not.toBeNull();
+    await act(async () => button(container, "开始复习").click());
+    await settle();
     expect(container.querySelector(".mobile-page-review .flashcards-review-card h2")?.textContent).toBe(dueCard.question);
     expect(container.querySelector(".flashcards-review-card.revealed")).toBeNull();
     expect(invokeMock.mock.calls.some(([command]) => command === "review_flashcard")).toBe(false);

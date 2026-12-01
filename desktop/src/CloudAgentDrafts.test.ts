@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import { readRetiredDrafts } from "./RetiredAgentDrafts";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, expect, it } from "vitest";
 import { composerDraftKey, flushComposerDrafts, loadComposerDrafts, saveComposerDraft, type ComposerDraft } from "./CloudAgentDrafts";
@@ -100,4 +101,27 @@ it("reports an unreadable draft without deleting it or a historical outbox", asy
   await expect(loadComposerDrafts("device")).rejects.toThrow("原数据已保留");
   expect(await outbox("device")).toEqual(turn("first"));
   await expect(loadComposerDrafts("device")).rejects.toThrow();
+});
+
+it("reads surviving retired gateway drafts without exposing personal drafts or consuming the outbox", async () => {
+  const binding = "a".repeat(64);
+  await saveComposerDraft(binding, "new", draft("旧草稿"));
+  await saveComposerDraft("personal-api-v1-openai", "new", draft("个人草稿"));
+  await outbox(binding, turn("original"));
+  const items = await readRetiredDrafts();
+  expect(items.map(item => item.text).sort()).toEqual(["已点击发送的问题", "旧草稿"].sort());
+  expect(await outbox(binding)).toEqual(turn("original"));
+});
+
+it("claims an unconfigured draft once even when the WebView reopened after native setup", async () => {
+  const initial = {...draft("第一行\n第二行"), attachments:[{name:"photo.png",mime:"image/png",data:"YQ=="}]};
+  await saveComposerDraft("unconfigured","new",initial);
+  expect((await loadComposerDrafts("personal-api-v1-deepseek")).get("new")).toEqual(initial);
+  expect((await loadComposerDrafts("unconfigured")).size).toBe(0);
+  expect((await loadComposerDrafts("personal-api-v1-openai")).size).toBe(0);
+  expect(await outbox("personal-api-v1-deepseek")).toBeUndefined();
+});
+it("keeps a deliberately cleared transferred draft independent of the other provider", async () => {
+  await saveComposerDraft("personal-api-v1-openai","new",{...draft(""),keepsEmptyText:true});
+  expect((await loadComposerDrafts("personal-api-v1-openai")).get("new")?.text).toBe("");
 });

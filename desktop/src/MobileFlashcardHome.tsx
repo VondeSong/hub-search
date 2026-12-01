@@ -1,8 +1,8 @@
-import { ChevronRight, Cloud, FolderOpen, Layers3 } from "lucide-react";
+import { ChevronRight, CircleCheck, Cloud, FolderOpen, Layers3 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { FlashcardDeckSummary } from "./FlashcardTypes";
 
-export type MobileFlashcardTab = "review" | "library" | "inbox";
+export type MobileFlashcardTab = "review" | "library" | "inbox" | "stats";
 
 export function MobileFlashcardIntro({ active, inboxCount, dueCount, deckCount, onSelect }: {
   active: MobileFlashcardTab; inboxCount: number; dueCount?:number; deckCount?:number; onSelect: (tab: MobileFlashcardTab) => void;
@@ -10,24 +10,25 @@ export function MobileFlashcardIntro({ active, inboxCount, dueCount, deckCount, 
   return <header className="mobile-flashcard-intro">
     <h1>复习</h1><p>翻卡评分，也能回到牌库与收件箱。</p>
     <nav className="mobile-flashcard-tabs" aria-label="闪卡导航">
-      {([["review", `今日复习${dueCount==null?"":` (${dueCount})`}`], ["library", `牌库${deckCount==null?"":` (${deckCount})`}`], ["inbox", `AI 收件箱 (${inboxCount})`]] as const).map(([key, label]) =>
-        <button type="button" key={key} aria-label={key==="library"?"牌库":key==="inbox"?"AI 收件箱":"今日复习"} aria-pressed={active === key} onClick={() => onSelect(key)}>{label}</button>)}
+      {([["review", `今日复习${dueCount==null?"":` (${dueCount})`}`], ["library", `牌库${deckCount==null?"":` (${deckCount})`}`], ["stats", "数据"]] as const).map(([key, label]) =>
+        <button type="button" key={key} aria-label={key==="library"?"牌库":key==="stats"?"数据":"今日复习"} aria-pressed={active === key} onClick={() => onSelect(key)}>{label}</button>)}
     </nav>
+    {(active === "stats" || (active === "review" && inboxCount > 0)) && <button className="study-inbox" onClick={() => onSelect("inbox")}>{inboxCount} 张 AI 候选卡待确认 <span>去审核 ›</span></button>}
   </header>;
 }
 
-export function MobileFlashcardDecks({ title, decks, onOpen, today = false, continuing = false }: {
+export function MobileFlashcardDecks({ title, decks, onOpen, onStart, today = false, continuing = false, currentDeckId }: {
   title: string; decks: FlashcardDeckSummary[]; today?: boolean; continuing?: boolean;
-  onOpen: (deck: FlashcardDeckSummary) => void;
+  onOpen: (deck: FlashcardDeckSummary) => void; onStart?: (deck: FlashcardDeckSummary) => void; currentDeckId?: string | null;
 }) {
   return <section className="mobile-flashcard-section">
     <h2>{title}</h2><div className="mobile-flashcard-group">
-      {decks.map(deck => <button type="button" className="mobile-flashcard-row" key={deck.id} onClick={() => onOpen(deck)}
+      {decks.map(deck => <div className="study-deck-row" key={deck.id}><button type="button" className="mobile-flashcard-row" key={deck.id} onClick={() => onOpen(deck)}
         title={today && continuing ? "继续当前一轮，不替换已有进度" : undefined}>
         <span className="mobile-flashcard-tile"><Layers3 size={18} aria-hidden="true" /></span>
         <span><strong>{deck.name}</strong><small>{!today && `${deck.cardCount} 张 · `}{deck.dueCount} 张待复习{today && continuing ? " · 继续当前一轮" : ""}</small></span>
         <ChevronRight size={17} aria-hidden="true" />
-      </button>)}
+      </button>{onStart && <button className="study-deck-start" onClick={() => onStart(deck)}>{currentDeckId === deck.id ? "继续" : "开始"}</button>}</div>)}
       {!decks.length && <p className="mobile-flashcard-empty">{today ? "暂无到期牌组，可以到牌库浏览。" : "暂无牌组。"}</p>}
     </div>{today && <p className="mobile-flashcard-inbox-note">牌组数量包含等待安排的新卡，今日计划另受每日新卡额度限制。</p>}
   </section>;
@@ -50,12 +51,15 @@ export function MobileFlashcardManagement({ onBackup, onSync, children }: {
   </section>;
 }
 
-export function MobileFlashcardToday({ count, roundTotal, roundRemaining, label, disabled, onStart }: {
-  count: number; roundTotal: number; roundRemaining: number; label: string; disabled: boolean; onStart: () => void;
+export function MobileFlashcardToday({ count, roundTotal, roundRemaining, label, disabled, onStart, tools, preview, stats, emptyTitle, summary }: {
+  count: number; roundTotal: number; roundRemaining: number; label: string; disabled: boolean; onStart: () => void; tools?: ReactNode; preview?: ReactNode; stats?: ReactNode; emptyTitle?: string; summary?: string;
 }) {
   return <section className="mobile-flashcard-today" aria-label="今日复习进度">
-    <div><h2>{count} 张待复习</h2><p>{roundTotal > 0 ? `本轮已完成 ${roundRemaining ? Math.max(0, roundTotal - roundRemaining) : 0} / ${roundTotal} 张` : "按自己的节奏开始一轮复习"}</p></div>
-    <button type="button" className="mobile-flashcard-primary" disabled={disabled} onClick={onStart}><Layers3 size={16} aria-hidden="true" />{label}</button>
-    {roundRemaining > 0 && <small>还剩 {roundRemaining} 张，进度已保存在本机。</small>}
+    <header><small>{new Intl.DateTimeFormat("zh-CN", {month:"long",day:"numeric",weekday:"long"}).format(new Date())}</small>{roundRemaining > 0 && <small className="study-paused">已暂停</small>}{tools}</header>
+    <div>{!roundRemaining && !count && emptyTitle && !emptyTitle.includes("核对") && <CircleCheck className="study-empty-check" size={40}/>}<h2>{!count && !roundRemaining && emptyTitle ? emptyTitle : <><strong>{count}</strong> 张待复习</>}</h2>
+      <p>{roundRemaining ? `本轮已完成 ${Math.max(0,roundTotal-roundRemaining)} / ${roundTotal} 张 · 还剩 ${roundRemaining} 张` : summary || "按自己的节奏开始一轮复习"}</p></div>
+    {roundRemaining > 0 && <progress max={roundTotal} value={roundTotal-roundRemaining}/>}
+    <div className="study-today-actions"><button type="button" className="mobile-flashcard-primary" disabled={disabled} onClick={onStart}>{label}</button>{preview}</div>
+    {stats}
   </section>;
 }

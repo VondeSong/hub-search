@@ -1,5 +1,4 @@
 import { checkpointPreviewEdits, startPreviewSync } from "./PreviewEditSync";
-import { clearRetiredGatewayStorage } from "./RetiredGatewayStorage";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -46,7 +45,7 @@ function PersonalDataStatus() {
   if (!status.error && !status.pending && !exitError) return null;
   const failed = Boolean(status.error || exitError);
   return <div role={failed ? "alert" : "status"} aria-live={failed ? "assertive" : "polite"}
-    style={{ position: "fixed", left: "50%", bottom: 16, transform: "translateX(-50%)", zIndex: 10000, maxWidth: "min(680px, 90vw)", padding: "10px 16px", borderRadius: 10, background: "var(--surface, #fff)", color: "var(--text, #242424)", border: "1px solid var(--border, #d7d7d7)", boxShadow: "0 4px 24px #0002", fontSize: 13 }}>
+    style={{ pointerEvents: failed ? "auto" : "none", position: "fixed", left: "50%", bottom: 16, transform: "translateX(-50%)", zIndex: 10000, maxWidth: "min(680px, 90vw)", padding: "10px 16px", borderRadius: 10, background: "var(--surface, #fff)", color: "var(--text, #242424)", border: "1px solid var(--border, #d7d7d7)", boxShadow: "0 4px 24px #0002", fontSize: 13 }}>
     {failed ? (exitError || `个人数据尚未保存：${status.error}。请保留应用并重试。`) : "正在保存个人数据…"}
     {failed && <button type="button" disabled={retrying} style={{ marginLeft: 12 }} onClick={() => {
       setRetrying(true);
@@ -84,10 +83,6 @@ async function start() {
       if (pending.requestId) { exitRequestId = pending.requestId; void finishRequestedExit(); }
     }
     await initializeUserProfileStorage();
-    if (!quickAssistant && "__TAURI_INTERNALS__" in window) {
-      try { clearRetiredGatewayStorage(); }
-      catch { console.warn("旧网关的浏览器缓存清理将在下次启动时重试。"); }
-    }
     if (!quickAssistant) startPreviewSync();
     renderApplication();
   } catch (error) {

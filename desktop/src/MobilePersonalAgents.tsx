@@ -2,6 +2,6 @@ import { useState, type ComponentProps } from "react";
 import CloudAgents from "./CloudAgents";
 
 export default function MobilePersonalAgents(props: ComponentProps<typeof CloudAgents>) {
-  const [revision, setRevision] = useState(0);
-  return <CloudAgents {...props} key={revision} onPersonalSaved={() => setRevision(value => value + 1)} />;
+  const [saved, setSaved] = useState({ revision: 0, incomingDraft: "" });
+  return <CloudAgents {...props} key={saved.revision} incomingDraft={saved.incomingDraft} onPersonalSaved={incomingDraft => setSaved(value => ({ revision: value.revision + 1, incomingDraft: incomingDraft ?? "" }))} />;
 }

@@ -6,16 +6,16 @@ import { StudyProgress } from "./StudyProgress";
 import { studyStreak, studyTimeline } from "./StudyChartData";
 import "./FlashcardToday.css";
 
-export function FlashcardTodayProgress({ stats, dailyNewLimit, onOpenStats, mobile = false }: {
+export function FlashcardTodayProgress({ stats, dailyNewLimit, onOpenStats, mobile = false, separateForecast = false }: {
   stats: FlashcardDashboardStats;
   dailyNewLimit: number;
   onOpenStats: () => void;
   mobile?: boolean;
+  separateForecast?: boolean;
 }) {
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const timeline = studyTimeline(stats.dailyActivity, 7, stats.studyDay ? new Date(`${stats.studyDay}T12:00:00`) : new Date());
   const limit = effectiveNewLimit(dailyNewLimit, stats.extraNewAllowance);
-  const future = futureStudyDays(stats);
   const total = timeline.reduce((sum, day) => sum + day.count, 0);
   const activeDays = timeline.filter(day => day.count > 0).length;
   const maximum = Math.max(1, ...timeline.map(day => day.count));
@@ -55,9 +55,14 @@ export function FlashcardTodayProgress({ stats, dailyNewLimit, onOpenStats, mobi
       </ol>
       {mobile && selectedDay && <p className="flashcard-study-detail" role="status">{selectedDay} · {timeline.find(day => day.date === selectedDay)?.count ?? 0} 次复习</p>}
     </section>
-    {mobile && <section className="flashcard-today-rhythm flashcard-study-forecast" aria-label="未来七天已学卡到期">
+    {mobile && !separateForecast && <MobileStudyForecast stats={stats}/>}
+  </section>;
+}
+
+export function MobileStudyForecast({stats}: {stats: FlashcardDashboardStats}) {
+  const future = futureStudyDays(stats);
+  return <section className="flashcard-today-rhythm flashcard-study-forecast" aria-label="未来七天已学卡到期">
       <header><div><h2>接下来 7 天</h2><p>只汇总已学卡片当前已安排的到期，不预测未学新卡。</p></div></header>
       {future.length ? <ol>{future.map((day,index) => <li key={day.date}><strong>{day.count}</strong><span>{index === 0 ? "今日稍后" : day.date.slice(5).replace("-", "/")}</span></li>)}</ol> : <p>正在等待原生到期统计，暂不显示预测。</p>}
-    </section>}
-  </section>;
+    </section>;
 }

@@ -29,6 +29,7 @@ function RuleFields({rule,setRule,decks}:{rule:Rule;setRule:(r:Rule)=>void;decks
 }
 
 export function FlashcardQuality({target,decks,onClose,onSaved,onOpenCard,onChanged}:{target?:QualityTarget;decks:FlashcardDeckSummary[];onClose:()=>void;onSaved:(action:string,target:QualityTarget)=>void;onOpenCard:(id:string)=>void;onChanged:(id?:string)=>Promise<void>}) {
+  const mobileReview = Boolean(target) && document.documentElement.dataset.runtimePlatform === "android";
   const dialog=useRef<HTMLDialogElement>(null);
   const [data,setData]=useState<State>({records:[],document:"",revision:""});
   const [tab,setTab]=useState<"feedback"|"rules"|"document"|"ai"|"history">("feedback");
@@ -57,15 +58,17 @@ export function FlashcardQuality({target,decks,onClose,onSaved,onOpenCard,onChan
   const rules=data.records.filter(r=>r.kind==="rule") as Rule[];
   const feedback=(data.records.filter(r=>r.kind==="feedback") as Feedback[]).sort((a,b)=>b.updatedAt-a.updatedAt);
   return <dialog ref={dialog} className="flashcard-quality" aria-labelledby="quality-title" onCancel={e=>{e.preventDefault();close();}} onKeyDown={e=>e.stopPropagation()}>
-    <header><div><h2 id="quality-title"><MessageSquare size={20}/>{target?"反馈这张卡片":"质量与制卡偏好"}</h2><p>{target?"记录卡片问题或优点，不会改变你的复习评分":"保存个人标准，让下次制卡参考你的反馈"}</p></div><button onClick={close} disabled={busy} aria-label="关闭质量反馈"><X size={20}/></button></header>
+    <header><div><h2 id="quality-title"><MessageSquare size={20}/>{target?"反馈这张卡片":"质量与制卡偏好"}</h2><p>{target?"记录卡片问题或优点，不会改变你的复习评分":"保存个人标准，让下次制卡参考你的反馈"}</p></div><button onClick={close} disabled={busy} aria-label="关闭质量反馈">{mobileReview ? "关闭" : <X size={20}/>}</button></header>
     {error&&<p className="quality-error" role="alert">{error}</p>}{notice&&<p className="quality-notice" role="status">{notice}</p>}{!target&&<div className="quality-toolbar"><p className="quality-notice" role="status">{syncBusy||data.sync?.running ? "正在同步…" : data.sync ? !data.sync.enabled ? "记录保存在本机；开启闪卡云同步后可同步到其他设备" : data.sync.error ? "同步失败，记录已保存在本机；请检查网络或云同步设置后重试" : data.sync.pending ? "有本机更改等待同步" : data.sync.lastSuccess ? "已同步至云端，其他设备将在同步后收到" : "记录已保存在本机，尚未完成云同步" : syncState}{!!data.sync?.lastSuccess&&<small> · 上次成功：{new Date(data.sync.lastSuccess*1000).toLocaleString()}</small>}</p>{data.sync?.enabled&&<button disabled={syncBusy||data.sync.running} onClick={()=>void syncQuality()}>立即同步</button>}</div>}
     {target?<>
       <blockquote className="quality-card-title">{target.card.question}</blockquote>
       <label>反馈类型<select value={reason} onChange={e=>setReason(e.target.value)}>{Object.entries(REASONS).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
-      <label>我的反馈<textarea autoFocus rows={4} value={comment} maxLength={4000} onChange={e=>setComment(e.target.value)} placeholder="例如：这段配置随环境变化，应该学习背后的原理，不必背具体值。"/></label>
-      {reason!=="positive"&&<label className="quality-check"><input type="checkbox" checked={exclude} onChange={e=>setExclude(e.target.checked)}/>避免再次生成这个记忆目标（可在反馈记录中取消）</label>}
-      <label className="quality-check"><input type="checkbox" checked={makeRule} onChange={e=>setMakeRule(e.target.checked)}/>将这条反馈用于以后制卡</label>
-      {makeRule&&<RuleFields rule={rule} setRule={setRule} decks={decks}/>}
+      <label>我的反馈<textarea autoFocus rows={mobileReview ? 3 : 4} value={comment} maxLength={4000} onChange={e=>setComment(e.target.value)} placeholder="例如：这段配置随环境变化，应该学习背后的原理，不必背具体值。"/></label>
+      {reason!=="positive"&&<label className="quality-check"><input type="checkbox" checked={exclude} onChange={e=>setExclude(e.target.checked)}/>避免再次生成这个记忆目标{!mobileReview && "（可在反馈记录中取消）"}</label>}
+      {mobileReview ? <details className="study-feedback-rule" open={makeRule} onToggle={e=>setMakeRule(e.currentTarget.open)}>
+        <summary>同时记录制卡规则</summary>{makeRule && <RuleFields rule={rule} setRule={setRule} decks={decks}/>}
+      </details> : <label className="quality-check"><input type="checkbox" checked={makeRule} onChange={e=>setMakeRule(e.target.checked)}/>将这条反馈用于以后制卡</label>}
+      {!mobileReview && makeRule&&<RuleFields rule={rule} setRule={setRule} decks={decks}/>}
       <footer><button disabled={busy} onClick={()=>submit("record")}>记录并继续</button>{!target.draft&&<><button disabled={busy} onClick={()=>submit("pause")}>记录并暂停此卡</button><button disabled={busy} onClick={()=>submit("edit")}><Pencil size={14}/>记录后编辑</button></>}</footer>
     </>:<>
       <nav className="quality-tabs">{([['feedback',`反馈记录 ${feedback.length}`],['rules',`制卡规则 ${rules.filter(r=>r.enabled).length}`],['ai','AI 改进'],['history','修改历史'],['document','质量文档']] as const).map(([id,label])=><button key={id} aria-pressed={tab===id} onClick={()=>{if(editing&&!window.confirm("放弃未保存的规则？"))return;setEditing(false);setTab(id);}}>{label}</button>)}</nav>

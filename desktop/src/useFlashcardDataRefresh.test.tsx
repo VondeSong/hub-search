@@ -7,6 +7,27 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: listenMock }));
 import { useFlashcardDataRefresh } from "./useFlashcardDataRefresh";
 
 function Consumer({ refresh }: { refresh: () => Promise<unknown> }) { useFlashcardDataRefresh(refresh); return null; }
+it("reads the navigation badge once when it takes over from the review workspace", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  function Badge({ enabled }: { enabled: boolean }) {
+    useFlashcardDataRefresh(refresh, refresh, 0, enabled);
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(<Badge enabled={false} />));
+    expect(refresh).not.toHaveBeenCalled();
+    await act(async () => root.render(<Badge enabled />));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(<Badge enabled={false} />));
+    await act(async () => { window.dispatchEvent(new Event("hub:cloud-data-changed")); });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+  }
+});
 afterEach(() => { delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
 describe("committed flashcard sync updates", () => {
   it("coalesces overlapping events and reads the latest data after the in-flight refresh", async () => {

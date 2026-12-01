@@ -2,9 +2,9 @@ import type { Flashcard } from "./FlashcardTypes";
 
 const CLOZE_PATTERN = /\{\{(?:c\d+::)?([^{}]*?)(?:::[^{}]*?)?\}\}/gi;
 
-export function flashcardFrontPreview(card: Pick<Flashcard, "cardType" | "question">): string {
+export function flashcardFrontPreview(card: Pick<Flashcard, "cardType" | "question">, revealed = false): string {
   if (card.cardType !== "cloze") return card.question;
-  return card.question.replace(CLOZE_PATTERN, "_____");
+  return card.question.replace(CLOZE_PATTERN, revealed ? "$1" : "_____");
 }
 
 export function flashcardGridHint(card: Pick<Flashcard, "cardType" | "cardData">): string {

@@ -1,3 +1,5 @@
+import { useStudyDayRefresh } from "./useStudyDayRefresh";
+import { retryableFlashcardMedia } from "./RetryableFlashcardMedia";
 import { MobileFlashcardIntro, MobileFlashcardToday, MobileFlashcardDecks, MobileFlashcardManagement, type MobileFlashcardTab } from "./MobileFlashcardHome";
 import "./MobileFlashcardPrototype.css";
 import { USER_PROFILE_PREPARE_FLUSH_EVENT, userProfileStorage } from "./UserProfileStorage";
@@ -17,6 +19,7 @@ import {
   BookOpenCheck,
   BookPlus,
   BrainCircuit,
+  CircleCheck,
   Check,
   ChevronDown,
   ChevronRight,
@@ -102,7 +105,6 @@ import {
   type FlashcardStage,
   type FlashcardSort as CardSort,
 } from "./FlashcardWorkspacePresentation";
-import { FlashcardAttachment } from "./FlashcardAttachment";
 import { openCloudSyncSettings } from "./CloudSyncEvents";
 import { useVisiblePolling } from "./useVisiblePolling";
 import { loadFlashcardsByIds } from "./FlashcardQueries";
@@ -120,17 +122,19 @@ import { isEditorSaveShortcut } from "./EditorShortcuts";
 import { editorSaveErrorDetail } from "./EditorSaveStatus";
 import { validateFlashcardEditor, type FlashcardEditorValidationIssue } from "./FlashcardEditorValidation";
 import "./FlashcardsWorkspace.css";
-import { FlashcardTodayProgress } from "./FlashcardTodayProgress";
+import { FlashcardTodayProgress, MobileStudyForecast } from "./FlashcardTodayProgress";
 import { effectiveNewLimit, estimatedStudyMinutes, nextStudyDue } from "./FlashcardStudyExperience";
-import { MobileFlashcardPreview } from "./MobileFlashcardPreview";
+import { MobileFlashcardPreview, type StudyFaceRenderer } from "./MobileFlashcardPreview";
 import "./FlashcardMobileExperience.css";
 import "./MobileFlashcardPrototype.css";
+
+const FlashcardAttachment = retryableFlashcardMedia("FlashcardAttachment", "附件", () => import("./FlashcardAttachment"));
 
 const FlashcardInbox = lazy(() => import("./FlashcardInbox").then(module => ({ default: module.FlashcardInbox })));
 const StudyDashboard = lazy(() => import("./StudyDashboard").then(module => ({ default: module.StudyDashboard })));
 const FlashcardQuality = lazy(() => import("./FlashcardQuality").then(module => ({ default: module.FlashcardQuality })));
 const FlashcardBackup = lazy(() => import("./FlashcardBackup").then(module => ({ default: module.FlashcardBackup })));
-const ImageOcclusionCanvas = lazy(() => import("./ImageOcclusionCanvas").then(module => ({ default: module.ImageOcclusionCanvas })));
+const ImageOcclusionCanvas = retryableFlashcardMedia("ImageOcclusionCanvas", "遮挡图", () => import("./ImageOcclusionCanvas"));
 
 export type FlashcardLibrarySnapshot = {
   decks: FlashcardDeckSummary[];
@@ -144,7 +148,7 @@ type Props = {
   initialCardId?: string;
   onSearchTargetHandled?: () => void;
   onClose: () => void;
-  onDueCountChange?: (count: number) => void;
+  onDueCountChange?: (count: number, stats?: Pick<FlashcardDashboardStats, "studyDay" | "nextDueAt">) => void;
   desktopSidebarVisible?: boolean;
   onToggleDesktopSidebar?: () => void;
   sourceOpenMode?: "bridge" | "web" | "client";
@@ -244,7 +248,8 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
   const [drafts, setDrafts] = useState<FlashcardDraft[]>([]);
   const draftRefreshRevisionRef = useRef(0);
   const { queue: reviewQueue, total: reviewSessionTotal, reviewing, answerVisible, busy: reviewingCard,
-    selectedChoice, typedResponse, orderingResponse, label: reviewLabel, error: reviewError, lastRated, session: reviewSession } = useFlashcardReviewSession();
+    selectedChoice, typedResponse, orderingResponse, label: reviewLabel, error: reviewError, lastRated,
+    deckId: reviewSessionDeckId, includeSubdecks: reviewSessionIncludeSubdecks, session: reviewSession } = useFlashcardReviewSession();
   const [reviewRecoveryChecked, setReviewRecoveryChecked] = useState(false);
   const setReviewing = (value: boolean) => { if (!value) reviewSession.pause(); };
   const setAnswerVisible = (value: boolean) => reviewSession.patch({ answerVisible: value });
@@ -380,6 +385,17 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
   const [newDeckFolderName, setNewDeckFolderName] = useState("");
   const [deckTreeContextMenu, setDeckTreeContextMenu] = useState<DeckTreeContextTarget | null>(null);
   const matchingDeckIds = useMemo(() => deckHierarchy.matching(mobileDeckSearch), [deckHierarchy,mobileDeckSearch]);
+  const mobileLibraryDecks = useMemo(() => {
+    const query = mobileDeckSearch.trim().toLocaleLowerCase();
+    if (!query) return decks;
+    const ids = new Set<string>();
+    for (const deck of decks) {
+      if (deck.name.toLocaleLowerCase().includes(query)) {
+        for (const id of deckHierarchy.descendants(deck.id)) ids.add(id);
+      }
+    }
+    return decks.filter(deck => ids.has(deck.id));
+  }, [mobileDeckSearch, decks, deckHierarchy]);
   const blockedParentIds = useMemo(() => deckTreeContextMenu?.kind === "deck" ? deckHierarchy.descendants(deckTreeContextMenu.id) : new Set<string>(), [deckHierarchy,deckTreeContextMenu]);
   const [deckTreeRename, setDeckTreeRename] = useState<{ kind: "deck" | "folder"; id: string; value: string } | null>(null);
   const [backupOpen, setBackupOpen] = useState(false);
@@ -551,21 +567,7 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
     return settings;
   }, []);
 
-  useEffect(() => {
-    if (!isAndroid) return;
-    let reading = false;
-    const refresh = async () => {
-      if (document.visibilityState === "hidden" || reading) return;
-      reading = true;
-      try { await Promise.all([refreshDashboard(), refreshStudySettings()]); }
-      catch { /* Keep existing content; explicit actions report failures. */ }
-      finally { reading = false; }
-    };
-    const timer = window.setInterval(() => void refresh(), 60_000);
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
-  }, [isAndroid, refreshDashboard, refreshStudySettings]);
+  useStudyDayRefresh(() => Promise.all([refreshDashboard(), refreshStudySettings()]), isAndroid, dashboardStats?.nextDueAt);
 
   const refreshDrafts = useCallback(async () => {
     const revision = ++draftRefreshRevisionRef.current;
@@ -595,7 +597,7 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
   useEffect(() => {
     if (!reviewRecoveryChecked) return;
     saveFlashcardReviewSession(userProfileStorage, reviewSession.storedSnapshot());
-  }, [answerVisible, orderingResponse, reviewLabel, reviewQueue, reviewRecoveryChecked, reviewSession, reviewSessionTotal, selectedChoice, typedResponse]);
+  }, [answerVisible, lastRated, orderingResponse, reviewLabel, reviewQueue, reviewRecoveryChecked, reviewSession, reviewSessionTotal, selectedChoice, typedResponse]);
 
   useVisiblePolling(refreshDrafts, activeView === "inbox", 2_000);
 
@@ -714,19 +716,38 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
   const effectiveDailyNewLimit = effectiveNewLimit(dailyNewLimit, dashboardStats?.extraNewAllowance);
   const remainingNew = remainingNewCardAllowance(effectiveDailyNewLimit, dashboardStats?.newStudiedToday ?? 0);
   const totalDueCount = dashboardStats
-    ? todayFlashcardDueCount(dashboardStats, effectiveDailyNewLimit)
+    ? todayFlashcardDueCount(dashboardStats, dailyNewLimit)
     : decks.reduce((sum, deck) => sum + deck.dueCount, 0);
   useEffect(() => {
-    if (!loading && dashboardStats && dailyLimitReady) onDueCountChange?.(totalDueCount);
+    if (loading || !dashboardStats || !dailyLimitReady) return;
+    if (dashboardStats.studyDay) onDueCountChange?.(totalDueCount, dashboardStats);
+    else onDueCountChange?.(totalDueCount);
   }, [loading, dashboardStats, dailyLimitReady, totalDueCount, onDueCountChange]);
   const totalCardCount = useMemo(() => decks.reduce((sum, deck) => sum + deck.cardCount, 0), [decks]);
+  const reviewDeckId = activeView === "deck" ? selectedDeckId || null : null;
+  const reviewIncludeSubdecks = Boolean(reviewDeckId) && Boolean(activeDeckView?.showSubdecks);
+  const reviewQueueMatchesScope = useCallback((targetDeckId: string | null, includeSubdecks: boolean) => {
+    if (reviewQueue.length === 0) return true;
+    if (targetDeckId) {
+      const allowedDeckIds = includeSubdecks
+        ? new Set([targetDeckId, ...deckHierarchy.descendants(targetDeckId)])
+        : new Set([targetDeckId]);
+      if (reviewSessionDeckId !== undefined && reviewSessionDeckId !== targetDeckId) return false;
+      if (reviewSessionDeckId === targetDeckId && reviewSessionIncludeSubdecks !== includeSubdecks) return false;
+      return reviewQueue.every((card) => allowedDeckIds.has(card.deckId));
+    }
+    return reviewSessionDeckId === null || reviewSessionDeckId === undefined;
+  }, [deckHierarchy, reviewQueue, reviewSessionDeckId, reviewSessionIncludeSubdecks]);
+  const reviewScopeMatched = reviewQueueMatchesScope(reviewDeckId, reviewIncludeSubdecks);
   const {plan:reviewPlan,starting:startingReview,start:beginPlannedReview}=useFlashcardStudyPlan({
-    deckId:activeView === "deck" ? selectedDeckId || null : null,
-    scopeName:activeView === "due" ? "今日待复习" : selectedDeck?.name ?? "闪卡",
-    includeSubdecks:activeView === "deck" && Boolean(activeDeckView?.showSubdecks),sessionLimit,
-    enabled:!loading && !reviewing && dailyLimitReady && (activeView === "due" || activeView === "deck"),
+    deckId:reviewDeckId,
+    scopeName:reviewDeckId ? selectedDeck?.name ?? "闪卡" : "今日待复习",
+    includeSubdecks:reviewIncludeSubdecks,sessionLimit,
+    enabled:!loading && (!reviewing || (isAndroid && !reviewScopeMatched)) && dailyLimitReady && (activeView === "due" || activeView === "deck"),
     quota:effectiveDailyNewLimit,refreshToken:dashboardStats,decksToken:decks,
-    onStart:reviewSession.start,onError:setError,
+    onStart:reviewSession.start,
+    onStartWithScope:reviewSession.start,
+    onError:setError,
   });
   const plannedSessionCount=reviewPlan.sessionCount ?? reviewPlan.sessionIds.length;
   const extraNewCount = Math.min(5, activeView === "deck" && !reviewing ? reviewPlan.newWaiting : Math.max(0, (dashboardStats?.newDueCards ?? 0) - remainingNew));
@@ -734,16 +755,78 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
   const plannedMinutes = dashboardStats ? estimatedStudyMinutes(dashboardStats, plannedSessionCount) : null;
   const studyScope = JSON.stringify([activeView, selectedDeckId, reviewing, mobilePage]);
   const studyScopeRef = useRef(studyScope); studyScopeRef.current = studyScope;
-  const autoMobileRound = useRef(!initialCardId);
-  useEffect(()=>{
-    if(!isAndroid || mobilePage!=="review" || activeView!=="due" || !autoMobileRound.current || loading || !dailyLimitReady || !reviewRecoveryChecked || startingReview) return;
-    if(reviewing) {autoMobileRound.current=false;return;}
-    if(!reviewQueue.length && reviewPlan.revision==="0") return;
-    autoMobileRound.current=false;
-    if(reviewQueue.length) void reviewSession.resume(()=>loadFlashcardsByIds(reviewQueue.map(card=>card.id)));
-    else if(plannedSessionCount>0) void beginPlannedReview();
-  },[isAndroid,mobilePage,activeView,loading,dailyLimitReady,reviewRecoveryChecked,startingReview,reviewing,reviewQueue,reviewPlan.revision,reviewSession,plannedSessionCount,beginPlannedReview]);
+  const mobileSubView = reviewing ? "reviewing" : mobilePage === "deck" ? "deck" : mobilePage === "stats" ? "stats" : mobilePage === "inbox" ? "inbox" : "";
+  const inboxOrigin = useRef<MobileFlashcardTab>("review");
+  const statsOrigin = useRef<"review" | "library">("review");
+  const mobileBackAction = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!isAndroid || !mobileSubView) return;
+    if (window.history.state?.hubFlashcardsSub !== mobileSubView) {
+      window.history.pushState({ ...(window.history.state ?? {}), hubFlashcardsSub: mobileSubView }, "");
+    }
+    const onPop = (event: PopStateEvent) => {
+      if (mobileBackAction.current) {
+        const action = mobileBackAction.current;
+        mobileBackAction.current = null;
+        action();
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (event.state?.hubFlashcardsSub === mobileSubView) return;
+      event.stopImmediatePropagation();
+      if (mobileSubView === "reviewing") {
+        setReviewing(false);
+      } else if (mobileSubView === "inbox") {
+        setMobilePage(inboxOrigin.current);
+        void openView(inboxOrigin.current === "stats" ? "stats" : "due");
+      } else if (mobileSubView === "deck") {
+        setMobilePage("library");
+        setReviewing(false);
+      } else if (mobileSubView === "stats") {
+        setMobilePage(statsOrigin.current);
+        void openView("due");
+      }
+    };
+    window.addEventListener("popstate", onPop, true);
+    return () => window.removeEventListener("popstate", onPop, true);
+  }, [isAndroid, mobileSubView]);
+  const stepBackMobileFlashcards = (fallback: () => void) => {
+    if (isAndroid && mobileSubView && window.history.state?.hubFlashcardsSub === mobileSubView) {
+      if (mobileBackAction.current) return;
+      mobileBackAction.current = fallback;
+      window.history.back();
+    } else fallback();
+  };
+  useEffect(() => {
+    if (!isAndroid) return;
+    const nativeBack = (event: Event) => {
+      if (event.defaultPrevented || !window.history.state?.hubFlashcards) return;
+      if (endConfirmation.current?.open) {
+        event.preventDefault();
+        endConfirmation.current.close();
+        return;
+      }
+      if (Array.from(document.querySelectorAll("dialog[open], [role=dialog]")).some(el => el.getClientRects().length)) return;
+      event.preventDefault();
+      window.history.back();
+    };
+    window.addEventListener("hub:native-back", nativeBack);
+    return () => window.removeEventListener("hub:native-back", nativeBack);
+  }, [isAndroid]);
   const currentCard = reviewQueue[0];
+  const studyStage = useRef<HTMLDivElement>(null);
+  const endConfirmation = useRef<HTMLDialogElement>(null);
+  const studyPreferences = useRef<HTMLDialogElement>(null);
+  const editorMediaInput = useRef<HTMLInputElement>(null);
+  const studySource = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const stage = studyStage.current;
+    if (!stage) return;
+    const answer = stage.querySelector(".flashcards-answer");
+    stage.scrollTop = answer && answerVisible && answer.getBoundingClientRect().top >= stage.getBoundingClientRect().bottom - 44
+      ? stage.scrollTop + answer.getBoundingClientRect().top - stage.getBoundingClientRect().top - 14
+      : 0;
+  }, [currentCard?.id, answerVisible, reviewing]);
   const schedulePreview = useFlashcardSchedulePreview(currentCard, reviewing && answerVisible);
 
   const resolveDrafts = async (draftIds: string[], accept: boolean, operationId: string, targetDeckId?: string) => {
@@ -1124,9 +1207,15 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
 
   const startMobileDeck = async (deck: FlashcardDeckSummary) => {
     if (reviewingCard || startingReview || savingExtraNew) return;
-    const sameDeck = reviewLabel === deck.name && reviewQueue.every(card => card.deckId === deck.id);
-    if (reviewQueue.length && sameDeck) await reviewSession.resume(() => loadFlashcardsByIds(reviewQueue.map(card => card.id)));
-    else await beginPlannedReview({deckId:deck.id,scopeName:deck.name,includeSubdecks:false});
+    if (reviewQueue.length && reviewQueueMatchesScope(deck.id, false)) {
+      await reviewSession.resume(() => loadFlashcardsByIds(reviewQueue.map(card => card.id)));
+    } else {
+      if (reviewQueue.length) {
+        if (!window.confirm("结束已暂停的一轮并开始此牌组？已提交的评分会保留。")) return;
+        reviewSession.discard();
+      }
+      await beginPlannedReview({deckId:deck.id,scopeName:deck.name,includeSubdecks:false});
+    }
     if (reviewSession.getSnapshot().reviewing) { setMobilePage("review"); setActiveView("due"); }
   };
 
@@ -1145,7 +1234,7 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
 
   const undoLastRating = async () => {
     setError("");
-    const undone = await reviewSession.undo((cardId, reviewId) => invoke<Flashcard>("undo_flashcard_review", { cardId, reviewId }));
+    const undone = await reviewSession.undo((cardId, reviewId) => invoke<Flashcard>("undo_flashcard_review", { cardId, reviewId }), isAndroid);
     if (!undone) return;
     try {
       await Promise.all([refreshDecks(), refreshDashboard()]);
@@ -1871,7 +1960,7 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
     </div>
     <label><span>标签（逗号分隔）</span><input value={editTags} onChange={(event) => setEditTags(event.target.value)} placeholder="例如：物料选型, 重点" /></label>
     <div className="flashcards-custom-fields-editor">
-      <div><span>自定义字段</span><button type="button" onClick={() => setEditCustomFields((items) => [...items, { key: "", value: "" }])}><CirclePlus size={13} />添加字段</button></div>
+      <div>{isAndroid ? <button type="button" disabled={uploadingImage || editMedia.length >= 8} onClick={() => editorMediaInput.current?.click()}>+ 附件</button> : <span>自定义字段</span>}<button type="button" onClick={() => setEditCustomFields((items) => [...items, { key: "", value: "" }])}>{isAndroid ? "+ 自定义字段" : <><CirclePlus size={13} />添加字段</>}</button></div>
       {editCustomFields.map((field, index) => <div key={index}>
         <input value={field.key} onChange={(event) => setEditCustomFields((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, key: event.target.value } : item))} placeholder="字段名" />
         <input value={field.value} onChange={(event) => setEditCustomFields((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, value: event.target.value } : item))} placeholder="值" />
@@ -1879,7 +1968,7 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
       </div>)}
     </div>
     {<div className="flashcards-card-media-manager">
-      <header><span><ImageIcon size={15} /><strong>附件</strong><small>支持图片、音视频、文档；单个不超过 64 MB</small></span><span><select value={newMediaPlacement} onChange={(event) => setNewMediaPlacement(event.target.value as NonNullable<FlashcardMedia["placement"]>)} aria-label="新附件显示位置">{Object.entries(MEDIA_PLACEMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><label className="flashcards-image-upload"><span>添加附件</span><span className="flashcards-image-upload-button">{uploadingImage ? <LoaderCircle className="spin" size={14} /> : <Upload size={14} />}添加附件</span><input type="file" multiple disabled={uploadingImage || editMedia.length >= 8} onChange={(event) => { void importCardImages(Array.from(event.target.files ?? []), newMediaPlacement); event.currentTarget.value = ""; }} /></label></span></header>
+      <header><span><ImageIcon size={15} /><strong>附件</strong><small>支持图片、音视频、文档；单个不超过 64 MB</small></span><span><select value={newMediaPlacement} onChange={(event) => setNewMediaPlacement(event.target.value as NonNullable<FlashcardMedia["placement"]>)} aria-label="新附件显示位置">{Object.entries(MEDIA_PLACEMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><label className="flashcards-image-upload"><span>添加附件</span><span className="flashcards-image-upload-button">{uploadingImage ? <LoaderCircle className="spin" size={14} /> : <Upload size={14} />}添加附件</span><input ref={editorMediaInput} type="file" multiple disabled={uploadingImage || editMedia.length >= 8} onChange={(event) => { void importCardImages(Array.from(event.target.files ?? []), newMediaPlacement); event.currentTarget.value = ""; }} /></label></span></header>
       {mediaPasteNotice && <div className="flashcards-media-paste-notice"><Check size={13} />{mediaPasteNotice}</div>}
       {editMedia.length > 0 && <div className="flashcards-card-media-list">{editMedia.map((item, index) => <article key={`${item.url}-${index}`}>
         {item.mimeType.startsWith("image/") ? <img src={item.url} alt={item.title} /> : <Play size={18} />}
@@ -2406,20 +2495,9 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
   });
   const renderSelection = (card: Flashcard) => <input className="flashcards-card-select" type="checkbox" checked={selectedCardIds.has(card.id)} onClick={(event) => event.stopPropagation()} onChange={() => toggleCardSelection(card.id)} aria-label={`选择 ${card.question}`} />;
 
-  const moveOrderingItem = (index: number, direction: -1 | 1) => {
-    setOrderingResponse((items) => {
-      const target = index + direction;
-      if (target < 0 || target >= items.length) return items;
-      const next = [...items];
-      [next[index], next[target]] = [next[target], next[index]];
-      return next;
-    });
-  };
-
-  const typedAnswerMatches = Boolean(currentCard)
-    && typedReviewAnswerMatches(typedResponse, currentCard.answer);
-  const correctOrderingItems = currentCard ? correctReviewOrdering(currentCard) : [];
-  const orderingMatches = reviewOrderingMatches(orderingResponse, correctOrderingItems);
+  const typedAnswerMatches = Boolean(currentCard) && typedReviewAnswerMatches(typedResponse, currentCard.answer);
+  const ratings = (isAndroid ? ["重来", "困难", "良好", "简单"] : ["重来", "困难", "记得", "轻松"]).map((label, index) => ({ label, rating: index + 1 }));
+  const orderingMatches = currentCard ? reviewOrderingMatches(orderingResponse, correctReviewOrdering(currentCard)) : false;
   const recommendedRating = currentCard ? recommendedReviewRating({
     cardType: currentCard.cardType,
     selectedChoice,
@@ -2427,17 +2505,36 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
     typedAnswerMatches,
     orderingMatches,
   }) : null;
-  const currentOcclusionImage = currentCard?.media.find((item) => item.mimeType.startsWith("image/"));
+
   const mobileReviewProgress = reviewSessionTotal > 0 ? `${reviewSessionTotal - reviewQueue.length + 1}/${reviewSessionTotal}` : "0/0";
 
   const changeMobileTab = (tab: MobileFlashcardTab) => {
-    if(tab!=="review"){autoMobileRound.current=false;if(reviewing)reviewSession.pause();}
-    if (tab === "review") { autoMobileRound.current=true;setMobilePage("review"); void openView("due"); }
+    if (tab === mobilePage) return;
+    if ((tab === "review" || tab === "library") && mobileSubView && window.history.state?.hubFlashcardsSub === mobileSubView) {
+      if (mobileBackAction.current) return;
+      mobileBackAction.current = () => { setMobilePage(tab); void openView("due"); };
+      window.history.go(mobilePage === "inbox" && inboxOrigin.current === "stats" ? -2 : -1);
+      return;
+    }
+    if (reviewing) reviewSession.pause();
+    if (tab === "review") { setMobilePage("review"); void openView("due"); }
+    else if (tab === "stats") { if (mobilePage !== "stats") statsOrigin.current = mobilePage === "library" ? "library" : "review"; setMobilePage("stats"); void openView("stats"); }
     else if (tab === "library") setMobilePage("library");
-    else { setMobilePage("inbox"); void openView("inbox"); }
+    else { inboxOrigin.current = mobilePage === "stats" ? "stats" : "review"; setMobilePage("inbox"); void openView("inbox"); }
   };
-  const mobileIntro = () => <MobileFlashcardIntro active={mobilePage === "library" ? "library" : mobilePage === "inbox" ? "inbox" : "review"} inboxCount={drafts.length} dueCount={totalDueCount} deckCount={decks.length} onSelect={changeMobileTab} />;
+  const mobileIntro = () => <MobileFlashcardIntro active={mobilePage === "stats" ? "stats" : mobilePage === "library" ? "library" : mobilePage === "inbox" ? "inbox" : "review"} inboxCount={drafts.length} dueCount={totalDueCount} deckCount={decks.length} onSelect={changeMobileTab} />;
   const mobileManagement = () => <MobileFlashcardManagement onBackup={() => setBackupOpen(true)} onSync={openCloudSyncSettings} />;
+  const deckCreationFields = <>
+        {creatingDeck && <label className="flashcards-parent-picker">父牌组<select aria-label="新牌组的父牌组" value={newDeckParentId} disabled={savingNewDeck} onChange={event => setNewDeckParentId(event.target.value)}><option value="">无（根目录）</option>{decks.map(deck => <option key={deck.id} value={deck.id}>{deck.name}</option>)}</select></label>}
+        {creatingDeck && <div className="flashcards-new-folder-editor">
+          <Layers3 size={15} /><input autoFocus aria-label="牌组名称" value={newDeckName} disabled={savingNewDeck} maxLength={80} placeholder="牌组名称" onChange={(event) => setNewDeckName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) void createDeck(); if (event.key === "Escape" && !savingNewDeck) { setCreatingDeck(false); setNewDeckName(""); } }} />
+          <button disabled={!newDeckName.trim() || savingNewDeck} onClick={() => void createDeck()} title="创建牌组" aria-label="创建牌组"><Check size={13} /></button><button disabled={savingNewDeck} onClick={() => { setCreatingDeck(false); setNewDeckName(""); }} title="取消" aria-label="取消新建牌组"><X size={13} /></button>
+        </div>}
+        {creatingDeckFolder && <div className="flashcards-new-folder-editor">
+          <Folder size={15} /><input autoFocus value={newDeckFolderName} maxLength={80} placeholder="文件夹名称" onChange={(event) => setNewDeckFolderName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void createDeckFolder(); if (event.key === "Escape") { setCreatingDeckFolder(false); setNewDeckFolderName(""); } }} />
+          <button disabled={!newDeckFolderName.trim()} onClick={() => void createDeckFolder()} title="保存"><Check size={13} /></button><button onClick={() => { setCreatingDeckFolder(false); setNewDeckFolderName(""); }} title="取消"><X size={13} /></button>
+        </div>}
+  </>;
   const deckSidebarContents = <>
         {!isAndroid && <div className="flashcards-sidebar-toolbar">
           <label className="flashcards-global-search flashcards-sidebar-search">
@@ -2466,15 +2563,7 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
         </button>
         <button className="flashcards-nav-item flashcards-quality-entry" onClick={()=>openQuality()}><Pencil size={16}/><span>质量与制卡偏好</span></button>
         <div className="flashcards-decks-heading flashcards-decks-section"><strong>牌组</strong><button onClick={() => { setNewDeckParentId(""); setCreatingDeck(true); setCreatingDeckFolder(false); }} title="新建牌组" aria-label="新建牌组"><Plus size={14} /></button><button onClick={() => { setCreatingDeckFolder(true); setCreatingDeck(false); }} title="新建文件夹" aria-label="新建牌组文件夹"><Folder size={14} /></button></div>
-        {creatingDeck && <label className="flashcards-parent-picker">父牌组<select aria-label="新牌组的父牌组" value={newDeckParentId} disabled={savingNewDeck} onChange={event => setNewDeckParentId(event.target.value)}><option value="">无（根目录）</option>{decks.map(deck => <option key={deck.id} value={deck.id}>{deck.name}</option>)}</select></label>}
-        {creatingDeck && <div className="flashcards-new-folder-editor">
-          <Layers3 size={15} /><input autoFocus aria-label="牌组名称" value={newDeckName} disabled={savingNewDeck} maxLength={80} placeholder="牌组名称" onChange={(event) => setNewDeckName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) void createDeck(); if (event.key === "Escape" && !savingNewDeck) { setCreatingDeck(false); setNewDeckName(""); } }} />
-          <button disabled={!newDeckName.trim() || savingNewDeck} onClick={() => void createDeck()} title="创建牌组" aria-label="创建牌组"><Check size={13} /></button><button disabled={savingNewDeck} onClick={() => { setCreatingDeck(false); setNewDeckName(""); }} title="取消" aria-label="取消新建牌组"><X size={13} /></button>
-        </div>}
-        {creatingDeckFolder && <div className="flashcards-new-folder-editor">
-          <Folder size={15} /><input autoFocus value={newDeckFolderName} maxLength={80} placeholder="文件夹名称" onChange={(event) => setNewDeckFolderName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void createDeckFolder(); if (event.key === "Escape") { setCreatingDeckFolder(false); setNewDeckFolderName(""); } }} />
-          <button disabled={!newDeckFolderName.trim()} onClick={() => void createDeckFolder()} title="保存"><Check size={13} /></button><button onClick={() => { setCreatingDeckFolder(false); setNewDeckFolderName(""); }} title="取消"><X size={13} /></button>
-        </div>}
+        {deckCreationFields}
         <div className={`flashcards-deck-tree ${deckDropTarget === "" ? "root-drop-target" : ""}`}
           onDragOver={(event) => { if (event.target === event.currentTarget) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDeckDropTarget(""); } }}
           onDrop={(event) => { if (event.target === event.currentTarget) { event.preventDefault(); const deckId = droppedDeckId(event); if (deckId) void moveDeckToFolder(deckId, ""); } }}>
@@ -2505,14 +2594,78 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
           {deckDropTarget !== null && <div className="flashcards-root-drop-zone" data-deck-drop-folder="" onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDeckDropTarget(""); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const deckId = droppedDeckId(event); if (deckId) void moveDeckToFolder(deckId, ""); }}>移到牌组根目录</div>}
         </div>
 </>;
-  const reviewActions = currentCard && (            <div className="flashcards-review-actions">
+  const reviewActions = currentCard && (
+    <div className="flashcards-review-actions">
+      {isAndroid ? <>
+      <button disabled={reviewingCard || reviewQueue.length < 2} onClick={() => reviewSession.postpone()} title={reviewQueue.length < 2 ? "本轮只剩这一张" : "把当前卡片移到本轮末尾"}><SkipForward size={15} />稍后再看</button>
+      <button disabled={reviewingCard} onClick={() => { stepBackMobileFlashcards(() => reviewSession.pause()); }}>暂停复习</button>
+      {isAndroid && <button disabled={reviewingCard || savingPropertyCell} onClick={() => void changeCardStage(currentCard, "suspended")}><Pause size={15} />暂停此卡</button>}
+      <button disabled={reviewingCard} onClick={()=>openQuality({card:currentCard,draft:false})}>反馈</button>
+      {lastRated && <button disabled={reviewingCard} onClick={() => void undoLastRating()}><RotateCcw size={15} />撤销评分</button>}
+      </> : <>
               <button disabled={reviewingCard} onClick={()=>openQuality({card:currentCard,draft:false})}><Pencil size={15}/>反馈</button>
               <button disabled={reviewingCard} onClick={() => openGridCard(currentCard)}><Pencil size={15} />编辑</button>
-              {isAndroid && <button disabled={reviewingCard || savingPropertyCell} onClick={() => void changeCardStage(currentCard, "suspended")}><Pause size={15} />暂停此卡</button>}
               <button disabled={reviewingCard || reviewQueue.length < 2} onClick={() => reviewSession.postpone()} title={reviewQueue.length < 2 ? "本轮只剩这一张" : "把当前卡片移到本轮末尾"}><SkipForward size={15} />稍后再看</button>
               {lastRated && <button disabled={reviewingCard} onClick={() => void undoLastRating()}><RotateCcw size={15} />撤销评分</button>}
               <button disabled={reviewingCard} onClick={() => reviewSession.pause()}>暂停复习</button>
-            </div>);
+      </>}
+    </div>
+  );
+
+  const renderStudyFace: StudyFaceRenderer = (currentCard, {answerVisible, selectedChoice, typedResponse, orderingResponse}, {flipInFooter, setAnswerVisible, setSelectedChoice, setTypedResponse, setOrderingResponse}) => {
+    const currentOcclusionImage = currentCard.media.find(item => item.mimeType.startsWith("image/"));
+    const moveOrderingItem = (index: number, direction: -1 | 1) => {
+      setOrderingResponse((items) => {
+        const target = index + direction;
+        if (target < 0 || target >= items.length) return items;
+        const next = [...items];
+        [next[index], next[target]] = [next[target], next[index]];
+        return next;
+      });
+    };
+
+    const typedAnswerMatches = Boolean(currentCard)
+      && typedReviewAnswerMatches(typedResponse, currentCard.answer);
+    const correctOrderingItems = currentCard ? correctReviewOrdering(currentCard) : [];
+    const orderingMatches = reviewOrderingMatches(orderingResponse, correctOrderingItems);
+    const previewDeck = flipInFooter ? decks.find(deck => deck.id === currentCard.deckId) : undefined;
+    return <>
+      {flipInFooter && <small>{CARD_TYPE_LABELS[currentCard.cardType]}卡{previewDeck && ` · ${previewDeck.name}`}</small>}
+      <h2>{flashcardFrontPreview(currentCard, isAndroid && answerVisible)}</h2>
+      {renderReviewMedia(mediaAt(currentCard, "question").filter(item => currentCard.cardType !== "image_occlusion" || (isAndroid ? item !== currentOcclusionImage : !item.mimeType.startsWith("image/"))), "flashcards-media flashcards-question-media")}
+      {currentCard.cardType === "image_occlusion" && currentOcclusionImage && <Suspense fallback={<div className="flashcard-lazy-loading" role="status">正在准备内容…</div>}><ImageOcclusionCanvas imageUrl={currentOcclusionImage.url} occlusions={currentCard.cardData.occlusions ?? []} revealed={answerVisible} /></Suspense>}
+      {currentCard.cardType === "multiple_choice" && <div className="flashcards-review-choices">
+        {(currentCard.cardData.options ?? []).map((option, index) => <button key={`${option}-${index}`} disabled={answerVisible} className={answerVisible ? index === currentCard.cardData.correctIndex ? "correct" : index === selectedChoice ? "wrong" : "" : selectedChoice === index ? "selected" : ""} onClick={() => { setSelectedChoice(index); setAnswerVisible(true); }}><span>{String.fromCharCode(65 + index)}</span>{option}{answerVisible && index === currentCard.cardData.correctIndex && <Check size={16} />}{answerVisible && index === selectedChoice && index !== currentCard.cardData.correctIndex && <X size={16} />}</button>)}
+      </div>}
+      {currentCard.cardType === "typed_answer" && !answerVisible && <div className="flashcards-typed-response"><input value={typedResponse} onChange={(event) => setTypedResponse(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && typedResponse.trim()) setAnswerVisible(true); }} placeholder="输入答案后检查" autoFocus /><button disabled={!typedResponse.trim()} onClick={() => setAnswerVisible(true)}>检查答案</button></div>}
+      {currentCard.cardType === "ordering" && !answerVisible && <div className="flashcards-ordering-response">{orderingResponse.map((item, index) => <div key={`${item}-${index}`}><span>{index + 1}</span><strong>{item}</strong><button disabled={index === 0} onClick={() => moveOrderingItem(index, -1)} title="上移"><ChevronUp size={15} /></button><button disabled={index === orderingResponse.length - 1} onClick={() => moveOrderingItem(index, 1)} title="下移"><ChevronDown size={15} /></button></div>)}{!isAndroid && <button className="check-order" onClick={() => setAnswerVisible(true)}>检查顺序</button>}</div>}
+      {!answerVisible && isAndroid && !flipInFooter && (currentCard.cardType === "qa" || currentCard.cardType === "cloze" || currentCard.cardType === "image_occlusion") && <button type="button" className="flashcards-mobile-reveal-hint" onClick={() => setAnswerVisible(true)}>点击卡片显示答案</button>}
+      {answerVisible && <div className="flashcards-answer" aria-label="答案">
+        {<div className="flashcards-answer-label">答案{isAndroid && !flipInFooter && <button onClick={() => setAnswerVisible(false)}>翻回题面</button>}</div>}
+        {currentCard.cardType === "ordering" ? <ol>{correctOrderingItems.map((item) => <li key={item}>{item}</li>)}</ol> : <p>{currentCard.answer}</p>}
+        {renderReviewMedia(mediaAt(currentCard, "answer").filter(item => currentCard.cardType !== "image_occlusion" || (isAndroid ? item !== currentOcclusionImage : !item.mimeType.startsWith("image/"))))}
+        {currentCard.cardType === "typed_answer" && <div className={`flashcards-response-result ${typedAnswerMatches ? "correct" : "wrong"}`}>{typedAnswerMatches ? <Check size={15} /> : <X size={15} />}{typedAnswerMatches ? "输入正确" : `你的答案：${typedResponse}`}</div>}
+        {currentCard.cardType === "ordering" && <div className={`flashcards-response-result ${orderingMatches ? "correct" : "wrong"}`}>{orderingMatches ? <Check size={15} /> : <X size={15} />}{orderingMatches ? "顺序正确" : "顺序不正确，请对照正确顺序"}</div>}
+        {currentCard.explanation && <blockquote>{currentCard.explanation}</blockquote>}
+        {renderReviewMedia(mediaAt(currentCard, "explanation").filter(item => currentCard.cardType !== "image_occlusion" || (isAndroid ? item !== currentOcclusionImage : !item.mimeType.startsWith("image/"))))}
+        {!isAndroid && (currentCard.sourceTitle || currentCard.sourcePath) && <div className="flashcards-source"><span>来源：</span>{renderCardSource(currentCard, "来源")}</div>}
+        {currentCard.sourceChanged && <div className="flashcards-source-changed">来源笔记已变化，这张卡片可能需要更新。</div>}
+      </div>}
+    </>;
+  };
+
+  const renderStudyStage = (content: ReactNode) => isAndroid && currentCard ? <div ref={studyStage} className="study-stage">{content}
+    {(currentCard.sourceTitle || currentCard.sourcePath || currentCard.sourceDocumentId) && <div className="study-source">
+      <button onClick={() => { studySource.current?.showModal(); reviewSession.suspendTiming(); }}><ExternalLink size={14}/> 来源 · {currentCard.sourceTitle || currentCard.sourcePath || "来源文档"}</button>
+      <dialog ref={studySource} className="study-preferences-dialog" aria-label="卡片来源" onClose={() => reviewSession.resumeTiming()}>
+        <header><strong>卡片来源</strong><button onClick={() => studySource.current?.close()}>返回复习</button></header>
+        <h3>{currentCard.sourceTitle || "来源文档"}</h3>{currentCard.evidence && <p>{currentCard.evidence}</p>}
+        {currentCard.sourcePath && <p>{currentCard.sourcePath}</p>}
+        {canOpenCardSource(currentCard,currentCard.sourcePath) && <button onClick={() => void openCardSource(currentCard,currentCard.sourcePath)}>打开原文</button>}
+      </dialog>
+    </div>}
+    <details key={currentCard.id} className="mobile-flashcard-more"><summary>更多复习操作</summary>{reviewActions}</details>
+  </div> : content;
 
   return <section
     className={`flashcards-workspace${isAndroid ? ` flashcards-android mobile-page-${mobilePage}` : ""}${reviewing ? " is-reviewing" : ""}${resizingDeckSidebar ? " is-resizing-decks" : ""}`}
@@ -2536,8 +2689,8 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
     </header>
 
     {isAndroid && !reviewing && (mobilePage === "deck" || mobilePage === "stats") && <header className="flashcards-mobile-topbar">
-      <button onClick={() => { if (mobilePage === "stats") { setMobilePage("review"); void openView("due"); } else { setMobilePage("library"); setReviewing(false); } }} aria-label={mobilePage === "stats" ? "返回今日" : "返回牌库"}><ArrowLeft size={21} /></button>
-      <span><strong>{mobilePage === "deck" ? selectedDeck?.name ?? "牌组" : "学习统计"}</strong>{mobilePage === "deck" && <small>{selectedDeckCounts.cardCount} 张卡片</small>}</span>
+      <button onClick={() => stepBackMobileFlashcards(() => { if (mobilePage === "stats") { setMobilePage(statsOrigin.current); void openView("due"); } else { setMobilePage("library"); setReviewing(false); } })} aria-label={mobilePage === "stats" && statsOrigin.current === "review" ? "返回今日" : "返回牌库"}><ArrowLeft size={21} /></button>
+      <span><strong>{mobilePage === "deck" ? selectedDeck?.name ?? "全部卡片" : "学习统计"}</strong>{mobilePage === "deck" && <small>{selectedDeckId ? selectedDeckCounts.cardCount : totalCardCount} 张卡片</small>}</span>
       {mobilePage === "deck" ? <button onClick={beginCreateCard} aria-label="新建卡片"><CirclePlus size={21} /></button> : <div className="flashcards-mobile-utilities"><button onClick={() => setBackupOpen(true)} aria-label="闪卡备份与恢复"><History size={20} /></button><button onClick={openCloudSyncSettings} aria-label="云同步设置"><Cloud size={20} /></button></div>}
     </header>}
 
@@ -2546,7 +2699,13 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
       <aside className="flashcards-decks">
         {isAndroid && mobilePage === "library" ? <>
           {mobileIntro()}
-          <MobileFlashcardDecks title="牌组" decks={decks} onOpen={deck => { setSelectedDeckId(deck.id); setMobilePage("deck"); void openView("deck", deck.id); }} />
+          <section className="study-library-tools">
+            <header><strong>牌库</strong><button onClick={() => { setSelectedDeckId(""); setMobilePage("deck"); void openView("cards", ""); }}>全部卡片 ({totalCardCount})</button></header>
+            <div><button onClick={() => { setNewDeckParentId(""); setCreatingDeckFolder(false); setCreatingDeck(true); }}>新建牌组</button>
+              <button onClick={beginCreateCard}>新建卡片</button><button onClick={() => { setCreatingDeck(false); setCreatingDeckFolder(true); }}>新建文件夹</button></div>
+            {deckCreationFields}
+          <label className="study-library-search"><Search size={16}/><input value={mobileDeckSearch} onChange={event => setMobileDeckSearch(event.target.value)} placeholder="搜索牌组名称或父级" aria-label="搜索牌组名称"/></label></section>
+          <MobileFlashcardDecks title="牌组" decks={mobileLibraryDecks} onOpen={deck => { setSelectedDeckId(deck.id); setMobilePage("deck"); void openView("deck", deck.id); }} />
           {mobileManagement()}
           <details className="mobile-flashcard-more mobile-flashcard-deck-management"><summary>管理牌组</summary>{deckSidebarContents}</details>
         </> : deckSidebarContents}
@@ -2569,82 +2728,99 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
       />
 
       <main className={`flashcards-main${!reviewing && activeView === "inbox" ? " flashcards-main-inbox" : ""}`} ref={mainScrollRef} onScroll={rememberMainScroll} inert={Boolean(gridModalCardId || creatingCard)}>
-        {isAndroid && (mobilePage === "review" || mobilePage === "inbox") && mobileIntro()}
+        {isAndroid && !reviewing && (mobilePage === "review" || mobilePage === "inbox" || mobilePage === "stats") && mobileIntro()}
         {reviewError && <p role="alert">{reviewError}</p>}
         {!reviewing && workspaceDraft && !gridModalCardId && !creatingCard && <section className="flashcards-editor-recovery" aria-label="未保存的闪卡草稿">
           <Pencil size={18} /><span><strong>有一份未保存的闪卡草稿</strong><small>{workspaceDraft.values.question || "新建卡片"} · 仅保存在本机</small></span>
           <div><button disabled={recoveringEditor} onClick={() => { if (window.confirm("丢弃这份未保存的草稿？原卡片不会改变。")) { clearFlashcardEditorDraft(userProfileStorage); setWorkspaceDraft(null); } }}>丢弃草稿</button>
           <button className="primary" disabled={loading || recoveringEditor} onClick={() => void recoverWorkspaceDraft()}>{recoveringEditor ? "正在找回…" : "找回草稿"}</button></div>
         </section>}
-        {reviewing ? <div className="flashcards-review">
+        {reviewing ? <div className="flashcards-review" id={isAndroid ? "android-study" : undefined}>
+          {isAndroid && !currentCard && <header className="study-head">
+            <button onClick={() => stepBackMobileFlashcards(() => { reviewSession.pause(); setMobilePage("review"); void openView("due"); })}><ArrowLeft size={16}/>返回</button>
+            <div><small>{reviewLabel}</small><strong>已完成</strong></div><span/>
+            <progress aria-label="本轮进度" max={1} value={1}/>
+          </header>}
           {!currentCard ? <div className="flashcards-review-complete">
-            <BrainCircuit size={44} />
+            {isAndroid ? <span className="flashcards-complete-mark"><CircleCheck size={20.25} /></span> : <BrainCircuit size={44} />}
             <h2>本轮复习完成</h2>
-            <p>本轮已无待复习卡片。已提交的评分已保存；已删除或在其他位置复习的卡片会自动跳过。</p>
-            {isAndroid && <><p>{nextStudyDue(dashboardStats) ? `下一批已学卡片到期：${nextStudyDue(dashboardStats)}` : "当前没有已安排的下一批已学卡片。"}</p>{extraNewCount > 0 && <button disabled={savingExtraNew || !extraNewReady} onClick={() => void addExtraNew()}>今日临时增加 {extraNewCount} 张新卡额度</button>}</>}
-            <div>{lastRated && <button className="secondary" disabled={reviewingCard} onClick={() => void undoLastRating()}><RotateCcw size={15} />撤销上一次评分</button>}<button onClick={() => setReviewing(false)}>返回列表</button></div>
+            <p>{isAndroid ? "评分与复习进度已保存在本机。" : "本轮已无待复习卡片。已提交的评分已保存；已删除或在其他位置复习的卡片会自动跳过。"}</p>
+            {isAndroid ? <>
+              <div className="study-stat-strip complete-stats"><span><b>{reviewSessionTotal - reviewQueue.length} 张</b>本轮已评</span><span><b>{nextStudyDue(dashboardStats) || "暂无"}</b>下一批到期</span></div>
+              <div className="study-complete-actions">
+                <button className="mobile-flashcard-primary" onClick={() => stepBackMobileFlashcards(() => { reviewSession.pause(); setMobilePage("review"); void openView("due"); })}>返回今日计划</button>
+                {extraNewCount > 0 && <button disabled={savingExtraNew || !extraNewReady} onClick={() => void addExtraNew()}>今日临时增加 {extraNewCount} 张新卡额度</button>}
+                {lastRated && <button disabled={reviewingCard} onClick={() => void undoLastRating()}>撤销上一次评分</button>}
+              </div>
+            </> : <div>{lastRated && <button className="secondary" disabled={reviewingCard} onClick={() => void undoLastRating()}><RotateCcw size={15} />撤销上一次评分</button>}<button onClick={() => setReviewing(false)}>返回列表</button></div>}
           </div> : <>
-            <div className="flashcards-review-progress">
-              {isAndroid && <button onClick={() => setReviewing(false)} aria-label="退出复习"><ArrowLeft size={20} /><span>退出复习</span></button>}
-              <span>{isAndroid ? "专注复习" : reviewLabel}</span><small>{isAndroid ? mobileReviewProgress : `还剩 ${reviewQueue.length} 张`}</small>
-            </div>
+            {isAndroid ? <header className="study-head">
+              <button aria-label="退出复习" onClick={() => stepBackMobileFlashcards(() => reviewSession.pause())}><ArrowLeft size={16} />退出</button>
+              <div><small>{reviewLabel}</small><strong>{mobileReviewProgress}</strong></div>
+              <button disabled={reviewingCard} onClick={() => openGridCard(currentCard)}>编辑</button>
+              <progress aria-label="本轮进度" max={reviewSessionTotal || 1} value={reviewSessionTotal - reviewQueue.length}/>
+            </header> : <div className="flashcards-review-progress"><span>{reviewLabel}</span><small>还剩 {reviewQueue.length} 张</small></div>}
             {!isAndroid && reviewActions}
-            {isAndroid && <div className="mobile-flashcard-study-meta"><span>还剩 {reviewQueue.length} 张</span><button type="button" disabled={reviewingCard} onClick={()=>openGridCard(currentCard)}>编辑</button></div>}
-            {isAndroid && <h2 className="mobile-flashcard-face-label">{answerVisible ? "答案" : "问题"}</h2>}
+            {renderStudyStage(<>
             <article data-card-type={currentCard.cardType} className={`flashcards-review-card ${answerVisible ? "revealed" : ""} ${!answerVisible && (currentCard.cardType === "qa" || currentCard.cardType === "cloze" || currentCard.cardType === "image_occlusion") ? "tap-to-reveal" : ""}`} onClick={(event) => {
               if (isAndroid && (event.target as Element).closest("button, input, a, video, audio, canvas")) return;
               if (isAndroid && answerVisible) setAnswerVisible(false);
               else if (!answerVisible && ["qa", "cloze", "image_occlusion"].includes(currentCard.cardType)) setAnswerVisible(true);
             }}>
-              <small>{isAndroid ? decks.find(deck => deck.id === currentCard.deckId)?.name || `${CARD_TYPE_LABELS[currentCard.cardType]}卡` : `${CARD_TYPE_LABELS[currentCard.cardType]}卡`}</small>
-              <h2>{flashcardFrontPreview(currentCard)}</h2>
-              {renderReviewMedia(mediaAt(currentCard, "question").filter(item => currentCard.cardType !== "image_occlusion" || !item.mimeType.startsWith("image/")), "flashcards-media flashcards-question-media")}
-              {currentCard.cardType === "image_occlusion" && currentOcclusionImage && <Suspense fallback={<div className="flashcard-lazy-loading" role="status">正在准备内容…</div>}><ImageOcclusionCanvas imageUrl={currentOcclusionImage.url} occlusions={currentCard.cardData.occlusions ?? []} revealed={answerVisible} /></Suspense>}
-              {currentCard.cardType === "multiple_choice" && <div className="flashcards-review-choices">
-                {(currentCard.cardData.options ?? []).map((option, index) => <button key={`${option}-${index}`} disabled={answerVisible} className={answerVisible ? index === currentCard.cardData.correctIndex ? "correct" : index === selectedChoice ? "wrong" : "" : selectedChoice === index ? "selected" : ""} onClick={() => { setSelectedChoice(index); setAnswerVisible(true); }}><span>{String.fromCharCode(65 + index)}</span>{option}{answerVisible && index === currentCard.cardData.correctIndex && <Check size={16} />}{answerVisible && index === selectedChoice && index !== currentCard.cardData.correctIndex && <X size={16} />}</button>)}
-              </div>}
-              {currentCard.cardType === "typed_answer" && !answerVisible && <div className="flashcards-typed-response"><input value={typedResponse} onChange={(event) => setTypedResponse(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && typedResponse.trim()) setAnswerVisible(true); }} placeholder="输入答案后检查" autoFocus /><button disabled={!typedResponse.trim()} onClick={() => setAnswerVisible(true)}>检查答案</button></div>}
-              {currentCard.cardType === "ordering" && !answerVisible && <div className="flashcards-ordering-response">{orderingResponse.map((item, index) => <div key={`${item}-${index}`}><span>{index + 1}</span><strong>{item}</strong><button disabled={index === 0} onClick={() => moveOrderingItem(index, -1)} title="上移"><ChevronUp size={15} /></button><button disabled={index === orderingResponse.length - 1} onClick={() => moveOrderingItem(index, 1)} title="下移"><ChevronDown size={15} /></button></div>)}<button className="check-order" onClick={() => setAnswerVisible(true)}>检查顺序</button></div>}
-              {!answerVisible && isAndroid && (currentCard.cardType === "qa" || currentCard.cardType === "cloze" || currentCard.cardType === "image_occlusion") && <button type="button" className="flashcards-mobile-reveal-hint" onClick={() => setAnswerVisible(true)}>点击卡片显示答案</button>}
-              {answerVisible && <div className="flashcards-answer">
-                <div className="flashcards-answer-label">答案</div>
-                {currentCard.cardType === "ordering" ? <ol>{correctOrderingItems.map((item) => <li key={item}>{item}</li>)}</ol> : <p>{currentCard.answer}</p>}
-                {renderReviewMedia(mediaAt(currentCard, "answer").filter(item => currentCard.cardType !== "image_occlusion" || !item.mimeType.startsWith("image/")))}
-                {currentCard.cardType === "typed_answer" && <div className={`flashcards-response-result ${typedAnswerMatches ? "correct" : "wrong"}`}>{typedAnswerMatches ? <Check size={15} /> : <X size={15} />}{typedAnswerMatches ? "输入正确" : `你的答案：${typedResponse}`}</div>}
-                {currentCard.cardType === "ordering" && <div className={`flashcards-response-result ${orderingMatches ? "correct" : "wrong"}`}>{orderingMatches ? <Check size={15} /> : <X size={15} />}{orderingMatches ? "顺序正确" : "顺序不正确，请对照正确顺序"}</div>}
-                {currentCard.explanation && <blockquote>{currentCard.explanation}</blockquote>}
-                {renderReviewMedia(mediaAt(currentCard, "explanation").filter(item => currentCard.cardType !== "image_occlusion" || !item.mimeType.startsWith("image/")))}
-                {(currentCard.sourceTitle || currentCard.sourcePath) && <div className="flashcards-source"><span>来源：</span>{renderCardSource(currentCard, "来源")}</div>}
-                {currentCard.sourceChanged && <div className="flashcards-source-changed">来源笔记已变化，这张卡片可能需要更新。</div>}
-              </div>}
-            </article>
-            {!answerVisible && (currentCard.cardType === "qa" || currentCard.cardType === "cloze" || currentCard.cardType === "image_occlusion" || (currentCard.cardType === "multiple_choice" && (currentCard.cardData.options?.length ?? 0) < 2)) ? (!isAndroid || currentCard.cardType === "multiple_choice") && <button className="flashcards-reveal" onClick={() => setAnswerVisible(true)}>{currentCard.cardType === "image_occlusion" ? "揭晓原图" : "显示答案"}</button> : answerVisible ? <div className="flashcards-ratings">
+              <small>{CARD_TYPE_LABELS[currentCard.cardType]}卡 {isAndroid && <span>{answerVisible ? "答案" : "问题"} · 剩余 {reviewQueue.length}</span>}</small>
+              {renderStudyFace(currentCard, {answerVisible, selectedChoice, typedResponse, orderingResponse}, {setAnswerVisible, setSelectedChoice, setTypedResponse, setOrderingResponse})}
+            </article></>)}
+            {!answerVisible && isAndroid && currentCard.cardType === "ordering" ? <button className="flashcards-reveal" onClick={() => setAnswerVisible(true)}>检查顺序</button> : !answerVisible && (currentCard.cardType === "qa" || currentCard.cardType === "cloze" || currentCard.cardType === "image_occlusion" || (currentCard.cardType === "multiple_choice" && (currentCard.cardData.options?.length ?? 0) < 2)) ? <button className="flashcards-reveal" onClick={() => setAnswerVisible(true)}><span>{currentCard.cardType === "image_occlusion" ? "揭晓原图" : isAndroid ? "查看答案" : "显示答案"}</span></button> : answerVisible ? <div className="flashcards-ratings">
               {schedulePreview.error && <p className="flashcards-rating-recommendation" role="alert">{schedulePreview.error} <button disabled={reviewingCard} onClick={() => void reloadReviewCards()}>重新加载卡片</button></p>}
-              {recommendedRating && <p className={`flashcards-rating-recommendation rating-${recommendedRating}`}>客观题判定：建议{recommendedRating === 1 ? "重来" : "记得"}</p>}
-              {[
-                { rating: 1, label: "重来" },
-                { rating: 2, label: "困难" },
-                { rating: 3, label: "记得" },
-                { rating: 4, label: "轻松" },
-              ].map((item) => <button key={item.rating} disabled={reviewingCard || !schedulePreview.preview} className={`rating-${item.rating} ${recommendedRating === item.rating ? "recommended" : ""}`} onClick={() => void rate(item.rating)}>
-                <strong>{item.label}</strong><small>{schedulePreview.preview ? formatReviewInterval(schedulePreview.preview.choices.find(choice => choice.rating === item.rating)!.intervalSeconds) : "加载间隔…"}</small>
-              </button>)}
+              {recommendedRating && <p className={`flashcards-rating-recommendation rating-${recommendedRating}`}>客观题判定：建议{recommendedRating === 1 ? "重来" : isAndroid ? "良好" : "记得"}</p>}
+              {ratings.map(choice => {
+                const { rating, label } = choice;
+                const interval = schedulePreview.preview?.choices.find(item => item.rating === rating);
+                const intervalLabel = interval ? formatReviewInterval(interval.intervalSeconds) : "加载间隔…";
+                return <button type="button" key={rating} disabled={reviewingCard || !interval} className={`rating-${rating} ${recommendedRating === rating ? "recommended" : ""}`} onClick={() => void rate(rating)}>
+                  <strong>{label}</strong><small>{intervalLabel}</small>
+                </button>;
+              })}
             </div> : null}
-            {isAndroid && <details className="mobile-flashcard-more"><summary>更多复习操作</summary>{reviewActions}</details>}
           </>}
         </div> : <>
           {isAndroid && activeView === "due" && <>
-            <MobileFlashcardToday count={totalDueCount} roundTotal={reviewQueue.length ? reviewSessionTotal : plannedSessionCount} roundRemaining={reviewQueue.length}
-              label={reviewQueue.length ? "继续复习" : startingReview || savingExtraNew ? "正在准备…" : plannedSessionCount > 0 ? "开始复习" : extraNewCount > 0 ? `再学 ${extraNewCount} 张新卡` : "查看牌库"}
+            <MobileFlashcardToday count={reviewPlan.eligibleCount} roundTotal={reviewQueue.length ? reviewSessionTotal : plannedSessionCount} roundRemaining={reviewQueue.length}
+              tools={<><button onClick={() => studyPreferences.current?.showModal()}>偏好</button>
+                <dialog ref={studyPreferences} className="study-preferences-dialog" aria-label="复习偏好">
+                  <header><strong>复习偏好</strong><button onClick={() => studyPreferences.current?.close()}>关闭</button></header>
+                  <fieldset><legend>单轮复习张数</legend>{[10,20,50,100,0].map(count =>
+                    <button key={count} aria-pressed={sessionLimit === count} onClick={() => {
+                      setSessionLimit(count);
+                      try { userProfileStorage.setItem("hub.flashcards.session-limit", String(count)); } catch { /* Current session still applies. */ }
+                    }}>{count ? `${count} 张` : "全部"}</button>)}</fieldset>
+                  <fieldset disabled={!dailyLimitReady || savingDailyLimit}><legend>每日新卡额度</legend>{DAILY_NEW_CARD_LIMIT_OPTIONS.map(count =>
+                    <button key={count} aria-pressed={dailyNewLimit === count} onClick={() => void updateDailyNewLimit(count)}>{count ? `${count} 张` : "不限"}</button>)}</fieldset>
+                  <p>修改后立即生效；若当日存在等候新卡，可在今日计划中临时追加本机额度（单次最多 5 张）。</p>
+                </dialog></>}
+              summary={plannedSessionCount ? `本轮 ${plannedSessionCount} 张 · 新卡 ${reviewPlan.newAvailable} 张${plannedMinutes ? ` · 约 ${plannedMinutes} 分钟` : ""}` : nextStudyDue(dashboardStats) || "当前没有已安排的待复习卡片"}
+              emptyTitle={loading || reviewPlan.revision === "0" ? "正在核对计划…" : !totalCardCount ? "还没有闪卡" : reviewPlan.newWaiting ? "今日新卡额度已用完" : "今日复习已全部清空"}
+              preview={<>{!reviewQueue.length && !plannedSessionCount && (!totalCardCount || extraNewCount > 0 ? <button onClick={() => changeMobileTab("library")}>查看牌库</button> : <button onClick={() => changeMobileTab("stats")}>学习数据</button>)}{(reviewQueue.length > 0 || plannedSessionCount > 0) && <MobileFlashcardPreview renderFace={renderStudyFace} disabled={loading} queue={reviewQueue} limit={sessionLimit} />}
+                {reviewQueue.length > 0 && <><button className="study-end" disabled={reviewingCard} onClick={() => endConfirmation.current?.showModal()}>结束</button>
+                  <dialog ref={endConfirmation} className="study-end-dialog study-preferences-dialog" aria-label="结束本轮复习">
+                    <header><strong>结束本轮复习</strong><button onClick={() => endConfirmation.current?.close()}>关闭</button></header>
+                    <p>结束当前未完成的一轮？已保存的评分会保留。</p>
+                    <footer><button autoFocus onClick={() => endConfirmation.current?.close()}>取消</button>
+                      <button disabled={reviewingCard} onClick={() => { endConfirmation.current?.close(); reviewSession.discard(); }}>结束本轮</button></footer>
+                  </dialog></>}</>}
+              stats={<>{lastRated && <button disabled={reviewingCard} onClick={() => void undoLastRating()}>撤销上一次评分</button>}<div className="study-stat-strip"><span><b>{dashboardStats?.newStudiedToday ?? 0}{effectiveDailyNewLimit ? `/${effectiveDailyNewLimit}` : ""}</b>今日新卡</span><span><b>{dashboardStats?.reviewedToday ?? 0}</b>今日评分</span><span><b>{nextStudyDue(dashboardStats) || "暂无"}</b>下一批到期</span></div></>}
+              label={reviewQueue.length ? "继续复习" : startingReview || savingExtraNew ? "正在准备…" : plannedSessionCount > 0 ? "开始复习" : extraNewCount > 0 ? `再学 ${extraNewCount} 张新卡` : !totalCardCount ? "新建卡片" : "查看牌库"}
               disabled={!dailyLimitReady || startingReview || savingExtraNew || reviewingCard || (!reviewQueue.length && plannedSessionCount === 0 && extraNewCount > 0 && !extraNewReady)}
-              onStart={() => { if (reviewQueue.length) void reviewSession.resume(() => loadFlashcardsByIds(reviewQueue.map(card => card.id))); else if (plannedSessionCount > 0) void startReview(); else if (extraNewCount > 0) void addExtraNew(); else setMobilePage("library"); }} />
-            <MobileFlashcardDecks title="接着复习" decks={decks.filter(deck => deck.dueCount > 0)} today continuing={reviewQueue.length > 0} onOpen={deck => void startMobileDeck(deck)} />
-            {mobileManagement()}
+              onStart={() => { if (reviewQueue.length) void reviewSession.resume(() => loadFlashcardsByIds(reviewQueue.map(card => card.id))); else if (plannedSessionCount > 0) void startReview(); else if (extraNewCount > 0) void addExtraNew(); else if (!totalCardCount) beginCreateCard(); else setMobilePage("library"); }} />
+            <MobileFlashcardDecks title="按牌组复习" decks={decks.filter(deck => deck.dueCount > 0)} today currentDeckId={reviewQueue.length ? reviewSession.getSnapshot().deckId : null}
+              onStart={deck => void startMobileDeck(deck)} onOpen={deck => { setSelectedDeckId(deck.id); setMobilePage("deck"); void openView("deck",deck.id); }} />
+            {dashboardStats && <MobileStudyForecast stats={dashboardStats}/>}
             <details className="mobile-flashcard-more"><summary>学习计划与统计</summary>
-<details className="flashcard-review-preferences"><summary>复习偏好</summary><label>本次<select aria-label="本次复习张数" value={sessionLimit} onChange={event => { const count=Number(event.target.value); setSessionLimit(count); try { userProfileStorage.setItem("hub.flashcards.session-limit", String(count)); } catch { /* Keep this session preference. */ } }}>{[10,20,50,100].map(count => <option key={count} value={count}>{count} 张</option>)}<option value={0}>全部</option></select></label><label>每天新卡<select aria-label="每日新卡额度" value={dailyNewLimit} disabled={!dailyLimitReady || savingDailyLimit} onChange={event => void updateDailyNewLimit(Number(event.target.value))}>{DAILY_NEW_CARD_LIMIT_OPTIONS.map(count => <option key={count} value={count}>{count === 0 ? "不限" : `${count} 张`}</option>)}</select></label></details>
-          {activeView === "due" && isAndroid && <section className="flashcard-mobile-plan" aria-label="今日与本轮学习计划"><p>{reviewPlan.revision === "0" ? "正在核对本轮计划…" : <>今日待学习 {reviewPlan.eligibleCount} 张 · 本轮 {reviewQueue.length ? reviewSessionTotal : plannedSessionCount} 张</>}</p>{plannedSessionCount > 0 && <small>{plannedMinutes === null ? "计时样本不足，完成至少 5 次有效计时后显示预计用时。" : `本轮约 ${plannedMinutes} 分钟 · 依近30天有效计时估算，不含超过5分钟的单次记录。`}</small>}{extraNewCount > 0 && reviewQueue.length === 0 && <><button disabled={savingExtraNew || !extraNewReady} onClick={() => void addExtraNew()}>{savingExtraNew ? "正在保存…" : `今日临时增加 ${extraNewCount} 张新卡额度`}</button><small>{extraNewReady ? "仅本机今日有效，计入今日新卡；不改每日偏好。" : "更新安卓原生程序后可使用临时额度。"}</small></>}<MobileFlashcardPreview disabled={loading || plannedSessionCount === 0} /></section>}
-          {activeView === "due" && dashboardStats && <FlashcardTodayProgress stats={dashboardStats} dailyNewLimit={dailyNewLimit} mobile={isAndroid} onOpenStats={() => { if (isAndroid) setMobilePage("stats"); void openView("stats"); }} />}
-              {reviewQueue.length > 0 && <button className="mobile-flashcard-end-round" disabled={reviewingCard} onClick={() => { if (window.confirm("结束本轮复习？已保存的评分会保留，当前未提交答案将丢弃。")) reviewSession.discard(); }}>结束本轮</button>}
+              {mobileManagement()}
+
+          {activeView === "due" && isAndroid && <section className="flashcard-mobile-plan" aria-label="今日与本轮学习计划"><p>{reviewPlan.revision === "0" ? "正在核对本轮计划…" : <>今日待学习 {reviewPlan.eligibleCount} 张 · 本轮 {reviewQueue.length ? reviewSessionTotal : plannedSessionCount} 张</>}</p>{plannedSessionCount > 0 && <small>{plannedMinutes === null ? "计时样本不足，完成至少 5 次有效计时后显示预计用时。" : `本轮约 ${plannedMinutes} 分钟 · 依近30天有效计时估算，不含超过5分钟的单次记录。`}</small>}{extraNewCount > 0 && reviewQueue.length === 0 && <><button disabled={savingExtraNew || !extraNewReady} onClick={() => void addExtraNew()}>{savingExtraNew ? "正在保存…" : `今日临时增加 ${extraNewCount} 张新卡额度`}</button><small>{extraNewReady ? "仅本机今日有效，计入今日新卡；不改每日偏好。" : "更新安卓原生程序后可使用临时额度。"}</small></>}</section>}
+          {activeView === "due" && dashboardStats && <FlashcardTodayProgress stats={dashboardStats} dailyNewLimit={dailyNewLimit} mobile={isAndroid} separateForecast={isAndroid} onOpenStats={() => { if (isAndroid) setMobilePage("stats"); void openView("stats"); }} />}
+
             </details>
           </>}
           {activeView !== "inbox" && !(isAndroid && activeView === "due") && <section className={`flashcards-overview${activeView === "due" ? " flashcards-overview-due" : ""}`}>
@@ -2847,7 +3023,7 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
           : cards.find((card) => card.id === gridModalCardId) ?? reviewQueue.find((card) => card.id === gridModalCardId) ?? (detailCard?.id === gridModalCardId ? detailCard : undefined);
         return creatingCard || modalCard ? <div className="flashcards-card-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) requestCloseCardEditor(); }}>
           <section ref={cardModalRef} tabIndex={-1} className="flashcards-card-modal" role="dialog" aria-modal="true" aria-label={creatingCard ? "新建闪卡" : "编辑闪卡"}>
-            <header><span><small><span>{creatingCard ? `保存到 ${selectedDeck?.name ?? "当前牌组"}` : `${modalCard ? CARD_TYPE_LABELS[modalCard.cardType] : ""}卡 · ${modalCard ? CARD_STAGE_LABELS[cardStage(modalCard)] : ""}`}</span>{savingCard ? <i className="saving" role="status">正在保存</i> : editorSaveError ? <i className="error" role="status">保存失败</i> : editorSaveNotice ? <i className="attention" role="status">有新更改</i> : editorDirty ? <i role="status">未保存</i> : null}</small><strong>{creatingCard ? "新建闪卡" : "编辑闪卡"}</strong></span><div className="flashcards-card-modal-header-actions"><button className="flashcards-card-modal-save" onClick={requestSaveCard} disabled={savingCard || Boolean(editorRecoveryDraft)} aria-describedby={editorSaveError ? "flashcards-editor-save-error" : editorSaveNotice ? "flashcards-editor-save-notice" : undefined} title={editorRecoveryDraft ? "请先恢复或丢弃上次草稿" : `${creatingCard ? "创建卡片" : "保存修改"}（Ctrl+S）`}>{savingCard ? <LoaderCircle className="spin" size={18} /> : <Save size={18} />}</button><button onClick={requestCloseCardEditor} title="关闭"><X size={18} /></button></div></header>
+              <header><span><small><span>{creatingCard ? `保存到 ${selectedDeck?.name ?? "当前牌组"}` : `${modalCard ? CARD_TYPE_LABELS[modalCard.cardType] : ""}卡 · ${modalCard ? CARD_STAGE_LABELS[cardStage(modalCard)] : ""}`}</span>{savingCard ? <i className="saving" role="status">正在保存</i> : editorSaveError ? <i className="error" role="status">保存失败</i> : editorSaveNotice ? <i className="attention" role="status">有新更改</i> : editorDirty ? <i role="status">未保存</i> : null}</small><strong>{creatingCard ? "新建闪卡" : "编辑闪卡"}</strong></span><div className="flashcards-card-modal-header-actions"><button className="flashcards-card-modal-save" onClick={requestSaveCard} disabled={savingCard || Boolean(editorRecoveryDraft)} aria-describedby={editorSaveError ? "flashcards-editor-save-error" : editorSaveNotice ? "flashcards-editor-save-notice" : undefined} title={editorRecoveryDraft ? "请先恢复或丢弃上次草稿" : `${creatingCard ? "创建卡片" : "保存修改"}（Ctrl+S）`}>{savingCard ? <LoaderCircle className="spin" size={18} /> : isAndroid ? "保存" : <Save size={18} />}</button><button onClick={requestCloseCardEditor} title="关闭">{isAndroid ? "取消" : <X size={18} />}</button></div></header>
             <div className="flashcards-card-modal-content">{renderCardEditor(modalCard)}</div>
             {!creatingCard && !reviewing && modalCard && <footer className="flashcards-card-modal-management">
               <div><button disabled={duplicatingCard || savingCard} onClick={() => void duplicateCard(modalCard)}>{duplicatingCard ? <LoaderCircle className="spin" size={14} /> : <Copy size={14} />}复制为新卡</button><button disabled={savingPropertyCell || savingCard || editorDirty} title={editorDirty ? "请先保存卡片修改" : undefined} onClick={() => void changeCardStage(modalCard, modalCard.status === "suspended" ? "resume" : "suspended")}>{modalCard.status === "suspended" ? <Play size={14} /> : <Pause size={14} />}{modalCard.status === "suspended" ? "恢复学习" : "暂停学习"}</button><button className="danger" disabled={deletingCardId === modalCard.id || savingCard} onClick={() => { if (window.confirm("确定删除这张闪卡吗？复习记录不会再显示。")) void removeCard(modalCard.id); }}><Trash2 size={14} />删除</button></div>

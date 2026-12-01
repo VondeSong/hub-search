@@ -1,3 +1,4 @@
+import { effectiveNewLimit } from "./FlashcardStudyExperience";
 import type { Flashcard, FlashcardDashboardStats } from "./FlashcardTypes";
 
 export const DAILY_NEW_CARD_LIMIT_KEY = "hub.flashcards.daily-new-limit.v1";
@@ -14,10 +15,10 @@ export function remainingNewCardAllowance(limit: number, studiedToday: number): 
   return limit === 0 ? Number.POSITIVE_INFINITY : Math.max(0, limit - Math.max(0, studiedToday));
 }
 
-export function todayFlashcardDueCount(stats: Pick<FlashcardDashboardStats, "dueCards" | "newDueCards" | "newStudiedToday">, dailyNewLimit: number): number {
+export function todayFlashcardDueCount(stats: Pick<FlashcardDashboardStats, "dueCards" | "newDueCards" | "newStudiedToday" | "extraNewAllowance">, dailyNewLimit: number): number {
   const newDue = Math.max(0, stats.newDueCards ?? 0);
   const reviews = Math.max(0, stats.dueCards - newDue);
-  return reviews + Math.min(newDue, remainingNewCardAllowance(dailyNewLimit, stats.newStudiedToday ?? 0));
+  return reviews + Math.min(newDue, remainingNewCardAllowance(effectiveNewLimit(dailyNewLimit, stats.extraNewAllowance), stats.newStudiedToday ?? 0));
 }
 
 export function planFlashcardReview(

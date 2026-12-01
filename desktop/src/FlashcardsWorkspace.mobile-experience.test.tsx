@@ -8,6 +8,7 @@ const {invokeMock}=vi.hoisted(()=>({invokeMock:vi.fn()}));
 vi.mock("@tauri-apps/api/core",()=>({invoke:invokeMock}));
 import {FlashcardsWorkspace} from "./FlashcardsWorkspace";
 import {useFlashcardReviewSession} from "./FlashcardReviewSession";
+import {useNavigationBadges} from "./useNavigationBadges";
 function ResetSession(){const {session}=useFlashcardReviewSession();useEffect(()=>{session.discard();},[session]);return null;}
 const card:Flashcard={id:"mobile-card",deckId:"mobile-deck",question:"A real transport fixture",answer:"Answer",explanation:"",cardType:"qa",cardData:{},sourceLibraryId:"",sourceDocumentId:"",sourceBlockId:"",sourceTitle:"",sourcePath:"",sourceHash:"",media:[],tags:[],evidence:"",customFields:{},generation:{},createdAt:1,updatedAt:1,dueAt:1,intervalDays:0,ease:2.5,repetitions:0,lapses:0,sourceChanged:false};
 let host:HTMLDivElement,root:Root,stats:FlashcardDashboardStats,available:Flashcard[];
@@ -16,6 +17,7 @@ const find=(label:string)=>Array.from(host.querySelectorAll<HTMLButtonElement>("
 const settle=async()=>{await act(async()=>{await new Promise(resolve=>setTimeout(resolve,0));});};
 beforeEach(()=>{
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;document.documentElement.dataset.runtimePlatform="android";
+  history.replaceState({ hubFlashcards: true }, "");
   localStorage.clear();sessionStorage.clear();vi.clearAllMocks();available=[{...card}];
   stats={totalCards:1,dueCards:1,newDueCards:1,newCards:1,learningCards:0,masteredCards:0,newStudiedToday:5,totalReviews:5,reviewedToday:5,retentionRate:1,ratingCounts:[0,0,5,0],dailyActivity:[],studyDay:"2026-11-15",extraNewAllowance:0,timedReviewCount:5,averageReviewMs:20000,futureDue:[]};
   invokeMock.mockImplementation(async(command:string,args?:Record<string,unknown>)=>{
@@ -91,4 +93,149 @@ it("does not start a round in the background after leaving while a grant is pend
   expect(stats.extraNewAllowance).toBe(1);expect(host.querySelector('.mobile-page-library')).not.toBeNull();
   expect(invokeMock.mock.calls.filter(([command])=>command==="get_flashcards_by_ids").length).toBe(before);
   expect(host.querySelector('.is-reviewing')).toBeNull();
+});
+
+it.each(["qa","cloze","multiple_choice","typed_answer","ordering","image_occlusion"] as const)(
+  "opens %s through today's plan, flips back and resumes the same answer without grading",
+  async cardType => {
+    available=[{...card,cardType,repetitions:1,question:cardType==="cloze"?"其值为 {{42}}":card.question,
+      media:cardType==="image_occlusion"?[{title:"图",mimeType:"image/png",url:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j3XkAAAAASUVORK5CYII="}]:[],
+      cardData:{options:["First","Second"],correctIndex:1,items:["First","Second"],occlusions:[{x:0.1,y:0.2,width:0.4,height:0.3}]}}];
+    stats.newDueCards=0;
+    await render();
+    expect(host.querySelector("#android-study")).toBeNull();
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+    await act(async () => find("预览").click());
+    const preview = host.querySelector("dialog.flashcard-mobile-preview")!;
+    expect(preview.querySelector("h2")?.textContent).toBe(cardType === "cloze" ? "其值为 _____" : card.question);
+    if (cardType === "multiple_choice") expect(preview.querySelectorAll(".flashcards-review-choices button")).toHaveLength(2);
+    if (cardType === "ordering") expect(preview.querySelectorAll(".flashcards-ordering-response strong")).toHaveLength(2);
+    if (cardType === "typed_answer") expect(preview.querySelector("input")).toBeTruthy();
+    await act(async () => find("揭晓答案").click());
+    expect(preview.querySelector(".flashcards-answer")).toBeTruthy();
+    if (cardType === "cloze") expect(preview.querySelector("h2")?.textContent).toBe("其值为 42");
+    if (cardType === "image_occlusion") await vi.waitFor(() => expect(preview.querySelector(".revealed img")).toBeTruthy());
+    await act(async () => Array.from(preview.querySelectorAll("button")).find(b => b.textContent === "关闭")!.click());
+
+    await act(async()=>find("开始复习").click());await settle();
+    const surface=()=>host.querySelector<HTMLElement>("#android-study article")!;
+    const reveal=async()=>{
+      if(cardType==="multiple_choice") await act(async()=>surface().querySelectorAll<HTMLButtonElement>(".flashcards-review-choices button")[1].click());
+      else if(cardType==="typed_answer"){
+        const input=surface().querySelector("input")!;
+        await act(async()=>{
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"Answer");
+          input.dispatchEvent(new Event("input",{bubbles:true}));
+        });
+        await act(async()=>find("检查答案").click());
+      }else if(cardType==="ordering") await act(async()=>find("检查顺序").click());
+      else await act(async()=>surface().click());
+    };
+    if(cardType==="image_occlusion")expect(surface().querySelector(".masked .flashcards-occlusion-mask")).toBeTruthy();
+    await reveal();await settle();
+    if(cardType==="image_occlusion")expect(surface().querySelector(".revealed img")?.getAttribute("alt")).toBe("图片遮挡卡");
+    if(cardType==="cloze")expect(surface().querySelector("h2")?.textContent).toBe("其值为 42");
+    expect(host.querySelectorAll(".flashcards-ratings > button")).toHaveLength(4);
+    expect(host.querySelector('progress[aria-label="本轮进度"]')?.getAttribute("value")).toBe("0");
+    await act(async()=>find("翻回题面").click());
+    if(cardType==="typed_answer"){expect(surface().querySelector("input")?.value).toBe("Answer");expect(document.activeElement).toBe(surface().querySelector("input"));}
+    if(cardType==="multiple_choice")expect(surface().querySelector(".selected")?.textContent).toContain("Second");
+    await reveal();
+    await act(async()=>find("退出复习").click());
+    await vi.waitFor(() => expect(find("继续复习")).toBeDefined());
+    await act(async()=>find("继续复习").click());await settle();
+    expect(surface().querySelector(".flashcards-answer")).toBeTruthy();
+    expect(invokeMock.mock.calls.some(([command])=>command==="review_flashcard")).toBe(false);
+  }
+);
+
+it.each([1,2,3,4])("submits grade %i from the Android dock and undoes the final card", async rating => {
+  available=[{...card,repetitions:1}];
+  const original=invokeMock.getMockImplementation()!;
+  invokeMock.mockImplementation(async(command,args)=>{
+    if(command==="preview_flashcard_review")return {cardId:card.id,reviewKey:"native-preview",desiredRetention:0.9,
+      choices:[600,86400,172800,345600].map((intervalSeconds,index)=>({rating:index+1,intervalSeconds}))};
+    if(command==="review_flashcard")return {reviewId:"last-rating"};
+    if(command==="undo_flashcard_review")return available[0];
+    return original(command,args);
+  });
+  await render();
+  await act(async()=>find("开始复习").click());await settle();
+  await act(async()=>find("查看答案").click());await settle();
+  await act(async()=>host.querySelector<HTMLButtonElement>(`.flashcards-ratings .rating-${rating}`)!.click());
+  expect(invokeMock).toHaveBeenCalledWith("review_flashcard",expect.objectContaining({rating,cardId:card.id,expectedReviewKey:"native-preview"}));
+  expect(host.querySelector(".flashcards-review-complete")?.textContent).toContain("1 张本轮已评");
+  if (rating === 4) {
+    await act(async () => find("返回今日计划").click());
+    await vi.waitFor(() => expect(host.querySelector(".mobile-flashcard-today")).toBeTruthy());
+  }
+  await act(async()=>find("撤销上一次评分").click());await settle();
+  expect(invokeMock).toHaveBeenCalledWith("undo_flashcard_review",{cardId:card.id,reviewId:"last-rating"});
+  expect(host.querySelector(".flashcards-answer")?.textContent).toContain(card.answer);
+});
+
+it("opens the first card editor from an empty Android library", async () => {
+  stats.totalCards = stats.dueCards = stats.newCards = stats.newDueCards = 0;
+  available = [];
+  const original = invokeMock.getMockImplementation()!;
+  invokeMock.mockImplementation((cmd, args) => cmd === "list_flashcard_decks" ? Promise.resolve([]) : original(cmd, args));
+  await render();
+  const start = host.querySelector<HTMLButtonElement>(".study-today-actions .mobile-flashcard-primary")!;
+  expect(start.textContent).toBe("新建卡片");
+  await act(async () => start.click());
+  expect(host.querySelector('[role="dialog"][aria-label="新建闪卡"]')).toBeTruthy();
+});
+
+it("keeps the published due count and refreshes the quota at the next local midnight", async () => {
+  vi.useFakeTimers({shouldAdvanceTime:true});
+  try {
+    vi.setSystemTime(new Date(2026, 10, 15, 23, 59, 55));
+    stats = {...stats, dueCards:4, newDueCards:3, extraNewAllowance:2};
+    function Shell({review}: {review:boolean}) {
+      const badges = useNavigationBadges({ready:!review});
+      return <><output>{badges.flashcardDueCount}</output>{review &&
+        <FlashcardsWorkspace onClose={()=>{}} onDueCountChange={badges.updateFlashcardDueCount}/>}</>;
+    }
+    await act(async () => root.render(<Shell review/>));
+    await vi.waitFor(() => expect(host.querySelector("output")?.textContent).toBe("3"));
+    const reads = () => invokeMock.mock.calls.filter(([command]) => command === "get_flashcard_dashboard_stats").length;
+    const before = reads();
+    await act(async () => root.render(<Shell review={false}/>));
+    expect(host.querySelector("output")?.textContent).toBe("3");
+    expect(reads()).toBe(before);
+    stats = {...stats, studyDay:"2026-11-16", extraNewAllowance:0, newStudiedToday:0};
+    await act(async () => vi.advanceTimersByTimeAsync(5100));
+    expect(host.querySelector("output")?.textContent).toBe("4");
+    expect(reads()).toBe(before + 1);
+  } finally { vi.useRealTimers(); }
+});
+
+it("preserves a paused round on cancel or native back and discards only on confirmation", async () => {
+  available = [{...card, repetitions:1}];
+  stats.newDueCards = 0;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  await render();
+  await act(async () => find("开始复习").click());
+  await act(async () => find("退出复习").click());
+  await vi.waitFor(() => expect(find("继续复习")).toBeDefined());
+  const dialog = () => host.querySelector<HTMLDialogElement>(".study-end-dialog")!;
+  for (const method of ["cancel", "back", "confirm"]) {
+    await act(async () => find("结束").click());
+    expect(dialog().open).toBe(true);
+    if (method === "back") {
+      await act(async () => { window.dispatchEvent(new Event("hub:native-back", {cancelable:true})); });
+    } else {
+      const buttons = dialog().querySelectorAll<HTMLButtonElement>("footer button");
+      await act(async () => buttons[method === "cancel" ? 0 : 1].click());
+    }
+    if (method !== "confirm") {
+      expect(dialog().open).toBe(false);
+      expect(find("继续复习")).toBeTruthy();
+    }
+  }
+  expect(host.querySelector(".study-end-dialog")).toBeNull();
+  expect(find("开始复习")).toBeTruthy();
+  expect(invokeMock.mock.calls.some(([cmd]) => cmd === "review_flashcard")).toBe(false);
 });
