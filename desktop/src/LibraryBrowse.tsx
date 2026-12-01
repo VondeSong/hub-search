@@ -1,3 +1,4 @@
+import { LibraryPaper } from "./LibraryPaper";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowLeft, ArrowUp, BookOpen, ChevronDown, ChevronRight, Columns3, FileText, Folder, FolderTree, Layers, MoreHorizontal, PanelLeft, PanelRight, Plus, RotateCw, Search, Star, X } from "lucide-react";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -248,7 +249,9 @@ export function LibraryBrowse({
   const libraryFavorites = favorites.filter(result => libraryIds.includes(result.libraryId) && (!library || library.id === result.libraryId));
   const allDocuments = useMemo(() => libraries.flatMap(item =>
     cache[item.id]?.contents?.documents.map(document => rootResult(item, document)) ?? []), [libraries, cache]);
-  const inColumns = mode === "columns" && !query && !showFavorites && !activeTopic;
+  const isAndroid = typeof document !== "undefined" && document.documentElement.dataset.runtimePlatform === "android";
+  const paperLayout = !isAndroid && mode !== "tree";
+  const inColumns = isAndroid && mode === "columns" && !query && !showFavorites && !activeTopic;
 
   const openPreview = (result: SearchResult) => { setReaderOpen(true); onPreview(result); };
   const resultLocationKey = (result: SearchResult) => result.provider === "craft" && result.pageId && result.pageId !== result.documentId
@@ -463,8 +466,18 @@ export function LibraryBrowse({
 
   function folderRows(parent: string, nextFolder?: string) {
     if (!tree || !library) return null;
-    const folders = tree.children.get(parent) ?? [];
+    const children = tree.children.get(parent) ?? [];
+    const subpageFolders = new Map<string, { id: string; count: number }>();
+    const folders: FolderNode[] = [];
     const documents = [...(tree.pages.get(parent) ?? []), ...(!parent ? tree.unresolved : [])];
+    for (const folder of children) {
+      const ownerId = paperLayout && library.provider === "craft" && loaded?.contents?.pageFolders?.[folder.id];
+      const pages = tree.pages.get(folder.id) ?? [];
+      const owner = ownerId && pages.find(page => page.id === ownerId);
+      if (!owner) { folders.push(folder); continue; }
+      documents.push(owner);
+      subpageFolders.set(owner.id, { id: folder.id, count: pages.length - 1 + (tree.children.get(folder.id)?.length ?? 0) });
+    }
     const key = JSON.stringify([library.id, parent]);
     const limit = limits[key] ?? 100;
     const folderKey = JSON.stringify(["folders", library.id, parent]);
@@ -472,7 +485,7 @@ export function LibraryBrowse({
     return <>
       {folders.filter((folder,index) => index < folderLimit || folder.id === nextFolder).map(folder => <div className={inColumns ? undefined : "library-browser-directory-item"} key={folder.id}><button className="library-browser-row" title={folder.name}
         aria-current={folder.id === nextFolder ? "location" : undefined} onClick={() => enterFolder(library.id, folder.id)}>
-        {loaded?.contents?.pageFolders?.[folder.id] ? <FileText size={17} /> : <Folder size={17} />}<span>{folder.name}{mode === "cards" && <small>目录</small>}</span><ChevronRight size={14} />
+        {loaded?.contents?.pageFolders?.[folder.id] ? <FileText size={17} /> : <Folder size={17} />}<span>{folder.name}{paperLayout && <small>{tree.children.get(folder.id)?.length ?? 0} 个目录 · {tree.pages.get(folder.id)?.length ?? 0} 篇文档</small>}</span><ChevronRight size={14} />
       </button>{!inColumns && directoryRowMenu(folder.name, folderActions(library, folder))}</div>)}
       {folders.length > folderLimit && <button className="library-browser-text-button" onClick={() => setLimits(current => ({ ...current, [folderKey]: folderLimit + 100 }))}>显示更多目录</button>}
       {documents.filter((document, index) => index < limit || (selected?.libraryId === library.id && resultLocationKey(selected) === document.id)).map(document =>
@@ -480,20 +493,22 @@ export function LibraryBrowse({
         <button className="library-browser-row" title={document.path}
           aria-current={selected?.libraryId === library.id && resultLocationKey(selected) === document.id && (!document.nodeId || selected.entityKey === rootResult(library, document).entityKey) ? "true" : undefined}
           onClick={() => openPreview(rootResult(library, document))}>
-          <FileText size={17} /><span>{document.title}{document.folderId && !tree.nodes.has(document.folderId) ? <small>目录位置未知</small> : mode === "cards" && <small>{document.path}</small>}</span>
-        </button>{!inColumns && directoryRowMenu(document.title, documentActions(rootResult(library, document)))}</div>)}
+          {paperLayout ? <LibraryPaper result={rootResult(library, document)} /> : <><FileText size={17} /><span>{document.title}{document.folderId && !tree.nodes.has(document.folderId) ? <small>目录位置未知</small> : mode === "cards" && <small>{document.path}</small>}</span></>}
+        </button>
+        {subpageFolders.has(document.id) && <button className="library-paper-subpages" onClick={() => enterFolder(library.id, subpageFolders.get(document.id)!.id)}>{subpageFolders.get(document.id)!.count} 篇子页 ›</button>}
+        {!inColumns && directoryRowMenu(document.title, documentActions(rootResult(library, document)))}</div>)}
       {documents.length > limit && <button className="library-browser-text-button" onClick={() => setLimits(current => ({ ...current, [key]: limit + 100 }))}>显示更多文档</button>}
       {!folders.length && !documents.length && !loaded?.contents?.folderNotices?.[parent] && <p className="library-browser-hint" role="status">此目录暂时没有可浏览的内容。</p>}
       {loaded?.contents?.folderNotices?.[parent] && <p className="library-browser-hint" role="status">{loaded.contents.folderNotices[parent]}</p>}
     </>;
   }
 
-  const resultRows = (results: SearchResult[]) => results.map(result => <div className="library-browser-result" key={result.entityKey}>
+  const resultRows = (results: SearchResult[]) => results.map(result => <div className={paperLayout ? "library-browser-directory-item library-browser-result" : "library-browser-result"} key={result.entityKey}>
     <button className="library-browser-row" onClick={() => openPreview(result)} title={result.title}
       aria-current={selected?.entityKey === result.entityKey ? "true" : undefined}>
-      <FileText size={17} /><span>{result.title}{result.snippet && <small className="library-browser-excerpt">{result.snippet}</small>}<small>{[!library && providerName(result.provider), !library && result.libraryName, result.path].filter(Boolean).join(" · ")}</small></span>
+      {paperLayout ? <LibraryPaper result={result} /> : <><FileText size={17} /><span>{result.title}{result.snippet && <small className="library-browser-excerpt">{result.snippet}</small>}<small>{[!library && providerName(result.provider), !library && result.libraryName, result.path].filter(Boolean).join(" · ")}</small></span></>}
     </button>
-    {documentActions(result)}
+    {paperLayout ? directoryRowMenu(result.title, documentActions(result)) : documentActions(result)}
   </div>);
   const locationStatus = <>
     {library && loaded?.version !== activeVersion && !tree && <p className="library-browser-hint" role="status">正在读取本地目录…</p>}
@@ -511,8 +526,7 @@ export function LibraryBrowse({
     : library && tree ? (tree.children.get(folderId)?.length ?? 0) + (tree.pages.get(folderId)?.length ?? 0) + (!folderId ? tree.unresolved.length : 0)
       : library ? undefined : allDocuments.length;
 
-  const isAndroid = typeof document !== "undefined" && document.documentElement.dataset.runtimePlatform === "android";
-  const compactDirectory = Boolean(!isAndroid && library && !navigationOpen && mode !== "columns" && !showFavorites && !activeTopic);
+  const compactDirectory = Boolean(!isAndroid && library && !navigationOpen && !showFavorites && !activeTopic);
   const directorySearch = <form className="library-browser-field library-browser-search" onSubmit={event => {
     event.preventDefault();
     setQuery(input.trim());
@@ -545,6 +559,8 @@ export function LibraryBrowse({
       event.preventDefault(); event.stopPropagation(); clearSearch(); setFolderQuery("");
     } else if (event.key === "Escape" && focusMode && onExitFocusMode && !(event.target instanceof Element && event.target.closest("dialog[open], details[open], .preview-toc-popover, .agent-panel"))) {
       event.preventDefault(); event.stopPropagation(); onExitFocusMode();
+    } else if (event.key === "Escape" && paperLayout && folderId && event.target instanceof HTMLElement && event.target.closest(".library-browser-list") && !event.target.closest("input, textarea, details, [contenteditable]")) {
+      event.preventDefault(); event.stopPropagation(); up();
     } else if (event.target instanceof HTMLElement && event.target.closest(".library-browser-tree") && ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
       const row = event.target.closest<HTMLButtonElement>("button.library-browser-row")
         ?? event.target.closest(".library-browser-tree-row")?.querySelector<HTMLButtonElement>("button.library-browser-row");
@@ -654,9 +670,9 @@ export function LibraryBrowse({
       </div>
       <div className="library-browser-toolbar">
         <div role="group" aria-label="浏览方式">
-          <button aria-pressed={mode === "tree"} onClick={() => setMode("tree")}><FolderTree size={15} />目录树</button>
+          <button aria-pressed={mode === "tree"} onClick={() => setMode("tree")}><FolderTree size={15} />{isAndroid ? "目录树" : "层级"}</button>
           {!isAndroid && <button aria-pressed={mode === "cards"} onClick={() => setMode("cards")}>卡片</button>}
-          <button aria-pressed={mode === "columns"} onClick={() => setMode("columns")}><Columns3 size={15} />分栏浏览</button>
+          <button aria-pressed={mode === "columns"} onClick={() => setMode("columns")}><Columns3 size={15} />{isAndroid ? "分栏浏览" : "列表"}</button>
         </div>
         {rootDocument && subpageLibrary && <button className="library-browser-text-button" onClick={() => onPreview(rootResult(subpageLibrary, rootDocument))}>返回文档首页</button>}
         {inColumns && <button className="library-browser-icon" aria-label={readerOpen ? "收起阅读区" : "显示阅读区"}
@@ -689,7 +705,7 @@ export function LibraryBrowse({
               <div className="library-compact-directory-layout" role="group" aria-label="浏览方式">
                 <button type="button" onClick={() => setMode("tree")} aria-pressed={mode === "tree"}>层级</button>
                 <button type="button" onClick={() => setMode("cards")} aria-pressed={mode === "cards"}>卡片</button>
-                <button type="button" onClick={() => setMode("columns")} aria-pressed="false">分栏</button>
+                <button type="button" onClick={() => setMode("columns")} aria-pressed={mode === "columns"}>列表</button>
               </div>
               <details className="library-compact-directory-menu">
                 <summary aria-label="目录浏览选项"><MoreHorizontal size={13.5} /></summary>
@@ -710,9 +726,9 @@ export function LibraryBrowse({
               aria-pressed={readerOpen} onClick={() => setReaderOpen(value => !value)}><PanelRight size={16} /></button>
           </header>}
           {activeTopic && <button className="library-browser-text-button" onClick={() => setTopicEditor({id: activeTopic.id, name: activeTopic.name})}>重命名专题</button>}
-          {library && !compactDirectory && !query && !showFavorites && <button className="library-browser-up" onClick={up}><ArrowUp size={14} />返回上级</button>}
+          {library && (!compactDirectory || (paperLayout && folderId)) && !query && !showFavorites && <button className="library-browser-up" onClick={up}><ArrowUp size={14} />返回上级</button>}
           {locationStatus}
-          <div className="library-browser-list-items">
+          <div className={`library-browser-list-items${paperLayout ? " library-paper-layout" : ""}`}>
             {query ? <>
               {!matching && <p className="library-browser-hint" role="status">{loaded?.error && !tree ? "目录读取失败，请刷新目录或将搜索范围设为当前库。" : libraries.length ? "正在搜索…" : "暂无可搜索的资料库。"}</p>}
               {matching?.error && <p className="library-browser-hint" role="alert">{matching.error}</p>}

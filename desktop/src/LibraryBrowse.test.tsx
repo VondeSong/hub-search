@@ -160,11 +160,10 @@ it("bounds initial folder rendering and can reveal a selected path beyond the fi
     expect(tree.querySelector('[aria-current="location"]')?.textContent).toContain("目录 0999");
     expect(scrolled).toBe(tree.querySelector('[aria-current="location"]'));
     expect(tree.querySelectorAll("ul .library-browser-row").length).toBeLessThanOrEqual(201);
-    const columnsButton = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "分栏浏览")!;
-    await act(async () => columnsButton.click());
-    const rootColumn = container.querySelectorAll(".library-browser-column")[1];
-    expect(rootColumn.querySelector('[aria-current="location"]')?.textContent).toBe("目录 0999");
-    expect(rootColumn.querySelectorAll(".library-browser-row")).toHaveLength(201);
+    const listButton = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "列表")!;
+    await act(async () => listButton.click());
+    expect(container.querySelector(".library-paper-layout")).not.toBeNull();
+    expect(container.querySelector(".library-browser-column")).toBeNull();
   } finally {
     await act(async () => root.unmount()); invoke.mockReset();
     Element.prototype.scrollIntoView = previousScroll;
@@ -233,6 +232,7 @@ it("shows all libraries, opens real folder levels in column mode and restores th
     await act(async () => button!.click());
   };
   const columns = () => Array.from(container.querySelectorAll(".library-browser-column"));
+  document.documentElement.dataset.runtimePlatform = "android";
   try {
     await act(async () => render());
     expect(container.textContent).toContain("尚未选择文档");
@@ -256,6 +256,7 @@ it("shows all libraries, opens real folder levels in column mode and restores th
     expect(position?.folderId).toBe("b");
     expect(invoke.mock.calls.filter(([command]) => command === "library_contents")).toHaveLength(2);
   } finally {
+    delete document.documentElement.dataset.runtimePlatform;
     await act(async () => root.unmount());
     invoke.mockReset();
   }
@@ -382,7 +383,7 @@ it("persists a real topic reference and view state without writing to any source
     await act(async()=>root.render(<LibraryBrowse libraries={[library]} position={{libraryId:"vault",folderId:""}} onPosition={vi.fn()} onPreview={vi.fn()} onClosePreview={vi.fn()}/>));
     await act(async()=>button("卡片").click());
     expect(container.querySelector(".library-card-view .library-browser-result button small")?.textContent).toBeTruthy();
-    await act(async()=>button("目录树").click());
+    await act(async()=>button("层级").click());
     await act(async()=>button("新建专题").click());
     const input=container.querySelector<HTMLInputElement>('[aria-label="专题名称"]')!;
     await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"验收资料");input.dispatchEvent(new Event("input",{bubbles:true}));});
@@ -427,9 +428,10 @@ it("restores the saved column scroll instead of jumping to the last column", asy
   invoke.mockResolvedValue(contents);
   const container=document.createElement("div"), root=createRoot(container);
   const library={id:"vault",provider:"obsidian",name:"本地库",connected:true,documentCount:3,excludedPaths:[]} as LibrarySummary;
+  document.documentElement.dataset.runtimePlatform = "android";
   try {
     await act(async()=>root.render(<LibraryBrowse libraries={[library]} position={{libraryId:"vault",folderId:"a"}}
       onPosition={vi.fn()} onPreview={vi.fn()} onClosePreview={vi.fn()}/>));
     expect(container.querySelector<HTMLElement>(".library-browser-columns")!.scrollLeft).toBe(72);
-  } finally {await act(async()=>root.unmount());invoke.mockReset();}
+  } finally {delete document.documentElement.dataset.runtimePlatform; await act(async()=>root.unmount());invoke.mockReset();}
 });
