@@ -152,6 +152,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   const latestCheck=useRef<(afterWrite?: boolean)=>Promise<void>>(async()=>{});
   const timing = useRef<ReturnType<typeof startReadingTiming> | null>(null);
   const retainedAtEntry = useRef(Boolean(page));
+  const immediateReadKey = useRef(!page && !query && !initialItemKey ? requestKey : null);
   useEffect(()=>{ timing.current ??= startReadingTiming(); },[]);
   const firstRowCount = page?.items.length;
   useEffect(()=>{
@@ -349,8 +350,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
       previousCounts.current=undefined;
       void refreshOverview(true);
     }
-    if (auxiliary) void refreshStatus(fresh);
-    return refreshQueue.current.run(requestKey, async () => {
+    const pageRead = refreshQueue.current.run(requestKey, async () => {
       if (!mounted.current || location !== loadLocation.current) return;
       const current = ++generation.current;
       const revision = dataRevision.current;
@@ -385,6 +385,8 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
         if (mounted.current && dataRevision.current === revision && generation.current===current && location === loadLocation.current) setError(String(error));
       }
     },fresh);
+    if (auxiliary) void refreshStatus(fresh);
+    return pageRead;
   },[requestKey,refreshOverview,refreshStatus,acceptPage,compactList,countKey,query,offset,includeAbandoned,view.source,view.status,view.attentionOnly,view.destinationId,view.dateFilter,view.media,view.sort,view.ascending,sortingKey,tagsKey,setNavigationCounts,pageSnapshot,dataRevision,searchItemKey,updateSession]);
   latestLoad.current=load;
 
@@ -446,7 +448,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
     },afterWrite);
   },[requestKey,loadKey,compactList,pageSnapshot,dataRevision,load,refreshStatus,refreshOverview,view.source,view.dateFilter,canPatchStatus,acceptPage]);
   latestCheck.current=checkChanges;
-  useVisiblePolling(checkChanges, true, 2000, { refreshKey: checkChanges, initialDelayMs: 150 });
+  useVisiblePolling(checkChanges, true, 2000, { refreshKey: checkChanges, initialDelayMs: requestKey === immediateReadKey.current ? 0 : 150 });
   const refreshFromEvent = useCallback(() => void latestCheck.current(), []);
   useVisibleChange("hub:reading-data-changed", refreshFromEvent);
   useVisibleChange("hub:reading-attachment-ready", refreshFromEvent);

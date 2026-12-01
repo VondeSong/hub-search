@@ -33,6 +33,20 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); invoke.mockReset(); });
 
+it("requests an uncached entry before auxiliary reads and coalesces typed filters", async () => {
+  await act(async () => root.render(<CollectionViewsProvider><Route /></CollectionViewsProvider>));
+  const commands = invoke.mock.calls.map(([command]) => command);
+  expect(commands).toContain("list_collection_items");
+  expect(commands.indexOf("get_collection_storage")).toBeGreaterThan(commands.indexOf("list_collection_items"));
+  invoke.mockClear();
+  await act(async () => model.updateView({ query: "中" }));
+  await act(async () => model.updateView({ query: "中文" }));
+  expect(invoke).not.toHaveBeenCalledWith("list_collection_items", expect.anything());
+  await act(async () => vi.advanceTimersByTimeAsync(150));
+  expect(invoke.mock.calls.filter(([name]) => name === "list_collection_items")).toHaveLength(1);
+  expect(invoke).toHaveBeenCalledWith("list_collection_items", expect.objectContaining({ query: "中文" }));
+});
+
 it("shows local rows and source counts before slow storage, library and copy status finish", async () => {
   const status = pending();
   invoke.mockImplementation(command => command === "list_collection_items" ? Promise.resolve(page) : status.promise);
