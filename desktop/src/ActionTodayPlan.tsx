@@ -114,11 +114,12 @@ export function ActionEodReview({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [isError, setIsError] = useState(false);
-  const doneToday = tasks.filter(
+  const reviewTasks = open ? tasks : [];
+  const doneToday = reviewTasks.filter(
     (t) => t.completed && (!t.completedAt || t.completedAt.slice(0, 10) === day),
   );
-  const unfinishedPlan = tasks.filter((t) => t.status === "open" && meta(t).day === day);
-  const resolvedWaits = tasks.flatMap((t) =>
+  const unfinishedPlan = reviewTasks.filter((t) => t.status === "open" && meta(t).day === day);
+  const resolvedWaits = reviewTasks.flatMap((t) =>
     meta(t)
       .waits.filter((w) => w.resolved === day)
       .map((w) => ({ taskTitle: t.title, who: w.who, what: w.what })),

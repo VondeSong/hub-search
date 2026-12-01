@@ -1010,6 +1010,57 @@ describe("行动工作台", () => {
     expect(searchInput.value).toBe("");
     expect(host.textContent).toContain("无关任务");
   });
+  it("全部行动可搜索首批之外的任务，清空后复用原行并继续分页", async () => {
+    dashboard.tasks = Array.from({ length: 123 }, (_, index) => {
+      const id = String(index + 1).padStart(3, "0");
+      return { ...t, id, sourceId: id, documentId: id, title: `巡检 ${id}` };
+    });
+    const firstTitle = dashboard.tasks[0].title;
+    const lastTitle = dashboard.tasks[122].title;
+    const renderWorkspace = () => render(<TaskWorkspace libraries={[dida]} desktopSidebarVisible />);
+    await renderWorkspace();
+    await click(button("全部行动"));
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="搜索行动"]')!;
+    const search = async (query: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, query);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const hidden = '[hidden], [aria-hidden="true"], [inert]';
+    const visibleRows = () => [...host.querySelectorAll(".aw-list .aw-row")].filter(row => !row.closest(hidden));
+    const titleOf = (row: Element) => row.querySelector("strong")?.textContent;
+    const firstPage = visibleRows();
+    expect(firstPage).toHaveLength(60);
+    expect(titleOf(firstPage[0])).toBe(firstTitle);
+    expect(firstPage.map(titleOf)).not.toContain(lastTitle);
+
+    await search(lastTitle);
+    expect(visibleRows().map(titleOf)).toEqual([lastTitle]);
+    expect(firstPage[0].closest(hidden)).toBeTruthy();
+    await search("没有对应的巡检项目");
+    expect(visibleRows()).toHaveLength(0);
+
+    const updatedTitle = firstTitle + "（已复核）";
+    dashboard.tasks = dashboard.tasks.map((task, index) => index === 0 ? { ...task, title: updatedTitle } : task);
+    await renderWorkspace();
+    await click(host.querySelector<HTMLButtonElement>('button[aria-label="清空搜索"]')!);
+    expect(visibleRows()).toHaveLength(60);
+    expect(visibleRows()[0]).toBe(firstPage[0]);
+    expect(titleOf(firstPage[0])).toBe(updatedTitle);
+    const more = button("显示更多（已显示 60 / 123）");
+    more.focus();
+    expect(document.activeElement).toBe(more);
+    await click(more);
+    expect(visibleRows()).toHaveLength(120);
+    expect(visibleRows()[0]).toBe(firstPage[0]);
+    expect(button("显示更多（已显示 120 / 123）")).toBe(more);
+    expect(document.activeElement).toBe(more);
+    await click(more);
+    expect(visibleRows()).toHaveLength(123);
+    expect(titleOf(visibleRows()[122])).toBe(lastTitle);
+    expect(button("显示更多")).toBeUndefined();
+  });
   it("推进台支持原地编辑等待项并更新回看日，以及删除错录等待项并清理关联催办草稿", async () => {
     let meta: ActionMeta = {
       ...emptyMeta(),

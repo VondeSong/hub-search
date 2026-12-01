@@ -66,6 +66,15 @@ type QuickRequest = {
   priority?: number;
 };
 type View = "focus" | "review" | "waiting" | "all" | "done";
+const rowDueDate = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
+const rowDueTime = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+function formatRowDueDate(value: string, allDay?: boolean) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? date.toString() : (allDay ? rowDueDate : rowDueTime).format(date);
+}
+
+const ACTION_PAGE_SIZE = 60;
 const mobileTaskViews = new Map<string, {view: View; source: string; list: string}>();
 export function TaskWorkspace(props: Props) {
   const [sources,setSources]=useState(false);
@@ -177,10 +186,11 @@ function DesktopActions({ libraries = [], selectedLibraryIds = null, onClearLibr
     [tasks, legacy, revision],
   );
   const meta = useCallback((t: UnifiedTask) => allMeta.get(identity(t)) || metaFor(t, legacy), [allMeta, legacy]);
-  const openDida = store.dashboard.tasks.filter(
-    (task) => task.provider === "dida365" && !task.isProject && task.status === "open",
+  const openDida = useMemo(
+    () => store.dashboard.tasks.filter((task) => task.provider === "dida365" && !task.isProject && task.status === "open"),
+    [store.dashboard.tasks],
   );
-  const plannedCount = openDida.filter((task) => meta(task).day === day).length;
+  const plannedCount = useMemo(() => openDida.filter((task) => meta(task).day === day).length, [openDida, meta, day]);
   const planFull = plannedCount >= TODAY_PLAN_LIMIT;
   const update = useCallback(
     async (t: UnifiedTask, fn: (m: ActionMeta) => ActionMeta) => {
@@ -195,8 +205,9 @@ function DesktopActions({ libraries = [], selectedLibraryIds = null, onClearLibr
       await write("task." + identity(t), next);
       bump();
     },
-    [legacy, day, store.dashboard.tasks],
+    [legacy, day, openDida],
   );
+  const addToToday = useCallback((task: UnifiedTask) => update(task, state => ({ ...state, day })), [update, day]);
   const topics = useMemo(() => {
     const all = new Map<string, Topic>();
     for (const t of tasks) {
@@ -239,6 +250,11 @@ function DesktopActions({ libraries = [], selectedLibraryIds = null, onClearLibr
   }, [mobile, mobileScopeKey, view, mobileSource, mobileList]);
   const localSource = (task: typeof localRows[number]) => task.id.startsWith("document:") ? "原文转化" : task.source;
   const localListRows = localRows.filter(t => (!mobileList || mobileList === (t.list || "本机任务")) && (!mobileSource || mobileSource === localSource(t)));
+  const searchText = useMemo(() => new Map(tasks.map(task => [
+    task,
+    [task.title, task.collectionName, ...(task.tags || []), ...meta(task).waits.flatMap(wait => [wait.who, wait.what])]
+      .join(" ").toLowerCase(),
+  ])), [tasks, meta]);
   const scoped = useMemo(() => {
     const query = search.trim().toLowerCase();
     if (!query && !project && !mobileList && !mobileSource) return tasks;
@@ -247,10 +263,9 @@ function DesktopActions({ libraries = [], selectedLibraryIds = null, onClearLibr
       if (mobileList && topicOf(task).name !== mobileList) return false;
       if (project && !inTopic(task, project, meta(task))) return false;
       if (!query) return true;
-      return [task.title, task.collectionName, ...(task.tags || []), ...meta(task).waits.flatMap((w) => [w.who, w.what])]
-        .join(" ").toLowerCase().includes(query);
+      return searchText.get(task)!.includes(query);
     });
-  }, [tasks, project, meta, search, mobileList, mobileSource]);
+  }, [tasks, project, meta, searchText, search, mobileList, mobileSource]);
   const counts = useMemo(() => groupsFor(tasks, meta, day), [tasks, meta, day]);
   const grouped = useMemo(() => scoped === tasks ? counts : groupsFor(scoped, meta, day), [scoped, tasks, counts, meta, day]);
   const activeWait = (t: UnifiedTask) => t.status === "open" && meta(t).waits.some((w) => !w.resolved);
@@ -422,9 +437,94 @@ function DesktopActions({ libraries = [], selectedLibraryIds = null, onClearLibr
     await store.refresh();
   }
   const [rowLimits, setRowLimits] = useState<Record<string, number>>({});
-  function rows(label: string, items: UnifiedTask[], empty?: string) {
+  const { taskBusyIds, taskStatusTargets, setTaskCompleted } = store;
+  const renderTaskRow = useCallback((t: UnifiedTask) => {
+    const key = identity(t),
+      m = meta(t),
+      wait = t.completed ? [] : m.waits.filter((w) => !w.resolved),
+      original = originals.get(t.id) || t;
+    return (
+      <div
+        className={"aw-row" + (key === (selectedTask && identity(selectedTask)) ? " is-selected" : "")}
+        key={key}
+      >
+        <TaskStatusControl
+          task={original}
+          busy={taskBusyIds.has(t.id)}
+          pendingStatus={taskStatusTargets.get(t.id)}
+          onChange={(task, done) =>
+            void setTaskCompleted(task, done).then((ok) => {
+              if (!ok) setNotice("完成状态尚待滴答核对");
+              else if (done) {
+                const m = meta(task);
+                if (m.note?.trim() || m.steps.some((s) => s.done) || m.waits.some((w) => w.resolved)) {
+                  setClosureTaskKey(identity(task));
+                  setSelected(identity(task));
+                }
+              } else if (closureTaskKey === identity(task)) {
+                setClosureTaskKey("");
+              }
+            })
+          }
+        />
+        <button className="aw-pick" onClick={() => setSelected(key)}>
+          <div className="aw-row-head">
+            <strong>{t.title}</strong>
+            {t.dueAt && (
+              <time className={dueDay(t) < day ? "late" : ""}>
+                {formatRowDueDate(t.dueAt, t.isAllDay)}
+              </time>
+            )}
+          </div>
+          {wait.map((w) => (
+            <div className="aw-delivery" key={w.id}>
+              {w.blocking ? "🔴 阻塞" : "⏳ 等"} {w.who} · {w.what} · {w.review}
+            </div>
+          ))}
+          <small>
+            {!project && <span>● {t.collectionName || t.documentTitle}</span>}
+            {m.day === day && <span className="aw-chip">今日计划</span>}
+            {wait.some((w) => w.review && w.review <= day) && <span className="aw-review">今天回看</span>}
+
+            {m.steps.length > 0 && (
+              <span>
+                {m.steps.filter((s) => s.done).length}/{m.steps.length} 步骤
+              </span>
+            )}
+            {m.links.length > 0 && <span className="aw-chip">已备料</span>}
+          </small>
+        </button>
+        {!t.completed && (
+          <button
+            className="aw-row-plan"
+            disabled={planFull && m.day !== day}
+            onClick={() =>
+              void update(t, (m) => ({ ...m, day: m.day === day ? "" : day })).catch((e) =>
+                setNotice(String(e)),
+              )
+            }
+          >
+            {m.day === day ? "移出今日" : "＋今日计划"}
+          </button>
+        )}
+        <TaskStatusNotice
+          task={original}
+          onRetry={() =>
+            void setTaskCompleted(original, original.statusMutation?.targetStatus === "completed")
+          }
+        />
+      </div>
+    );
+  }, [meta, originals, selectedTask, taskBusyIds, taskStatusTargets, setTaskCompleted, closureTaskKey, day, project, planFull, selected, update]);
+
+  const allOpen = useMemo(() => !mobile && view === "all" && !board && !project
+    ? tasks.filter(task => !task.completed) : [], [mobile, view, board, project, tasks]);
+  const retainFirstPage = allOpen.length > ACTION_PAGE_SIZE && !rowLimits[JSON.stringify([scopeKey, view, project?.key, "全部行动"])];
+  const firstPage = useMemo(() => retainFirstPage ? allOpen.slice(0, ACTION_PAGE_SIZE).map(renderTaskRow) : null,
+    [retainFirstPage, allOpen, renderTaskRow]);
+  function rows(label: string, items: UnifiedTask[], empty?: string, page?: { key: string; taskRows?: React.ReactNode[] | null; hidden?: boolean }) {
     const listKey = JSON.stringify([scopeKey, view, project?.key, label]);
-    const limit = rowLimits[listKey] || 60;
+    const limit = rowLimits[listKey] || ACTION_PAGE_SIZE;
     const localGroup = !mobile ? [] : localListRows.filter(task => {
       if (view === "all") return true;
       if (view === "done") return task.done;
@@ -433,98 +533,17 @@ function DesktopActions({ libraries = [], selectedLibraryIds = null, onClearLibr
       return label === "今日计划" && task.plannedDay === day && !task.waiting;
     });
     return (
-      <section className="aw-list" aria-label={label}>
+      <section className="aw-list" key={page?.key ?? label} hidden={page?.hidden} aria-label={page?.hidden ? undefined : label}>
         <h3>
           {label} <small>{items.length+localGroup.length}{mobile ? "" : " 项"}</small>
         </h3>
         <div className="aw-group">
           {localGroup.map(localRow)}
           {!items.length && !localGroup.length && <p>{mobile ? (mobileList || mobileSource ? "当前筛选下没有任务" : "暂无" + label) : empty || "当前分组暂无行动项"}</p>}
-          {items.slice(0, limit).map((t) => {
-            const key = identity(t),
-              m = meta(t),
-              wait = t.completed ? [] : m.waits.filter((w) => !w.resolved),
-              original = originals.get(t.id) || t;
-            return (
-              <div
-                className={"aw-row" + (key === (selectedTask && identity(selectedTask)) ? " is-selected" : "")}
-                key={key}
-              >
-                <TaskStatusControl
-                  task={original}
-                  busy={store.taskBusyIds.has(t.id)}
-                  pendingStatus={store.taskStatusTargets.get(t.id)}
-                  onChange={(task, done) =>
-                    void store.setTaskCompleted(task, done).then((ok) => {
-                      if (!ok) setNotice("完成状态尚待滴答核对");
-                      else if (done) {
-                        const m = meta(task);
-                        if (m.note?.trim() || m.steps.some((s) => s.done) || m.waits.some((w) => w.resolved)) {
-                          setClosureTaskKey(identity(task));
-                          setSelected(identity(task));
-                        }
-                      } else if (closureTaskKey === identity(task)) {
-                        setClosureTaskKey("");
-                      }
-                    })
-                  }
-                />
-                <button className="aw-pick" onClick={() => setSelected(key)}>
-                  <div className="aw-row-head">
-                    <strong>{t.title}</strong>
-                    {t.dueAt && (
-                      <time className={dueDay(t) < day ? "late" : ""}>
-                        {new Date(t.dueAt).toLocaleString("zh-CN", {
-                          month: "numeric",
-                          day: "numeric",
-                          ...(t.isAllDay ? {} : { hour: "2-digit", minute: "2-digit" }),
-                        })}
-                      </time>
-                    )}
-                  </div>
-                  {wait.map((w) => (
-                    <div className="aw-delivery" key={w.id}>
-                      {w.blocking ? "🔴 阻塞" : "⏳ 等"} {w.who} · {w.what} · {w.review}
-                    </div>
-                  ))}
-                  <small>
-                    {!project && <span>● {t.collectionName || t.documentTitle}</span>}
-                    {m.day === day && <span className="aw-chip">今日计划</span>}
-                    {wait.some((w) => w.review && w.review <= day) && <span className="aw-review">今天回看</span>}
-
-                    {m.steps.length > 0 && (
-                      <span>
-                        {m.steps.filter((s) => s.done).length}/{m.steps.length} 步骤
-                      </span>
-                    )}
-                    {m.links.length > 0 && <span className="aw-chip">已备料</span>}
-                  </small>
-                </button>
-                {!t.completed && (
-                  <button
-                    className="aw-row-plan"
-                    disabled={planFull && m.day !== day}
-                    onClick={() =>
-                      void update(t, (m) => ({ ...m, day: m.day === day ? "" : day })).catch((e) =>
-                        setNotice(String(e)),
-                      )
-                    }
-                  >
-                    {m.day === day ? "移出今日" : "＋今日计划"}
-                  </button>
-                )}
-                <TaskStatusNotice
-                  task={original}
-                  onRetry={() =>
-                    void store.setTaskCompleted(original, original.statusMutation?.targetStatus === "completed")
-                  }
-                />
-              </div>
-            );
-          })}
+          {page?.taskRows ?? items.slice(0, limit).map(renderTaskRow)}
         </div>
         {items.length > limit && (
-          <button type="button" onClick={() => setRowLimits((previous) => ({ ...previous, [listKey]: limit + 60 }))}>
+          <button type="button" onClick={() => setRowLimits((previous) => ({ ...previous, [listKey]: limit + ACTION_PAGE_SIZE }))}>
             显示更多（已显示 {limit} / {items.length}）
           </button>
         )}
@@ -838,7 +857,7 @@ function DesktopActions({ libraries = [], selectedLibraryIds = null, onClearLibr
                 day={day}
                 planFull={planFull}
                 meta={meta}
-                onPlan={(t) => update(t, (m) => ({ ...m, day }))}
+                onPlan={addToToday}
               />
             </>
           )}
@@ -935,6 +954,13 @@ function DesktopActions({ libraries = [], selectedLibraryIds = null, onClearLibr
             </>
           ) : board && view === "all" ? (
             renderBoardColumns()
+          ) : !mobile && view === "all" ? (
+            <>
+              {(scoped === tasks || firstPage) && rows("全部行动", allOpen, "当前范围内没有行动。", {
+                key: "all", taskRows: firstPage, hidden: scoped !== tasks,
+              })}
+              {scoped !== tasks && rows("全部行动", scoped.filter(task => !task.completed), "当前范围内没有行动。", { key: "filtered" })}
+            </>
           ) : (
             rows(
               mobile ? mobileViews[view] : view === "waiting" ? "等待催办" : view === "done" ? "已闭环" : "全部行动",
