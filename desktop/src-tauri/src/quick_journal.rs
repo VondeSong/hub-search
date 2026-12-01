@@ -121,10 +121,8 @@ pub(crate) fn get_quick_journal_settings(app: AppHandle) -> Result<Value, String
     let error = metadata_string(&c, "quick_journal_error");
     let supported = flashcard_cloud_sync::provider(&c) == "oss";
     let p = cloud_sync::policy(&c);
-    drop(c);
-    drop(_guard);
     Ok(
-        json!({"report":sync_report(&database_path(&app)?)?,"supported":supported,"settings":value,"error":error,"mobile":cfg!(mobile),"cloudEnabled":p.enabled,"autoSync":p.auto_sync}),
+        json!({"report":sync_report_on(&c)?,"supported":supported,"settings":value,"error":error,"mobile":cfg!(mobile),"cloudEnabled":p.enabled,"autoSync":p.auto_sync}),
     )
 }
 #[tauri::command]
@@ -536,6 +534,9 @@ fn apply_local(db: &PathBuf) -> Result<(), String> {
 fn queue(db: &PathBuf) -> Result<Vec<(Record, String, bool, bool)>, String> {
     let (c, _guard) = open_write_database(db)?;
     schema(&c)?;
+    queue_on(&c)
+}
+fn queue_on(c: &Connection) -> Result<Vec<(Record, String, bool, bool)>, String> {
     let rows = c
         .prepare(
             "SELECT payload,namespace,uploaded,applied FROM quick_journal_records ORDER BY seq",
@@ -802,9 +803,14 @@ pub(crate) struct SyncReport {
     written: usize,
 }
 fn sync_report(db: &PathBuf) -> Result<SyncReport, String> {
+    let (c, _guard) = open_write_database(db)?;
+    schema(&c)?;
+    sync_report_on(&c)
+}
+fn sync_report_on(c: &Connection) -> Result<SyncReport, String> {
     let mut report = SyncReport::default();
-    for (record, _, uploaded, applied) in queue(db)? {
-        let (uploaded, applied) = edits::status(&open_database(db)?, &record, uploaded, applied)?;
+    for (record, _, uploaded, applied) in queue_on(c)? {
+        let (uploaded, applied) = edits::status(c, &record, uploaded, applied)?;
         if !uploaded {
             report.pending_upload += 1;
         }
