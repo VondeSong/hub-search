@@ -18,6 +18,7 @@ export type QuickJournalReceiptSummary = {
 export type MobileConnectionSnapshot = {
   status: MobileLinkStatus;
   ossText: string;
+  ossError?: string;
   modelApiText: string;
   receiptsText: string;
   journalSummary: QuickJournalReceiptSummary | null;
@@ -57,11 +58,11 @@ export function probeMobileConnections(force = false): Promise<MobileConnectionS
   if (inFlightProbe && !force) return inFlightProbe;
   const ticket = ++activeProbeEpoch;
   const contentProbe = (async () => {
-    const config = await invoke<{ cloudEnabled?: boolean; settings?: { sync?: boolean } }>("get_quick_journal_settings");
+    const config = await invoke<{ cloudEnabled?: boolean; settings?: { sync?: boolean }; error?: string }>("get_quick_journal_settings");
     if (activeProbeEpoch !== ticket) return;
     const syncActive = Boolean(config.cloudEnabled && config.settings?.sync !== false);
     const ossText = !config.cloudEnabled ? "未启用 OSS" : syncActive ? "已配置 OSS" : "已暂停同步";
-    publishSnapshot({ ossText, statusPatch: { oss: syncActive } });
+    publishSnapshot({ ossText, ossError: syncActive ? config.error : undefined, statusPatch: { oss: syncActive } });
     const result = await invoke<{ items: QuickJournalItem[]; error?: string }>("list_quick_journal");
     if (activeProbeEpoch !== ticket) return;
     if (result.error) {
@@ -83,7 +84,7 @@ export function probeMobileConnections(force = false): Promise<MobileConnectionS
     });
   })().catch(() => {
     if (activeProbeEpoch === ticket) {
-      publishSnapshot({ ossText: "状态未知", statusPatch: { oss: false } });
+      publishSnapshot({ ossText: "状态未知", ossError: undefined, statusPatch: { oss: false } });
     }
   });
 

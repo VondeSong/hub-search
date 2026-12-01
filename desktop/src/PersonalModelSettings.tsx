@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Check, ChevronRight } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import "./PersonalModelSettings.css";
 
 export type PersonalProvider = "deepseek" | "openai";
@@ -12,10 +12,10 @@ export const personalCall = <T,>(op: string, fields: Record<string, unknown> = {
   invoke<T>("cloud_agents", { action: { op: "personal", request: { ...fields, op } } });
 export const providerLabel = (value?: string) => value === "openai" ? "OpenAI" : "DeepSeek";
 
-export function PersonalModelSettings({ connection, onSaved, onCancel, openModel = false, onStage }: {
+export function PersonalModelSettings({ connection, onSaved, onCancel, openModel = false, connectionDetails }: {
   connection?: PersonalConnection | null;
   openModel?: boolean;
-  onStage?: (model: boolean) => void;
+  connectionDetails?: ReactNode;
   onSaved: (connection: PersonalConnection) => void;
   onCancel: () => void;
 }) {
@@ -53,7 +53,6 @@ export function PersonalModelSettings({ connection, onSaved, onCancel, openModel
     return () => { mounted.current = false; };
   }, []);
 
-  useEffect(() => { onStage?.(verified); }, [verified, onStage]);
   useEffect(() => {
     if (!openModel || !connection) return;
     let live = true;
@@ -182,6 +181,7 @@ export function PersonalModelSettings({ connection, onSaved, onCancel, openModel
       <p className="personal-model-note" id={keyHint}>验证后显示可用模型。密钥保存在本机。</p>
     </>}
     {error && <p className="personal-model-error" role="alert">{error}</p>}
+    {connectionDetails}
     <div className="personal-model-actions">
       <button type="button" className="personal-model-quiet" disabled={busy} onClick={onCancel}>取消</button>
       <button type="submit" className="personal-model-primary" disabled={busy || (!key.trim() && !saved)}>

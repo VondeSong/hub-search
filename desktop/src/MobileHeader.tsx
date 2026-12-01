@@ -22,15 +22,17 @@ export function MobileHeaderControls({
   connection,
   onSettings,
   spaceActions,
+  showConnection = true,
 }: {
   connection?: MobileLinkStatus;
   onSettings: () => void;
   spaceActions?: MobileSpaceActions;
+  showConnection?: boolean;
 }) {
   const [spaceOpen, setSpaceOpen] = useState(false);
   const { ossState, modelApiState, label } = mobileConnectionSummary(connection);
   return <>
-    {spaceActions && <button type="button" className="bw-connection" aria-label={`连接状态：${label}`} onClick={spaceActions.onConnections}>
+    {spaceActions && showConnection && <button type="button" className="bw-connection" aria-label={`连接状态：${label}`} onClick={spaceActions.onConnections}>
       <i data-ready={connection?.oss} data-state={ossState} />
       <i data-ready={connection?.modelApi} data-state={modelApiState} />
       <span>{label}</span>

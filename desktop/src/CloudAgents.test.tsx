@@ -4,12 +4,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import CloudAgents from "./CloudAgents";
 import MobilePersonalAgents from "./MobilePersonalAgents";
+import { probeMobileConnections } from "./MobileConnectionSheet";
 import { imageUpload, outbox, setOutboxDelivery, type DraftTurn } from "./CloudAgentMedia";
 import { runtimeCapabilities } from "./RuntimePlatform";
 import { loadComposerDrafts, saveComposerDraft } from "./CloudAgentDrafts";
 
 const invoke = vi.fn();
-vi.mock("@tauri-apps/api/core", () => ({ invoke: (cmd: string, args: { action: { op: string; request?: unknown } }) => invoke(cmd, useChatFixture && args.action.op === "personal" ? { action: args.action.request } : args) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (cmd: string, args?: { action: { op: string; request?: unknown } }) => invoke(cmd, useChatFixture && args?.action.op === "personal" ? { action: args.action.request } : args) }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("./CloudAgentMedia", async importOriginal => {
   const actual = await importOriginal<typeof import("./CloudAgentMedia")>();
@@ -27,6 +28,9 @@ const click = async (label: string) => {
   expect(element, label).toBeTruthy();
   await act(async () => element!.click());
 };
+const openMode = async () => {
+  await act(async () => node.querySelector<HTMLButtonElement>(".bw-compose-mode")!.click());
+};
 const type = async (element: HTMLInputElement | HTMLTextAreaElement, value: string) => {
   await act(async () => {
     Object.getOwnPropertyDescriptor(element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(element, value);
@@ -35,6 +39,14 @@ const type = async (element: HTMLInputElement | HTMLTextAreaElement, value: stri
 };
 const waitSearch = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 280)); }); };
 const settleHistory = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); }); };
+const chooseSessionAction = async (label: string) => {
+  await click("切换或管理会话");
+  const sheet = node.querySelector('[role="dialog"]')!;
+  const button = [...sheet.querySelectorAll("button")].find(el => el.textContent?.trim() === label || el.getAttribute("aria-label") === label);
+  expect(button, label).toBeTruthy();
+  await act(async () => button!.click());
+  await settleHistory();
+};
 const historyBack = () => new Promise<void>(resolve => {
   window.addEventListener("popstate", () => resolve(), { once: true });
   window.history.back();
@@ -200,7 +212,7 @@ it("does not replace a saved new-chat draft with the initial empty composer", as
 it("preserves unreadable local drafts and prevents editing over them", async () => {
   runtimeCapabilities.mobile = true;
   vi.mocked(loadComposerDrafts).mockRejectedValue(new Error("unreadable"));
-  await render(); await click("新对话");
+  await render(); await chooseSessionAction("新会话");
   expect(node.textContent).toContain("原数据已保留");
   expect(node.querySelector("textarea")).toBeNull();
   expect(saveComposerDraft).not.toHaveBeenCalled();
@@ -263,7 +275,7 @@ it("keeps original messages and the rename input when the server rejects an upda
 
 it("returns to the list on Android back without leaving the Agents route", async () => {
   runtimeCapabilities.mobile = true;
-  await render(); await click("新对话");
+  await render(); await chooseSessionAction("新会话");
   expect(window.history.state.hubCloudAgentChat).toBe(true);
   await act(historyBack);
   expect(node.querySelector(".cloud-agents-home")).not.toBeNull();
@@ -276,8 +288,7 @@ it("keeps the mobile chat-close action separate from leaving the Agents page", a
   await act(async () => root.render(<CloudAgents onClose={onClose} />));
   const returnToList = async () => {
     const popped = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
-    await click("会话选项");
-    await click("会话列表");
+    await chooseSessionAction("返回会话列表");
     await act(async () => { await popped; });
   };
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
@@ -339,7 +350,7 @@ it("keeps the photo visible and reconciles a lost upload receipt even before the
   vi.mocked(imageUpload).mockResolvedValue({ name: "截图.jpg", mime: "image/jpeg", data: "/9j/" });
 
   await render();
-  await click("新对话");
+  await chooseSessionAction("新会话");
   await click("添加照片或资料");
   const input = node.querySelector<HTMLInputElement>('input[aria-label="选择图片"]')!;
   Object.defineProperty(input, "files", { value: [new File(["fixture"], "截图.jpg", { type: "image/jpeg" })] });
@@ -384,6 +395,29 @@ it("shows a single mobile status while waiting and only offers disclosure for re
   expect(statuses).toEqual([[], ["连接中断"], ["已停止"], ["本机已接收，等待执行"], ["等待停止确认"], ["正在回复"]]);
 });
 
+it("opens actual material receipts during a run and remembers a manual collapse", async () => {
+  runtimeCapabilities.mobile = true;
+  const handler = invoke.getMockImplementation()!;
+  const material = {
+    id: "receipt", title: "资料快照", source: "本机自动召回 · 1 份 · 0.1 KB",
+    text: "【本机自动召回 · 1 份资料】\n\n### [资料1] 架构说明（Car）\n原文片段", sha256: "sha",
+  };
+  invoke.mockImplementation((cmd, args) => args.action.op === "read" ? Promise.resolve({
+    thread: { ...entries[0], before: null, turns: [{
+      id: "active", seq: 1, text: "架构", answer: "", status: "running", material, attachments: [],
+    }] },
+  }) : handler(cmd, args));
+  await render();
+  await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
+  const process = node.querySelector<HTMLButtonElement>(".bw-cot-header")!;
+  expect(process.getAttribute("aria-expanded")).toBe("true");
+  await click("检索本机资料");
+  expect(node.querySelector("details.bw-activity-receipt[open] p")?.textContent).toContain("架构说明");
+  await act(async () => process.click());
+  expect(process.getAttribute("aria-expanded")).toBe("false");
+  expect(node.querySelector("details.bw-activity-receipt")).toBeNull();
+});
+
 it("shows inline collapsible process, single model trigger, and secondary materials/results views on mobile", async () => {
   runtimeCapabilities.mobile = true;
   const handler = invoke.getMockImplementation()!;
@@ -399,7 +433,8 @@ it("shows inline collapsible process, single model trigger, and secondary materi
   // Only one model trigger exists in the mobile chat view (no duplicate in composer).
   expect(node.querySelectorAll('button[aria-label="选择模型"]')).toHaveLength(1);
   // Collapsible process expands in place without a modal dialog.
-  await click("工作过程 · 2 步 · 3 秒 · 核对图片中的日期。");
+  expect(node.textContent).not.toContain("核对图片中的日期。");
+  await click("工作过程 · 2 步 · 3 秒");
   expect(node.querySelector('[role="dialog"]')).toBeNull();
   expect(node.textContent).toContain("2 步");
   expect(node.textContent).toContain("已读取用户选定的图片。");
@@ -409,15 +444,13 @@ it("shows inline collapsible process, single model trigger, and secondary materi
   await click("工作过程 · 2 步 · 3 秒");
   expect(node.textContent).not.toContain("已读取用户选定的图片。");
   // Secondary materials/results views remain reachable from the session menu.
-  await click("会话选项");
-  await click("查看会话材料");
+  await chooseSessionAction("查看会话材料");
   expect(node.querySelector('[aria-label="会话材料"]')?.textContent).toContain("截图.jpg");
   expect(node.querySelector(".cloud-agents-compose")).toBeNull();
   await androidBack();
   expect(node.querySelector(".cloud-agents-compose")).not.toBeNull();
   expect(window.history.state?.hubCloudAgentPane).toBe(false);
-  await click("会话选项");
-  await click("查看会话成果");
+  await chooseSessionAction("查看会话成果");
   expect(node.querySelector('[aria-label="会话成果"]')?.textContent).toContain("从照片得出的回答");
   const returned = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
   await click("返回对话");
@@ -549,8 +582,7 @@ it("returns to the list on the first attempt when another visit left stale chat 
   await render();
   await act(async()=>node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
   expect(node.querySelector("textarea")).not.toBeNull();
-  await click("会话选项");
-  await click("会话列表");
+  await chooseSessionAction("返回会话列表");
   await act(async()=>{await new Promise(resolve=>setTimeout(resolve,30));});
   expect(node.querySelector(".cloud-agents-home")).not.toBeNull();
   expect(node.querySelector("textarea")).toBeNull();
@@ -559,15 +591,54 @@ it("returns to the list on the first attempt when another visit left stale chat 
 it("places mobile connection status in the assistant header and opens real settings", async () => {
   runtimeCapabilities.mobile = true;
   await render();
-  expect(node.querySelector(".cloud-agents-header h1")?.textContent).toBe("手机助手");
+  const toolbar = node.querySelector(".bw-agent-toolbar")!;
+  expect(toolbar.querySelector("h1")).toBeNull();
+  expect(toolbar.querySelector('[aria-label="切换或管理会话"]')).not.toBeNull();
+  expect(toolbar.querySelector('[aria-label="选择模型"]')?.textContent).toContain("model");
   expect(node.querySelector(".cloud-agents-connection-card")).toBeNull();
-  const connection=node.querySelector<HTMLButtonElement>(".cloud-agents-home-connection")!;
-  expect(connection.textContent).toContain("个人 API");
-  await act(async()=>connection.click());
+  await click("选择模型");
+  expect(node.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("模型与连接");
+  expect(node.querySelector(".agent-connection-details[open]")).toBeNull();
   expect(node.querySelector("input[type=password]")).not.toBeNull();
   expect(node.querySelector("input[type=url]")).toBeNull();
   await click("取消"); await settleHistory();
   expect(node.querySelector(".cloud-agents-home")).not.toBeNull();
+});
+
+it("keeps the model visible through independent API and OSS failures and restores the key editor from receipts", async () => {
+  runtimeCapabilities.mobile = true;
+  const original = invoke.getMockImplementation()!;
+  let ossError = "上传失败";
+  const model = "deepseek-flash";
+  invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === "get_quick_journal_settings") return { cloudEnabled: true, settings: { sync: true }, error: ossError };
+    if (cmd === "list_quick_journal") return { items: [{ record: { id: "receipt", date: "2026-12-01", text: "回执测试" }, uploaded: !ossError, applied: false }] };
+    if (cmd === "sync_quick_journal") { ossError = ""; return {}; }
+    if (args.action.op === "config") return { binding: "personal", provider: "deepseek", model };
+    if (args.action.op === "models") return [{ id: model, name: "DeepSeek V4.1 Flash", fast: true }];
+    if (args.action.op === "read") return { thread: { ...entries[0], before: null, turns: [{ id: "failure", status: "failed", error: "API 密钥无效", selection: { model }, text: "", answer: "", attachments: [] }] } };
+    return original(cmd, args);
+  });
+  await render();
+  await act(async () => { await probeMobileConnections(true); });
+  await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
+  const chip = node.querySelector('[aria-label="选择模型"]')!;
+  expect(chip.textContent).toContain("DeepSeek V4.1 Flash");
+  expect(chip.textContent).toContain("上轮 401 · OSS 同步失败");
+  expect(chip.querySelector("i")?.dataset.state).toBe("error");
+  await click("选择模型");
+  await type(node.querySelector('input[type="password"]')!, "draft-test-value");
+  await click("连接详情");
+  await click("查看日志回执");
+  expect(node.querySelector('[role="dialog"][aria-label="日志回执"]')?.textContent).toContain("本机待上传");
+  await androidBack();
+  expect(node.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("draft-test-value");
+  await click("重新检查 API");
+  expect(chip.querySelector("i")?.dataset.state).toBe("ready");
+  expect(chip.textContent).toContain("OSS 同步失败");
+  await click("重试 OSS 同步");
+  expect(chip.textContent).toBe("DeepSeek V4.1 Flash");
+  expect(node.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("draft-test-value");
 });
 
 it("supports auto-rag recall, aborts safely on recall failure, and reuses frozen bundle on retry", async () => {
@@ -592,7 +663,7 @@ it("supports auto-rag recall, aborts safely on recall failure, and reuses frozen
     return previous(cmd, args);
   });
   await render();
-  await click("新对话");
+  await chooseSessionAction("新会话");
   await type(node.querySelector("textarea")!, "延迟是多少？");
   await click("发送");
   expect(node.textContent).toContain("本机资料检索失败");
@@ -649,10 +720,9 @@ it("supports manual multi-material selection with hash verification, cloud-only 
     return previous(cmd, args);
   });
   await render();
-  await click("新对话");
-  await act(async () => {
-    [...node.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b => b.textContent?.includes("手动指定"))!.click();
-  });
+  await chooseSessionAction("新会话");
+  await openMode();
+  await click("手动指定");
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 260)); });
   const checkboxes = [...node.querySelectorAll<HTMLInputElement>('.bw-multi-material-row input[type="checkbox"]')];
   expect(checkboxes).toHaveLength(2);
@@ -682,9 +752,8 @@ it("supports manual multi-material selection with hash verification, cloud-only 
 
   // Switching to cloud-only sends without calling recallMaterials and without attaching material.
   const recallBeforeCloudOnly = invoke.mock.calls.filter(([, a]) => a.action.op === "recallMaterials").length;
-  await act(async () => {
-    [...node.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b => b.textContent?.includes("仅问模型"))!.click();
-  });
+  await openMode();
+  await click("仅问模型");
   await click("发送");
   expect(invoke.mock.calls.filter(([, a]) => a.action.op === "recallMaterials")).toHaveLength(recallBeforeCloudOnly);
   const cloudOnlySend = invoke.mock.calls.filter(([, a]) => a.action.op === "send")[1][1].action;
@@ -735,15 +804,13 @@ it("prevents late material picker toggle and in-flight outbox write from polluti
   });
   await render();
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
-  await act(async () => {
-    [...node.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b => b.textContent?.includes("手动指定"))!.click();
-  });
+  await openMode();
+  await click("手动指定");
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 260)); });
   await act(async () => node.querySelector<HTMLInputElement>('.bw-multi-material-row input[type="checkbox"]')!.click());
   // Close picker and switch to a fresh thread before the slow material response arrives.
   await click("完成 (0)");
-  await click("会话选项");
-  await click("新对话");
+  await chooseSessionAction("新会话");
   await act(async () => releaseMaterial({ id: "slow-id", title: "慢资料", source: "Car", text: "慢内容", sha256: "sha-slow" }));
   expect(node.querySelectorAll(".bw-draft-chip")).toHaveLength(0);
 });
@@ -766,9 +833,10 @@ it("respects selectedLibraryIds in auto-rag, blocks zero-library recall without 
     <CloudAgents selectedLibraryIds={[]} scopeLabel="未选资料库 (0/2)" onOpenScope={openScope} />,
   ));
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
-  const scopeBtn = node.querySelector<HTMLButtonElement>(".bw-composer-scope-btn")!;
-  expect(scopeBtn.textContent).toContain("未选资料库 (0/2)");
-  await act(async () => scopeBtn.click());
+  expect(node.querySelector(".bw-compose-mode")?.textContent).toContain("限定范围");
+  await openMode();
+  await click("检索范围未选资料库 (0/2)");
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
   expect(openScope).toHaveBeenCalledOnce();
   await type(node.querySelector("textarea")!, "请查一下架构笔记");
   await click("发送");

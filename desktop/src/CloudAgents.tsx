@@ -8,10 +8,10 @@ import { Archive,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  ChevronUp,
+  Check,
   Clock3,
   Cloud,
-  Cpu,
+  LockKeyhole,
   Download,
   Globe,
   Image,
@@ -23,7 +23,6 @@ import { Archive,
   Plus,
   Search,
   Settings2,
-  SlidersHorizontal,
   Sparkles,
   Square,
   SquareCheck,
@@ -57,6 +56,7 @@ import {
   type Upload,
 } from "./CloudAgentMedia";
 import "./CloudAgents.css";
+import { MobileAgentConnections, useMobileAgentLinks } from "./MobileAgentConnections";
 import { RetiredAgentDrafts } from "./RetiredAgentDrafts";
 import { mobileTasks, saveMobileTask } from "./MobileInsightTasks";
 import { CloudAgentSheet, CloudAnswerNote, CloudMaterialPicker, currentCloudHistoryState } from "./CloudAgentMaterials";
@@ -153,11 +153,13 @@ function InlineRunProgress({
   waitingToStop,
   expanded,
   onToggle,
+  onInspect,
 }: {
   turn: Turn;
   waitingToStop: boolean;
   expanded: boolean;
   onToggle: () => void;
+  onInspect: () => void;
 }) {
   const { progress } = turn;
   const summary = progress?.summary ?? [];
@@ -189,34 +191,36 @@ function InlineRunProgress({
       <LoaderCircle size={13} className="cloud-agents-spinner" aria-hidden="true"/>{state}
     </p> : null;
   }
-  const latest = steps[steps.length - 1].text.split(/\r?\n/, 1)[0].replace(/^#+\s+/, "").replace(/\*\*/g, "");
+  const isRunning = Boolean(active(turn));
   return <div className={`bw-cot-card${expanded ? " is-open" : ""}`}>
     <button
       type="button"
       className="bw-cot-header"
+      aria-label={`工作过程 · ${steps.length} 步${durationSec ? ` · ${durationSec} 秒` : ""}`}
       aria-expanded={expanded}
       onClick={onToggle}
     >
       <span className="bw-cot-header-main">
-        {active(turn) ? <LoaderCircle size={13} className="cloud-agents-spinner"/> : <Cpu size={13}/>}
-        <span>工作过程 · {steps.length} 步{durationSec ? ` · ${durationSec} 秒` : ""}{!expanded && latest ? ` · ${latest}` : ""}</span>
+        <i className="bw-activity-dot" data-status={turn.status} aria-hidden="true"/>
+        <strong>工作过程</strong>
+        <span>{durationSec ? `· ${durationSec} 秒` : `· ${steps.length} 步`}</span>
+        {isRunning && <span role="status">{state}</span>}
+        {durationSec && <small>{steps.length} 步</small>}
       </span>
-      {expanded ? <ChevronUp size={14}/> : <ChevronDown size={14}/>}
+      {expanded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
     </button>
     {expanded && <div className="bw-cot-steps">
       <ol className="bw-cot-list" aria-label="模型进度">
         {steps.map((step, index) => <li key={index} className={`is-${step.kind}`}>
-          <span className="bw-cot-index">{index + 1}.</span>
-          <span className="bw-cot-text">
+          {step.kind === "local" ? <details className="bw-activity-receipt" onToggle={event => { if (event.currentTarget.open) onInspect(); }}>
+            <summary><FileText size={14}/>{parsedMaterial?.mode === "auto-rag" ? "检索本机资料" : "附带指定材料"}<ChevronRight size={14}/></summary>
+            <p>{step.text}</p>
+          </details> : <span className="bw-cot-text">
             {step.kind === "summary" && <strong className="bw-cot-tag">模型公开摘要</strong>}
             {step.text}
-          </span>
+          </span>}
         </li>)}
       </ol>
-      <p className="bw-cot-state" role="status">
-        {active(turn) && <LoaderCircle size={13} className="cloud-agents-spinner"/>}
-        <span>模型执行 · {state}{durationSec ? ` · ${durationSec} 秒` : ""}</span>
-      </p>
     </div>}
   </div>;
 }
@@ -295,13 +299,14 @@ export default function CloudAgents({
     ["skillVersions", "prepareSkill", "prepareMaterials", "recallMaterials"].includes(op)
       ? localMaterialCall<T>(op, fields) : personalCall<T>(op, { binding: connection?.binding, ...fields });
   const [openModel, setOpenModel] = useState(false);
-  const [modelStage, setModelStage] = useState(false);
+  const links = useMobileAgentLinks(mobile);
+  const [checkedApiFailure, setCheckedApiFailure] = useState("");
   const [settings, setSettings] = useState(initialSettings || request?.mode === "settings");
   const [chatOpen, setChatOpen] = useState(!initialSettings && (request?.mode === "thread" || request?.mode === "new"));
   const [view, setView] = useState<ChatView>("chat");
   const settingsTrigger = useRef<HTMLElement | null>(null);
   const sessionTrigger = useRef<HTMLButtonElement>(null);
-  const [sheet, setSheet] = useState<"attachments" | "attachment-skills" | "skills" | "sessions">();
+  const [sheet, setSheet] = useState<"mode" | "attachments" | "attachment-skills" | "skills" | "sessions">();
   const [sessionSearch, setSessionSearch] = useState("");
   const [sessionScope, setSessionScope] = useState("all");
   const [search, setSearch] = useState("");
@@ -407,11 +412,13 @@ export default function CloudAgents({
     currentCloudHistoryState();
     const pop = () => {
       const state = currentCloudHistoryState();
+      // Returning from a nested sheet keeps its parent dialog and unsaved form mounted.
+      if (state?.hubCloudDialog) return;
       const own = state?.hubCloudAgentOwner === historyOwner.current;
       const action = afterInnerBack.current;
       afterInnerBack.current = undefined;
       const open = own && Boolean(state?.hubCloudAgentChat);
-      if (action && (open || !bindingRef.current) && !state?.hubCloudDialog) {
+      if (action && (open || !bindingRef.current || state?.hubMobileRoute === "agents")) {
         action();
         return;
       }
@@ -1054,7 +1061,17 @@ export default function CloudAgents({
   const warning = network || "";
   const unsentNewThread = localPending?.delivery?.phase === "prepared" && localPending.delivery.composerThread !== selected;
   const attachDisabled = busy || preparing || archived || (mobile ? !draftsReady || unsentNewThread : Boolean(pending));
-  const model = modelLabel(connection?.model || account?.model || "");
+  const modelId = connection?.model || account?.model || "";
+  const mobileModelNames: Record<string, string> = { "deepseek-flash": "DeepSeek V4.1 Flash", "deepseek-v4-pro": "DeepSeek V4 Pro" };
+  const model = (mobile && mobileModelNames[modelId]) || modelLabel(modelId);
+  const failureId = [connection?.binding, modelId, last?.id, last?.attempt, last?.error].join("|");
+  const lastApiError = checkedApiFailure !== failureId && last?.status === "failed" && (!last.selection?.model || last.selection.model === modelId) ? last.error ?? "" : "";
+  const keyRejected = /401|invalid.api.key|密钥无效/i.test(lastApiError);
+  const apiWarning = keyRejected ? "上轮 401" : !links.online ? "离线" : /timeout|timed out|超时/i.test(lastApiError) ? "上轮超时" : warning ? "连接异常" : "";
+  const modelWarning = [apiWarning, links.ossError && "OSS 同步失败"].filter(Boolean).join(" · ");
+  const modelName = connection ? model : "未配置 API";
+  const modelDetails = connection ? [modelName, connection.speed === "fast" ? "快速" : "标准", apiWarning || "已配置"].join(" · ") : modelName;
+  const sessionName = selected && chatOpen ? title : "新会话";
   const selectedSkill = boundSkill?.name || (!mobile ? localPending?.skill?.name : undefined) || chosenSkill?.title;
   function openSkills() { setSheet("skills"); void showSkills(); }
   const timeoutRequestId = timeoutTurn && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(timeoutTurn.id) ? timeoutTurn.id : undefined;
@@ -1171,6 +1188,10 @@ export default function CloudAgents({
   </>;
 
   const manualKb = mobile ? formatMaterialKb(exactPackedMaterialBytes(materials, "manual")) : "0.0";
+  const modeOptions = [["auto-rag", "自动关联", Search], ["manual", "手动指定", Paperclip], ["cloud-only", directMode, Globe]] as const;
+  const scopeFiltered = selectedLibraryIds != null;
+  const modeLabel = contextMode === "manual" ? (materials.length ? `手动 (${materials.length})` : "手动指定")
+    : contextMode === "auto-rag" ? (scopeFiltered ? "限定范围" : "自动关联") : directMode;
   const canSendNow = Boolean(text.trim() || attachments.length > 0);
   const dismissSessionSheet = () => {
     setSheet(undefined);
@@ -1216,51 +1237,15 @@ export default function CloudAgents({
 
   const composer = <form className={`cloud-agents-compose${mobile ? " bw-composer-dock" : ""}`} onSubmit={event => { event.preventDefault(); if (connection) void send(event); else showSettings(); }}>
           {!mobile && skillControls}
-          {mobile && <div className="bw-rag-mode-bar" role="tablist" aria-label="上下文协同模式">
-            <button type="button" role="tab" className="bw-rag-mode-btn" aria-selected={contextMode === "auto-rag"} disabled={attachDisabled} onClick={() => setContextMode("auto-rag")}>
-              <Search size={12}/><span>自动关联</span>
-            </button>
-            <button type="button" role="tab" className="bw-rag-mode-btn" aria-selected={contextMode === "manual"} disabled={attachDisabled} onClick={() => {
-              setContextMode("manual");
-              if (materials.length === 0) setSheet("attachments");
-            }}>
-              <Paperclip size={12}/><span>手动指定 ({materials.length})</span>
-            </button>
-            <button type="button" role="tab" className="bw-rag-mode-btn" aria-selected={contextMode === "cloud-only"} disabled={attachDisabled} onClick={() => setContextMode("cloud-only")}>
-              <Globe size={12}/><span>{directMode}</span>
-            </button>
-          </div>}
-          {mobile && <div className="bw-composer-meta">
-            {contextMode === "auto-rag" ? <>
-              <div className="bw-composer-meta-group">
-                {!onOpenScope && <span className="bw-composer-meta-copy">自动检索本机片段（≤48 KB）</span>}
-                {onOpenScope ? (
-                  <button
-                    type="button"
-                    className={`bw-composer-scope-btn${selectedLibraryIds !== null ? " is-filtered" : ""}`}
-                    disabled={attachDisabled || recalling}
-                    onClick={onOpenScope}
-                    aria-label={`调整自动关联资料库范围：${scopeLabel || "全部资料库"}`}
-                  >
-                    范围：{scopeLabel || "全部资料库"}
-                  </button>
-                ) : scopeLabel ? <span className="bw-composer-scope-label">{scopeLabel}</span> : null}
-              </div>
-              <button type="button" className="bw-composer-add-btn" aria-label="添加照片或资料" aria-haspopup="dialog" disabled={attachDisabled} onClick={() => setSheet("attachments")}>+ 照片/技能</button>
-            </> : contextMode === "manual" ? <div className="bw-composer-chips">
-              <button type="button" className="bw-composer-add-btn is-accent" aria-label="添加照片或资料" aria-haspopup="dialog" disabled={attachDisabled} onClick={() => setSheet("attachments")}>+ 选资料/照片 ({manualKb}/48 KB)</button>
-              {materials.map(item => <span key={item.id} className="bw-draft-chip">
-                <button type="button" className="bw-draft-chip-open" onClick={() => setPreview(item)}>{item.title.length > 9 ? `${item.title.slice(0, 9)}…` : item.title}</button>
-                <button type="button" className="bw-draft-chip-remove" aria-label={`移除资料 ${item.title}`} onClick={() => {
-                  const next = materials.filter(m => m.id !== item.id);
-                  setMaterials(next);
-                  setMaterial(next[0]);
-                }}><X size={12}/></button>
-              </span>)}
-            </div> : <>
-              <span className="bw-composer-meta-copy">不检索本机资料库，直接向模型提问</span>
-              <button type="button" className="bw-composer-add-btn" aria-label="添加照片或资料" aria-haspopup="dialog" disabled={attachDisabled} onClick={() => setSheet("attachments")}>+ 照片/技能</button>
-            </>}
+          {mobile && contextMode === "manual" && materials.length > 0 && <div className="bw-composer-chips">
+            {materials.map(item => <span key={item.id} className="bw-draft-chip">
+              <button type="button" className="bw-draft-chip-open" onClick={() => setPreview(item)}>{item.title}</button>
+              <button type="button" className="bw-draft-chip-remove" aria-label={`移除资料 ${item.title}`} onClick={() => {
+                const next = materials.filter(m => m.id !== item.id);
+                setMaterials(next);
+                setMaterial(next[0]);
+              }}><X size={12}/></button>
+            </span>)}
           </div>}
           {selectedSkill && <div className="cloud-agents-skill-chip"><button type="button" onClick={openSkills}><Sparkles size={15}/><span>{selectedSkill}</span><small>{boundSkill ? "本对话" : skillPaths.length ? `${skillPaths.length} 份参考` : ""}</small></button>{!boundSkill && (mobile || !localPending) && <button type="button" aria-label="移除待发送技能" onClick={() => { setSkillVersion(""); setSkillPaths([]); }}><X size={15}/></button>}</div>}
           {pending && pending.thread !== selected && <button type="button" className="cloud-agents-resume" onClick={() => select(pending.thread)}>{deliveryPhase === "prepared" ? "取回未发送消息" : "返回待确认消息"}</button>}
@@ -1269,6 +1254,7 @@ export default function CloudAgents({
           {attachments.some(file => file.seconds != null) && <small>将发送带时间戳的关键帧，短暂变化可能漏掉。</small>}
           {recalling && <small role="status">正在本机检索相关资料…</small>}
           {mobile ? <div className="bw-composer-row">
+            <button type="button" className="bw-compose-plus" aria-label="添加照片或资料" title="添加资料、照片或技能" aria-haspopup="dialog" disabled={attachDisabled} onClick={() => setSheet("attachments")}><Plus size={19}/></button>
             <textarea ref={textarea} className={!connection ? "personal-welcome-draft" : undefined} value={text} onChange={event => setText(event.target.value)} onKeyDown={event => {
               if (event.nativeEvent.isComposing) return;
               if (event.key === "Escape") event.currentTarget.blur();
@@ -1276,7 +1262,10 @@ export default function CloudAgents({
                 event.preventDefault();
                 if (!attachDisabled && !recalling && canSendNow) { if (connection) void send(); else showSettings(); }
               }
-            }} disabled={(attachDisabled || recalling)} maxLength={20000} placeholder={!connection ? "可先输入草稿，发送前完成模型 API 首配…" : contextMode === "auto-rag" ? ("提问后自动检索相关笔记，随问题发送给模型…") : contextMode === "manual" ? "结合已选资料或照片提问…" : `向 ${providerLabel(connection?.provider)} 提问…`} aria-label={connection ? "消息" : "消息草稿"} rows={1}/>
+            }} disabled={attachDisabled || recalling} maxLength={20000} placeholder={connection ? "输入问题…" : "先写下问题…"} aria-label={connection ? "消息" : "消息草稿"} enterKeyHint="enter" rows={1}/>
+            <button type="button" className="bw-compose-mode" aria-label={`资料模式与检索范围，当前${modeLabel}`} aria-haspopup="dialog" disabled={attachDisabled || recalling} onClick={() => setSheet("mode")}>
+              {modeLabel}<ChevronDown size={12}/>
+            </button>
             {activeTurn ? <button type="button" className="cloud-agents-primary" aria-label="停止生成" disabled={stopPending} onClick={() => void stop(activeTurn)}><Square size={16}/></button> :
               <button type="submit" className="cloud-agents-primary" aria-label="发送" title={pending ? "请先确认上一条消息" : undefined} disabled={attachDisabled || Boolean(pending) || recalling || !canSendNow}><ArrowUp size={19}/></button>}
           </div> : <>
@@ -1290,7 +1279,7 @@ export default function CloudAgents({
           </>}
         </form>;
 
-  const settingsForm = <PersonalModelSettings openModel={openModel} onStage={setModelStage} connection={connection as PersonalConnection | null} onSaved={async next => {
+  const settingsForm = <PersonalModelSettings openModel={openModel} connectionDetails={mobile ? <MobileAgentConnections provider={connection?.provider} apiWarning={apiWarning} onApiVerified={() => setCheckedApiFailure(failureId)}/> : undefined} connection={connection as PersonalConnection | null} onSaved={async next => {
     if (mobile && connection && binding !== next.binding && !selected) {
       const source = drafts.current.get("new");
       if (source) await saveComposerDraft(connection.binding, "new", { ...source, keepsEmptyText: true });
@@ -1310,10 +1299,22 @@ export default function CloudAgents({
         {onBackToLocal && <button type="button" className="cloud-agents-context-btn" onClick={onBackToLocal}>返回本机对话</button>}
       </div>
     </div>}
-    {mobile && (sheet === "attachments" || skillsOverMaterials || materialPicker) && <CloudAgentSheet
-      title="添加本机资料、照片或技能"
-      compact expanded covered={skillsOverMaterials} onClose={() => { setSheet(undefined); setMaterialPicker(false); }}>
-      <CloudMaterialPicker
+    {mobile && (sheet === "mode" || sheet === "attachments" || skillsOverMaterials || materialPicker) && <CloudAgentSheet
+      title={sheet === "mode" ? "资料模式" : "添加本机资料、照片或技能"}
+      closeLabel={sheet === "mode" ? "完成" : undefined}
+      compact expanded={sheet !== "mode"} covered={skillsOverMaterials} onClose={() => { setSheet(undefined); setMaterialPicker(false); }}>
+      {sheet === "mode" ? <div className="bw-mode-options">
+        {modeOptions.map(([id, label, Icon]) => <button type="button" key={id} aria-pressed={contextMode === id} onClick={() => {
+          setContextMode(id);
+          setSheet(id === "manual" && !materials.length ? "attachments" : undefined);
+        }}><Icon size={16}/><span>{label}</span>{contextMode === id && <Check size={16}/>}</button>)}
+        {contextMode === "auto-rag" && onOpenScope && <button type="button" onClick={() => closeSessionSheet(onOpenScope)}>
+          <span>检索范围</span><small>{scopeLabel || "全部资料库"}</small><ChevronRight size={16}/>
+        </button>}
+        {contextMode === "manual" && <button type="button" onClick={() => setSheet("attachments")}>
+          <span>选择资料</span><small>{materials.length} 份 · {manualKb}/48 KB</small><ChevronRight size={16}/>
+        </button>}
+      </div> : <CloudMaterialPicker
         embedded
         multiSelect
         selectedMaterials={materials}
@@ -1325,7 +1326,7 @@ export default function CloudAgents({
         }}
         mediaControls={mobileMediaQuickControls}
         onClose={() => { setSheet(undefined); setMaterialPicker(false); }}
-      />
+      />}
     </CloudAgentSheet>}
     {mobile && sheet === "sessions" && <CloudAgentSheet title={`助手会话列表 (${catalog.length})`} subtitle="归档只收起会话，保留消息、材料与成果" headerAction={<button type="button" className="cloud-agents-primary" disabled={busy || preparing} onClick={() => closeSessionSheet(() => connection ? select() : openSettingsFrom(sessionTrigger.current))}><Plus size={15}/>新会话</button>} compact closeInContent onClose={dismissSessionSheet}>
       <div className="bw-session-filter">
@@ -1356,11 +1357,16 @@ export default function CloudAgents({
           >{item.archived ? "恢复" : "归档"}</button>}
         </div>) : <p className="cloud-preferences-note">{catalog.length ? "没有符合条件的会话。" : "还没有保存的会话。"}</p>}
       </div>
+      {chatOpen && <div className="bw-session-actions">
+        {known && management && <button type="button" disabled={updating} onClick={() => closeSessionSheet(() => setRename(title))}>重命名</button>}
+        <button type="button" onClick={() => closeSessionSheet(() => changeView("materials"))}>查看会话材料</button>
+        <button type="button" onClick={() => closeSessionSheet(() => changeView("results"))}>查看会话成果</button>
+      </div>}
       <div className="bw-multi-picker-footer">
         {connection && <button type="button" aria-label="返回会话列表" onClick={() => closeSessionSheet(showList)}>全部会话与搜索</button>}
         <button type="button" onClick={dismissSessionSheet}>关闭</button>
       </div>
-      <RetiredAgentDrafts onDraft={value => closeSessionSheet(() => {
+      <RetiredAgentDrafts onNew={() => closeSessionSheet(() => connection ? select() : openSettingsFrom(sessionTrigger.current))} onDraft={value => closeSessionSheet(() => {
         if (binding) {
           select(crypto.randomUUID());
           setText(value);
@@ -1377,42 +1383,30 @@ export default function CloudAgents({
       {"data" in preview ? <img className="cloud-agent-preview" src={asImage(preview)} alt={attachmentLabel(preview)}/> : <><small>{preview.source}</small><pre>{preview.text}</pre></>}
     </CloudAgentSheet>}
     {!mobile && materialPicker && <CloudMaterialPicker onClose={() => setMaterialPicker(false)} onConfirm={value => { setMaterial(value); setMaterialPicker(false); }}/>}
-    {mobile && settings && <CloudAgentSheet title={modelStage ? "模型与回复速度" : "个人模型设置"} closeLabel="取消" compact onClose={closeSettings}>{settingsForm}</CloudAgentSheet>}
-    <header className="cloud-agents-header">
-        {connection && !mobile && <button type="button" onClick={showList} aria-label="对话列表"><PanelLeft size={20}/></button>}
-        {mobile && chatOpen ? <button type="button" className="cloud-agents-header-title" onClick={showSettings} aria-label={"个人模型设置"}>
-          <strong>助手</strong>
-        </button> : mobile && connection ? <button type="button" className="cloud-agents-header-title cloud-agents-home-connection" onClick={showSettings} aria-label={`个人模型设置：${warning || connectionLabel}`}>
-          <h1>{assistantTitle}</h1><span><Cloud size={13}/>{warning || connectionLabel}<ChevronRight size={13}/></span>
-        </button> : <div><h1>{mobile ? "助手" : chatOpen ? title : "助手"}</h1>{!mobile && <span>{connectionLabel}</span>}</div>}
-        {connection && (!mobile || (!chatOpen && !headerActions)) && <button type="button" onClick={() => select()} disabled={busy || preparing} aria-label="新对话"><Plus size={22}/></button>}
-        {connection && (!mobile || (!chatOpen && !headerActions)) && <button type="button" onClick={settings ? closeSettings : showSettings} disabled={busy || preparing} aria-label={"个人模型设置"}><Settings2 size={20}/></button>}
-        {mobile && !settings && headerActions && <div className="bw-agent-header-controls">{headerActions}</div>}
-        {chatOpen && (mobile || known && management) && <details className="cloud-agents-menu"><summary aria-label="会话选项"><MoreHorizontal size={20}/></summary><div>
-          {mobile && <button type="button" disabled={busy || preparing} onClick={event => { event.currentTarget.closest("details")!.open = false; select(); }}>新对话</button>}
-          {mobile && <button type="button" onClick={event => { event.currentTarget.closest("details")!.open = false; showList(); }}>会话列表</button>}
-          {known && management && <>
-            <button type="button" disabled={updating} onClick={event => { event.currentTarget.closest("details")!.open = false; setRename(title); }}>重命名</button>
-            <button type="button" disabled={updating || Boolean(active(last)) || Boolean(localPending)} onClick={event => { event.currentTarget.closest("details")!.open = false; void updateThread({ archived: !archived }); }}>{archived ? "恢复会话" : "归档会话"}</button>
-          </>}
-          {mobile && <button type="button" onClick={event => { event.currentTarget.closest("details")!.open = false; changeView(view === "materials" ? "chat" : "materials"); }}>{view === "materials" ? "返回对话" : "查看会话材料"}</button>}
-          {mobile && <button type="button" onClick={event => { event.currentTarget.closest("details")!.open = false; changeView(view === "results" ? "chat" : "results"); }}>{view === "results" ? "返回对话" : "查看会话成果"}</button>}
-          {mobile && <button type="button" onClick={event => { const menu = event.currentTarget.closest("details")!; menu.open = false; openSettingsFrom(menu.querySelector("summary")); }}>{"个人模型设置"}</button>}
-        </div></details>}
-        {onClose && (!mobile || (!chatOpen && !headerActions)) && <button type="button" onClick={onClose} aria-label="关闭手机助手"><X size={21}/></button>}
-    </header>
-    {mobile && (chatOpen || connection === null) && <div className="bw-chat-tools">
-      <button ref={sessionTrigger} type="button" aria-label="切换或管理会话" aria-haspopup="dialog" onClick={() => { setSessionSearch(""); setSessionScope("all"); setSheet("sessions"); }}>
-        <MessageSquare size={14}/>
-        <span>{connection ? title : "新会话"}</span>
-        <ChevronDown size={13}/>
-      </button>
-      <button type="button" aria-label="选择模型" onClick={event => { showSettings(event); setOpenModel(Boolean(connection)); }}>
-        <span className={`bw-status-dot${warning ? " is-warn" : ""}`} aria-hidden="true"/>
-        <span>{!connection ? "配置模型 API" : network ? "离线暂存中" : `${model}${connection.speed === "fast" ? " · 快速" : ""}`}</span>
-        <SlidersHorizontal size={12}/>
-      </button>
-    </div>}
+    {mobile && settings && <CloudAgentSheet title="模型与连接" closeLabel="取消" compact onClose={closeSettings}>{settingsForm}</CloudAgentSheet>}
+    {mobile ? <header className="bw-agent-toolbar" aria-label="助手">
+      <div className="bw-agent-selectors">
+        <button ref={sessionTrigger} type="button" title={`切换会话：${sessionName}`} aria-label="切换或管理会话" aria-description={sessionName} aria-haspopup="dialog" onClick={() => { setSessionSearch(""); setSessionScope("all"); setSheet("sessions"); }}>
+          <MessageSquare size={13}/><span>{sessionName}</span><ChevronDown size={13}/>
+        </button>
+        <button type="button" title={`模型与连接：${modelDetails}；资料同步：${links.ossError || links.ossText}`} aria-label="选择模型" aria-description={`${modelDetails}；资料同步：${links.ossError || links.ossText}`} aria-haspopup="dialog" onClick={event => { showSettings(event); setOpenModel(Boolean(connection) && !keyRejected); }}>
+          <i className="bw-agent-api-dot" data-state={keyRejected ? "error" : apiWarning || !connection ? "warn" : "ready"} aria-hidden="true"/>
+          <span className="bw-agent-model-name"><span>{modelName}</span>{modelWarning && <small>{modelWarning}</small>}</span>
+          <ChevronDown size={13}/>
+        </button>
+      </div>
+      {headerActions ? <div className="bw-agent-actions">{headerActions}</div> : onClose && !chatOpen && <button type="button" onClick={onClose} aria-label="关闭手机助手"><X size={20}/></button>}
+    </header> : <header className="cloud-agents-header">
+      {connection && <button type="button" onClick={showList} aria-label="对话列表"><PanelLeft size={20}/></button>}
+      <div><h1>{chatOpen ? title : "助手"}</h1><span>{connectionLabel}</span></div>
+      {connection && <button type="button" onClick={() => select()} disabled={busy || preparing} aria-label="新对话"><Plus size={22}/></button>}
+      {connection && <button type="button" onClick={settings ? closeSettings : showSettings} disabled={busy || preparing} aria-label="个人模型设置"><Settings2 size={20}/></button>}
+      {chatOpen && known && management && <details className="cloud-agents-menu"><summary aria-label="会话选项"><MoreHorizontal size={20}/></summary><div>
+        <button type="button" disabled={updating} onClick={event => { event.currentTarget.closest("details")!.open = false; setRename(title); }}>重命名</button>
+        <button type="button" disabled={updating || Boolean(active(last)) || Boolean(localPending)} onClick={event => { event.currentTarget.closest("details")!.open = false; void updateThread({ archived: !archived }); }}>{archived ? "恢复会话" : "归档会话"}</button>
+      </div></details>}
+      {onClose && <button type="button" onClick={onClose} aria-label="关闭手机助手"><X size={21}/></button>}
+    </header>}
     {connection === undefined ? <p className="cloud-agents-empty" role="status">正在读取连接…</p> : !connection && (!settings || mobile) ? <><section className="cloud-agents-connect personal-model-welcome">
       <Sparkles size={25} aria-hidden="true"/>
       <h2>欢迎使用手机助手</h2>
@@ -1440,7 +1434,7 @@ export default function CloudAgents({
           <strong>{view === "materials" ? "会话材料" : "会话成果"}</strong>
         </div>}
         {rename !== undefined && <form className="cloud-agents-rename" aria-label="重命名会话" onSubmit={event => { event.preventDefault(); void updateThread({ title: rename.trim() }); }}><label>会话名称<input autoFocus maxLength={80} value={rename} onChange={event => setRename(event.target.value)}/></label><button type="submit" disabled={updating || !rename.trim()}>保存名称</button><button type="button" disabled={updating} onClick={() => setRename(undefined)}>取消</button></form>}
-        {archived && <div className="cloud-agents-archived"><span>这段会话已归档，消息和附件均保留。</span><button type="button" disabled={updating} onClick={() => void updateThread({ archived: false })}>恢复会话</button></div>}
+        {!mobile && archived && <div className="cloud-agents-archived"><span>这段会话已归档，消息和附件均保留。</span><button type="button" disabled={updating} onClick={() => void updateThread({ archived: false })}>恢复会话</button></div>}
         {timeoutTurn && view === "chat" && <div className="personal-model-timeout" role="status">
           <strong>网络超时 · {providerLabel(connection?.provider)}</strong>
           <p>原请求{timeoutRequestId && ` · ${timeoutRequestId}`} · {timeoutTurn.selection?.model ?? "模型未记录"} · {timeoutTurn.selection?.speed === "fast" ? "快速" : timeoutTurn.selection?.speed === "standard" ? "标准" : "速度未记录"} · {timeoutTurn.material?.title ?? "无本机资料"} · {timeoutTurn.attachments.length} 个附件</p>
@@ -1466,9 +1460,6 @@ export default function CloudAgents({
             if (mobile && !turn.material && turn.status === "completed") {
               try { zeroRecall = localStorage.getItem("hub-cloud-zero-recall:" + binding + ":" + turn.id) === "1"; } catch { /* Older turns may have no local metadata. */ }
             }
-            const turnDuration = turn.progress?.startedAt && turn.progress?.finishedAt
-              ? `${Math.max(1, Math.round((turn.progress.finishedAt - turn.progress.startedAt) / 1000))}s`
-              : "";
             const turnModelLabel = providerLabel(connection?.provider) + " · " + modelLabel(turn.selection?.model || model);
             return <article key={turn.id} className="cloud-agents-turn">
               <div className="cloud-agents-user-message">
@@ -1485,14 +1476,14 @@ export default function CloudAgents({
                   <span className="bw-answer-brand"><span className="bw-answer-mark"><Sparkles size={12}/></span><span>{turnModelLabel}</span></span>
                   <span className="bw-answer-meta">
                     {parsedTurnMaterials ? (parsedTurnMaterials.mode === "auto-rag" ? `自动召回 ${parsedTurnMaterials.items.length} 篇` : `手动指定 ${parsedTurnMaterials.items.length} 篇`) : zeroRecall ? "自动召回 0 篇" : "个人 API"}
-                    {turnDuration ? ` · ${turnDuration}` : ""}
                   </span>
                 </div>}
                 {mobile ? <InlineRunProgress
                   turn={turn}
                   waitingToStop={stoppingTurn}
-                  expanded={Boolean(cotExpanded[turn.id])}
-                  onToggle={() => setCotExpanded(prev => ({ ...prev, [turn.id]: !prev[turn.id] }))}
+                  expanded={cotExpanded[turn.id] ?? Boolean(active(turn) && !turn.answer)}
+                  onToggle={() => setCotExpanded(prev => ({ ...prev, [turn.id]: !(prev[turn.id] ?? (active(turn) && !turn.answer)) }))}
+                  onInspect={() => setCotExpanded(prev => ({ ...prev, [turn.id]: true }))}
                 /> : (desktopEmbedded && (active(turn) || (turn.progress?.summary?.length ?? 0) > 0 || (turn.progress?.updates?.length ?? 0) > 0)) && <RunProgress turn={turn} waitingToStop={stoppingTurn}/>}
                 {turn.answer ? markdown(turn.answer) : !mobile && !desktopEmbedded && active(turn) && <p className="cloud-agents-answer-state" role="status">{stoppingTurn ? statusText.stopping : statusText[turn.status]}</p>}
                 {mobile && parsedTurnMaterials && turn.answer && <div className="bw-citation-row">
@@ -1559,7 +1550,10 @@ export default function CloudAgents({
           {!turns.some(turn => turn.status === "completed" && turn.answer) && <div className="cloud-agents-empty"><FileText size={27}/><h2>完成的回答会留在这里</h2><button type="button" onClick={() => changeView("chat")}>回到对话</button></div>}
           {(before === undefined ? current?.before : before) && <button type="button" disabled={loadingEarlier} onClick={() => void loadEarlier()}>查看更早成果</button>}
         </div>}
-        {view === "chat" && (!mobile || !archived) && composer}
+        {view === "chat" && (mobile && archived ? <div className="bw-readonly-dock">
+          <span><LockKeyhole size={16}/>已归档 · 只读</span>
+          <button type="button" disabled={updating} onClick={() => void updateThread({ archived: false })}>恢复对话<ChevronRight size={16}/></button>
+        </div> : composer)}
       </div>
     </div>}
   </section>;

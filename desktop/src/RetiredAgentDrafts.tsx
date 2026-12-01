@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { ChevronRight, LockKeyhole } from "lucide-react";
 import { useEffect, useState } from "react";
 import { openCloudAgentLocalStorage } from "./CloudAgentLocalStorage";
 
@@ -41,7 +42,7 @@ export async function readRetiredDrafts(): Promise<Entry[]> {
 }
 
 type Snapshot = { owner: string; thread: string; title: string; savedAt: number; lines: string[] };
-export function RetiredAgentDrafts({onDraft}: {onDraft: (text: string) => void}) {
+export function RetiredAgentDrafts({onDraft, onNew}: {onDraft: (text: string) => void; onNew: () => void}) {
   const [selections, setSelections] = useState<ReturnType<typeof readRetiredHandoffSelections>>([]);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [opened, setOpened] = useState(false);
@@ -75,5 +76,9 @@ export function RetiredAgentDrafts({onDraft}: {onDraft: (text: string) => void})
       {entry.text && <button type="button" onClick={() => onDraft(entry.text)}>带草稿开新会话</button>}
       {entry.names.length > 0 && <small>{entry.names.join("、")}</small>}
     </article>)}
+    {(snapshots.length > 0 || selections.length > 0 || entries.length > 0) && <div className="bw-readonly-dock">
+      <span><LockKeyhole size={16}/>历史会话 · 只读</span>
+      <button type="button" onClick={onNew}>新建对话<ChevronRight size={16}/></button>
+    </div>}
   </details>;
 }
