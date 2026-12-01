@@ -753,10 +753,13 @@ html:not([data-runtime-platform="android"]) .desktop-workspace :is(.search-home-
   gap:8px;
   padding:3px 8px;
 }
-html:not([data-runtime-platform="android"]) .desktop-workspace :is(.search-home-results,.collection-list-results) .recent-row > .library-icon {
+html:not([data-runtime-platform="android"]) .desktop-workspace .results-pane.search-home-results .recent-row > .library-icon,
+html:not([data-runtime-platform="android"]) .desktop-workspace .collection-list-results .recent-row > .library-icon {
   width:22px;
   height:22px;
   flex:0 0 22px;
+}
+html:not([data-runtime-platform="android"]) .desktop-workspace :is(.search-home-results,.collection-list-results) .recent-row > .library-icon {
   border-radius:6px;
 }
 html:not([data-runtime-platform="android"]) .desktop-workspace :is(.search-home-results,.collection-list-results) .recent-copy {

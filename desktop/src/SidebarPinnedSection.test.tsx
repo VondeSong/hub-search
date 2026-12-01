@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -10,6 +11,8 @@ import {
 } from "./SidebarPinnedSection";
 import type { LibrarySummary, SearchResult } from "./SearchTypes";
 import type { SmartCollection } from "./SmartCollections";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 const containers: HTMLElement[] = [];
 
@@ -70,6 +73,43 @@ function sampleResult(id = "doc-1", title = "左前门线束规格"): SearchResu
 }
 
 describe("SidebarPinnedSection", () => {
+  it("resolves visible Dida history by library and document, preserving notes and ignoring outdated lookups", async () => {
+    const container = document.createElement("div");
+    containers.push(container);
+    const root = createRoot(container);
+    const dida = { ...sampleSpace(), id: "dida", provider: "dida365" as const, name: "我的清单" };
+    const spaces = [dida];
+    const result = (id: string): SearchResult => ({
+      ...sampleResult(id), provider: dida.provider, libraryId: dida.id, spaceId: dida.id,
+      libraryName: dida.name, contentType: "dida_task", sourceType: "dida_task",
+    });
+    const render = async (items: SearchResult[]) => act(async () => {
+      root.render(<SidebarPinnedSection spaces={spaces} smartCollections={[]} viewHistory={items} onApplySmartCollection={() => undefined} />);
+    });
+    const invokeMock = vi.mocked(invoke);
+    let finishPrevious!: (kinds: string[]) => void;
+    invokeMock.mockReset().mockReturnValueOnce(new Promise<string[]>(resolve => { finishPrevious = resolve; }));
+    await render([result("old")]);
+    expect(invokeMock).not.toHaveBeenCalled();
+    await act(async () => container.querySelector<HTMLButtonElement>(".sidebar-recent-toggle")!.click());
+    expect(invokeMock).toHaveBeenCalledWith("recent_dida_item_kinds", { items: [["dida", "old"]] });
+
+    invokeMock.mockResolvedValueOnce(["NOTE", "TEXT", "CHECKLIST", null]);
+    await render([
+      result("note"), result("text"), result("checklist"), result("missing"),
+      { ...result("attachment"), sourceItemId: "image", contentType: "image_ocr" },
+      { ...result("explicit"), contentType: "task" },
+    ]);
+    expect(invokeMock).toHaveBeenLastCalledWith("recent_dida_item_kinds", {
+      items: ["note", "text", "checklist", "missing"].map(id => ["dida", id]),
+    });
+    await act(async () => finishPrevious(["TEXT"]));
+    const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-recent-open"));
+    expect(buttons.map(button => !!button.querySelector(".lucide-square-check"))).toEqual([false, true, true, false, false, true]);
+    expect(buttons[0].getAttribute("aria-description")).toBe("我的清单 · 滴答清单");
+    await act(async () => root.unmount());
+  });
+
   it("pins libraries, collections, and favorite docs with persistence and unpin support", async () => {
     const container = document.createElement("div");
     document.body.appendChild(container);

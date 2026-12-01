@@ -288,6 +288,42 @@ html:not([data-runtime-platform="android"]) .desktop-app-shell .search-box:focus
   color: var(--hub-text-tertiary);
 }
 
+html:not([data-runtime-platform="android"]) .desktop-sidebar .sidebar-library-list .library-icon {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+}
+
+html:not([data-runtime-platform="android"]) .sidebar-library-list .sidebar-library-copy .sidebar-provider-label {
+  display: none;
+}
+
+html:not([data-runtime-platform="android"]) .sidebar-library-list :is(button, .sidebar-library-row):is(:hover, :focus-visible, :focus-within) .sidebar-provider-label,
+html:not([data-runtime-platform="android"]) .sidebar-library-list .sidebar-library-copy .sidebar-provider-label.is-required {
+  display: inline;
+}
+
+html:not([data-runtime-platform="android"]) .desktop-sidebar .sidebar-recent-section .sidebar-recent-open > .sidebar-recent-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  color: var(--hub-text-secondary);
+}
+
+html:not([data-runtime-platform="android"]) .sidebar-recent-open[aria-description]:is(:hover, :focus-visible) > time {
+  display: none;
+}
+
+html:not([data-runtime-platform="android"]) .sidebar-recent-open[aria-description]:is(:hover, :focus-visible)::after {
+  content: attr(aria-description);
+  max-width: 48%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--hub-text-secondary);
+  font-size: 10px;
+}
+
 .sidebar-pin-open > span,
 .sidebar-recent-open > span {
   flex: 1;

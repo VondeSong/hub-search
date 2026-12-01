@@ -14,6 +14,49 @@ afterEach(() => {
 });
 
 describe("DesktopSidebar render isolation", () => {
+  it("disambiguates cross-provider names and reveals every source when filtering", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    containers.push(container);
+    const root = createRoot(container);
+    const base: LibrarySummary = { id: "library-1", name: "Car", provider: "craft", connected: true, documentCount: 48, excludedPaths: [] };
+    const spaces: LibrarySummary[] = [
+      base,
+      { ...base, id: "shared-craft", name: "Shared" },
+      { ...base, id: "shared-obsidian", name: "Shared", provider: "obsidian" },
+      { ...base, id: "private-1", name: "Private" },
+      { ...base, id: "private-2", name: "Private" },
+    ];
+    const noop = () => undefined;
+    const props: ComponentProps<typeof DesktopSidebar> = {
+      activeView: "home", spaces, selectedLibraryIds: null, renderLibraryIcon: () => <i />,
+      smartCollections: [], activeSmartCollectionId: "", currentSearchCanBeSaved: false,
+      favoriteCount: 0, taskOpenCount: 0, journalCount: 0, journalDates: [], selectedJournalDate: "",
+      historyCount: 0, flashcardDueCount: 0, tags: [], selectedTag: "", tagOverviewMode: "all",
+      favoriteTags: [], recentTags: [], customTagGroups: [], tagProperties: {}, tagsLoading: false,
+      onSelectView: noop, onToggleLibrary: noop, onToggleAllLibraries: noop, onManageLibraries: noop,
+      onSelectJournalDate: noop, onSelectTagsOverview: noop, onSelectCleanupTags: noop, onSelectTag: noop,
+      onToggleFavoriteTag: noop, onCreateTagGroup: noop, onDeleteTagGroup: noop, onAssignTagToGroup: noop,
+      onCreateSmartCollection: () => true, onApplySmartCollection: noop, onRenameSmartCollection: () => true,
+      onDeleteSmartCollection: noop, onCollapse: noop,
+    };
+    const labels = () => Array.from(container.querySelectorAll(".sidebar-library-list .sidebar-provider-label"));
+
+    await act(async () => root.render(<DesktopSidebar {...props} />));
+    expect(labels().map(label => label.classList.contains("is-required"))).toEqual([false, true, true, false, false]);
+    expect(labels().map(label => label.closest("button")?.getAttribute("aria-label"))).toEqual([
+      expect.stringContaining("Car · Craft"),
+      expect.stringContaining("Shared · Craft"),
+      expect.stringContaining("Shared · Obsidian"),
+      expect.stringContaining("Private · Craft"),
+      expect.stringContaining("Private · Craft"),
+    ]);
+
+    await act(async () => root.render(<DesktopSidebar {...props} selectedLibraryIds={[base.id]} />));
+    expect(labels().map(label => label.classList.contains("is-required"))).toEqual([true, true, true, true, true]);
+    await act(async () => root.unmount());
+  });
+
   it("keeps the library panel stable across unrelated sidebar updates", async () => {
     const container = document.createElement("div");
     document.body.appendChild(container);

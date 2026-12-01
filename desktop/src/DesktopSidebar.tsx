@@ -157,17 +157,23 @@ const SidebarLibraryPanel = memo(function SidebarLibraryPanel({
       {!librariesCollapsed && <div className="sidebar-library-list">
         {spaces.map((space) => {
           const isSelected = selectedLibraryIdSet === null || selectedLibraryIdSet.has(space.id);
+          const providerLabel = space.provider === "obsidian" ? "Obsidian" : space.provider === "craft" ? "Craft" : space.provider === "feishu" ? "飞书" : "滴答";
+          const libraryLabel = `${space.name} · ${providerLabel}`;
+          const nameKey = space.name.trim().toLowerCase();
+          const hasCrossProviderName = spaces.some((other) => other.provider !== space.provider && other.name.trim().toLowerCase() === nameKey);
+          const count = `${libraryFacetCounts ? libraryFacetCounts[space.id] ?? 0 : space.documentCount ?? 0}${libraryFacetCounts && facetCountsTruncated ? "+" : ""}`;
           return <button
             key={space.id}
             className={isSelected ? "selected" : ""}
             onClick={() => onToggleLibrary(space.id)}
-            title={`${space.name} · ${libraryFacetCounts ? libraryFacetCounts[space.id] ?? 0 : space.documentCount ?? 0}${libraryFacetCounts && facetCountsTruncated ? "+" : ""} 篇${space.connected ? "" : ` · ${providerUnavailableHint(space.provider)}`}`}
+            title={`${libraryLabel} · ${count} 篇${space.connected ? "" : ` · ${providerUnavailableHint(space.provider)}`}`}
+            aria-label={`${libraryLabel}，${count} 篇`}
             aria-pressed={isSelected}
           >
             <LibraryStatusIcon space={space}>{renderLibraryIcon(space)}</LibraryStatusIcon>
             <span className="sidebar-library-copy">
-              <strong>{space.name}<em className="sidebar-provider-label">{space.provider === "obsidian" ? "Obsidian" : space.provider === "craft" ? "Craft" : space.provider === "feishu" ? "飞书" : "滴答"}</em></strong>
-              <small>{libraryFacetCounts ? libraryFacetCounts[space.id] ?? 0 : space.documentCount ?? 0}{libraryFacetCounts && facetCountsTruncated ? "+" : ""}</small>
+              <strong><span className="sidebar-library-name">{space.name}</span><em className={`sidebar-provider-label${!allLibrariesSelected || hasCrossProviderName ? " is-required" : ""}`}> · {providerLabel}</em></strong>
+              <small>{count}</small>
             </span>
             <span className={`sidebar-library-dot ${space.provider}`} aria-hidden="true" />
           </button>;

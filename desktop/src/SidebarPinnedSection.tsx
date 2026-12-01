@@ -1,8 +1,11 @@
-import { Bookmark, ChevronDown, ChevronRight, Clock3, FileText, FolderTree, Pin, Plus, X } from "lucide-react";
+import { Bookmark, ChevronDown, ChevronRight, Clock3, FileText, FolderTree, Pin, Plus, SquareCheck, X } from "lucide-react";
+import { CustomPageIcon } from "./CustomPageIcon";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { LibrarySummary, SearchResult } from "./SearchTypes";
 import type { SmartCollection } from "./SmartCollections";
 import { resultDisplayTitle } from "./SearchResultPresentation";
+import { invoke } from "@tauri-apps/api/core";
+import { providerName } from "./ProviderLabels";
 import { userProfileStorage } from "./UserProfileStorage";
 
 export const SIDEBAR_PINS_KEY = "hub.desktop.sidebar.pins.v1";
@@ -122,6 +125,21 @@ export const SidebarPinnedSection = memo(function SidebarPinnedSection({
   }, [favoriteResults, pinIdSet]);
 
   const recentItems = useMemo(() => viewHistory.slice(0, 6), [viewHistory]);
+  const didaDocuments = useMemo(() => recentCollapsed ? [] : recentItems.filter((item) => {
+    const provider = spaceById.get(item.libraryId || item.spaceId)?.provider ?? item.provider;
+    return provider === "dida365" && !item.sourceItemId && !item.taskSourceId
+      && (!item.contentType || item.contentType === "document" || item.contentType === "dida_task");
+  }), [recentCollapsed, recentItems, spaceById]);
+  const [nativeKinds, setNativeKinds] = useState<{ documents: SearchResult[]; kinds: (string | null)[] }>();
+  useEffect(() => {
+    if (didaDocuments.length === 0) return;
+    let active = true;
+    const items = didaDocuments.map(item => [item.libraryId || item.spaceId, item.documentId]);
+    void invoke<(string | null)[]>("recent_dida_item_kinds", { items }).then(kinds => {
+      if (active && Array.isArray(kinds) && kinds.length === items.length) setNativeKinds({ documents: didaDocuments, kinds });
+    }).catch(() => { /* Unavailable source metadata keeps the ordinary page icon. */ });
+    return () => { active = false; };
+  }, [didaDocuments]);
 
   const addPin = (item: SidebarPinItem) => {
     setPins((current) => {
@@ -305,15 +323,25 @@ export const SidebarPinnedSection = memo(function SidebarPinnedSection({
             <div className="sidebar-recent-list">
               {recentItems.map((result) => {
                 const title = resultDisplayTitle(result);
+                const library = spaceById.get(result.libraryId || result.spaceId);
+                const libraryName = library?.name || result.libraryName || result.spaceName;
+                const provider = library?.provider || result.provider;
+                const sourceHint = [...new Set([libraryName, provider && providerName(provider)].filter(Boolean))].join(" · ");
+                const nativeKind = nativeKinds?.documents === didaDocuments ? nativeKinds.kinds[didaDocuments.indexOf(result)] : undefined;
+                const isTask = !result.sourceItemId && (nativeKind === "TEXT" || nativeKind === "CHECKLIST"
+                  || result.contentType === "task" || !!result.taskSourceId
+                  || result.sourceType === "craft_task" || result.sourceType === "obsidian_task");
+                const RecentIcon = isTask ? SquareCheck : CustomPageIcon;
                 return (
                   <button
                     key={result.entityKey}
                     type="button"
                     className="sidebar-recent-open"
                     onClick={() => onOpenPinnedResult?.(result)}
+                    aria-description={sourceHint || undefined}
                     title={title}
                   >
-                    <FileText size={14} />
+                    <RecentIcon className="sidebar-recent-icon" size={18} aria-hidden="true" />
                     <span>{title}</span>
                   </button>
                 );

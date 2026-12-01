@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::AppHandle;
@@ -560,6 +560,38 @@ pub(crate) fn page_content_ids(
         }
     }
     Ok(ids)
+}
+
+#[tauri::command]
+pub(crate) async fn recent_dida_item_kinds(
+    app: AppHandle,
+    items: Vec<(String, String)>,
+) -> Result<Vec<Option<String>>, String> {
+    if items.len() > 6 {
+        return Err("最近打开最多读取六条记录".into());
+    }
+    let path = database_path(&app)?;
+    tokio::task::spawn_blocking(move || {
+        let connection = open_database(&path)?;
+        let hidden = hidden_library_ids(&path, &connection)?;
+        let mut statement = connection
+            .prepare("SELECT UPPER(kind) FROM dida_tasks WHERE library_id=?1 AND task_id=?2")
+            .map_err(|error| error.to_string())?;
+        items
+            .iter()
+            .map(|(library, document)| {
+                if hidden.contains(library) {
+                    return Ok(None);
+                }
+                statement
+                    .query_row(params![library, document], |row| row.get(0))
+                    .optional()
+                    .map_err(|error| error.to_string())
+            })
+            .collect()
+    })
+    .await
+    .map_err(|error| format!("读取滴答条目类型失败：{error}"))?
 }
 
 #[tauri::command]

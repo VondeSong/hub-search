@@ -34975,6 +34975,7 @@ pub fn run() {
                 rename_library,
                 list_folders,
                 library_browse::library_contents,
+                library_browse::recent_dida_item_kinds,
                 craft_read,
                 open_result,
                 open_craft_url,
