@@ -73,3 +73,39 @@ it("hides formatting artifacts and keeps legitimate tags with only one document"
   expect(isTopicFormattingArtifact({ name: "+BEGIN_NOTE", normalizedName: "+begin_note", count: 1 })).toBe(true);
   expect(isTopicFormattingArtifact(neighbor)).toBe(false);
 });
+
+it("updates the filtered topic order when pins or searchable descriptions change", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const catalog: Props["catalog"] = {
+    tags: [first, hidden, neighbor], groups: [], properties: { next: { description: "Review" } },
+    favorites: [neighbor.normalizedName], recent: [], cleanupCount: 0,
+    onCloseCleanup: () => {}, onSearch: () => {}, onCreate: () => null,
+  };
+  const data = { results: [] as SearchResult[], selectedIndex: 0 } as Props["data"];
+  const render = (current: Props["catalog"]) => act(async () => root.render(
+    <DesktopTagsWorkspace workspaceRef={{ current: null }} catalog={current} data={data} preview={{} as Props["preview"]} />,
+  ));
+  const ids = () => [...host.querySelectorAll<HTMLButtonElement>("[data-topic]")].map(button => button.dataset.topic);
+  async function search(value: string) {
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="查找主题"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    await render(catalog);
+    expect(ids()).toEqual(["next", "first"]);
+    await search("  REVIEW ");
+    expect(ids()).toEqual(["next"]);
+    await render({ ...catalog, favorites: [], properties: { first: { description: "Review" } } });
+    expect(ids()).toEqual(["first"]);
+    await search("");
+    expect(ids()).toEqual(["first", "next"]);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

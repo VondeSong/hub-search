@@ -349,6 +349,8 @@ html .unified-shell .desktop-main-layout:has(> .hub-tags-workspace) > .workspace
 }
 
 .hub-tags-workspace .m-card {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 82px;
   width: 100%;
   text-align: left;
   background: var(--bg-paper);
@@ -428,6 +430,8 @@ html .unified-shell .desktop-main-layout:has(> .hub-tags-workspace) > .workspace
 }
 
 .hub-tags-workspace .m-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 19px;
   width: 100%;
   display: flex;
   align-items: center;

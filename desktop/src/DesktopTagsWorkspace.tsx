@@ -42,6 +42,7 @@ type Overlay = "tidy" | "new" | "assignment" | "link" | "relations" | "evidence"
 type Suggestion = { proposalId: string; tag: string; proposal: { title: string; decision: string; rationale: string } };
 type TopicLink = { source: string; target: string; label: string };
 const PAGE_SIZE = 5;
+const topicNameOrder = new Intl.Collator("zh-CN");
 const LINK_STORAGE_KEY = "hub-desktop-topic-links-v1";
 
 function readTopicLinks(): TopicLink[] {
@@ -135,7 +136,10 @@ export function DesktopTagsWorkspace({ workspaceRef, data, preview, catalog }: P
   const { suggestions, refreshSuggestions } = useTopicSuggestions();
   const pending = useMemo(() => {
     const byTag = new Map<string, Suggestion[]>();
-    for (const item of suggestions) byTag.set(item.tag, [...(byTag.get(item.tag) ?? []), item]);
+    for (const item of suggestions) {
+      const entries = byTag.get(item.tag);
+      if (entries) entries.push(item); else byTag.set(item.tag, [item]);
+    }
     return byTag;
   }, [suggestions]);
   const { tags, properties, favorites, recent } = catalog;
@@ -143,22 +147,26 @@ export function DesktopTagsWorkspace({ workspaceRef, data, preview, catalog }: P
   const topicId = topic?.normalizedName;
   const tagsById = useMemo(() => new Map(tags.map(tag => [tag.normalizedName, tag])), [tags]);
   const hiddenTags = useMemo(() => tags.filter(isTopicFormattingArtifact), [tags]);
-  const grouped = useMemo(() => {
-    const pinned = new Set(favorites);
+  const pinnedIds = useMemo(() => new Set(favorites), [favorites]);
+  const orderedTopics = useMemo(() => {
     const custom = new Map(catalog.groups.flatMap(group => group.tagIds.map(id => [id, group.name] as const)));
-    const matches = tags.filter(tag => {
-      const id = tag.normalizedName;
-      return !isTopicFormattingArtifact(tag) && (filter !== "pinned" || pinned.has(id)) && (filter !== "discovered" || pending.has(id))
-        && `${tag.name} ${properties[id]?.description ?? ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
-    });
+    return tags.filter(tag => !isTopicFormattingArtifact(tag))
+      .sort((a, b) => Number(pinnedIds.has(b.normalizedName)) - Number(pinnedIds.has(a.normalizedName)) || b.count - a.count || topicNameOrder.compare(a.name, b.name))
+      .map(tag => ({
+        tag, group: custom.get(tag.normalizedName) ?? splitTagPath(tag)?.group ?? "未分组",
+        searchText: `${tag.name} ${properties[tag.normalizedName]?.description ?? ""}`.toLocaleLowerCase(),
+      }));
+  }, [catalog.groups, pinnedIds, properties, tags]);
+  const grouped = useMemo(() => {
+    const term = query.trim().toLocaleLowerCase();
     const byGroup = new Map<string, SidebarTagSummary[]>();
-    for (const tag of matches.sort((a, b) => Number(pinned.has(b.normalizedName)) - Number(pinned.has(a.normalizedName)) || b.count - a.count || a.name.localeCompare(b.name, "zh-CN"))) {
-      const group = custom.get(tag.normalizedName) ?? splitTagPath(tag)?.group ?? "未分组";
+    for (const { tag, group, searchText } of orderedTopics) {
+      if ((filter === "pinned" && !pinnedIds.has(tag.normalizedName)) || (filter === "discovered" && !pending.has(tag.normalizedName)) || !searchText.includes(term)) continue;
       const items = byGroup.get(group);
       if (items) items.push(tag); else byGroup.set(group, [tag]);
     }
     return [...byGroup];
-  }, [catalog.groups, favorites, filter, pending, properties, query, tags]);
+  }, [orderedTopics, pinnedIds, filter, pending, query]);
   const shown = useMemo(() => grouped.flatMap(([, items]) => items), [grouped]);
   const defaultTopic = recent.map(id => tagsById.get(id)).find(tag => tag && !isTopicFormattingArtifact(tag)) ?? shown[0];
   const choose = data.onSelectCollectionTag;
@@ -282,14 +290,14 @@ export function DesktopTagsWorkspace({ workspaceRef, data, preview, catalog }: P
           if (!next) return;
           event.preventDefault();
           selectTopic(next);
-          [...event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-topic]")].find(button => button.dataset.topic === next.normalizedName)?.focus();
+          event.currentTarget.querySelector<HTMLButtonElement>(`[data-topic="${CSS.escape(next.normalizedName)}"]`)?.focus();
         }}>
           {grouped.map(([label, items]) => <section key={label}>
             <div className="master-group-label"><span>{label}</span><span className="mono">{items.length}</span></div>
             <div className={list ? "master-compact-list" : "master-card-list"}>{items.map(item => {
               const id = item.normalizedName;
               const selected = topic?.normalizedName === id;
-              const pinned = favorites.includes(id);
+              const pinned = pinnedIds.has(id);
               const found = pending.get(id)?.length;
               return <button type="button" key={id} ref={selected ? selectedCard : undefined} data-topic={id} className={`${list ? "m-row" : "m-card"}${selected ? " selected" : ""}`} aria-current={selected ? "true" : undefined} onClick={() => selectTopic(item)} draggable onDragStart={event => {
                 event.dataTransfer.setData("application/x-hub-tag", JSON.stringify({ tagId: id, label: item.name })); event.dataTransfer.effectAllowed = "copy";

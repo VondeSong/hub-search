@@ -222,13 +222,16 @@ function DesktopActions({ libraries = [], selectedLibraryIds = null, onClearLibr
     }
     return counts;
   }, [tasks, allMeta]);
-  const chosen =
-    read<string[] | null>("pins", null) === null
+  const autoChooseTopics = read<string[] | null>("pins", null) === null;
+  const chosen = useMemo(() =>
+    autoChooseTopics
       ? topics
           .filter((t) => !t.tag && topicCounts.has(t.key))
           .sort((a, b) => (topicCounts.get(b.key) || 0) - (topicCounts.get(a.key) || 0))
           .slice(0, 4)
-      : topics.filter((t) => pins.includes(t.key));
+      : topics.filter((t) => pins.includes(t.key)),
+    [autoChooseTopics, topics, topicCounts, pins],
+  );
   const [mobileList,setMobileList]=useState(savedView?.list ?? "");
   const [mobileSource, setMobileSource] = useState(savedView?.source ?? "");
   useEffect(() => {
@@ -382,19 +385,20 @@ function DesktopActions({ libraries = [], selectedLibraryIds = null, onClearLibr
     ["all", "全部行动", List],
     ["done", "已闭环", CheckCheck],
   ] as const;
-  const longOverdueCutoff = shiftDay(day, -7);
-  const weeklyDueWaitCount = tasks.filter(
-    (t) => !t.completed && t.status === "open" && meta(t).waits.some((w) => !w.resolved && (!w.review || w.review <= day)),
-  ).length;
-  const weeklyLongOverdueCount = tasks.filter(
-    (t) => !t.completed && t.status === "open" && Boolean(dueDay(t)) && dueDay(t) < longOverdueCutoff,
-  ).length;
-  const weeklyStalledTopicsCount = chosen.filter((topic) => {
-    const openInTopic = tasks.filter((t) => !t.completed && t.status === "open" && inTopic(t, topic, meta(t)));
-    const unblocked = openInTopic.filter((t) => !hasBlockingWait(meta(t)));
-    return !unblocked.some((t) => meta(t).day === day || meta(t).steps.some((s) => !s.done));
-  }).length;
-  const weeklyReviewCount = weeklyDueWaitCount + weeklyLongOverdueCount + weeklyStalledTopicsCount;
+  const weeklyReviewCount = useMemo(() => {
+    const longOverdueCutoff = shiftDay(day, -7);
+    const openTasks = tasks.filter((t) => !t.completed && t.status === "open");
+    const dueWaits = openTasks.filter((t) => meta(t).waits.some((w) => !w.resolved && (!w.review || w.review <= day)));
+    const longOverdue = openTasks.filter((t) => {
+      const due = dueDay(t);
+      return due && due < longOverdueCutoff;
+    });
+    const stalledTopics = chosen.filter((topic) => !openTasks.some((t) => {
+      const state = meta(t);
+      return inTopic(t, topic, state) && !hasBlockingWait(state) && (state.day === day || state.steps.some((s) => !s.done));
+    }));
+    return dueWaits.length + longOverdue.length + stalledTopics.length;
+  }, [tasks, meta, chosen, day]);
   async function createTopicNextStep(topic: Topic, nextTitle: string) {
     const clean = nextTitle.trim();
     if (!clean) throw Error("请输入行动标题。");
@@ -543,8 +547,8 @@ function DesktopActions({ libraries = [], selectedLibraryIds = null, onClearLibr
       : didaExcludedByScope
         ? "当前资料库筛选未包含滴答清单"
         : `已核对当前滴答范围：今天已排入 ${plannedCount} 项（真实 ${plannedCount} 项），最多 ${TODAY_PLAN_LIMIT} 项。`;
-  const focusCommitments = rows(mobile ? "到期承诺" : "今日到期与到点催办", dueToday, dueEmptyMessage);
-  const overdueDisclosure = overdue.length > 0 && (
+  const renderFocusCommitments = () => rows(mobile ? "到期承诺" : "今日到期与到点催办", dueToday, dueEmptyMessage);
+  const renderOverdueDisclosure = () => overdue.length > 0 && (
     <details className="aw-overdue-disclosure" aria-label="历史逾期">
       <summary>
         <span className="aw-overdue-summary-left">
@@ -600,7 +604,7 @@ function DesktopActions({ libraries = [], selectedLibraryIds = null, onClearLibr
       )}
     </div>
   );
-  const boardColumns = (
+  const renderBoardColumns = () => (
     <div className="aw-columns">
       {rows(
         "今日到期与计划",
@@ -887,17 +891,17 @@ function DesktopActions({ libraries = [], selectedLibraryIds = null, onClearLibr
                   <span>正在读取滴答任务…（加载完成前不会按 0 项显示）</span>
                 </section>
               ) : board ? (
-                boardColumns
+                renderBoardColumns()
               ) : (
                 <>
-                  {mobile && focusCommitments}
+                  {mobile && renderFocusCommitments()}
                   {rows(
                     mobile ? "今日计划" : "今日计划（额外自选）",
                     grouped.plan,
                     planEmptyMessage,
                   )}
-                  {!mobile && focusCommitments}
-                  {overdueDisclosure}
+                  {!mobile && renderFocusCommitments()}
+                  {renderOverdueDisclosure()}
                   {(mobile || grouped.waiting.length > 0) && rows(mobile ? "等待跟进" : "等待他人", grouped.waiting)}
                 </>
               )}
@@ -930,7 +934,7 @@ function DesktopActions({ libraries = [], selectedLibraryIds = null, onClearLibr
               )}
             </>
           ) : board && view === "all" ? (
-            boardColumns
+            renderBoardColumns()
           ) : (
             rows(
               mobile ? mobileViews[view] : view === "waiting" ? "等待催办" : view === "done" ? "已闭环" : "全部行动",
