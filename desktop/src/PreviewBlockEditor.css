@@ -68,6 +68,7 @@ html:not([data-runtime-platform="android"]) .preview-block-editor :is(button, su
 .preview-edit-row:is(:hover, :focus-within) :is(.preview-edit-grip, .preview-edit-actions),
 .preview-edit-actions[open] { opacity: 1; }
 .preview-edit-actions[open] { z-index: 2; }
+.preview-copying .preview-edit-actions:not([open]) { display: none; }
 .preview-edit-actions > div {
   position: absolute;
   inset-inline-end: 0;

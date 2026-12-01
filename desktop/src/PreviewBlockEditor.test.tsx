@@ -53,6 +53,28 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it("preserves native selection copy and restores row menus on the next animation frame", async () => {
+  const rows = ["- Alpha", "- Bravo"].map((text, id) => ({ id, group: 0, text }));
+  vi.mocked(invoke).mockResolvedValue({ ...draft, layoutVersion: 3, rows });
+  const view = await render("obsidian");
+  const editor = view.container.querySelector(".preview-block-editor")!;
+  const selection = window.getSelection()!;
+  try {
+    const [first, second] = editor.querySelectorAll(".preview-block-marker");
+    selection.setBaseAndExtent(first.firstChild!, 0, second.firstChild!, 1);
+    const copy = new Event("copy", { bubbles: true, cancelable: true });
+    first.dispatchEvent(copy);
+    expect(copy.defaultPrevented).toBe(false);
+    expect(editor.classList.contains("preview-copying")).toBe(true);
+    await new Promise(requestAnimationFrame);
+    expect(editor.classList.contains("preview-copying")).toBe(false);
+    expect(selection.isCollapsed).toBe(false);
+  } finally {
+    selection.removeAllRanges();
+    await view.close();
+  }
+});
+
 it("persists a reorder on close without submitting or opening Craft", async () => {
   vi.useFakeTimers();
   vi.mocked(invoke).mockResolvedValue(draft);

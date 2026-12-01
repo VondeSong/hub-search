@@ -630,6 +630,13 @@ export default function PreviewBlockEditor({
       tabIndex={-1}
       className="preview-block-editor"
       aria-label="原件块编辑"
+      onCopy={event => {
+        const editor = event.currentTarget;
+        if (document.getSelection()?.isCollapsed !== false || (event.target as Element).closest("input, textarea, select, [contenteditable]")) return;
+        // Let the browser serialize the selection with its formatting, excluding editor menus.
+        editor.classList.add("preview-copying");
+        requestAnimationFrame(() => editor.classList.remove("preview-copying"));
+      }}
       onKeyDownCapture={(event) => {
         if (pending || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) {
           if (event.key === "Escape" || event.key === "Enter") event.stopPropagation();
