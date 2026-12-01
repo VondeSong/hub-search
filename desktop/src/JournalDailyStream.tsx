@@ -87,14 +87,14 @@ export function JournalDailyStream({ store, today, scope, dataVersion, selectedK
   const grouped = useMemo(() => {
     const groups = new Map<string, SearchResult[]>();
     for (const entry of page.items) {
-      const meta=records.index.find(item=>item.id===journalDocumentKey(entry.libraryId,entry.documentId));
+      const meta=records.byId.get(journalDocumentKey(entry.libraryId,entry.documentId));
       if(meta?.representedByQuick||meta?.matchesQuery===false)continue;
       if(view.recordFilter&&view.recordFilter!=="all"&&(!meta||!journalRecordMatches(meta,view.recordFilter,records.pins)))continue;
       const date = journalDateKey(entry);
       if (resultMode ? journalDateInRange(date,view) : date >= range.from && date < range.to) groups.set(date, [...(groups.get(date) || []), entry]);
     }
     return groups;
-  }, [page.items, range.from, range.to,view.recordFilter,view.period,view.day,view.month,resultMode,records.index,records.pins]);
+  }, [page.items, range.from, range.to,view.recordFilter,view.period,view.day,view.month,resultMode,records.byId,records.pins]);
   const [previewError, setPreviewError] = useState(""), [openingTask, setOpeningTask] = useState("");
   const [completedDate, setCompletedDate] = useState("");
   const [expandedCompleted, setExpandedCompleted] = useState<Set<string>>(() => new Set());

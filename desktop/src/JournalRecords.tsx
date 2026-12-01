@@ -17,11 +17,18 @@ export function journalRecordMatches(item:Pick<JournalRecordIndex,"id"|"hasAttac
 export function journalHeatLevel(count:number){return !Number.isFinite(count)||count<=0?0:count===1?1:count===2?2:count<=4?3:4;}
 export function journalIndexInView(item:JournalRecordIndex,view:JournalViewConfig,scope:string[]|null,includePeriod=true){return (scope===null||scope.includes(item.libraryId))&&(view.libraries===null||view.libraries.includes(item.libraryId))&&(!includePeriod||view.period==="all"||(view.period==="day"?item.date===view.day:item.date.startsWith(view.month)));}
 function readPins(){try{const value=JSON.parse(userProfileStorage.getItem(PIN_KEY)||"[]");return new Set<string>(Array.isArray(value)?value.filter(v=>typeof v==="string"):[]);}catch{return new Set<string>();}}
-const EMPTY={items:[] as QuickJournalItem[],index:[] as JournalRecordIndex[],pins:new Set<string>(),error:"",loading:false,refresh:()=>{},togglePin:(_id:string)=>{}};
+const EMPTY={items:[] as QuickJournalItem[],index:[] as JournalRecordIndex[],byId:new Map<string,JournalRecordIndex>(),pins:new Set<string>(),error:"",loading:false,refresh:()=>{},togglePin:(_id:string)=>{}};
 const Context=createContext(EMPTY);
 export function JournalRecordsProvider({enabled,dataVersion,scope,children}:{enabled:boolean;dataVersion:string;scope:string[]|null;children:ReactNode}){
  const view=useJournalViews(),query=view?.view.query||"";
  const [items,setItems]=useState<QuickJournalItem[]>([]),[index,setIndex]=useState<JournalRecordIndex[]>([]),[pins,setPins]=useState(readPins),[error,setError]=useState(""),[loading,setLoading]=useState(false),[revision,setRevision]=useState(0);
+ const byId = useMemo(() => {
+   const records = new Map<string, JournalRecordIndex>();
+   for (const item of index) {
+     if (!records.has(item.id)) records.set(item.id, item);
+   }
+   return records;
+ }, [index]);
  const refresh=()=>setRevision(n=>n+1),scopeKey=JSON.stringify(scope);
  const projectionKey = JSON.stringify([scopeKey, query, dataVersion, revision]);
  const lastProjection = useRef("");
@@ -70,6 +77,6 @@ export function JournalRecordsProvider({enabled,dataVersion,scope,children}:{ena
    return () => window.removeEventListener(QUICK_JOURNAL_UPDATED, invalidate);
  }, []);
  const togglePin=(id:string)=>{const next=new Set(pins);if(next.has(id))next.delete(id);else next.add(id);try{userProfileStorage.setItem(PIN_KEY,JSON.stringify([...next]));setPins(next);}catch(e){setError(`置顶保存失败：${String(e)}`);}};
- return <Context.Provider value={{items,index,pins,error,loading,refresh,togglePin}}><JournalPageCache.Provider value={lastPage}>{children}</JournalPageCache.Provider></Context.Provider>;
+ return <Context.Provider value={{items,index,byId,pins,error,loading,refresh,togglePin}}><JournalPageCache.Provider value={lastPage}>{children}</JournalPageCache.Provider></Context.Provider>;
 }
 export const useJournalRecords=()=>useContext(Context);
