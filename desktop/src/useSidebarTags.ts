@@ -1,6 +1,6 @@
 import { userProfileStorage } from "./UserProfileStorage";
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { DesktopSidebarView } from "./DesktopSidebar";
 import { tagCleanupReason, type SidebarTagSummary, type SidebarTagGroup } from "./DesktopSidebarPresentation";
 import { formatSemanticDate } from "./SearchResultPresentation";
@@ -89,6 +89,7 @@ const [relatedSnapshot, setRelatedSnapshot] = useState<{ key: string; tags: Side
 const [tagsLoading, setTagsLoading] = useState(false);
 
 const [dynamicFacets, setDynamicFacets] = useState<DynamicFacetCounts>(EMPTY_DYNAMIC_FACETS);
+  const facetQueue = useRef<{ running: boolean; next?: () => void }>({ running: false });
 
 const [favoriteSidebarTags, setFavoriteSidebarTags] = useState<string[]>(() => loadStoredStrings(DESKTOP_FAVORITE_TAGS_KEY, 50));
 
@@ -123,20 +124,33 @@ useEffect(() => {
       return;
     }
     let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void invoke<DynamicFacetCounts>("dynamic_search_facets", {
-        query,
-        updatedAfter: updatedAfter(dateFilter),
-        searchScope,
-      }).then((counts) => {
+    const queue = facetQueue.current;
+    async function loadCounts() {
+      queue.running = true;
+      try {
+        const counts = await invoke<DynamicFacetCounts>("dynamic_search_facets", {
+          query,
+          updatedAfter: updatedAfter(dateFilter),
+          searchScope,
+        });
         if (!cancelled) setDynamicFacets(counts);
-      }).catch(() => {
+      } catch {
         if (!cancelled) setDynamicFacets(EMPTY_DYNAMIC_FACETS);
-      });
+      } finally {
+        queue.running = false;
+        const next = queue.next;
+        queue.next = undefined;
+        next?.();
+      }
+    }
+    const timer = window.setTimeout(() => {
+      if (queue.running) queue.next = loadCounts;
+      else void loadCounts();
     }, 360);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      if (queue.next === loadCounts) queue.next = undefined;
     };
   }, [dynamicFacetCountsEnabled, dateFilter, documentCount, query, ready, searchScope, libraryCount, tagTaxonomyRevision]);
 

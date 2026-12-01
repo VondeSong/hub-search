@@ -13,7 +13,7 @@ const scope = ["lib"];
 const normalize = (value: unknown) => value as SearchResult[];
 const setError = vi.fn();
 let root: Root, host: HTMLDivElement, state: ReturnType<typeof useSidebarTags>;
-function Harness({ activeView = "home", query = "", dynamicFacetCountsEnabled = false, currentSpaceIds = scope }: { activeView?: "home" | "tags"; query?: string; dynamicFacetCountsEnabled?: boolean; currentSpaceIds?: string[] }) { state = useSidebarTags({ ready: true, libraryCount: 1, currentSpaceIds, effectiveSpaceIds: currentSpaceIds, effectiveFolderId: "folder", query, dateFilter: "any", sourceFilters: { craft: true, task: false, media: true, pdf: true, attachment: true }, searchScope: "title", documentCount: 10, dynamicFacetCountsEnabled, activeView, normalizeResults: normalize, setError }); return null; }
+function Harness({ activeView = "home", query = "", dateFilter = "any", searchScope = "title", dynamicFacetCountsEnabled = false, currentSpaceIds = scope }: { activeView?: "home" | "tags"; query?: string; dateFilter?: "any" | "7"; searchScope?: "all" | "title"; dynamicFacetCountsEnabled?: boolean; currentSpaceIds?: string[] }) { state = useSidebarTags({ ready: true, libraryCount: 1, currentSpaceIds, effectiveSpaceIds: currentSpaceIds, effectiveFolderId: "folder", query, dateFilter, sourceFilters: { craft: true, task: false, media: true, pdf: true, attachment: true }, searchScope, documentCount: 10, dynamicFacetCountsEnabled, activeView, normalizeResults: normalize, setError }); return null; }
 const render = async (props: Parameters<typeof Harness>[0] = {}) => act(async () => root.render(<Harness {...props} />));
 beforeEach(() => { localStorage.clear(); invokeMock.mockReset(); setError.mockClear(); invokeMock.mockImplementation(async command => command === "list_tags" ? tags : command === "list_related_tags" ? [tags[1]] : command === "get_tag_taxonomy" ? { summary: { canonicalName: "Topic/Alpha" } } : command === "dynamic_search_facets" ? { total: 9, truncated: false, sources: {}, libraries: {}, folders: {}, tags: { "topic/alpha": 9 } } : []); (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); localStorage.clear(); delete (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT; });
@@ -50,4 +50,77 @@ it("refreshes taxonomy and navigation together after a committed tag change", as
   await render({ activeView: "tags" }); await act(async () => state.setSelectedSidebarTag("topic/alpha")); const before = invokeMock.mock.calls.length;
   await act(async () => state.refreshSidebarTags());
   const changed = invokeMock.mock.calls.slice(before).map(call => call[0]); expect(changed).toContain("list_tags"); expect(changed).toContain("local_search"); expect(changed).toContain("get_tag_taxonomy"); expect(changed).toContain("list_related_tags"); expect(state.tagTaxonomyRevision).toBe(1);
+});
+
+function holdFacetRequests() {
+  type Counts = typeof state.dynamicFacets;
+  const requests: { resolve: (counts: Counts) => void; reject: (reason: Error) => void }[] = [];
+  invokeMock.mockImplementation((command) => command === "dynamic_search_facets"
+    ? new Promise<Counts>((resolve, reject) => requests.push({ resolve, reject }))
+    : Promise.resolve(tags));
+  return requests;
+}
+
+const waitForFacetTimer = () => act(async () => { await vi.advanceTimersByTimeAsync(360); });
+const facetResult = (total: number) => ({ total, truncated: false, sources: {}, libraries: {}, folders: {}, tags: { "topic/alpha": total } });
+
+it("runs one slow facet at a time and uses the newest search and date filters", async () => {
+  vi.useFakeTimers();
+  const requests = holdFacetRequests();
+  const enabled = { dynamicFacetCountsEnabled: true };
+  await render({ ...enabled, query: "first" });
+  await waitForFacetTimer();
+  await render({ ...enabled, query: "superseded" });
+  await waitForFacetTimer();
+  await render({ ...enabled, query: "final", searchScope: "all", dateFilter: "7" });
+  await waitForFacetTimer();
+  expect(requests).toHaveLength(1);
+
+  await act(async () => requests[0].resolve(facetResult(90)));
+  expect(state.dynamicFacets.total).toBe(0);
+  expect(requests).toHaveLength(2);
+  expect(invokeMock).toHaveBeenLastCalledWith("dynamic_search_facets", {
+    query: "final", searchScope: "all", updatedAfter: Math.floor(Date.now() / 1000) - 7 * 86400,
+  });
+  await act(async () => requests[1].resolve(facetResult(4)));
+  expect(state.displayedSidebarTags[0].count).toBe(4);
+});
+
+it("drops queued counts when disabled and can retry the same query after errors", async () => {
+  vi.useFakeTimers();
+  const requests = holdFacetRequests();
+  const enabled = { dynamicFacetCountsEnabled: true };
+  await render({ ...enabled, query: "older" });
+  await waitForFacetTimer();
+  await render({ ...enabled, query: "final" });
+  await waitForFacetTimer();
+  await render();
+  await act(async () => requests[0].reject(Error("obsolete")));
+  expect(requests).toHaveLength(1);
+  expect(state.displayedSidebarTags[0].count).toBe(3);
+  await render({ ...enabled, query: "final" });
+  await waitForFacetTimer();
+  await act(async () => requests[1].reject(Error("temporary")));
+  expect(state.dynamicFacets.total).toBe(0);
+  await act(async () => state.refreshSidebarTags());
+  await waitForFacetTimer();
+  await act(async () => requests[2].resolve(facetResult(7)));
+  expect(state.dynamicFacets.total).toBe(7);
+});
+
+it("keeps the debounce when a slow facet finishes before the new input settles", async () => {
+  vi.useFakeTimers();
+  const requests = holdFacetRequests();
+  const enabled = { dynamicFacetCountsEnabled: true };
+  await render({ ...enabled, query: "first" });
+  await waitForFacetTimer();
+  await render({ ...enabled, query: "queued" });
+  await waitForFacetTimer();
+  await render({ ...enabled, query: "final" });
+  await act(async () => requests[0].reject(Error("obsolete")));
+  expect(requests).toHaveLength(1);
+  await waitForFacetTimer();
+  expect(requests).toHaveLength(2);
+  await act(async () => requests[1].resolve(facetResult(8)));
+  expect(state.dynamicFacets.total).toBe(8);
 });
