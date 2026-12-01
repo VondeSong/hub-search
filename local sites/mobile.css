@@ -363,6 +363,36 @@ html, body {
   flex-shrink: 0;
 }
 
+.m-header.is-agents { padding-inline: 8px; gap: 4px; }
+.is-agents .m-header-left {
+  flex: 1;
+  display: grid;
+  grid-template-columns: fit-content(48%) minmax(0, 1fr);
+  gap: 4px;
+}
+.is-agents .m-header-left .m-scope-trigger {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  padding-inline: 6px;
+  font-size: 12px;
+}
+.is-agents #btn-open-model-sheet { justify-self: end; }
+.is-agents .m-header-left svg { width: 13px; height: 13px; flex: none; }
+.is-agents .m-header-left .m-dot { flex: none; }
+.is-agents .m-header-actions { gap: 2px; }
+.is-agents .m-header-actions .m-icon-btn { width: 44px; height: 44px; }
+.is-agents .m-header-actions .m-conn-pill { position: relative; padding-inline: 6px; }
+.is-agents .m-scope-trigger::after, .is-agents .m-conn-pill::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: 44px;
+  transform: translateY(-50%);
+}
+
 /* Connection Status Pill (OSS + VPS dual indicator) */
 .m-conn-pill {
   display: inline-flex;
@@ -1783,8 +1813,6 @@ html, body {
 }
 
 @media (max-width: 360px) {
-  .m-agent-topbar { gap: 4px !important; }
-  .m-agent-topbar .m-scope-trigger { padding: 0 7px !important; font-size: 11px !important; }
   .pm-row { padding: 9px 10px; gap: 6px; }
   .pm-segment button, .pm-segment label { padding: 0 8px; font-size: 12px; }
   .m-api-banner { flex-direction: column; align-items: stretch; }

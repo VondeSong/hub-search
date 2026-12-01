@@ -1028,6 +1028,29 @@
       });
     }
 
+    function renderAgentHeader(left, apiMeta) {
+      const session = activeSession();
+      const api = state.personalApi?.active;
+      const model = api?.modelName || "未配置 API";
+      const modelDetails = api ? `${model} · ${configurationLabel(api)} · ${apiMeta.label}` : model;
+      const sessionLabel = `切换会话：${session.title}${session.legacyHandoff ? "（历史交接）" : ""}`;
+      left.innerHTML = `
+        <button type="button" id="btn-agent-session-sheet" class="m-scope-trigger" aria-haspopup="dialog"
+          aria-label="${escapeHtml(sessionLabel)}" title="${escapeHtml(sessionLabel)}">
+          <i data-lucide="message-square" aria-hidden="true"></i>
+          <span class="m-truncate">${escapeHtml(session.title)}</span>
+          <i data-lucide="chevron-down" aria-hidden="true"></i>
+        </button>
+        <button type="button" id="btn-open-model-sheet" class="m-scope-trigger" aria-haspopup="dialog"
+          aria-label="模型设置：${escapeHtml(modelDetails)}" title="${escapeHtml(modelDetails)}">
+          <span class="m-dot ${apiMeta.dot}"></span>
+          <span class="m-truncate">${escapeHtml(model)}</span>
+          <i data-lucide="chevron-down" aria-hidden="true"></i>
+        </button>`;
+      left.querySelector("#btn-agent-session-sheet").onclick = openAgentSessionSheet;
+      left.querySelector("#btn-open-model-sheet").onclick = () => openPersonalModelSheet({ returnToAgents: true });
+    }
+
     function renderHeader() {
       const left = document.getElementById("m-header-left");
       const actions = document.getElementById("m-header-actions");
@@ -1035,20 +1058,17 @@
       const titles = {
         search: { title: "搜索", sub: "6 大资料库 · 3,223 篇本地索引" },
         browse: { title: "浏览", sub: "日志 · 资料库目录树 · 阅读 · 洞察" },
-        agents: { title: "助手", sub: "个人 API 直连 · DeepSeek / OpenAI" },
         tasks: { title: "任务", sub: "跨来源行动与本机待办" },
         review: { title: "复习", sub: `今日待复习 ${ review.dueCount() } 张` }
       };
       const current = titles[state.activeTab] || titles.search;
 
-      left.innerHTML = `
-        <div>
-          <div class="m-header-title">${current.title}</div>
-        </div>
-      `;
-
       const ossMeta = getOssStatusMeta();
       const apiMeta = getApiStatusMeta();
+      const isAgentTab = state.activeTab === "agents";
+      document.getElementById("m-header").classList.toggle("is-agents", isAgentTab);
+      if (isAgentTab) renderAgentHeader(left, apiMeta);
+      else left.innerHTML = `<div class="m-header-title">${current.title}</div>`;
       const connLabel = state.apiFault !== "ready"
         ? apiMeta.short
         : state.ossStatus !== "os"
@@ -1871,17 +1891,6 @@
       const isLegacy = Boolean(activeSess.legacyHandoff);
       const isReadOnly = Boolean(activeSess.archived || isLegacy);
       const activeApi = state.personalApi?.active;
-      const apiMeta = getApiStatusMeta();
-
-      const modelPillText = !activeApi
-        ? "未配置 API"
-        : state.apiFault === "401"
-        ? `${providerLabel(activeApi.provider)} · 401`
-        : state.apiFault === "timeout"
-        ? `${providerLabel(activeApi.provider)} · 超时`
-        : state.apiFault === "offline"
-        ? `${providerLabel(activeApi.provider)} · 离线`
-        : `${activeApi.modelName} · ${configurationLabel(activeApi)}`;
 
       const legacyDraft = isLegacy ? state.promptDraft : "";
       const hasLegacyDraft = isLegacy && Boolean(legacyDraft || state.attachedPhotos.length || state.activeSkill || (state.agentContextMode === "manual" && attachedDocs.length));
@@ -1928,24 +1937,6 @@
       ` : "";
 
       container.innerHTML = `
-        <!-- Top Bar: Session Switcher Pill + Personal Model Settings Trigger -->
-        <div class="m-agent-topbar" style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:10px;">
-          <button type="button" id="btn-agent-session-sheet" class="m-scope-trigger" style="height:32px;padding:0 10px;font-size:12.5px;max-width:54%;min-width:0;">
-            <i data-lucide="message-square" style="width:13px;height:13px;color:var(--m-accent);flex-shrink:0;"></i>
-            <span class="m-truncate">${escapeHtml(activeSess.title)}</span>
-            ${isLegacy ? `<span class="m-legacy-badge">历史交接</span>` : ""}
-            <i data-lucide="chevron-down" style="width:13px;height:13px;flex-shrink:0;"></i>
-          </button>
-
-          <div style="display:flex;align-items:center;gap:5px;min-width:0;max-width:46%;">
-            <button type="button" id="btn-open-model-sheet" class="m-scope-trigger" style="height:32px;padding:0 9px;font-size:11px;min-width:0;max-width:100%;" title="个人模型设置（DeepSeek / OpenAI 演示密钥、模型与回复速度）">
-              <span class="m-dot ${apiMeta.dot}" style="flex-shrink:0;"></span>
-              <span class="m-truncate">${escapeHtml(modelPillText)}</span>
-              <i data-lucide="sliders-horizontal" style="width:11px;height:11px;flex-shrink:0;"></i>
-            </button>
-          </div>
-        </div>
-
         ${statusBannerHtml}
 
         <!-- Preserved Historical Desktop Handoff Card (Read-only attribution, never impersonates Personal API) -->
@@ -2428,12 +2419,6 @@
 
       const matPickerBtn = document.getElementById("btn-open-material-picker");
       if (matPickerBtn) matPickerBtn.onclick = () => openMaterialPickerSheet();
-
-      const modelBtn = document.getElementById("btn-open-model-sheet");
-      if (modelBtn) modelBtn.onclick = () => openPersonalModelSheet({ returnToAgents: true });
-
-      const sessionBtn = document.getElementById("btn-agent-session-sheet");
-      if (sessionBtn) sessionBtn.onclick = () => openAgentSessionSheet();
 
       const sendForm = document.getElementById("form-agent-send");
       if (sendForm) {
