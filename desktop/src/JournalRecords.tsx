@@ -17,7 +17,7 @@ export function journalRecordMatches(item:Pick<JournalRecordIndex,"id"|"hasAttac
 export function journalHeatLevel(count:number){return !Number.isFinite(count)||count<=0?0:count===1?1:count===2?2:count<=4?3:4;}
 export function journalIndexInView(item:JournalRecordIndex,view:JournalViewConfig,scope:string[]|null,includePeriod=true){return (scope===null||scope.includes(item.libraryId))&&(view.libraries===null||view.libraries.includes(item.libraryId))&&(!includePeriod||view.period==="all"||(view.period==="day"?item.date===view.day:item.date.startsWith(view.month)));}
 function readPins(){try{const value=JSON.parse(userProfileStorage.getItem(PIN_KEY)||"[]");return new Set<string>(Array.isArray(value)?value.filter(v=>typeof v==="string"):[]);}catch{return new Set<string>();}}
-const EMPTY={items:[] as QuickJournalItem[],index:[] as JournalRecordIndex[],byId:new Map<string,JournalRecordIndex>(),pins:new Set<string>(),error:"",loading:false,refresh:()=>{},togglePin:(_id:string)=>{}};
+const EMPTY={items:[] as QuickJournalItem[],index:[] as JournalRecordIndex[],byId:new Map<string,JournalRecordIndex>(),indexReady:null as boolean | null,pins:new Set<string>(),error:"",loading:false,refresh:()=>{},togglePin:(_id:string)=>{}};
 const Context=createContext(EMPTY);
 export function JournalRecordsProvider({enabled,dataVersion,scope,children}:{enabled:boolean;dataVersion:string;scope:string[]|null;children:ReactNode}){
  const view=useJournalViews(),query=view?.view.query||"";
@@ -31,13 +31,16 @@ export function JournalRecordsProvider({enabled,dataVersion,scope,children}:{ena
  }, [index]);
  const refresh=()=>setRevision(n=>n+1),scopeKey=JSON.stringify(scope);
  const projectionKey = JSON.stringify([scopeKey, query, dataVersion, revision]);
- const lastProjection = useRef("");
+ const [loadedProjection, setLoadedProjection] = useState("");
+ const sidebarEntry = useRef(false);
  const lastPage = useMemo(() => ({ current: null as { key: string; page: JournalPage } | null, epoch: revision }), [revision]);
  useEffect(() => {
-   if (!enabled) return;
+   if (!enabled) { sidebarEntry.current = true; return; }
+   const entering = sidebarEntry.current;
+   sidebarEntry.current = false;
    let live = true;
-   const warm = lastProjection.current === projectionKey;
-   if (!warm) { setItems([]); setIndex([]); }
+   const warm = loadedProjection === projectionKey;
+   if (!warm) { setLoadedProjection(""); setItems([]); setIndex([]); }
    setLoading(!warm);
    setError("");
    const read = async () => {
@@ -59,7 +62,7 @@ export function JournalRecordsProvider({enabled,dataVersion,scope,children}:{ena
            hasAttachments: item.record.attachments.length > 0, hasTags: /(?:^|\s)#[^\s#]+/u.test(item.body),
          })),
        ]);
-       lastProjection.current = projectionKey;
+       setLoadedProjection(projectionKey);
        setError(quick.error || "");
      } catch (reason) {
        if (live) setError(String(reason));
@@ -67,8 +70,10 @@ export function JournalRecordsProvider({enabled,dataVersion,scope,children}:{ena
        if (live) setLoading(false);
      }
    };
-   const timer = warm ? window.setTimeout(() => void read(), JOURNAL_REVALIDATE_DELAY_MS) : undefined;
-   if (!warm) void read();
+   // Let a brief sidebar visit end before starting a full-library scan.
+   const delay = warm ? JOURNAL_REVALIDATE_DELAY_MS : entering ? 150 : 0;
+   const timer = delay ? window.setTimeout(() => void read(), delay) : undefined;
+   if (!delay) queueMicrotask(() => { if (live) void read(); });
    return () => { live = false; window.clearTimeout(timer); };
  }, [enabled, projectionKey]);
  useEffect(() => {
@@ -77,6 +82,6 @@ export function JournalRecordsProvider({enabled,dataVersion,scope,children}:{ena
    return () => window.removeEventListener(QUICK_JOURNAL_UPDATED, invalidate);
  }, []);
  const togglePin=(id:string)=>{const next=new Set(pins);if(next.has(id))next.delete(id);else next.add(id);try{userProfileStorage.setItem(PIN_KEY,JSON.stringify([...next]));setPins(next);}catch(e){setError(`置顶保存失败：${String(e)}`);}};
- return <Context.Provider value={{items,index,byId,pins,error,loading,refresh,togglePin}}><JournalPageCache.Provider value={lastPage}>{children}</JournalPageCache.Provider></Context.Provider>;
+ return <Context.Provider value={{items,index,byId,indexReady:loadedProjection === projectionKey,pins,error,loading,refresh,togglePin}}><JournalPageCache.Provider value={lastPage}>{children}</JournalPageCache.Provider></Context.Provider>;
 }
 export const useJournalRecords=()=>useContext(Context);

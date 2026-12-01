@@ -104,7 +104,7 @@ it("shows the previous deck tree on return and replaces it when the native read 
   const workspace = () => <FlashcardsWorkspace onClose={() => undefined} librarySnapshot={snapshot} />;
   await act(async () => root.render(workspace()));
   await settle();
-  expect(snapshot.current?.decks[0].name).toBe(deck.name);
+  await vi.waitFor(() => expect(snapshot.current?.decks[0].name).toBe(deck.name));
   await act(async () => root.render(null));
   const read = invokeMock.getMockImplementation()!;
   let finish!: (decks: typeof deck[]) => void;
@@ -113,6 +113,7 @@ it("shows the previous deck tree on return and replaces it when the native read 
     : read(command, args));
   await act(async () => root.render(workspace()));
   expect(host.querySelector(".flashcards-decks")?.textContent).toContain(deck.name);
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
   await act(async () => finish([{ ...deck, name: "Updated deck" }]));
   expect(host.querySelector(".flashcards-decks")?.textContent).toContain("Updated deck");
 }, 15_000);

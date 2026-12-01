@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 /** Observe committed sync data without replacing an editor or active review session. */
-export function useFlashcardDataRefresh(refresh: () => Promise<unknown> | unknown, initialize?: () => Promise<unknown> | unknown) {
+export function useFlashcardDataRefresh(refresh: () => Promise<unknown> | unknown, initialize?: () => Promise<unknown> | unknown, initialDelay = 0) {
   const initialRef = useRef(initialize);
   initialRef.current = initialize;
   const refreshRef = useRef(refresh);
@@ -27,10 +27,22 @@ export function useFlashcardDataRefresh(refresh: () => Promise<unknown> | unknow
       } catch { /* Each consumer owns its error presentation. */ }
       finally { running = false; }
     };
-    const changed = () => { if (ready) void run(); };
-    const registered = () => {
-      ready = true;
+    let timer: number | undefined;
+    const initializeNow = () => {
+      window.clearTimeout(timer);
+      timer = undefined;
       void run(true);
+    };
+    const changed = () => {
+      if (!ready) return;
+      if (timer !== undefined) initializeNow();
+      else void run();
+    };
+    const registered = () => {
+      if (disposed) return;
+      ready = true;
+      if (initialDelay) timer = window.setTimeout(initializeNow, initialDelay);
+      else initializeNow();
     };
     window.addEventListener("hub:cloud-data-changed", changed);
     if ("__TAURI_INTERNALS__" in window) {
@@ -44,8 +56,9 @@ export function useFlashcardDataRefresh(refresh: () => Promise<unknown> | unknow
     else ready = true;
     return () => {
       disposed = true;
+      window.clearTimeout(timer);
       window.removeEventListener("hub:cloud-data-changed", changed);
       unlisten?.();
     };
-  }, []);
+  }, [initialDelay]);
 }

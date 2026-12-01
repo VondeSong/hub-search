@@ -166,3 +166,35 @@ it("shows the last matching stream on return while checking for new records", as
     expect(state.loading).toBe(true);
   } finally { vi.useRealTimers(); }
 });
+
+describe("complete history date windows", () => {
+  function Window({ from }: { from: string }) {
+    state = useJournalPage(view({ layout: "stream", period: "all" }), null, "v1", true,
+      { from, to: "2026-11-30", dates: from === "2026-11-01"
+          ? ["2026-11-30", "2026-11-01"] : ["2026-11-30", "2026-11-01", "2026-10-01"] }, true);
+    return null;
+  }
+  const show = (from: string) => act(async () => root.render(<Window from={from} />));
+  it("finishes a day with more than 200 documents and only reads the older dates on extension", async () => {
+    invokeMock.mockImplementation(async (_, { options }) => options.from === "2026-11-01"
+      ? page(205, options.offset) : page(2, options.offset, "r1", "older"));
+    await show("2026-11-01");
+    expect(state.items).toHaveLength(205);
+    await show("2026-10-01");
+    expect(state.items).toHaveLength(207);
+    expect(invokeMock.mock.calls[2][1].options.dates).toEqual(["2026-10-01"]);
+    expect(invokeMock.mock.calls.map(([, { options }]) => [options.from, options.to, options.offset])).toEqual([
+      ["2026-11-01", "2026-11-30", 0], ["2026-11-01", "2026-11-30", 200],
+      ["2026-10-01", "2026-10-31", 0],
+    ]);
+  });
+  it("reads the entire requested window again when the native revision changes between batches", async () => {
+    invokeMock.mockImplementationOnce(async () => page(1))
+      .mockImplementationOnce(async () => page(1, 0, "r2", "older"))
+      .mockImplementationOnce(async () => page(2, 0, "r2", "fresh"));
+    await show("2026-11-01");
+    await show("2026-10-01");
+    expect(state.items.map(row => row.id)).toEqual(["fresh-0", "fresh-1"]);
+    expect(invokeMock.mock.calls[2][1].options.to).toBe("2026-11-30");
+  });
+});

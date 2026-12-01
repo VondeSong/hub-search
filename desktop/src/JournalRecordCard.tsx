@@ -14,7 +14,7 @@ export function JournalRecordCard({entry,summary=true,source=true,onPreview,onOp
  const expand=async()=>{if(expanded){setExpanded(false);return;}setBusy(true);try{setFull(await read());setExpanded(true);}catch(e){setMessage(`读取失败：${String(e)}`);}finally{setBusy(false);}};
  const title = journalEntryTitle(entry);
  const excerpt = timeline ? cleanSearchSnippet(entry.snippet).replace(/^\d{4}[-.]\d{2}[-.]\d{2}\s*/u,"").trim() : entry.snippet;
- return <article className={`journal-record-card memo-card ${selected?"is-selected":""}`}>
+ return <article data-journal-record-id={id} className={`journal-record-card memo-card ${selected?"is-selected":""}`}>
    <header>
      {timeline ? <><time>{entry.journalDate || entry.title}</time>{source&&<span className="journal-card-receipt applied"><i aria-hidden="true"/>{entry.libraryName} · 来源日志</span>}{pinned&&<span className="journal-card-pin">置顶</span>}</> :
        <span>{pinned&&<><Pin size={12}/>置顶 · </>}{entry.journalDate||entry.title}{source&&<small> · {entry.libraryName} · 来源日志</small>}</span>}

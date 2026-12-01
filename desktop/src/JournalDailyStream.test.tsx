@@ -3,7 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { JournalDailyStream, journalDailyDates } from "./JournalDailyStream";
-import { defaultJournalView, type JournalViewConfig, type JournalViewStore } from "./JournalViews";
+import { JournalRecordsProvider, journalDocumentKey } from "./JournalRecords";
+import { defaultJournalView, shiftJournalDay, type JournalViewConfig, type JournalViewStore } from "./JournalViews";
 import type { SearchResult } from "./SearchTypes";
 import type { UnifiedTask } from "./TaskWorkspacePresentation";
 import { UnifiedTaskProvider, useUnifiedTasks } from "./UnifiedTaskData";
@@ -346,4 +347,32 @@ it("shows all-date results across months without empty days or a writing-week bo
  logs=[journal("2026-08-01"),journal("2026-10-02")]; await render(store({period:"all"}));
  expect(rows()).toEqual(["2026-08-01","2026-10-02"]);
  expect(invoke.mock.calls.some(([cmd,args])=>cmd==="journal_page"&&args.options.from===null&&args.options.to===null)).toBe(true);
+});
+
+it("opens an anchored history day directly and reads only the next 35 dates on expansion", async () => {
+  const dates = Array.from({ length: 85 }, (_, i) => shiftJournalDay("2026-10-20", -i));
+  logs = dates.map(date => journal(date));
+  const native = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === "list_quick_journal") return { items: [], error: "" };
+    if (cmd === "get_quick_journal_settings") return { settings: { libraryId: "library" } };
+    if (cmd === "journal_record_index") return logs.map(row => ({
+      id: journalDocumentKey(row.libraryId, row.documentId), libraryId: row.libraryId,
+      date: row.journalDate, hasTags: false, hasAttachments: false, matchesQuery: true,
+    }));
+    return native(cmd, args);
+  });
+  const show = (anchor: string) => act(async () => root.render(<UnifiedTaskProvider>
+    <JournalRecordsProvider enabled dataVersion="v1" scope={null}>
+      <JournalDailyStream desktop store={store({ period: "all" }, anchor)} today={dates[0]}
+        scope={null} dataVersion="v1" selectedKey="" canCreate={false} onChoose={choose} onPreview={preview} />
+    </JournalRecordsProvider></UnifiedTaskProvider>));
+  await show("");
+  expect(rows()).toEqual(dates.slice(0,35));
+  await click(container.querySelector(".journal-daily-next")!);
+  expect(rows()).toEqual(dates.slice(0,70));
+  await show(dates[81]);
+  expect(rows()).toEqual(dates.slice(81));
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "journal_page").map(([,args])=>args.options.dates))
+    .toEqual([dates.slice(0,35), dates.slice(35,70), dates.slice(81)]);
 });

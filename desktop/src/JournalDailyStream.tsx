@@ -70,7 +70,6 @@ export function JournalDailyStream({ store, today, scope, dataVersion, selectedK
     if (window.context !== range.context || window.anchor !== range.anchor || window.from !== range.from) setWindow(range);
   }, [range.context, range.anchor, range.from, range.to]);
   const toInclusive = shiftJournalDay(range.to, -1);
-  const page = useJournalPage(view, scope, dataVersion, true, resultMode?undefined:{ from: range.from, to: toInclusive });
   const selectedScope = scope === null ? view.libraries : view.libraries === null ? scope : scope.filter(id => view.libraries!.includes(id));
   const taskRange=useMemo(()=>{
     if(!resultMode)return {from:range.from,to:range.to};
@@ -83,6 +82,33 @@ export function JournalDailyStream({ store, today, scope, dataVersion, selectedK
     return {from:dates[0]||today,to:shiftJournalDay(dates[dates.length-1]||today,1)};
   },[resultMode,view.period,view.day,view.month,range.from,range.to,sharedTasks.dashboard.tasks,today]);
   const daily = useJournalDailyData({ ...taskRange, scope: (view.recordFilter||"all")==="all"?selectedScope:[], query: view.query, enabled: true, dataVersion });
+  const history = desktop && view.period === "all" && records.indexReady !== null && !records.error;
+  const historyDates = useMemo(() => {
+    if (!history || !records.indexReady) return [];
+    const dates = new Set(daily.tasksByDate.keys());
+    for (const item of records.index) {
+      if (!item.representedByQuick && item.matchesQuery !== false && journalIndexInView(item, view, scope)
+          && journalRecordMatches(item, view.recordFilter || "all", records.pins)) dates.add(item.date);
+    }
+    return [...dates].sort().reverse();
+  }, [history, records.indexReady, records.index, records.pins, daily.tasksByDate, view, scope]);
+  const anchorIndex = historyDates.indexOf(store.anchor);
+  const [position, setPosition] = useState({ anchor: "", start: 0 });
+  let start = Math.min(position.start, Math.max(0, historyDates.length - 1));
+  if (anchorIndex < 0) start = 0;
+  else if (anchorIndex >= 0 && store.anchor !== position.anchor
+      && (anchorIndex < start || anchorIndex >= start + resultLimit)) start = anchorIndex;
+  useEffect(() => {
+    if (records.indexReady && (!store.anchor || anchorIndex >= 0) && (position.start !== start || position.anchor !== store.anchor)) {
+      setPosition({ anchor: store.anchor, start });
+    }
+  }, [records.indexReady, anchorIndex, position, start, store.anchor]);
+  const visibleHistory = historyDates.slice(start, start + resultLimit);
+  const historyRange = visibleHistory.length
+    ? { from: visibleHistory[visibleHistory.length - 1], to: visibleHistory[0], dates: visibleHistory } : undefined;
+  const page = useJournalPage(view, scope, dataVersion, !history || (!!historyRange && (sharedTasks.ready || !daily.tasksLoading)),
+    history ? historyRange : resultMode ? undefined : { from: range.from, to: toInclusive }, history);
+  const loading = page.loading || (history && !records.indexReady) || daily.tasksLoading;
   // A continuous calendar keeps date order independent of saved list sorting.
   const grouped = useMemo(() => {
     const groups = new Map<string, SearchResult[]>();
@@ -160,9 +186,17 @@ export function JournalDailyStream({ store, today, scope, dataVersion, selectedK
         onClick={() => void daily.setTaskCompleted(task, task.statusMutation?.targetStatus === "completed")}>重试同步</button>}
     </div>;
   };
-  const matchingDates=journalResultDates([...grouped.keys(),...quick.map(item=>item.record.date),...daily.tasksByDate.keys()],desktop?{...view,ascending:false}:view);
+  const stream = useRef<HTMLDivElement>(null);
+  const positionedAnchor = useRef("");
+  useEffect(() => {
+    if (!store.anchor) { positionedAnchor.current = ""; return; }
+    if (loading || !history || !historyDates.includes(store.anchor) || positionedAnchor.current === store.anchor) return;
+    const day = stream.current?.querySelector<HTMLElement>(`[data-journal-day="${store.anchor}"]`);
+    if (day) { day.scrollIntoView?.({ block: "nearest" }); positionedAnchor.current = store.anchor; }
+  }, [loading, history, start, store.anchor, historyDates]);
+  const matchingDates=history ? historyDates : journalResultDates([...grouped.keys(),...quick.map(item=>item.record.date),...daily.tasksByDate.keys()],desktop?{...view,ascending:false}:view);
   const continuousDates = journalDailyDates(range.from, range.to);
-  const dates = resultMode ? matchingDates.slice(0, resultLimit) : range.latestFirst ? continuousDates.reverse() : continuousDates;
+  const dates = history ? (page.loading && !page.revision ? [] : visibleHistory) : resultMode ? matchingDates.slice(0, resultLimit) : range.latestFirst ? continuousDates.reverse() : continuousDates;
   const taskCount=new Set([...daily.tasksByDate.values()].flatMap(groups=>[...groups.scheduled,...groups.created,...groups.completed].map(entry=>entry.task.id))).size;
   useEffect(()=>{onTaskCount?.(daily.tasksLoading||daily.tasksError?0:taskCount);},[taskCount,daily.tasksLoading,daily.tasksError,onTaskCount]);
   const canExtend = dates.length < 359;
@@ -173,11 +207,11 @@ export function JournalDailyStream({ store, today, scope, dataVersion, selectedK
   useEffect(() => {
     if (completedDate && !daily.tasksLoading && !completedTasks.length) closeCompleted();
   }, [completedDate, completedTasks.length, daily.tasksLoading]);
-  return <div className="journal-daily-stream" aria-busy={page.loading || daily.tasksLoading}>
+  return <div ref={stream} className="journal-daily-stream" aria-busy={loading}>
     {topComposer}
     {(!composerDate || !dates.includes(composerDate)) && composer}
     {range.latestFirst ? laterDays : earlierDays}
-    <p className="journal-daily-status journal-daily-loading" role="status">{page.loading || daily.tasksLoading ? "正在读取当天记录…" : ""}</p>
+    <p className="journal-daily-status journal-daily-loading" role="status">{loading ? "正在读取当天记录…" : ""}</p>
     {page.error && <p className="journal-daily-status" role="alert">日志读取失败：{page.error} <button onClick={page.retry}>重试日志</button></p>}
     {daily.tasksError && <div className="journal-daily-status" role="alert"><p>任务读取或保存失败：{daily.tasksError}</p><button onClick={daily.retry}>重新读取任务</button></div>}
     {previewError && <p className="journal-daily-status" role="alert">{previewError}</p>}
@@ -222,10 +256,11 @@ export function JournalDailyStream({ store, today, scope, dataVersion, selectedK
       </section>;
     })}
     {range.latestFirst ? earlierDays : laterDays}
-    {resultMode&&!dates.length&&!page.loading&&!records.loading&&!daily.tasksLoading&&!page.error&&!records.error&&!daily.tasksError&&<div className="journal-search-empty">
+    {resultMode&&!dates.length&&!loading&&!records.loading&&!page.error&&!records.error&&!daily.tasksError&&<div className="journal-search-empty">
       {desktop ? <><p>{singleDay?`${view.day} 当日暂无日志或任务记录`:"当前筛选条件下暂无日志或任务记录"}</p>{singleDay&&canCreate&&onCreate&&composerDate!==view.day&&<button type="button" onClick={()=>onCreate(view.day)}><Plus size={14}/>补记 {view.day}</button>}</> : <><h2>没有符合筛选的记录</h2><p>可以调整日期、资料库或内容类型。</p><button onClick={()=>store.update({query:"",period:"all",day:"",libraries:null,recordFilter:"all"})}>清除搜索和筛选</button></>}
     </div>}
-    {resultMode&&dates.length<matchingDates.length&&<button className="journal-daily-next" onClick={()=>setResultLimit(n=>n+35)}>继续显示（{dates.length} / {matchingDates.length} 天）</button>}
+    {history&&start>0&&<button className="journal-daily-previous" onClick={()=>store.navigate(historyDates[0])}>返回最新日期</button>}
+    {resultMode&&start+dates.length<matchingDates.length&&<button className="journal-daily-next" onClick={()=>setResultLimit(n=>n+35)}>继续显示（{start+dates.length} / {matchingDates.length} 天）</button>}
     {completedDate && createPortal(<dialog ref={completedDialog} className="journal-completed-dialog" aria-labelledby={completedTitle} onCancel={event => { event.preventDefault(); closeCompleted(); }} onClose={() => setCompletedDate("")} onClick={event => { if (event.target !== event.currentTarget) return; const bounds = event.currentTarget.getBoundingClientRect(); if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) closeCompleted(); }}>
       <span className="journal-completed-handle" aria-hidden="true" />
       <header><h2 id={completedTitle}>日志 · 星期{"日一二三四五六"[new Date(`${completedDate}T12:00:00`).getDay()]}</h2><button type="button" autoFocus aria-label="关闭已完成任务" onClick={closeCompleted}><X size={15} /></button></header>

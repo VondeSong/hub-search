@@ -64,7 +64,7 @@ export function JournalNavigation({dates,selectedDate,onSelectDate,desktop=false
   const content = <>
     {!desktop&&<nav aria-label="日志快捷入口"><button onClick={()=>{store.reset();store.update({period:"all",layout:"list",ascending:false});onSelectDate("");}}><List size={16}/>全部日志</button><button onClick={()=>{store.update({layout:"stream",period:"month",recordFilter:"all",query:""});store.navigate(localJournalDate());onSelectDate(localJournalDate());}}><CalendarDays size={16}/>今天</button><button onClick={()=>{store.reset();onSelectDate(localJournalDate());}}><CalendarRange size={16}/>本月记录</button></nav>}
     <div className="journal-nav-heading"><span>日志筛选</span></div>
-    <nav className="journal-nav-filters" aria-label="日志常用筛选">
+    <nav className="journal-nav-filters" aria-busy={records.loading || (records.indexReady === false && !records.error)} aria-label="日志常用筛选">
       {(["all", "pinned", "attachments", "untagged"] as const).map(key => {
         const Icon = icons[key];
         const active = (store.view.recordFilter || "all") === key;

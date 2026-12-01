@@ -28,3 +28,22 @@ describe("committed flashcard sync updates", () => {
     delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
   });
 });
+
+it("cancels short cached visits and initializes immediately on a committed change", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const initialize = vi.fn(), refresh = vi.fn();
+  function Cached() { useFlashcardDataRefresh(refresh, initialize, 150); return null; }
+  const root = createRoot(document.createElement("div"));
+  vi.useFakeTimers();
+  try {
+    await act(async () => root.render(<Cached />));
+    await act(async () => root.render(null));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(initialize).not.toHaveBeenCalled();
+    await act(async () => root.render(<Cached />));
+    await act(async () => { window.dispatchEvent(new Event("hub:cloud-data-changed")); });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(initialize).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
+  } finally { await act(async () => root.unmount()); vi.useRealTimers(); }
+});

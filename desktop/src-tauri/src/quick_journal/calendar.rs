@@ -21,7 +21,8 @@ pub(super) fn key(slot: Option<&str>) -> Result<String, String> {
 
 /// Hide only locally represented record blocks in the separate source-document card.
 pub(crate) fn source_body(markdown: &str, known: &HashSet<String>) -> String {
-    if known.is_empty() || format::blocks(markdown).is_err() {
+    if known.is_empty() || !markdown.contains("hub-journal:v1") || format::blocks(markdown).is_err()
+    {
         return markdown.into();
     }
     let mut pending = None;

@@ -252,6 +252,7 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
   const setTypedResponse = (value: string) => reviewSession.patch({ typedResponse: value });
   const setOrderingResponse = (update: (items: string[]) => string[]) => reviewSession.patch({ orderingResponse: update(reviewSession.getSnapshot().orderingResponse) });
   const [loading, setLoading] = useState(true);
+  const initialReadDelay = librarySnapshot && !initialCardId ? 180 : 0;
   const [resolvingDraft, setResolvingDraft] = useState("");
   const resolvingDraftRef = useRef(false);
   const [inboxDropDeckId, setInboxDropDeckId] = useState("");
@@ -579,15 +580,17 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
     let cancelled = false;
     const stored = loadFlashcardReviewSession(userProfileStorage);
     if (!stored) { setReviewRecoveryChecked(true); return () => { cancelled = true; }; }
-    void loadFlashcardsByIds(stored.queue.map(card => card.id))
+    const recover = () => loadFlashcardsByIds(stored.queue.map(card => card.id))
       .then((available) => {
         if (cancelled) return;
         reviewSession.restoreStored(stored, available);
         setReviewRecoveryChecked(true);
       })
       .catch((reason) => { if (!cancelled) setError(`暂时无法找回复习进度：${String(reason)}`); });
-    return () => { cancelled = true; };
-  }, [reviewSession]);
+    const timer = initialReadDelay ? window.setTimeout(() => void recover(), initialReadDelay) : undefined;
+    if (!initialReadDelay) queueMicrotask(() => { if (!cancelled) void recover(); });
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [reviewSession, initialReadDelay]);
 
   useEffect(() => {
     if (!reviewRecoveryChecked) return;
@@ -1608,7 +1611,7 @@ export function FlashcardsWorkspace({ librarySnapshot, onClose, onDueCountChange
       .finally(() => setLoading(false));
     const loadSettings = refreshStudySettings().finally(() => setDailyLimitReady(true));
     await Promise.all([loadLibrary, loadSettings, refreshDrafts()]).catch(reason => setError(String(reason)));
-  });
+  }, initialReadDelay);
 
   const runBatchUpdate = async () => {
     if (selectedCardIds.size === 0) return;

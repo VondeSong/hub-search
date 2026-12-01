@@ -36,8 +36,14 @@ export function Image({ hash, name }: { hash: string; name: string }) {
 }
 export function QuickJournalCard({ item, mobile, onTag, onPreview, timeline = false }: { item: Item; mobile: boolean; onTag?: (tag: string) => void;onPreview?:(entry:SearchResult)=>void;timeline?:boolean }) {
   const records=useJournalRecords();
-  const normalized=(value:string)=>value.replace(/\\/g,"/").toLowerCase();
-  const preview=records.index.find(meta=>meta.preview&&meta.libraryId===item.libraryId&&meta.path&&item.path&&normalized(item.path).endsWith("/"+normalized(meta.path)))?.preview;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const preview = useMemo(() => {
+    if (!menuOpen || !item.path) return undefined;
+    const normalize = (path: string) => path.replace(/\\/g, "/").toLowerCase();
+    const path = normalize(item.path);
+    return records.index.find(meta => meta.preview && meta.libraryId === item.libraryId
+      && meta.path && path.endsWith("/" + normalize(meta.path)))?.preview;
+  }, [menuOpen, item.libraryId, item.path, records.index]);
   const [expanded, setExpanded] = useState(false), [error, setError] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [attachment, setAttachment] = useState<Attachment | null>(null);
@@ -76,7 +82,7 @@ export function QuickJournalCard({ item, mobile, onTag, onPreview, timeline = fa
     <header>{timeline ? <><time dateTime={item.record.date}>{item.record.date}</time><span className={`journal-card-receipt ${item.applied ? "applied" : "pending"}`}><i aria-hidden="true"/>{item.applied ? "已归档 OS" : item.uploaded ? "待写入 OS" : "已保存到本机"}</span>{(!item.applied||item.sourceError)&&<button className="journal-card-sync" type="button" disabled={syncing} onClick={()=>void syncRecord()}>{syncing?"同步中…":"立即同步"}</button>}{pinned&&<span className="journal-card-pin">置顶</span>}</> : <><span>{pinned&&<Pin size={12}/>} {item.record.date}</span><span>{item.applied ? "已写入 OS" : item.uploaded ? "已上传，等待电脑写入" : "已保存到本机"}</span></>}
       {item.applied && !mobile && <button aria-label={`打开 ${item.record.date} 的 OS 日记`} onClick={() => { void invoke("open_quick_journal", { id: item.record.id }).catch(e => setError(message(e))); }}><ExternalLink size={16} /></button>}
     </header>
-    {!mobile&&<details className="journal-record-menu"><summary aria-label={`记录操作 ${item.record.date}`}><MoreHorizontal size={18}/></summary><div><button onClick={()=>records.togglePin(item.record.id)}><Pin size={14}/>{records.pins.has(item.record.id)?"取消置顶":"置顶"}</button><button onClick={()=>void navigator.clipboard.writeText(item.body).then(()=>{},e=>setError(`复制失败：${String(e)}`))}><Copy size={14}/>复制正文</button>{preview&&onPreview&&<button onClick={()=>onPreview(preview)}>在阅读面板打开</button>}{item.applied&&!mobile&&<button onClick={()=>void invoke("open_quick_journal",{id:item.record.id}).catch(e=>setError(String(e)))}><ExternalLink size={14}/>在 OS 中打开 / 编辑</button>}</div></details>}
+    {!mobile&&<details className="journal-record-menu" onToggle={event => setMenuOpen(event.currentTarget.open)}><summary aria-label={`记录操作 ${item.record.date}`}><MoreHorizontal size={18}/></summary><div><button onClick={()=>records.togglePin(item.record.id)}><Pin size={14}/>{records.pins.has(item.record.id)?"取消置顶":"置顶"}</button><button onClick={()=>void navigator.clipboard.writeText(item.body).then(()=>{},e=>setError(`复制失败：${String(e)}`))}><Copy size={14}/>复制正文</button>{preview&&onPreview&&<button onClick={()=>onPreview(preview)}>在阅读面板打开</button>}{item.applied&&!mobile&&<button onClick={()=>void invoke("open_quick_journal",{id:item.record.id}).catch(e=>setError(String(e)))}><ExternalLink size={14}/>在 OS 中打开 / 编辑</button>}</div></details>}
     {title&&<h3 className="journal-card-title">{title}</h3>}
     {body&&<div className={`quick-journal-prose ${collapsible && !expanded ? "is-collapsed" : ""}`}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={markdownComponents}>{body}</ReactMarkdown>

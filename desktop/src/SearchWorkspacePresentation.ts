@@ -44,6 +44,8 @@ export function journalDateKey(result?: SearchResult): string {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
 }
 
+const journalWeekday = new Intl.DateTimeFormat("zh-CN", { weekday: "short" });
+
 export function journalDateLabel(value: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return "日期待核对";
   const [year, month, day] = value.split("-").map(Number);
@@ -53,7 +55,7 @@ export function journalDateLabel(value: string): string {
   const today = new Date();
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
   const prefix = value === keyFor(today) ? "今天 · " : value === keyFor(yesterday) ? "昨天 · " : "";
-  return `${prefix}${year}年${month}月${day}日 · ${new Intl.DateTimeFormat("zh-CN", { weekday: "short" }).format(date)}`;
+  return `${prefix}${year}年${month}月${day}日 · ${journalWeekday.format(date)}`;
 }
 
 type DeriveSearchWorkspaceResultsOptions = {

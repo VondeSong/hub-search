@@ -1,6 +1,11 @@
 use rusqlite::{functions::FunctionFlags, params, Connection};
 use serde::Serialize;
-use std::{collections::HashSet, path::Path};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::{Arc, LazyLock, Mutex},
+};
 
 /// Revisions describe committed journal inputs, independently of sync clocks.
 /// Install on opening both new and existing databases without scanning bodies.
@@ -280,6 +285,12 @@ fn record_has_attachments(markdown: &str) -> bool {
     false
 }
 
+// Only content-derived flags survive a scan. Membership, previews and search matches
+// always come from the current query. Keep neither source text nor paths here.
+type BodyFlags = HashMap<[u8; 32], (bool, bool)>;
+static LAST_BODY_FLAGS: LazyLock<Mutex<Arc<BodyFlags>>> = LazyLock::new(Default::default);
+const MAX_CACHED_BODIES: usize = 8192;
+
 /// Only metadata crosses IPC; body inspection stays local and follows journal eligibility.
 pub(crate) fn record_index(
     connection: &Connection,
@@ -293,14 +304,61 @@ pub(crate) fn record_index(
     let needle = query.trim().to_lowercase();
     let known = crate::quick_journal::calendar::known_records(connection)?;
     let empty = HashSet::new();
-    let mut query=connection.prepare(&format!("SELECT d.id,d.space_id,l.name,d.title,d.path,d.folder_id,d.modified_at,'',d.provider,COALESCE(d.markdown,'') FROM documents d JOIN libraries l ON l.id=d.space_id WHERE {FILTER}")).map_err(|e|e.to_string())?;
-    let rows=query.query_map([filter],|row|{
-  let id:String=row.get(0)?;let library:String=row.get(1)?;let markdown:String=row.get(9)?;let body=crate::quick_journal::calendar::source_body(&markdown,known.get(&library).unwrap_or(&empty));let removed=body!=markdown;let body=crate::obsidian_edit::split(&body).map(|(_,body)|body).unwrap_or(&body);let represented=body.trim().is_empty()||body.trim()==format!("# {}",row.get::<_,String>(3)?);
-  let has_attachments=record_has_attachments(body);
-  let has_tags=!crate::craft_markdown_tags(body).is_empty()||!crate::obsidian_markdown_tags(body).is_empty();
-  Ok(serde_json::json!({"id":serde_json::to_string(&[&library,&id]).unwrap(),"date":row.get::<_,String>(3)?.trim().replace('.',"-"),"libraryId":library,"documentId":id,"path":row.get::<_,String>(4)?,"preview":map_document(row)?,"hasAttachments":has_attachments,"hasTags":has_tags,"representedByQuick":represented&&removed,"matchesQuery":format!("{} {} {}",row.get::<_,String>(3)?,row.get::<_,String>(2)?,body).to_lowercase().contains(&needle)}))
- }).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
-    Ok(serde_json::json!(rows))
+    let previous = LAST_BODY_FLAGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let mut next = BodyFlags::new();
+    let mut statement = connection.prepare(&format!(
+        "SELECT d.id,d.space_id,l.name,d.title,d.path,d.folder_id,d.modified_at,'',d.provider,COALESCE(d.markdown,'')
+         FROM documents d JOIN libraries l ON l.id=d.space_id WHERE {FILTER}"
+    )).map_err(|e| e.to_string())?;
+    let rows = statement
+        .query_map([filter], |row| {
+            let preview = map_document(row)?;
+            let markdown: String = row.get(9)?;
+            let source = crate::quick_journal::calendar::source_body(
+                &markdown,
+                known.get(&preview.library_id).unwrap_or(&empty),
+            );
+            let removed = source != markdown;
+            let body = crate::obsidian_edit::split(&source)
+                .map(|(_, body)| body)
+                .unwrap_or(&source);
+            let key: [u8; 32] = Sha256::digest(body.as_bytes()).into();
+            let (has_attachments, has_tags) = next
+                .get(&key)
+                .or_else(|| previous.get(&key))
+                .copied()
+                .unwrap_or_else(|| {
+                    (
+                        record_has_attachments(body),
+                        !crate::craft_markdown_tags(body).is_empty()
+                            || !crate::obsidian_markdown_tags(body).is_empty(),
+                    )
+                });
+            if next.len() < MAX_CACHED_BODIES {
+                next.insert(key, (has_attachments, has_tags));
+            }
+            let represented = removed
+                && (body.trim().is_empty() || body.trim() == format!("# {}", preview.title));
+            let matches_query = needle.is_empty()
+                || format!("{} {} {}", preview.title, preview.library_name, body)
+                    .to_lowercase()
+                    .contains(&needle);
+            Ok(serde_json::json!({
+                "id": serde_json::to_string(&[&preview.library_id, &preview.document_id]).unwrap(),
+                "date": preview.title.trim().replace('.', "-"), "libraryId": preview.library_id,
+                "documentId": preview.document_id, "path": preview.path, "preview": preview,
+                "hasAttachments": has_attachments, "hasTags": has_tags,
+                "representedByQuick": represented, "matchesQuery": matches_query,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    *LAST_BODY_FLAGS.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(next);
+    Ok(serde_json::Value::Array(rows))
 }
 
 pub(crate) fn summary(
@@ -354,6 +412,7 @@ pub(crate) fn summary(
 #[derive(serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PageOptions {
+    pub dates: Option<Vec<String>>,
     pub from: Option<String>,
     pub to: Option<String>,
     pub query: Option<String>,
@@ -389,7 +448,12 @@ pub(crate) fn page(
     requested: Option<Vec<String>>,
     options: PageOptions,
 ) -> Result<JournalPage, String> {
-    for date in [&options.from, &options.to].into_iter().flatten() {
+    for date in options
+        .from
+        .iter()
+        .chain(options.to.iter())
+        .chain(options.dates.iter().flatten())
+    {
         let parsed =
             chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| "日志日期范围无效")?;
         if date.len() != 10 || parsed.format("%Y-%m-%d").to_string() != *date {
@@ -441,9 +505,17 @@ pub(crate) fn page(
     let from = options.from.unwrap_or_default();
     let to = options.to.unwrap_or_default();
     let query = options.query.unwrap_or_default().trim().to_lowercase();
+    let dates = options
+        .dates
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|error| format!("日志日期列表无效：{error}"))?
+        .unwrap_or_default();
     let clause = format!(
         "{FILTER} AND (?2='' OR replace(trim(d.title),'.','-')>=?2)
       AND (?3='' OR replace(trim(d.title),'.','-')<=?3)
+      AND (?5='' OR replace(trim(d.title),'.','-') IN (SELECT value FROM json_each(?5)))
       AND (?4='' OR journal_text_contains(d.title || ' ' || COALESCE(d.markdown,'') || ' ' || COALESCE(l.name,''),?4))"
     );
     let (total, days, libraries) = transaction
@@ -453,7 +525,7 @@ pub(crate) fn page(
                         count(DISTINCT d.space_id)
                  FROM documents d JOIN libraries l ON l.id=d.space_id WHERE {clause}"
             ),
-            params![filter, from, to, query],
+            params![filter, from, to, query, dates],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .map_err(|error| format!("无法读取日志统计：{error}"))?;
@@ -478,22 +550,25 @@ pub(crate) fn page(
                         COALESCE(d.markdown,''),d.provider
                  FROM documents d JOIN libraries l ON l.id=d.space_id WHERE {clause}
                  ORDER BY {sort} {direction},replace(trim(d.title),'.','-') {direction},
-                          d.space_id,d.id LIMIT ?5 OFFSET ?6"
+                          d.space_id,d.id LIMIT ?6 OFFSET ?7"
             ))
             .map_err(|error| format!("无法准备日志页面查询：{error}"))?;
         let rows = statement
-            .query_map(params![filter, from, to, query, limit, offset], |row| {
-                let mut item = map_document(row)?;
-                item.snippet = crate::quick_journal::calendar::source_body(
-                    &item.snippet,
-                    known.get(&item.space_id).unwrap_or(&empty_known),
-                )
-                .chars()
-                .take(1000)
-                .collect();
-                let journal_date = item.title.trim().replace('.', "-");
-                Ok(JournalRecord { item, journal_date })
-            })
+            .query_map(
+                params![filter, from, to, query, dates, limit, offset],
+                |row| {
+                    let mut item = map_document(row)?;
+                    item.snippet = crate::quick_journal::calendar::source_body(
+                        &item.snippet,
+                        known.get(&item.space_id).unwrap_or(&empty_known),
+                    )
+                    .chars()
+                    .take(1000)
+                    .collect();
+                    let journal_date = item.title.trim().replace('.', "-");
+                    Ok(JournalRecord { item, journal_date })
+                },
+            )
             .map_err(|error| format!("日志页面查询失败：{error}"))?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|error| format!("日志页面无法读取：{error}"))?
@@ -625,6 +700,15 @@ mod tests {
         assert_eq!(rows[0]["hasAttachments"], true);
         assert_eq!(rows[0]["preview"]["snippet"], "");
         assert_eq!(rows[0]["date"], "2026-11-15");
+        c.execute(
+            "UPDATE documents SET markdown='updated plain text' WHERE id='tagged'",
+            [],
+        )
+        .unwrap();
+        let changed = record_index(&c, vec!["a".into()], "updated").unwrap();
+        assert_eq!(changed[0]["hasTags"], false);
+        assert_eq!(changed[0]["hasAttachments"], false);
+        assert_eq!(changed[0]["matchesQuery"], true);
         assert_eq!(record_index(&c, vec![], "").unwrap(), serde_json::json!([]));
     }
 
@@ -1092,6 +1176,45 @@ mod tests {
         .unwrap();
         assert!(finished.items.is_empty());
         assert_eq!(finished.total, 1205);
+    }
+
+    #[test]
+    fn timeline_dates_skip_unrequested_days_and_keep_complete_days() {
+        let (database, c) = page_fixture();
+        for (id, day) in [
+            ("one", "2026-10-01"),
+            ("two", "2026-10-01"),
+            ("skip", "2026-10-02"),
+            ("three", "2026-10-03"),
+        ] {
+            insert_record(&c, "a", id, day, id, 1);
+        }
+        let result = page(
+            &database,
+            &c,
+            None,
+            PageOptions {
+                dates: Some(vec!["2026-10-01".into(), "2026-10-03".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!((result.total, result.days, result.items.len()), (3, 2, 3));
+        assert!(result.items.iter().all(|r| r.item.id != "skip"));
+        assert_eq!(
+            page(
+                &database,
+                &c,
+                None,
+                PageOptions {
+                    dates: Some(vec![]),
+                    ..Default::default()
+                }
+            )
+            .unwrap()
+            .total,
+            0
+        );
     }
 
     #[test]
