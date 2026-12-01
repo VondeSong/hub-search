@@ -35,6 +35,44 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it.each([1, 2])("opens the clicked Craft heading among %i matches while preserving link clicks and selection", async count => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const {PreviewEditableBody} = await import("./PreviewEditableBody");
+  const label = "项目规范";
+  const headings = Array.from({length: count}, (_, i) => "#".repeat(i + 1) + " **" + label + "**");
+  const source: Draft = { identity: "subpage", version: "h1",
+    base: headings.map((markdown, i) => ({ id: "heading-" + i, markdown })),
+    rows: headings.map((text, id) => ({ id, group: null, text, editKind: "rich", rich: {level: id + 1, runs: [{start: id + 4, end: id + 8, marks: ["bold"]}] } })) };
+  vi.mocked(invoke).mockResolvedValue(source);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(PreviewEditableBody, {
+      target: craft, result: { id: "doc" } as import("./SearchTypes").SearchResult, onOpenOriginal() {},
+      children: <div className="preview-document-craft">{source.rows.map(r => createElement(r.id === 0 ? "h1" : "h2", {key: r.id}, <strong>{label}</strong>))}<p><a href="#child">打开</a></p></div>,
+    })));
+    host.querySelector("a")!.click();
+    const strong = host.querySelectorAll("strong")[count - 1];
+    const selection = window.getSelection()!;
+    const range = document.createRange();
+    range.selectNodeContents(strong);
+    selection.addRange(range);
+    strong.click();
+    expect(host.querySelector(".preview-block-editor")).toBeNull();
+    selection.removeAllRanges();
+    await act(async () => strong.click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const input = host.querySelector('[role="textbox"]');
+    expect(input).toBe(document.activeElement);
+    expect(input?.textContent).toBe(label);
+    expect(input?.getAttribute("aria-label")).toBe(`编辑第 ${count} 段文字`);
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "commit_craft_preview_blocks")).toHaveLength(0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 it.each(["cold", "polling", "cached"])("keeps the reading body available and uses one source read on %s editor opens", async mode => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
@@ -296,4 +334,29 @@ it("refreshes the reading body when the same external revision succeeds in refre
     host.remove();
     vi.restoreAllMocks();
   }
+});
+
+it.each(["native subtitle", "stale heading", "stale bold range"])("checks the rendered style of even a unique text match (%s)", async mode => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const {PreviewEditableBody} = await import("./PreviewEditableBody");
+  const text = "**项目**规范";
+  const source: Draft = {identity: "subpage", version: "v2",
+    base: [{id: "block", markdown: text, textStyle: mode === "stale heading" ? "heading" : "subtitle"}],
+    rows: [{id: 0, text, group: null, editKind: "rich", rich: {runs: [
+      {start: 2, end: 4, marks: ["bold"]}, {start: 6, end: 8, marks: []},
+    ]}}]};
+  vi.mocked(invoke).mockResolvedValue(source);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(PreviewEditableBody, {target: craft,
+      result: {id: "doc"} as import("./SearchTypes").SearchResult, onOpenOriginal() {},
+      children: <div className="preview-document-craft"><h2>{mode === "stale bold range"
+        ? <>项目<strong>规范</strong></> : <><strong>项目</strong>规范</>}</h2></div>})));
+    await act(async () => host.querySelector("h2")!.click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(host.querySelector(".preview-block-editor")).toBeTruthy();
+    if (mode === "native subtitle") expect(host.querySelector("h2 [role=textbox]")).toBe(document.activeElement);
+    else expect(host.querySelector("[role=textbox]")).toBeNull();
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });

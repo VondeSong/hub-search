@@ -1,13 +1,14 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Check, Ellipsis, GripVertical, Pencil, Redo2, Undo2 } from "lucide-react";
+import { CraftDemoText } from "./CraftDemoText";
 import type { Section } from "./data";
 import "./preview-block-demo.css";
 
 type Row = Section & { id: number };
 type Draft = { base: string; rows: Row[] };
 
-export function PreviewBlockDemo({ documentId, provider, sections }: { provider: "craft" | "obsidian"; documentId: string; sections: Section[] }) {
+export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }: { provider: "craft" | "obsidian"; documentId: string; sections: Section[]; onOpenPage?: (id: string) => void }) {
   const key = "hub.preview-block-demo." + documentId;
   const region = useRef<HTMLElement>(null);
   const initial = sections.map((section, id) => ({ ...section, id }));
@@ -62,8 +63,9 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
         const own = local.rows.find(b => b.id === r.id);
         const other = remote.find(b => b.id === r.id);
         if (!old || !own || !other) { blocked = true; return r; }
-        if (own.text === old.text || own.text === other.text) return other;
-        if (other.text === old.text) return own;
+        const equal = (a: Row, b: Row) => a.text === b.text && JSON.stringify(a.runs) === JSON.stringify(b.runs);
+        if (equal(own, old) || equal(own, other)) return other;
+        if (equal(other, old)) return own;
         overlap.push(r.id); blocked = true; return own;
       });
       if (blocked) { setCompare({version:source,remote,ids:overlap}); setConflict(true); setMessage("两端修改了同一段"); return; }
@@ -95,6 +97,7 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
     return () => { checkpoint(); cancel(); window.removeEventListener("storage",pull); window.removeEventListener("online",refresh); window.removeEventListener("pagehide",checkpoint); };
   }, [key]);
   function open() {
+    if (editing) return;
     const current = localStorage.getItem(key) ?? JSON.stringify(initial);
     active.current ??= {base:current,rows:JSON.parse(current)};
     setDraft(active.current); setEditing(true); setHistory([]); setRedoRows([]);
@@ -105,15 +108,16 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
     requestAnimationFrame(() => pencil.current?.focus());
   }
   function persist(rows: Row[], undo = false) {
-    if (!draft) return;
-    active.current = {...draft, rows}; dirty.current = true;
+    const current = active.current;
+    if (!current) return;
+    active.current = {...current, rows}; dirty.current = true;
     if (!undo) setRedoRows([]);
-    setHistory(undo ? history.slice(0,-1) : [...history.slice(-49),draft.rows]);
+    setHistory(undo ? history.slice(0,-1) : [...history.slice(-49),current.rows]);
     setDraft(active.current); setMessage("待同步"); schedule();
   }
   function movable(from: number, to: number) {
     return !!draft && from >= 0 && to >= 0 && to < draft.rows.length && from !== to &&
-      draft.rows.slice(Math.min(from, to), Math.max(from, to) + 1).every(row => row.type === "p");
+      draft.rows.slice(Math.min(from, to), Math.max(from, to) + 1).every(row => row.type === "p" || provider === "craft" && row.type === "h2");
   }
   function move(from: number, to: number) {
     if (!draft || !movable(from, to)) return;
@@ -151,7 +155,11 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
         const id = menu ?? typing;
         const button = menu !== null ? ".pb-more" : ".pb-text";
         setMenu(null); setTyping(null);
-        requestAnimationFrame(() => region.current?.querySelector<HTMLButtonElement>(`[data-block="${id}"] ${button}`)?.focus());
+        requestAnimationFrame(() => {
+          const block = region.current?.querySelector<HTMLElement>(`[data-block="${id}"]`);
+          if (provider === "craft" && menu === null) block?.focus();
+          else block?.querySelector<HTMLButtonElement>(button)?.focus();
+        });
       } else close();
       return;
     }
@@ -182,26 +190,56 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
         const source = compare.remote.find(s => s.id === r.id)!;
         const own = draft.rows.find(s => s.id === r.id);
         const previous = base.find(s => s.id === r.id);
-        if (compare.ids.includes(r.id)) return {...source,text:String(data.get(String(r.id)) ?? source.text)};
+        if (compare.ids.includes(r.id)) {
+          if (own && (own.runs || source.runs)) return data.get(String(r.id)) === "source" ? source : own;
+          return {...source,text:String(data.get(String(r.id)) ?? source.text)};
+        }
         return own && own.text !== previous?.text ? own : source;
       });
       active.current = {base:compare.version,rows:next}; setDraft(active.current); dirty.current = true; refresh();
     }}>
       {compare.ids.map(id => <label key={id}>同段冲突
         <span>来源：{compare.remote.find(r => r.id === id)?.text}</span>
-        <input name={String(id)} defaultValue={draft.rows.find(r => r.id === id)?.text} aria-label="合并后的示例段落" />
+        {draft.rows.find(r => r.id === id)?.runs || compare.remote.find(r => r.id === id)?.runs
+          ? <select name={String(id)} aria-label="选择保留的富文本"><option value="local">保留本机：{draft.rows.find(r=>r.id===id)?.text}</option><option value="source">采用来源</option></select>
+          : <input name={String(id)} defaultValue={draft.rows.find(r => r.id === id)?.text} aria-label="合并后的示例段落" />}
       </label>)}<button>应用合并文本</button>
     </form>}
-    {rows.map((row, i) => row.type === "p" && draft && editing ? <div className="pb-row" key={row.id} data-block={row.id} data-drop={over === i && drag !== null ? (drag > i ? "before" : "after") : undefined} onKeyDown={e=>{if (!e.nativeEvent.isComposing && e.altKey && ["ArrowUp","ArrowDown"].includes(e.key)) {e.preventDefault(); move(i,i+(e.key==="ArrowUp"?-1:1));}}}
+    {rows.map((row, i) => (provider === "craft" && (row.type === "p" || row.type === "h2") || row.type === "p" && draft && editing) ? <div className="pb-row" tabIndex={-1} key={row.id} data-block={row.id} data-drop={over === i && drag !== null ? (drag > i ? "before" : "after") : undefined} onKeyDown={e=>{if (!e.nativeEvent.isComposing && e.altKey && ["ArrowUp","ArrowDown"].includes(e.key)) {e.preventDefault(); move(i,i+(e.key==="ArrowUp"?-1:1));}}}
       onDragOver={e => { if (drag !== null && movable(drag, i)) { e.preventDefault(); setOver(i); } }}
       onDrop={e => { e.preventDefault(); if (drag !== null) move(drag, i); setDrag(null); setOver(null); }}>
-      {(movable(i,i-1) || movable(i,i+1)) && <button className="pb-grip" draggable aria-label={`拖动第 ${i+1} 段`} title="拖动段落（Alt + ↑ / ↓）" onDragStart={e => { e.dataTransfer.setData("text/plain", String(row.id)); e.dataTransfer.effectAllowed="move"; setDrag(i); }}
+      {editing && (movable(i,i-1) || movable(i,i+1)) && <button className="pb-grip" draggable aria-label={`拖动第 ${i+1} 段`} title="拖动段落（Alt + ↑ / ↓）" onDragStart={e => { e.dataTransfer.setData("text/plain", String(row.id)); e.dataTransfer.effectAllowed="move"; setDrag(i); }}
         onDragEnd={() => { setDrag(null); setOver(null); }}><GripVertical size={16}/></button>}
-      {typing === row.id ? <textarea autoFocus rows={1} className="pb-input" onBlur={()=>{if (!composing.current) setTyping(null);}}
+      {provider === "craft" ? (() => {
+        const Block = row.type === "h2" ? "h2" : "p";
+        return <Block className="pb-craft-block">{(row.runs ?? [{text: row.text ?? ""}]).map((run,index) => {
+          const label = (row.type === "h2" ? "标题" : "正文") + "第 " + (i+1) + " 块，第 " + (index+1) + " 段文本";
+          let content = <CraftDemoText text={run.text} label={label} onActivate={()=>{open();setMenu(null);setTyping(row.id);}}
+            onComposing={value=>{composing.current=value;if(value)cancel();else schedule();}}
+            onChange={value=>{
+              const current = active.current;
+              if (!current) return;
+              const previous = current.rows.find(item=>item.id===row.id);
+              if (value === (previous?.runs?.[index]?.text ?? previous?.text)) return;
+              persist(current.rows.map(item=>{
+                if (item.id!==row.id) return item;
+                if (!item.runs) return {...item,text:value};
+                const runs=item.runs.map((part,n)=>n===index ? {...part,text:value} : part);
+                return {...item,runs,text:runs.map(part=>part.text).join("")};
+              }));
+            }} />;
+          if (run.bold) content = <strong>{content}</strong>;
+          if (run.italic) content = <em>{content}</em>;
+          if (run.highlight) content = <mark>{content}</mark>;
+          return <span key={index} className={run.target ? "pb-craft-link" : undefined} data-target={run.target}>
+            {content}{run.target && <button title="打开链接" aria-label={"打开链接 " + run.text} onClick={()=>onOpenPage?.(run.target!)}>↗</button>}
+          </span>;
+        })}</Block>;
+      })() : typing === row.id ? <textarea autoFocus rows={1} className="pb-input" onBlur={()=>{if (!composing.current) setTyping(null);}}
         onCompositionStart={() => {composing.current=true; cancel();}} onCompositionEnd={() => {composing.current=false; schedule();}} aria-label={`第 ${i+1} 块正文`} value={row.text ?? ""}
         onChange={e => { if (/[\r\n]/.test(e.target.value)) { setMessage("每个块只支持一段文字，请分段输入。"); return; } persist(rows.map(r => r.id === row.id ? { ...r, text: e.target.value } : r)); }}/> :
         <button className="pb-text" aria-label={`编辑第 ${i+1} 段正文`} onClick={()=>{setMenu(null);setTyping(row.id);}}>{row.text}</button>}
-      {(movable(i,i-1) || movable(i,i+1)) && <div className="pb-options" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setMenu(null);}}>
+      {editing && (movable(i,i-1) || movable(i,i+1)) && <div className="pb-options" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setMenu(null);}}>
         <button className="pb-more" aria-label={`第 ${i+1} 段操作`} aria-expanded={menu===row.id} onClick={()=>setMenu(menu===row.id?null:row.id)}><Ellipsis size={16}/></button>
         {menu===row.id && <div className="pb-popup"><button disabled={!movable(i,i-1)} onClick={()=>move(i,i-1)}>上移</button><button disabled={!movable(i,i+1)} onClick={()=>move(i,i+1)}>下移</button></div>}
       </div>}

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { mergeCraft, mergeText } from "./PreviewCraftMerge";
+import { mergeCraft, mergeCraftComposition, mergeText } from "./PreviewCraftMerge";
 import type { Draft } from "./PreviewEditSync";
 import { invoke } from "@tauri-apps/api/core";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -255,6 +255,66 @@ it.each(["other paragraph", "same paragraph", "replacement"])(
   },
 );
 describe("双端编辑", () => {
+  function richPage(label: string, title: string, destination = "block://original"): Draft {
+    const markdown = "[" + label + "](" + destination + ")";
+    return {
+      identity: "page", version: markdown + title,
+      base: [{ id: "link", markdown }, { id: "child", title }],
+      rows: [
+        { id: 0, text: markdown, group: null, moveGroup: 0, editKind: "rich",
+          rich: { runs: [{ start: 1, end: 1 + label.length, marks: ["link"] }] } },
+        { id: 1, text: title, group: null, moveGroup: 0, editKind: "pageTitle" },
+      ],
+    };
+  }
+  it("keeps the remote link target and offers local labels only on compatible markup", () => {
+    const before = richPage("旧名称", "子页");
+    const wanted = { ...before, rows: richPage("新名称更长", "子页").rows };
+    for (const [target, allowLocal] of [["block://original", true], ["block://other", false]] as const) {
+      const remote = richPage("来源文字", "子页", target);
+      const conflict = mergeCraft(wanted, remote);
+      expect(conflict.proposal.rows[0]).toEqual(remote.rows[0]);
+      expect(conflict.draft.rows[0]).toEqual(wanted.rows[0]);
+      expect(conflict.draft.conflicts?.link).toMatchObject({allowLocal, remoteRich: remote.rows[0].rich});
+    }
+    const merged = mergeCraft(wanted, richPage("旧名称", "外部改子页"));
+    expect(merged.conflicted).toBe(false);
+    expect(merged.proposal.rows[0]).toEqual(wanted.rows[0]);
+    expect(merged.proposal.rows[1].text).toBe("外部改子页");
+  });
+  it("puts composed text on its acknowledged native ID after rows move and preserves other remote edits", () => {
+    const start = richPage("第一次", "子页");
+    const typed = {...start, rows: richPage("第二次输入", "子页").rows};
+    const remote = richPage("第一次", "远端子页");
+    const receipt = {...remote, base: [...remote.base!].reverse(),
+      rows: [...remote.rows].reverse().map((row, id) => ({...row, id}))};
+    const merged = mergeCraftComposition(start, typed, receipt);
+    expect(merged.base).toBe(receipt.base);
+    expect(merged.rows).toEqual([receipt.rows[0], {...typed.rows[0], id: 1}]);
+    expect(merged.conflicts).toEqual({});
+  });
+  it("checks page-title receipts by ID and preserves typing while a rich edit is saving", async () => {
+    vi.useFakeTimers();
+    const sync = await import("./PreviewEditSync");
+    const t = { ...target, provider: "craft" as const };
+    const base = richPage("旧", "子页");
+    const first = { ...base, rows: richPage("改", "新标题").rows };
+    let remote = base;
+    const writes: string[][] = [];
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      if (name === "load_craft_preview_blocks") return remote;
+      const rows = (args as Draft).rows;
+      writes.push(rows.map(r => r.text));
+      remote = richPage(rows[0].text.slice(1, rows[0].text.indexOf("]")), rows[1].text);
+      if (writes.length === 2) sync.queueEdit(t, { ...first, rows: richPage("改", "继续输入").rows });
+    });
+    sync.queueEdit(t, first);
+    sync.syncNow(t);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(writes.map(rows => rows[1])).toEqual(["子页", "新标题", "继续输入"]);
+    expect(remote.rows).toEqual(richPage("改", "继续输入").rows);
+    expect(sync.pendingDraft(t)).toBeUndefined();
+  });
   it("combines disjoint Chinese edits and identifies overlapping edits", () => {
     expect(mergeText("第一段结尾", "甲第一段结尾", "第一段结尾乙")).toBe(
       "甲第一段结尾乙",
@@ -483,3 +543,109 @@ it.each(["file", "replacement"])(
     expect(JSON.parse(localStorage.getItem(key)!).confirmed).toEqual(wanted);
   },
 );
+
+describe("Craft protected write receipts", () => {
+  const t = {...target, provider: "craft" as const};
+  function source(root = "文档", label = "旧", child = "子页", style = "h2", nested = "保留") : Draft {
+    const md = "**" + label + "**";
+    const base = [
+      {id: "page", type: "page", title: root, markdown: root, __axisPageTitle: true},
+      {id: "heading", type: "text", markdown: md, textStyle: style, decorations: {color: "purple"}},
+      {id: "child", type: "page", title: child, content: [{id: "nested", markdown: nested}]}
+    ];
+    return {identity: "page", layoutVersion: 2, version: JSON.stringify(base), base, rows: [
+      {id: 0, group: null, text: root, editKind: "pageTitle"},
+      {id: 1, group: null, text: md, editKind: "rich", rich: {runs: [{start: 2, end: 2 + label.length, marks: ["bold"]}]}},
+      {id: 2, group: null, text: child, editKind: "pageTitle"},
+    ]};
+  }
+  it.each([
+    ["returned", "heading"], ["lost", "child"], ["lost", "page"], ["native conflict", "page"]
+  ])("preserves the protected baseline and requires a decision after %s for %s", async (receipt, id) => {
+    vi.useFakeTimers();
+    let sync = await import("./PreviewEditSync");
+    const base = source();
+    const values = [id === "page" ? "新文档" : "文档", id === "heading" ? "新" : "旧", id === "child" ? "新子页" : "子页"] as const;
+    const wanted = {...base, rows: source(...values).rows};
+    let remote = base;
+    let writes = 0;
+    vi.mocked(invoke).mockImplementation(async name => {
+      if (name === "load_craft_preview_blocks") return remote;
+      writes++;
+      remote = source(...values, id === "heading" ? "h3" : "h2", id === "heading" ? "保留" : "子树变化");
+      if (receipt === "lost") throw Error("connection lost");
+      if (receipt === "native conflict") throw Error("冲突：写回后 Craft 原生结构变化，草稿已保留");
+    });
+    sync.queueEdit(t, wanted);
+    sync.syncNow(t);
+    await vi.advanceTimersByTimeAsync(100);
+    if (receipt !== "returned") {
+      vi.clearAllTimers();
+      vi.resetModules();
+      sync = await import("./PreviewEditSync");
+      sync.startPreviewSync();
+      await vi.advanceTimersByTimeAsync(1100);
+    }
+    expect(sync.getSyncSnapshot(t).phase).toBe("conflict");
+    expect(sync.pendingDraft(t)?.conflicts?.[id]).toMatchObject({protectedStructure: true, allowLocal: false});
+    sync.refreshPausedCraft(t);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sync.pendingDraft(t)?.conflicts?.[id]?.protectedStructure).toBe(true);
+    expect(writes).toBe(1);
+    const saved = sync.pendingDraft(t)!;
+    sync.queueEdit(t, {...saved, conflicts: {}, rows: remote.rows});
+    sync.syncNow(t);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sync.pendingDraft(t)).toBeUndefined();
+    expect(writes).toBe(1);
+  });
+  it("recognizes subsequent authorized sibling edits after confirming a root title", async () => {
+    vi.useFakeTimers();
+    const sync = await import("./PreviewEditSync");
+    const base = source();
+    const wanted = {...base, rows: source("新文档", "新", "新子页").rows};
+    let remote = base;
+    let writes = 0;
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      if (name === "load_craft_preview_blocks") return remote;
+      const rows = (args as Draft).rows;
+      remote = source(rows[0].text, rows[1].text.slice(2, -2), rows[2].text);
+      writes++;
+    });
+    sync.queueEdit(t, wanted);
+    sync.syncNow(t);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(writes).toBe(3);
+    expect(sync.getSyncSnapshot(t).phase).toBe("synced");
+  });
+  it("checks protected fields when resuming an already acknowledged receipt", async () => {
+    vi.useFakeTimers();
+    const sync = await import("./PreviewEditSync");
+    const base = source(), ack = source("新文档", "新", "新子页");
+    const wanted = {...base, rows: ack.rows};
+    const key = "hub.preview-outbox." + sync.editKey(t);
+    localStorage.setItem(key, JSON.stringify({target: t, revision: 1, draft: wanted, confirmedRevision: 1,
+      confirmed: ack, confirmedIntent: wanted, confirmedTextIds: ["page", "heading", "child"]}));
+    vi.mocked(invoke).mockResolvedValue(source("新文档", "新", "新子页", "h3", "已丢失"));
+    sync.startPreviewSync();
+    await vi.advanceTimersByTimeAsync(1000);
+    const conflicts = sync.pendingDraft(t)?.conflicts;
+    expect(Object.keys(conflicts ?? {}).sort()).toEqual(["child", "heading", "page"]);
+    expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "commit_craft_preview_blocks")).toBe(false);
+  });
+  it("checks an old root receipt against pre-write children even when its saved readback already lost content", async () => {
+    vi.useFakeTimers();
+    const sync = await import("./PreviewEditSync");
+    const before = source(), intended = source("新文档");
+    const wanted = {...before, rows: intended.rows};
+    const damaged = source("新文档", "旧", "子页", "h2", "已丢失");
+    localStorage.setItem("hub.preview-outbox." + sync.editKey(t), JSON.stringify({
+      target: t, revision: 1, draft: wanted, confirmedRevision: 1, confirmed: damaged,
+      confirmedIntent: wanted, confirmedTextIds: ["page"],
+    }));
+    vi.mocked(invoke).mockResolvedValue(damaged);
+    sync.startPreviewSync();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sync.pendingDraft(t)?.conflicts?.page).toMatchObject({protectedStructure: true, allowLocal: false});
+  });
+});

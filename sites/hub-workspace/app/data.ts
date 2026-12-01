@@ -1,6 +1,8 @@
 export type SourceId = 'craft' | 'obsidian' | 'ticktick' | 'notion' | 'feishu' | 'hub';
 export type ItemKind = 'note' | 'task' | 'reading' | 'journal';
+export type CraftDemoRun = { text: string; bold?: boolean; italic?: boolean; highlight?: boolean; target?: string };
 export type Section = {
+  runs?: CraftDemoRun[];
   assistantSourceIds?: string[];
   assistantOperationId?: string;
   type: 'p' | 'h2' | 'quote' | 'callout' | 'list' | 'checklist';

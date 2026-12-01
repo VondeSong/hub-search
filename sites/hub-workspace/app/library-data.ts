@@ -27,6 +27,13 @@ export const libraryNodes: LibraryNode[] = [
   { id: "c-pin", library: "craft", parent: "c-circuit", title: "孔位核对清单", kind: "page", description:"一条回路从起点走到终点。", tags:["连接器"], sections:[p("这是第三层子页面。页面层级代表它在原文中的位置，和文件夹层级分别保留。"),{type:"checklist",items:["核对连接器标识。","核对起点和终点孔位。","保留图纸页码及版本。"]}] },
   { id: "c-layout", library: "craft", parent: "c-guide", title: "布置与固定", kind: "page", description:"围绕固定点、相邻件和运动空间记录问题。", tags:["布置"], sections:[p("用照片或图纸位置描述待核对区域，再把观察条件、疑问与验证记录放在一起。"),h("记录的最小单位"),list("具体位置与适用工况。","关联图纸和版本。","下一步验证以及负责事项。") ] },
   { id: "c-checks", library: "craft", parent: "c-harness", title: "图纸检查记录", kind: "document", description:"用一个小样本核对 DXF 到线表的对应关系。", tags:["DXF","验证"], sections:[p("先选一张有完整说明的样图，逐行核对导出结果。"),h("本轮关注"),list("字段定义是否清楚。","端点和线号能否准确对应。","无法确认的项是否被保留下来。") ] },
+  { id: "c-wiring", library: "craft", parent: "c-harness", title: "1 线束", kind: "document", description: "规范、布置与物料参考。", sections: [
+    { type: "h2", text: "规范和通用技术", runs: [{ text: "规范和通用技术", highlight: true }] },
+    { type: "p", text: "布置干涉和错误：核对图纸版本与适用范围。", runs: [{ text: "布置干涉和错误", bold: true }, { text: "：核对" }, { text: "图纸版本", italic: true }, { text: "与适用范围。" }] },
+    h("物料与选型"),
+    { type: "p", text: "孔位核对清单", runs: [{ text: "孔位核对清单", target: "c-pin" }] }
+  ] },
+  { id: "c-wiring-layout", library: "craft", parent: "c-wiring", title: "项目布置资料", kind: "page", description: "线束布置与路径核对。", sections: [p("按布置位置核对线束路径和固定点。")] },
   { id: "c-projects", library: "craft", parent: "c-harness", title: "项目资料", kind: "folder", description:"按项目保存资料，不按标题合并文档。" },
   { id: "c-project-a", library: "craft", parent: "c-projects", title: "项目 A · 设计评审", kind: "document", description:"评审材料、问题与后续动作。", tags:["评审"], sections:[p("把同一次评审的材料、问题和处理记录放在一起。"),h("讨论前准备"),list("记录本轮范围。","补齐来源链接。","标明等待确认的问题。") ] },
   { id: "c-reference", library: "craft", parent: "craft-root", title: "设计参考", kind: "folder" },

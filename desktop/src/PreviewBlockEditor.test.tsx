@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import Editor from "./PreviewBlockEditor";
+import { editKey, pendingDraft } from "./PreviewEditSync";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const draft = {
@@ -16,7 +17,8 @@ const draft = {
   ],
 };
 const openOriginal = vi.fn();
-const render = async (provider: "craft" | "obsidian" = "craft", documentId = "document") => {
+const render = async (provider: "craft" | "obsidian" = "craft", documentId = "document",
+  entry?: {initialBlockId?: string; initialTextOffset?: number; previewTitle?: string}) => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -29,6 +31,7 @@ const render = async (provider: "craft" | "obsidian" = "craft", documentId = "do
         pageId="page"
         onOpenOriginal={openOriginal}
         onClose={() => {}}
+        {...entry}
       />,
     ),
   );
@@ -313,4 +316,168 @@ it.each([false, true])("drops on the pointed row even if WebView releases captur
     else Reflect.deleteProperty(document, "elementFromPoint");
     await view.close();
   }
+});
+it("edits individual formatted runs in place and persists the exact source wrappers and UTF-16 offsets", async () => {
+  vi.useFakeTimers();
+  const source = '# <highlight color="gradient-purple">**规范**和[供应商](block://ABC)</highlight>';
+  const runs = [
+    {text: "规范", marks: ["highlight", "bold"]}, {text: "和", marks: ["highlight"]},
+    {text: "供应商", marks: ["highlight", "link"]},
+  ].map(({text, marks}) => ({start: source.indexOf(text), end: source.indexOf(text) + text.length, marks, color: "gradient-purple"}));
+  const row = {id: 0, text: source, group: null, moveGroup: 0, editKind: "rich", rich: {level: 1, runs}};
+  const page = {id: 1, text: "子页", group: null, moveGroup: 0, editKind: "pageTitle"};
+  vi.mocked(invoke).mockResolvedValue({...draft, rows: [row, page],
+    base: [{id: "n0", markdown: source}, {id: "n1", type: "page", title: "子页"}]});
+  const view = await render("craft", "rich-runs");
+  const target = {provider: "craft" as const, libraryId: "space", documentId: "rich-runs", pageId: "page"};
+  const outboxKey = "hub.preview-outbox." + editKey(target);
+  const body = view.container.querySelector(".preview-edit-document")!;
+  const press = async (el: HTMLElement, key: string) => act(async () => {
+    el.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true}));
+  });
+  try {
+    expect(body.textContent).not.toMatch(/block:\/\/|highlight|\*\*/);
+    expect(body.querySelector("h1 strong")?.textContent).toBe("规范");
+    expect(body.querySelector(".preview-edit-link")?.textContent).toBe("供应商");
+    const bold = body.querySelector<HTMLElement>("strong [role=button]")!;
+    await act(async () => bold.click());
+    const textbox = body.querySelector<HTMLElement>("[role=textbox]")!;
+    expect(document.activeElement).toBe(textbox);
+    await act(async () => {
+      textbox.dispatchEvent(new CompositionEvent("compositionstart", {bubbles: true}));
+      textbox.textContent = "拼音";
+      textbox.dispatchEvent(new Event("input", {bubbles: true}));
+      await vi.advanceTimersByTimeAsync(1200);
+    });
+    expect(localStorage.getItem(outboxKey)).toBeNull();
+    await act(async () => {
+      textbox.textContent = "新规范📎";
+      textbox.dispatchEvent(new CompositionEvent("compositionend", {bubbles: true}));
+    });
+    await press(textbox, "Enter");
+    await act(async () => { await vi.advanceTimersByTimeAsync(30); });
+    expect(document.activeElement?.textContent).toBe("新规范📎");
+    const label = body.querySelector<HTMLElement>(".preview-edit-link [role=button]")!;
+    await act(async () => label.click());
+    const linkInput = body.querySelector<HTMLElement>("[role=textbox]")!;
+    await act(async () => { linkInput.textContent = "厂家"; linkInput.dispatchEvent(new Event("input", {bubbles: true})); });
+    await view.click("撤销");
+    expect(body.querySelector(".preview-edit-link")?.textContent).toBe("供应商");
+    await view.click("重做");
+    expect(body.querySelector(".preview-edit-link")?.textContent).toBe("厂家");
+    await act(async () => body.querySelector<HTMLElement>('[aria-label="编辑第 2 段子页标题"]')!.click());
+    const pageInput = body.querySelector<HTMLElement>("[role=textbox]")!;
+    await act(async () => { pageInput.textContent = "子页新名"; pageInput.dispatchEvent(new Event("input", {bubbles: true})); });
+    await press(pageInput, "Escape");
+    const [saved, title] = pendingDraft(target)!.rows;
+    expect(saved.text).toBe(source.replace("规范", "新规范📎").replace("供应商", "厂家"));
+    expect(saved.rich!.runs.map(run => saved.text.slice(run.start, run.end))).toEqual(["新规范📎", "和", "厂家"]);
+    expect(title.text).toBe("子页新名");
+    expect(body.querySelector(".preview-edit-page-icon")).toBeTruthy();
+  } finally { await view.close(); vi.clearAllTimers(); vi.useRealTimers(); }
+  expect(JSON.parse(localStorage.getItem(outboxKey)!).draft.rows[1].text).toBe("子页新名");
+});
+it("opens a requested native block at its visible offset without reapplying focus after a readback", async () => {
+  const source = "线束 [定义](block://A)";
+  const rich = {runs: [{start: 0, end: 3, marks: []}, {start: 4, end: 6, marks: ["link"]}]};
+  const fresh = {...draft, base: [{id: "native-1", markdown: source}], rows: [{id: 0, text: source, group: null, editKind: "rich", rich}]};
+  vi.mocked(invoke).mockResolvedValue(fresh);
+  const view = await render("craft", "entry", {initialBlockId: "native-1", initialTextOffset: 4});
+  try {
+    expect(document.activeElement?.textContent).toBe("定义");
+    expect(window.getSelection()?.anchorOffset).toBe(1);
+    const toolbar = view.container.querySelector<HTMLButtonElement>(".preview-edit-toolbar button")!;
+    toolbar.focus();
+    await act(async () => window.dispatchEvent(new CustomEvent("hub:preview-sync", {detail: {
+      key: JSON.stringify(["craft", "space", "entry", "page"]), draft: {...fresh, version: "2"}, message: "已同步"
+    }})));
+    expect(document.activeElement).toBe(toolbar);
+  } finally { await view.close(); }
+});
+
+it("protects a changed link destination during conflict resolution and restores remote visible offsets", async () => {
+  const local = "[本机](block://local)";
+  const remote = "[来源新标题](block://remote)";
+  const remoteRich = {runs: [{start: 1, end: 6, marks: ["link"]}]};
+  vi.mocked(invoke).mockResolvedValue({...draft, base: [{id: "link", markdown: remote}],
+    rows: [{id: 0, group: null, editKind: "rich", text: local, rich: {runs: [{start: 1, end: 3, marks: ["link"]}]}}],
+    conflicts: {link: {base: "[原名](block://local)", local, remote, localKind: "rich", remoteRich, allowLocal: false}}});
+  const view = await render("craft", "conflict-link");
+  try {
+    const body = view.container.querySelector(".preview-edit-document")!;
+    expect(body.textContent).not.toContain("block://");
+    expect(body.querySelector("input, [role=textbox], [aria-label*=本机修改]")).toBeNull();
+    await view.click("采用此段来源版本");
+    expect(body.querySelector(".preview-edit-link")?.textContent).toBe("来源新标题");
+    expect(body.querySelector("aside")).toBeNull();
+    await act(async () => body.querySelector<HTMLElement>(".preview-edit-link [role=button]")!.click());
+    expect(document.activeElement?.textContent).toBe("来源新标题");
+  } finally { await view.close(); }
+});
+it("distinguishes the current document title, a native heading style, and a child page", async () => {
+  const rows = [
+    {id: 0, group: null, text: "1 线束", editKind: "pageTitle"},
+    {id: 1, group: null, text: "规范", editKind: "rich", rich: {runs: [{start: 0, end: 2, marks: []}]}},
+    {id: 2, group: null, text: "供应商", editKind: "pageTitle", moveGroup: 0},
+  ];
+  vi.mocked(invoke).mockResolvedValue({...draft, rows, base: [
+    {id: draft.identity, title: "1 线束"}, {id: "s1", markdown: "规范", textStyle: "h2"}, {id: "s2", title: "供应商"},
+  ]});
+  const view = await render("craft", "document-title", {previewTitle: "1 线束"});
+  try {
+    const elements = view.container.querySelectorAll(".preview-edit-row");
+    expect(elements[0].querySelector("h1 [aria-label='编辑文档标题']")?.textContent).toBe("1 线束");
+    expect(elements[0].matches("[data-page-title][data-same-preview-title]")).toBe(true);
+    expect(elements[0].querySelector(".preview-edit-grip, .preview-edit-page-icon")).toBeNull();
+    expect(elements[1].querySelector("h2")?.textContent).toBe("规范");
+    expect(elements[2].querySelector(".preview-edit-page-icon")).toBeTruthy();
+  } finally { await view.close(); }
+});
+
+it("keeps the IME selection and rebases its final text on a receipt for the same native block", async () => {
+  vi.useFakeTimers();
+  const {syncNow, getSyncSnapshot} = await import("./PreviewEditSync");
+  const target = {provider: "craft" as const, libraryId: "space", documentId: "ime-receipt", pageId: "page"};
+  const native = (text: string) => ({identity:"page", version:text, indexFlushed:true,
+    base:[{id:"native", markdown:text, textStyle:"h2"}],
+    rows:[{id:0, text, group:null, editKind:"rich", rich:{runs:[{start:0, end:text.length, marks:[]}]}}]});
+  let remote = native("原件");
+  let acknowledge!: () => void;
+  const firstResponse = new Promise<void>(resolve => {acknowledge = resolve;});
+  const writes: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "commit_craft_preview_blocks") {
+      const text = (args as {rows:{text:string}[]}).rows[0].text;
+      writes.push(text);
+      if (writes.length === 1) await firstResponse;
+      remote = native(text);
+    }
+    return remote;
+  });
+  const view = await render("craft", target.documentId, {initialBlockId: "native"});
+  try {
+    const input = view.container.querySelector<HTMLElement>("[role=textbox]")!;
+    await act(async () => {
+      input.textContent = "第一次";
+      input.dispatchEvent(new Event("input", {bubbles:true}));
+      syncNow(target);
+      await vi.advanceTimersByTimeAsync(100);
+      input.dispatchEvent(new CompositionEvent("compositionstart", {bubbles:true}));
+      input.textContent = "第二次";
+      window.getSelection()?.collapse(input.firstChild!, 2);
+      input.dispatchEvent(new Event("input", {bubbles:true}));
+      acknowledge();
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(getSyncSnapshot(target).phase).toBe("synced");
+    expect(document.activeElement).toBe(input);
+    expect(input.textContent).toBe("第二次");
+    expect(window.getSelection()?.anchorOffset).toBe(2);
+    await act(async () => {
+      input.dispatchEvent(new CompositionEvent("compositionend", {bubbles:true}));
+      await vi.advanceTimersByTimeAsync(10000);
+    });
+    expect(writes).toEqual(["第一次", "第二次"]);
+    expect(getSyncSnapshot(target).phase).toBe("synced");
+  } finally { await view.close(); vi.clearAllTimers(); vi.useRealTimers(); }
 });

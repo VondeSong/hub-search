@@ -1,4 +1,5 @@
 pub(crate) mod craft;
+mod craft_rich;
 use crate::{
     database_path, obsidian_edit as files, open_database, sync_obsidian_changed_paths_database,
 };
@@ -16,6 +17,10 @@ pub(crate) struct Block {
     group: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     move_group: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edit_kind: Option<craft_rich::EditKind>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    rich: Option<craft_rich::Rich>,
 }
 
 // Only standalone, single-line literal paragraphs are writable. Preserve every
@@ -92,6 +97,8 @@ fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
                 text: gap.into(),
                 group: None,
                 move_group: None,
+                edit_kind: None,
+                rich: None,
             });
             group += 1;
         }
@@ -100,6 +107,8 @@ fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
             text: body[span.clone()].into(),
             group: Some(group),
             move_group: None,
+            edit_kind: None,
+            rich: None,
         });
         end = span.end;
     }
@@ -109,6 +118,8 @@ fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
             text: body[end..].into(),
             group: None,
             move_group: None,
+            edit_kind: None,
+            rich: None,
         });
     }
     rows

@@ -6,6 +6,10 @@
 
 Obsidian 日志的同步注释留在原文件。段落按可安全修改的文本范围写回，原有草稿继续使用建立时的段落布局。Craft 标题、高亮、子页和块链接显示为文档内容。同级可移动块按来源 ID 排序，保留子页身份和格式。可编辑文字与可移动位置分别由原生端核验。
 
+在 Craft 阅读页，点文档名称可改名，点章节标题或正文可直接进入该块输入。遇到同名块时按来源顺序核对，节选无法准确定位时打开完整编辑页供选择。划选文字继续用于摘录，阅读链接继续用于导航。也可用铅笔进入编辑，在原位点子页标题、高亮文字或链接名称改字。原件保留标题级别、高亮颜色、链接目标和子页身份。分隔线继续支持同级拖动。
+
+同步以原生块 ID 定位，每次写入后重新读取来源。不同块的改动独立处理；同一富文本块两端同时改字时显示两版，保留本机草稿。若来源已改变链接目标或格式结构，只能采用来源或复制本机文字重新编辑。
+
 验收时分别检查首次打开、阅读轮询中打开和已有缓存时打开，确认点击前后正文可见、同一次读取可复用。对真实日志和含子页的 Craft 目录核对可见文本、拖柄和原件身份；用定向测试验证写回、撤销和不允许跨越的结构边界。
 
 以下方案基于对 `AGENTS.md`、桌面端现有实现（[PreviewEditableBody.tsx](../src/PreviewEditableBody.tsx)、[PreviewEditSync.ts](../src/PreviewEditSync.ts)、[PreviewBlockEditor.tsx](../src/PreviewBlockEditor.tsx)、[PreviewCraftMerge.ts](../src/PreviewCraftMerge.ts)、[PreviewPane.tsx](../src/PreviewPane.tsx)、[usePreviewController.ts](../src/usePreviewController.ts)、[App.tsx](../src/App.tsx)、[LibraryBrowse.tsx](../src/LibraryBrowse.tsx)、[LibraryDualPaperView.tsx](../src/LibraryDualPaperView.tsx)、[main.tsx](../src/main.tsx)）、Rust 后端写回与索引链路（[preview_block_edit.rs](../src-tauri/src/preview_block_edit.rs)、[craft.rs](../src-tauri/src/preview_block_edit/craft.rs)、[obsidian_edit.rs](../src-tauri/src/obsidian_edit.rs)、[lib.rs](../src-tauri/src/lib.rs)）及既有原型与设计（[PreviewBlockDemo.tsx](file:///D:/03_Resources/Software/Apps/Craft/search/sites/hub-workspace/app/PreviewBlockDemo.tsx)、[ASSISTANT_SITE_ALIGNMENT_20261111.md](../docs/ASSISTANT_SITE_ALIGNMENT_20261111.md)）的源码核查整理，供 Astra 实施、Sol Max 独立验收。
@@ -96,7 +100,7 @@ export type PreviewSyncSnapshot = {
   - 若当前文档存在未完成同步的草稿（`phase` 为 `dirty / saved_local / syncing / offline / retry_scheduled / conflict / blocked`），阅读态标题行紧邻编辑按钮显示紧凑状态胶囊（如「待同步」「同步中」「离线已保存」「同步冲突 · 去处理」），点击该胶囊直接进入编辑态并定位到首个冲突或状态栏。
 - **不可编辑与部分可编辑的诚实提示**：
   - 严格遵守各来源真实能力（见第三节矩阵），不支持的来源（飞书、滴答清单、Hub 内置阅读/闪卡、PDF/OCR/附件、任务预览）**不显示编辑按钮**，避免虚假入口。
-  - 进入编辑态后，若文档包含只读块（标题、列表、代码块、双链、高亮、注释、带样式/缩进/子块的 Craft 块等），在编辑器顶部或首次只读块处以低干扰说明提示：“仅支持编辑独立纯文本段落，其他排版块保持原样只读”，并在每个只读块左侧标注轻量 `只读` 徽标与悬停说明，严禁让用户误以为只读块可点选编辑。
+  - 编辑器按原生返回的能力显示可编辑文字及拖柄。Craft 章节标题、子页标题和已识别的富文本支持原位改字；复杂块继续按阅读样式呈现。混排文档保留视觉层级，不为每个结构块重复添加“只读”前缀。
   - 若整篇文档加载后 `rows.every(r => r.group === null)`（无可编辑纯文本段），明确展示：“此文档当前无可直接编辑的纯文本段落，可在原应用中完整编辑”，并提供「在 Obsidian / Craft 中打开」与「返回阅读」按钮。
 - **源码落点**：[PreviewPane.tsx](../src/PreviewPane.tsx#L246)、[PreviewEditableBody.tsx](../src/PreviewEditableBody.tsx#L32)、[PreviewBlockEditor.css](../src/PreviewBlockEditor.css)（将基础按钮/工具栏样式从 `LibraryBrowse.css` 下沉到 `PreviewBlockEditor.css`，使搜索/收藏/资料库样式完全统一）。
 
@@ -253,7 +257,7 @@ export type PreviewSyncSnapshot = {
 | 来源 / 内容类型 | 桌面预览可否编辑 | 真实能力边界与交互策略 |
 | --- | --- | --- |
 | **Obsidian 本地 Markdown 笔记**（Windows 桌面） | **支持（受控块级）** | 仅限启用库内、非排除路径、非符号链接/目录联接、单硬链接、UTF-8、≤48 KB、完整 frontmatter 的 `.md`；仅独立单行纯文本段落（不含 Markdown 控制符、`==`、`%%` 注释）可编辑与同组重排；通过 Windows 文件独占锁写回 + SQLite `preview_note_edits` 写前备份 + 增量索引刷新 |
-| **Craft 页面 / 子页面**（桌面） | **支持（受控块级）** | 仅限已连接启用库的根页面与 `craft_subpage`；仅同父级下 `type="text"`、正文样式、无装饰/缩进/子块的单行纯文本块可编辑与同组重排；无远端原子锁，按单步 `blocks update` / `blocks move` + 全页 `blocks get` 回读核验 + 三方字符/块合并 |
+| **Craft 页面 / 子页面**（桌面） | **支持受控块编辑** | 纯文本、章节标题、受支持的行内样式、链接名称及子页标题按块 ID 改字。同级排序独立核验。Craft 缺少远端原子锁，每次更新或移动后均回读核验。 |
 | **飞书（`feishu`）** | **只读** | 当前仅提供 MCP 只读检索与读取，无写回接口 → 不展示编辑按钮，保留「在飞书中打开」 |
 | **滴答清单（`dida365`）及任务预览** | **不走正文块编辑** | 任务状态与字段由任务管理模块独立处理（`taskPreview` 门控），不混入正文块编辑 |
 | **Hub 内置（阅读 / 闪卡 / 日志）** | **不走正文块编辑** | 各有独立编辑界面（`provider === "hub"`），预览中保持跳转对应模块编辑 |

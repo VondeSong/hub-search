@@ -37,3 +37,15 @@
 @media (hover: none) {
   .pb-grip, .pb-options { opacity: 1; }
 }
+
+.pb-document .pb-craft-block { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pb-craft-text { cursor: text; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pb-craft-text:empty::before { content: "\\200b"; }
+.pb-craft-text:focus { outline: none; }
+.pb-craft-text:focus-visible { outline: 1px solid var(--line); outline-offset: 3px; }
+.pb-craft-block mark { background: #e7dbfa; color: inherit; }
+.pb-craft-link { color: var(--accent, #365fa1); text-decoration: underline; }
+.pb-craft-link button,.pb-child-page button { color: inherit; border: 0; background: transparent; cursor: pointer; }
+.pb-child-page { display: flex; gap: 10px; align-items: center; padding: 12px; border-bottom: 1px solid var(--line); }
+.pb-child-page span:not(.pb-craft-text) { flex: 1; }
+.pb-child-page small { display: block; color: var(--subtle); }

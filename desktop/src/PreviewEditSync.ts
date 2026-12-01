@@ -1,4 +1,4 @@
-import { mergeCraft, type Conflict } from "./PreviewCraftMerge";
+import { canEditCraftRow, craftConflict, craftSourceText, isCraftRootTitle, legacyRootChildrenMatch, mergeCraft, protectedCraftFieldsMatch, type Conflict } from "./PreviewCraftMerge";
 import { invoke } from "@tauri-apps/api/core";
 import {
   flushUserProfileStorage,
@@ -8,14 +8,21 @@ import {
 } from "./UserProfileStorage";
 
 export { movementGroup } from "./PreviewCraftMerge";
-export type Row = { id: number; text: string; group: number | null; moveGroup?: number };
+export type Row = {
+  id: number;
+  text: string;
+  group: number | null;
+  moveGroup?: number;
+  editKind?: "rich" | "pageTitle";
+  rich?: { level?: number; runs: { start: number; end: number; marks: string[]; color?: string }[] };
+};
 type IndexReceipt = { version?: string; cacheUpdated?: boolean; indexFlushed?: boolean; indexWarning?: string };
 export type Draft = IndexReceipt & {
   identity: string;
   version: string;
   layoutVersion?: number;
   rows: Row[];
-  base?: { id: string; markdown?: string }[];
+  base?: { id: string; markdown?: string; title?: string; textStyle?: string; __axisPageTitle?: boolean }[];
   originalRows?: Row[];
   conflicts?: Record<string, Conflict>;
   desiredOrder?: string[];
@@ -42,11 +49,13 @@ type Job = {
     step?: Draft;
     observedTextIds?: string[];
     returned?: boolean;
+    nativeStructureConflict?: boolean;
   };
   confirmed?: Draft;
   confirmedWithoutWrite?: boolean;
   confirmedConflicts?: Record<string, Conflict>;
   confirmedTextIds?: string[];
+  confirmedProtected?: boolean;
   confirmedRevision?: number;
   confirmedIntent?: Draft;
 };
@@ -64,11 +73,13 @@ export const readSource = (
     t.provider === "craft"
       ? "load_craft_preview_blocks"
       : "load_preview_blocks",
-    { ...t, refreshCache, knownVersion, ...(t.provider === "obsidian" && {layoutVersion: layoutVersion ?? noteLayoutVersion(t)}) },
+    { ...t, refreshCache, knownVersion, ...(t.provider === "obsidian"
+      ? { layoutVersion: layoutVersion ?? draftLayoutVersion(t) }
+      : { includePageTitle: (layoutVersion ?? draftLayoutVersion(t)) >= 2 }) },
   ).then((d) =>
     t.provider === "obsidian" ? { ...d, originalRows: d.rows } : d,
   );
-function noteLayoutVersion(target: Target) {
+function draftLayoutVersion(target: Target) {
   const saved = pendingDraft(target);
   if (saved) return saved.layoutVersion ?? 1;
   return userProfileStorage.getItem("hub.preview-edit." + editKey(target)) ? 1 : 2;
@@ -286,7 +297,7 @@ function sameCraftOrder(a: Draft, b: Draft) {
 }
 function craftTextStep(step: Draft) {
   return step.rows.find(
-    (r) => r.group !== null && step.base![r.id].markdown !== r.text,
+    r => canEditCraftRow(r) && craftSourceText(step.base![r.id], r.editKind) !== r.text,
   );
 }
 function verifyCraftStep(step: Draft, fresh: Draft) {
@@ -413,14 +424,25 @@ export function applyNoteRecovery(t: Target, review: Awaited<ReturnType<typeof r
   changed(editKey(t), "待同步", review.merged);
 }
 // Compare acknowledged writes by native block ID, including receipts recovered after restart.
-async function pauseChangedCraftWrites(key: string, slot: Slot, step: Draft, remote: Draft, ids: Iterable<string>, original: Draft) {
+async function pauseChangedCraftWrites(key: string, slot: Slot, step: Draft, remote: Draft, ids: Iterable<string>, original: Draft, currentWrite?: Row, confirmed = false) {
   if (step.identity !== remote.identity) throw Error("冲突：来源身份已变化");
   const latest = slot.job.draft;
   let draft: Draft | undefined;
-  for (const id of ids) {
+  const receipts = new Set(ids);
+  for (const id of receipts) {
     const written = step.rows.find(row => step.base![row.id].id === id);
-    const observed = remote.base!.find(block => block.id === id);
-    if (!written || observed?.markdown === written.text) continue;
+    const observed = remote.rows.find(row => remote.base![row.id].id === id);
+    if (!written) continue;
+    // A root-title step protects sibling subtrees during that specific write.
+    // Later edits to those siblings have their own receipts.
+    const checkingCurrent = currentWrite?.id === written.id;
+    const intent = original.rows.find(row => original.base![row.id].id === id);
+    const structureChanged = observed && (checkingCurrent && slot.job.inFlight?.nativeStructureConflict ||
+      !protectedCraftFieldsMatch(step, written, remote, observed, checkingCurrent || confirmed) ||
+      (confirmed && !slot.job.confirmedProtected && isCraftRootTitle(written, step) &&
+        !legacyRootChildrenMatch(original, remote, receipts)) ||
+      (intent?.editKind && !protectedCraftFieldsMatch(original, intent, remote, observed)));
+    if (observed?.text === written.text && !structureChanged) continue;
     draft ??= mergeCraft(latest, remote).draft;
     if (!observed) {
       draft.structureConflict ??= "已写入段落已移出此页。本机保留的文字：" + written.text;
@@ -429,8 +451,14 @@ async function pauseChangedCraftWrites(key: string, slot: Slot, step: Draft, rem
     const wanted = latest.rows.find(row => latest.base![row.id].id === id);
     const row = draft.rows.find(row => draft!.base![row.id].id === id);
     if (!wanted || !row) throw Error("冲突：来源段落已变化");
+    const base = original.base!.find(b => b.id === id);
+    draft.conflicts![id] = craftConflict(craftSourceText(base, written.editKind) ?? "", wanted, observed);
+    if (structureChanged) {
+      draft.conflicts![id].protectedStructure = true;
+      draft.conflicts![id].allowLocal = false;
+    }
     row.text = wanted.text;
-    draft.conflicts![id] = {base: original.base!.find(b => b.id === id)?.markdown ?? "", local: wanted.text, remote: observed.markdown ?? ""};
+    row.rich = wanted.rich;
   }
   if (!draft) return false;
   slot.job = {target:slot.job.target, revision:slot.job.revision, draft, pausedMessage:"冲突 · 请核对来源"};
@@ -477,8 +505,13 @@ async function deliver(key: string, s: Slot) {
           if (step) {
             const ids = new Set(observedTextIds);
             const edited = craftTextStep(step);
-            if (returned && edited) ids.add(step.base![edited.id].id);
-            if (await pauseChangedCraftWrites(key, s, step, remote, ids, batch.draft)) return;
+            if (edited) {
+              const id = step.base![edited.id].id;
+              const observed = remote.rows.find(r => remote!.base![r.id].id === id);
+              if (returned || s.job.inFlight?.nativeStructureConflict || (edited.editKind && observed &&
+                (observed.text === edited.text || !protectedCraftFieldsMatch(step, edited, remote, observed, true)))) ids.add(id);
+            }
+            if (await pauseChangedCraftWrites(key, s, step, remote, ids, batch.draft, edited)) return;
             if (returned) verifyCraftStep(step, remote);
           }
           // A text receipt covers only the native block changed by this step.
@@ -486,7 +519,7 @@ async function deliver(key: string, s: Slot) {
             const edited = craftTextStep(step);
             if (edited && remote.identity === step.identity) {
               const id = step.base![edited.id].id;
-              if (remote.base!.some(b => b.id === id && b.markdown === edited.text))
+              if (remote.rows.some(r => remote!.base![r.id].id === id && r.text === edited.text))
                 observedTextIds.add(id);
             }
           }
@@ -602,6 +635,7 @@ async function deliver(key: string, s: Slot) {
         inFlight: undefined,
         confirmedConflicts: conflictDraft?.conflicts,
         confirmedTextIds: t.provider === "craft" ? [...observedTextIds] : undefined,
+        confirmedProtected: t.provider === "craft" || undefined,
         confirmedRevision: batch.revision,
         confirmedIntent: batch.draft,
       };
@@ -623,9 +657,15 @@ async function deliver(key: string, s: Slot) {
           ? "冲突：提交返回成功，回读文件身份已变化"
           : "冲突：提交返回成功，回读正文已有后续修改",
       );
-    if (t.provider === "craft" && sent.confirmed && await pauseChangedCraftWrites(
-      key, s, ack, fresh, sent.confirmedTextIds ?? [], sent.confirmedIntent ?? sent.draft
-    )) return;
+    if (t.provider === "craft") {
+      const intent = s.job.confirmedIntent ?? sent.draft;
+      const receipts = s.job.confirmedTextIds ?? intent.rows.filter(row => {
+        const block = intent.base?.[row.id];
+        return block && row.editKind && craftSourceText(block, row.editKind) !== row.text &&
+          !s.job.confirmedConflicts?.[block.id];
+      }).map(row => intent.base![row.id].id);
+      if (await pauseChangedCraftWrites(key, s, ack, fresh, receipts, intent, undefined, true)) return;
+    }
     if (t.provider === "craft" && !newer && !verified) {
       const check = mergeCraft(ack, fresh);
       if (
@@ -649,13 +689,15 @@ async function deliver(key: string, s: Slot) {
           ack.rows.map(r => [ack.base![r.id].id, r.text]),
         );
         const written = new Set(s.job.confirmedTextIds);
-        const acknowledgedBase = local.base!.map((b) =>
-          prior.has(b.id) && observedText.has(b.id) &&
-          (written.has(b.id) || observedText.get(b.id) === prior.get(b.id)) &&
-          !s.job.confirmedConflicts?.[b.id]
-            ? { ...b, markdown: prior.get(b.id) }
-            : b,
-        );
+        const titleIds = new Set(previousIntent.rows.filter(r => r.editKind === "pageTitle").map(r => previousIntent.base![r.id].id));
+        const acknowledgedBase = local.base!.map(b => {
+          if (!prior.has(b.id) || !observedText.has(b.id) || s.job.confirmedConflicts?.[b.id] ||
+            (!written.has(b.id) && observedText.get(b.id) !== prior.get(b.id))) return b;
+          const text = prior.get(b.id);
+          if (!titleIds.has(b.id)) return {...b, markdown: text};
+          return {...b, ...(typeof b.title === "string" && {title: text}),
+            ...(typeof b.markdown === "string" && {markdown: text})};
+        });
         const latest = { ...local, base: acknowledgedBase };
         const aligned = sameCraftOrder(previousIntent, ack)
           ? alignOrder(
@@ -725,11 +767,17 @@ async function deliver(key: string, s: Slot) {
         message,
       );
     const conflict = /冲突|身份已变化|原件内容已变化/.test(message);
+    const nativeStructureConflict = t.provider === "craft" && !!s.job.inFlight?.step && message.includes("写回后 Craft 原生结构变化");
+    if (nativeStructureConflict) {
+      s.job = {...s.job, inFlight: {...s.job.inFlight!, nativeStructureConflict: true}};
+      s.dirty = true;
+      persist(key, s);
+    }
     const rejectedRevision = s.job.inFlight?.revision ?? sent.revision;
     const craftRecheck =
       t.provider === "craft" &&
       s.job.inFlight?.step &&
-      /来源段落已变化|来源顺序或同父锚点已变化|移动结果与预期不同/.test(
+      /写回后 Craft 原生结构变化|来源段落已变化|来源顺序或同父锚点已变化|移动结果与预期不同/.test(
         message,
       ) &&
       !message.includes("提交后");
@@ -766,6 +814,10 @@ export function startPreviewSync() {
     try {
       const job: Job = JSON.parse(userProfileStorage.getItem(k)!);
       if (k !== prefix + editKey(job.target)) continue;
+      if (job.target.provider === "craft" && job.inFlight?.step && job.pausedMessage?.includes("写回后 Craft 原生结构变化")) {
+        job.inFlight.nativeStructureConflict = true;
+        job.pausedMessage = undefined;
+      }
       const s: Slot = {
         job,
         busy: false,

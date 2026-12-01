@@ -1,5 +1,6 @@
+import { craftReadingStyle, craftRowStyle } from "./PreviewCraftTextStyle";
 import { Pencil } from "lucide-react";
-import { lazy, Suspense, useState, useEffect, useRef, type ReactNode } from "react";
+import { lazy, Suspense, useState, useEffect, useRef, useImperativeHandle, type MouseEvent, type ReactNode, type Ref } from "react";
 import { editKey, readSource, pendingDraft, getSyncSnapshot, subscribePreviewSync, reportIndexRefresh, observeVersion, observedVersion, type Draft, type Target } from "./PreviewEditSync";
 import { userProfileStorage } from "./UserProfileStorage";
 import type { SearchResult } from "./SearchTypes";
@@ -35,12 +36,18 @@ export function PreviewEditableBody({
   target,
   onOpenOriginal,
   renderHeader,
+  titleEditor,
+  previewTitle,
+  onSourceTitle,
   children,
 }: {
   result: SearchResult;
   target: Target;
   onOpenOriginal: (result: SearchResult) => void;
   renderHeader?: (editAction?: ReactNode) => ReactNode;
+  titleEditor?: Ref<() => void>;
+  previewTitle?: string;
+  onSourceTitle?: (pageId: string, text: string) => void;
   children: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
@@ -49,9 +56,18 @@ export function PreviewEditableBody({
   const recent = useRef<{draft: Draft; at: number; observed?: string} | null>(null);
   const reading = useRef<Promise<Draft> | null>(null);
   const [initialRead, setInitialRead] = useState<Promise<Draft> | null>(null);
+  const [initialBlock, setInitialBlock] = useState<{ id: string; offset?: number }>();
+  const clickRevision = useRef(0);
   const { provider, libraryId, documentId, pageId } = target;
   const [snapshot, setSnapshot] = useState(() => getSyncSnapshot(target));
-  useEffect(() => subscribePreviewSync({provider, libraryId, documentId, pageId}, setSnapshot), [provider, libraryId, documentId, pageId]);
+  function showSourceTitle(draft: Draft) {
+    const row = draft.rows.find(r => r.editKind === "pageTitle" && draft.base?.[r.id]?.id === pageId);
+    if (row) onSourceTitle?.(pageId, row.text);
+  }
+  useEffect(() => subscribePreviewSync({provider, libraryId, documentId, pageId}, (next, draft) => {
+    setSnapshot(next);
+    if (draft && (next.phase === "synced" || next.phase === "synced_index_warn")) showSourceTitle(draft);
+  }), [provider, libraryId, documentId, pageId, onSourceTitle]);
   useEffect(() => {
     if (editing) return;
     const target = { provider, libraryId, documentId, pageId };
@@ -62,6 +78,10 @@ export function PreviewEditableBody({
     async function poll() {
       clearTimeout(timer);
       if (busy) return;
+      if (reading.current) {
+        timer = setTimeout(poll, 1000);
+        return;
+      }
       busy = true;
       try {
         if (!document.hidden && !pendingDraft(target)) {
@@ -71,6 +91,7 @@ export function PreviewEditableBody({
           const fresh = await request;
           if (live && !pendingDraft(target) && before === observedVersion(target)) {
             recent.current = {draft: fresh, at: Date.now(), observed: fresh.version};
+            showSourceTitle(fresh);
             const cacheRecovered = !!getSyncSnapshot(target).indexWarning && fresh.cacheUpdated && !fresh.indexWarning;
             reportIndexRefresh(target, fresh);
             const versionChanged = observeVersion(target, fresh.version);
@@ -102,15 +123,25 @@ export function PreviewEditableBody({
       window.removeEventListener("focus", poll);
       document.removeEventListener("visibilitychange", poll);
     };
-  }, [provider, editing, libraryId, documentId, pageId]);
-  function openEditor(fromStatus = false) {
+  }, [provider, editing, libraryId, documentId, pageId, onSourceTitle]);
+  function readForEditing() {
+    if (reading.current) return reading.current;
+    const request = readSource(target);
+    reading.current = request;
+    const clear = () => { if (reading.current === request) reading.current = null; };
+    void request.then(clear, clear);
+    return request;
+  }
+  function openEditor(fromStatus = false, block?: { id: string; offset?: number }, loaded?: Draft | Promise<Draft>) {
+    clickRevision.current++;
+    setInitialBlock(block);
     openedFromStatus.current = fromStatus;
     const cached = recent.current;
     if (!pendingDraft(target) && !userProfileStorage.getItem("hub.preview-edit." + editKey(target))) {
       const observed = observedVersion(target);
       const reusable = cached && Date.now() - cached.at < 10000 &&
         (cached.draft.version === observed || cached.observed === observed);
-      const request = reusable ? Promise.resolve(cached.draft) : reading.current ?? readSource(target);
+      const request = loaded ? Promise.resolve(loaded) : reusable ? Promise.resolve(cached.draft) : readForEditing();
       if (!reusable) void request.then(draft => {
         if (observedVersion(target) === observed && !pendingDraft(target))
           recent.current = {draft, at: Date.now(), observed};
@@ -121,6 +152,68 @@ export function PreviewEditableBody({
     } else setInitialRead(null);
     setEditing(true);
   }
+  useImperativeHandle(titleEditor, () => () => openEditor(false, { id: pageId }));
+  async function editReadingBlock(event: MouseEvent<HTMLDivElement>) {
+    const revision = ++clickRevision.current;
+    const node = event.target;
+    if (!(node instanceof Element) || event.defaultPrevented || event.button !== 0 ||
+        event.ctrlKey || event.shiftKey || event.altKey || event.metaKey ||
+        node.closest("a,button,summary,details,table,pre,[contenteditable=true],.preview-outline")) return;
+    const selector = "h1,h2,h3,h4,h5,h6,p";
+    const paragraph = node.closest(selector);
+    const body = paragraph?.closest(".preview-document-craft");
+    if (!paragraph || !body || paragraph.parentElement !== body) return;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed) return;
+    const text = paragraph.textContent?.trim();
+    if (!text) return;
+    let offset: number | undefined;
+    if (selection?.focusNode && paragraph.contains(selection.focusNode)) {
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      range.setEnd(selection.focusNode, selection.focusOffset);
+      offset = range.toString().length;
+    }
+    const cached = recent.current;
+    const freshCache = cached && Date.now() - cached.at < 10000 && cached.observed === observedVersion(target);
+    void loadEditor().catch(() => {});
+    const request = pendingDraft(target) ?? (freshCache ? cached.draft : readForEditing());
+    let source: Draft;
+    try { source = await request; } catch {
+      if (revision === clickRevision.current && paragraph.isConnected) openEditor(false, undefined, request);
+      return;
+    }
+    if (revision !== clickRevision.current || !paragraph.isConnected || paragraph.textContent?.trim() !== text ||
+        window.getSelection()?.isCollapsed === false) return;
+    const visibleText = (row: Draft["rows"][number]) => (row.rich
+      ? row.rich.runs.map(run => row.text.slice(run.start, run.end)).join("") : row.text).trim();
+    const editable = source.rows.filter(row => row.group !== null || row.editKind);
+    const matching = editable.filter(row => visibleText(row) === text);
+    if (!matching.length) return;
+    const clickedStyle = craftReadingStyle(paragraph);
+    if (matching.filter(row => craftRowStyle(row, source) === clickedStyle).length !== 1) {
+      openEditor(false, undefined, source);
+      return;
+    }
+    let match = matching[0];
+    const htmlRows = Array.from(body.children).filter(el => el.matches(selector));
+    if (matching.length > 1 || htmlRows.filter(el => el.textContent?.trim() === text).length > 1) {
+      // A section preview may render only part of a page. Use occurrence order
+      // only when its entire editable projection matches the same native page.
+      const labels = new Set(editable.map(visibleText));
+      const shown = htmlRows.filter(el => labels.has(el.textContent?.trim() ?? ""));
+      const native = editable.filter(row => row.editKind !== "pageTitle" ||
+        shown.some(el => el.textContent?.trim() === visibleText(row)));
+      if (shown.length !== native.length || shown.some((el, i) => el.textContent?.trim() !== visibleText(native[i])) ||
+          shown.some((el, i) => el.textContent?.trim() === text && craftReadingStyle(el) !== craftRowStyle(native[i], source))) {
+        openEditor(false, undefined, source);
+        return;
+      }
+      match = native[shown.indexOf(paragraph)];
+    }
+    const id = source.base?.[match.id]?.id;
+    if (id && !source.conflicts?.[id]) openEditor(false, { id, offset }, source);
+  }
   const labels = { idle:"", dirty:"正在保存草稿", saved_local:"待同步", syncing:"同步中", synced:"已同步", synced_index_warn:"索引待刷新", offline:"离线已保存", retry_scheduled:"等待重试", conflict:"同步冲突 · 去处理", blocked:"同步暂停" };
   if (!editing)
     return (
@@ -128,7 +221,7 @@ export function PreviewEditableBody({
         {renderHeader ? renderHeader(<>{(snapshot.hasDraft || snapshot.indexWarning) && <button className="preview-edit-status" title={snapshot.message} onClick={() => openEditor(true)}>{labels[snapshot.phase]}</button>}<button ref={editButton} type="button" className="library-paper-edit" title="编辑正文块" aria-label="编辑正文块" onClick={() => openEditor()}>
           <Pencil size={16} aria-hidden="true" />
         </button></>) : <button onClick={() => openEditor()}>编辑正文块</button>}
-        {children}
+        {provider === "craft" ? <div style={{display:"contents"}} onClick={editReadingBlock}>{children}</div> : children}
       </>
     );
   return (
@@ -138,6 +231,9 @@ export function PreviewEditableBody({
         <Editor
           {...target}
           initialRead={initialRead}
+          initialBlockId={initialBlock?.id}
+          initialTextOffset={initialBlock?.offset}
+          previewTitle={previewTitle}
           readingBody={children}
           focusStatus={openedFromStatus.current}
           onOpenOriginal={() =>

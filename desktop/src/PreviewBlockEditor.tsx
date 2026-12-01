@@ -8,6 +8,8 @@ import remarkGfm from "remark-gfm";
 import { FileText, GripVertical, MoreHorizontal, Redo2, Undo2 } from "lucide-react";
 import { remarkBlockAnchors, renderablePreviewMarkdown } from "./PreviewRenderer";
 import { PreviewMarkdownMedia } from "./PreviewMarkdown";
+import { CraftFormattedVersion, PreviewCraftRichText } from "./PreviewCraftRichText";
+import { isCraftRootTitle, mergeCraftComposition } from "./PreviewCraftMerge";
 import "./PreviewBlockEditor.css";
 import { userProfileStorage } from "./UserProfileStorage";
 import {
@@ -156,6 +158,9 @@ export default function PreviewBlockEditor({
   onOpenOriginal,
   focusStatus = false,
   initialRead,
+  initialBlockId,
+  initialTextOffset,
+  previewTitle,
   readingBody,
   onClose,
 }: {
@@ -165,6 +170,9 @@ export default function PreviewBlockEditor({
   provider: "craft" | "obsidian";
   focusStatus?: boolean;
   initialRead?: Promise<Draft> | null;
+  initialBlockId?: string;
+  initialTextOffset?: number;
+  previewTitle?: string;
   readingBody?: React.ReactNode;
   onOpenOriginal: () => void | Promise<void>;
   onClose: () => void;
@@ -189,12 +197,15 @@ export default function PreviewBlockEditor({
   const history = useRef<Row[][]>([]);
   const redoStack = useRef<Row[][]>([]);
   const composing = useRef(false);
+  const compositionStart = useRef<Draft | null>(null);
+  const compositionReceipt = useRef<Draft | null>(null);
   const caret = useRef<number | "end">("end");
   const current = useRef<Draft | null>(null);
   const target = { provider, libraryId, documentId, pageId };
   const viewKeys = useRef(new Map<number, string>());
   const edited = useRef(false);
   useEffect(() => {
+    let openRequestedBlock = Boolean(initialBlockId);
     const initialFocus = focusStatus ? region.current?.querySelector<HTMLElement>(".preview-edit-sync-message") : region.current;
     initialFocus?.focus({preventScroll:true});
     let live = true,
@@ -203,6 +214,15 @@ export default function PreviewBlockEditor({
     let timer: ReturnType<typeof setTimeout>;
     const t = { provider, libraryId, documentId, pageId };
     function show(next: Draft, confirmed = false) {
+      if (openRequestedBlock && initialBlockId) {
+        openRequestedBlock = false;
+        const row = next.rows.find(r => next.base?.[r.id]?.id.toLowerCase() === initialBlockId.toLowerCase());
+        const id = row && next.base?.[row.id]?.id;
+        if (row && id && !next.conflicts?.[id] && (row.editKind || row.group !== null)) {
+          caret.current = initialTextOffset === undefined ? "end" : Math.max(0, initialTextOffset) + 1;
+          setActive(id);
+        }
+      }
       const old = current.current;
       const layoutChanged = provider === "obsidian" && (old?.layoutVersion ?? 1) !== (next.layoutVersion ?? 1);
       if (old && (old.version !== next.version || old.identity !== next.identity || layoutChanged)) {
@@ -217,7 +237,7 @@ export default function PreviewBlockEditor({
           // Native readback assigns fresh byte offsets (Obsidian) or sibling indexes (Craft).
           const byOldId = new Map(old.rows.map((row, i) => [row.id, next.rows[i]]));
           const rebind = (stack: Row[][]) => stack.map(rows => rows.map(row => ({
-            ...byOldId.get(row.id)!, text: row.text,
+            ...byOldId.get(row.id)!, text: row.text, rich: row.rich,
           })));
           history.current = rebind(history.current);
           redoStack.current = rebind(redoStack.current);
@@ -255,7 +275,9 @@ export default function PreviewBlockEditor({
     function update(e: Event) {
       const d = (e as CustomEvent).detail;
       if (d.key !== editKey(t)) return;
-      if (d.draft && !composing.current) {
+      if (d.draft && composing.current && provider === "craft") {
+        compositionReceipt.current = d.draft;
+      } else if (d.draft && !composing.current) {
         show(d.draft, d.snapshot?.phase === "synced" || d.snapshot?.phase === "synced_index_warn");
         userProfileStorage.removeItem(key);
       }
@@ -332,7 +354,7 @@ export default function PreviewBlockEditor({
       window.removeEventListener("focus", pull);
       document.removeEventListener("visibilitychange", pull);
     };
-  }, [key, libraryId, documentId, pageId, provider, focusStatus, initialRead]);
+  }, [key, libraryId, documentId, pageId, provider, focusStatus, initialRead, initialBlockId, initialTextOffset]);
   function apply(rows: Row[], undo = false) {
     const previous = current.current;
     if (!previous) return;
@@ -368,11 +390,11 @@ export default function PreviewBlockEditor({
     apply(rows);
     focusRow(to);
   }
-  function focusRow(index: number) {
+  function focusRow(index: number, part?: string) {
     const previous = document.activeElement;
     requestAnimationFrame(() => {
       if (document.activeElement === previous || document.activeElement === document.body)
-        region.current?.querySelector<HTMLElement>(`[data-row-index="${index}"] :is(.preview-edit-text, .preview-edit-readonly[tabindex])`)?.focus();
+        region.current?.querySelector<HTMLElement>(`[data-row-index="${index}"] ${part !== undefined ? `[data-rich-part="${part}"]` : ":is(.preview-edit-text, .preview-edit-run[tabindex], .preview-edit-readonly[tabindex])"}`)?.focus();
     });
   }
   function save() {
@@ -422,12 +444,12 @@ export default function PreviewBlockEditor({
     const id = draft?.base?.[row.id]?.id;
     const conflict = id && draft?.conflicts?.[id];
     if (!id || !conflict) return null;
-    function choose(text: string) {
+    function choose(text: string, rich: Row["rich"]) {
       const next = {
         ...draft!,
         conflicts: { ...draft!.conflicts },
         rows: draft!.rows.map((r) =>
-          r.id === row.id ? { ...r, text } : r,
+          r.id === row.id ? { ...r, text, rich } : r,
         ),
       };
       delete next.conflicts[id!];
@@ -435,20 +457,29 @@ export default function PreviewBlockEditor({
       setDraft(next);
       queueEdit(target, next);
     }
+    const structured = Boolean(row.editKind || conflict.localKind);
+    const version = (text: string, title: boolean, rich?: Row["rich"]) => rich
+      ? <CraftFormattedVersion text={text} rich={rich} />
+      : structured && !title
+      ? <ReadonlyBlock provider={provider} libraryId={libraryId} documentId={documentId} text={text} />
+      : text;
     return (
       <aside>
+        {conflict.protectedStructure && <p>来源的格式或子页结构已变化。请核对来源版本，或复制本机文本。</p>}
         <button type="button" onClick={event => {
           const cards = region.current?.querySelectorAll<HTMLButtonElement>(".preview-conflict-next");
           if (cards?.length) cards[(Array.from(cards).indexOf(event.currentTarget) + 1) % cards.length].focus();
         }} className="preview-conflict-next" aria-label={`从第 ${i + 1} 段跳到下一处冲突`}>下一处冲突</button>
-        <p>基线：{conflict.base}</p><p>来源版本：{conflict.remote}</p><p>本机：{row.text}</p>
-        {row.group !== null && <><form onSubmit={event => { event.preventDefault(); const text = new FormData(event.currentTarget).get("merged"); if (typeof text === "string") choose(text); }}>
+        <div>基线：{version(conflict.base, conflict.localKind === "pageTitle")}</div>
+        <div>来源版本：{version(conflict.remote, row.editKind === "pageTitle", conflict.remoteRich)}</div>
+        <div>本机：{version(row.text, conflict.localKind === "pageTitle", row.rich)}</div>
+        {row.group !== null && !structured && <form onSubmit={event => { event.preventDefault(); const text = new FormData(event.currentTarget).get("merged"); if (typeof text === "string") choose(text, undefined); }}>
           <input name="merged" aria-label={`合并第 ${i + 1} 段`} defaultValue={row.text} /><button aria-label={`应用第 ${i + 1} 段合并文本`}>应用合并文本</button>
-        </form>
-        <button aria-label={`保留第 ${i + 1} 段本机修改`} onClick={() => choose(row.text)}>
+        </form>}
+        {(structured ? conflict.allowLocal === true : row.group !== null) && <button aria-label={`保留第 ${i + 1} 段本机修改`} onClick={() => choose(row.text, row.rich)}>
           保留此段本机修改
-        </button></>}
-        <button aria-label={`采用第 ${i + 1} 段来源版本`} onClick={() => choose(conflict.remote)}>
+        </button>}
+        <button aria-label={`采用第 ${i + 1} 段来源版本`} onClick={() => choose(conflict.remote, conflict.remoteRich)}>
           采用此段来源版本
         </button>
       </aside>
@@ -474,7 +505,7 @@ export default function PreviewBlockEditor({
           const menu = (event.target as Element).closest<HTMLDetailsElement>(".preview-edit-actions[open], .preview-edit-tools[open]");
           if (confirmReload) { setConfirmReload(false); reloadButton.current?.focus(); }
           else if (menu) { menu.open = false; menu.querySelector("summary")?.focus(); }
-          else if (active) { setActive(null); focusRow(index); }
+          else if (active) { setActive(null); focusRow(index, (event.target as HTMLElement).dataset.richPart); }
           else onClose();
           return;
         }
@@ -495,9 +526,32 @@ export default function PreviewBlockEditor({
       }}
       onCompositionStart={() => {
         composing.current = true;
+        compositionStart.current = current.current;
+        compositionReceipt.current = null;
       }}
       onCompositionEnd={() => {
         composing.current = false;
+        const receipt = compositionReceipt.current;
+        const start = compositionStart.current;
+        compositionReceipt.current = compositionStart.current = null;
+        if (start && receipt && current.current) {
+          const merged = mergeCraftComposition(start, current.current, receipt);
+          // Undo must not restore earlier versions of other rows changed during composition.
+          const sameRows = receipt.rows.length === start.rows.length && receipt.rows.every((row, i) => {
+            const previous = start.rows[i];
+            return row.id === previous.id && row.text === previous.text && row.editKind === previous.editKind &&
+              receipt.base?.[row.id]?.id === start.base?.[previous.id]?.id;
+          });
+          if (!sameRows) {
+            history.current = merged !== receipt && !Object.keys(merged.conflicts ?? {}).length ? [receipt.rows] : [];
+            redoStack.current = [];
+          }
+          current.current = merged;
+          setDraft(merged);
+          userProfileStorage.removeItem(key);
+          if (merged !== receipt) queueEdit(target, merged);
+          return;
+        }
         if (edited.current && current.current)
           queueEdit(target, current.current);
       }}
@@ -525,7 +579,7 @@ export default function PreviewBlockEditor({
         )}
         </div></details></div>
         {legacy && <div><button onClick={() => { setLegacy(false); region.current?.querySelector<HTMLButtonElement>(".preview-edit-text")?.focus(); }}>继续编辑</button><button onClick={() => void reload()}>放弃草稿并读取原件</button></div>}
-        {draft && draft.rows.every(row => row.group === null) && <p className="preview-edit-hint">
+        {draft && draft.rows.every(row => row.group === null && !row.editKind) && <p className="preview-edit-hint">
           {draft.rows.some((_, i) => allowed(i, i + 1))
             ? "可拖动块调整顺序。文字和格式请在原件中编辑。"
             : "文字和格式请在原件中编辑。"}
@@ -586,7 +640,13 @@ export default function PreviewBlockEditor({
           </aside>
         )}
         <div className="preview-edit-document">
-        {draft?.rows.map((row, i) =>
+        {draft?.rows.map((row, i) => {
+          const base = draft.base?.[row.id];
+          const nativeId = base?.id ?? String(row.id);
+          const isSelfTitle = isCraftRootTitle(row, draft);
+          const sameTitle = isSelfTitle && previewTitle && [row.text, base?.title, base?.markdown].some(text => text?.trim() === previewTitle.trim());
+          const conflict = draft.conflicts?.[nativeId];
+          return (
             <div
               className="preview-edit-row"
               key={
@@ -605,6 +665,8 @@ export default function PreviewBlockEditor({
                     : "2px solid transparent",
               }}
               data-row-index={i}
+              data-page-title={isSelfTitle || undefined}
+              data-same-preview-title={sameTitle || undefined}
             >
               {movementGroup(row) != null && <>
               <button
@@ -672,10 +734,19 @@ export default function PreviewBlockEditor({
               </details>
               </>}
               {conflictCard(row, i)}
-              {row.group === null ? (
+              {(row.editKind === "rich" && row.rich?.runs.length || row.editKind === "pageTitle") && !conflict ? (
+                <PreviewCraftRichText row={row} paragraph={i + 1}
+                  documentTitle={isSelfTitle}
+                  textStyle={base?.textStyle}
+                  initialOffset={nativeId === initialBlockId ? initialTextOffset : undefined}
+                  active={active === nativeId}
+                  activate={() => setActive(nativeId)}
+                  change={updated => apply(current.current!.rows.map(r => r.id === updated.id ? updated : r))}
+                  report={setMessage} />
+              ) : row.group === null || conflict?.localKind ? (
                 <div className="preview-edit-readonly" tabIndex={movementGroup(row) != null ? 0 : undefined}>
                   <ReadonlyBlock provider={provider} libraryId={libraryId} documentId={documentId} block={draft.base?.[row.id]}
-                    text={draft.conflicts?.[draft.base?.[row.id]?.id ?? ""]?.remote ?? row.text} />
+                    text={conflict?.remote ?? row.text} />
                 </div>
               ) : active === (draft.base?.[row.id]?.id ?? String(row.id)) ? (
                 <ParagraphInput
@@ -705,7 +776,8 @@ export default function PreviewBlockEditor({
                 </button>
               )}
             </div>
-        )}
+          );
+        })}
         </div>
       </fieldset>
       {!draft && readingBody}

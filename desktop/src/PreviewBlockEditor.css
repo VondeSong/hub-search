@@ -117,3 +117,14 @@
 .preview-edit-tools > div { position: absolute; inset-inline-end: 0; z-index: 3; padding: 4px; border: 1px solid var(--hub-border); border-radius: 6px; background: var(--hub-bg, Canvas); box-shadow: 0 3px 12px #0002; }
 .preview-edit-tools button { display: block; white-space: nowrap; width: 100%; text-align: start; }
 .preview-edit-sr, .preview-block-editor legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.preview-edit-run {
+  cursor: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.preview-edit-run:empty::after { content: "\200b"; }
+.preview-edit-run:focus-visible { outline: 2px solid var(--hub-accent, Highlight); outline-offset: 2px; }
+.preview-content > div:not([hidden]):has(> .preview-block-editor [data-same-preview-title]) > .preview-title > .preview-title-row > h1,
+.preview-card:has(> .preview-content > div:not([hidden]) > .preview-block-editor [data-same-preview-title]) > .preview-heading > .preview-title > .preview-title-row > h1 {
+  display: none;
+}

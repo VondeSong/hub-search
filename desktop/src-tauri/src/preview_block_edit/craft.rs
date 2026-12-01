@@ -1,4 +1,7 @@
-use super::{plain, Block};
+use super::{
+    craft_rich::{self, EditKind},
+    plain, Block,
+};
 use crate::*;
 
 fn target(
@@ -18,6 +21,7 @@ async fn read(
     session: &McpSession,
     document: &str,
     page: &str,
+    include_page_title: bool,
 ) -> Result<Vec<Value>, String> {
     let response = call_craft_read_raw(
         client,
@@ -65,7 +69,8 @@ async fn read(
             stack.extend(children);
         }
     }
-    let children = found.ok_or("在来源文档中找不到此页面")?["content"]
+    let page_block = found.ok_or("在来源文档中找不到此页面")?;
+    let mut children = page_block["content"]
         .as_array()
         .ok_or("未读取到同级块")?
         .clone();
@@ -78,6 +83,20 @@ async fn read(
             return Err("块身份重复或缺失".into());
         }
     }
+    if include_page_title {
+        let mut title: serde_json::Map<_, _> = page_block
+            .as_object()
+            .ok_or("页面身份无效")?
+            .iter()
+            .filter(|(field, _)| field.as_str() != "content")
+            .map(|(field, value)| (field.clone(), value.clone()))
+            .collect();
+        title.insert("__axisPageTitle".into(), json!(true));
+        if seen.contains(page_block["id"].as_str().ok_or("页面身份无效")?) {
+            return Err("页面与子块身份重复".into());
+        }
+        children.insert(0, Value::Object(title));
+    }
     Ok(children)
 }
 fn rows(children: &[Value]) -> Vec<Block> {
@@ -87,13 +106,13 @@ fn rows(children: &[Value]) -> Vec<Block> {
         .iter()
         .enumerate()
         .map(|(id, r)| {
-            let text = r["markdown"]
+            let text = r["title"]
                 .as_str()
-                .or(r["title"].as_str())
+                .filter(|_| r["type"] == "page")
+                .or(r["markdown"].as_str())
                 .unwrap_or_else(|| r["type"].as_str().unwrap_or("只读块"));
-            let writable = r["type"] == "text"
+            let text_block = r["type"] == "text"
                 && r["markdown"].is_string()
-                && matches!(r["textStyle"].as_str(), None | Some("body"))
                 && (r["decorations"].is_null()
                     || r["decorations"].as_array().is_some_and(Vec::is_empty))
                 && (r["indentationLevel"].is_null() || r["indentationLevel"].as_u64() == Some(0))
@@ -114,8 +133,39 @@ fn rows(children: &[Value]) -> Vec<Block> {
                         )
                     })
                 })
-                && (r["content"].is_null() || r["content"].as_array().is_some_and(Vec::is_empty))
+                && (r["content"].is_null() || r["content"].as_array().is_some_and(Vec::is_empty));
+            let writable = text_block
+                && matches!(r["textStyle"].as_str(), None | Some("body"))
                 && craft_plain(text);
+            let rich = (text_block
+                && !writable
+                && matches!(
+                    r["textStyle"].as_str(),
+                    None | Some(
+                        "body"
+                            | "h1"
+                            | "h2"
+                            | "h3"
+                            | "h4"
+                            | "title"
+                            | "subtitle"
+                            | "heading"
+                            | "strong"
+                    )
+                ))
+            .then(|| craft_rich::parse(text))
+            .flatten();
+            let edit_kind = if rich.is_some() {
+                Some(EditKind::Rich)
+            } else if r["type"] == "page"
+                && (r["title"].is_string() || r["markdown"].is_string())
+                && r["markdown"].as_str().is_none_or(|md| md == text)
+                && craft_rich::literal_title(text)
+            {
+                Some(EditKind::PageTitle)
+            } else {
+                None
+            };
             let allowed = if writable {
                 Some(group)
             } else {
@@ -127,7 +177,8 @@ fn rows(children: &[Value]) -> Vec<Block> {
             let top_level = |item: &Value| {
                 item["indentationLevel"].is_null() || item["indentationLevel"].as_u64() == Some(0)
             };
-            let movable = matches!(r["type"].as_str(), Some("text" | "page" | "line"))
+            let movable = r["__axisPageTitle"] != true
+                && matches!(r["type"].as_str(), Some("text" | "page" | "line"))
                 && top_level(r)
                 && children.get(id + 1).is_none_or(top_level);
             let movement = if movable {
@@ -141,6 +192,8 @@ fn rows(children: &[Value]) -> Vec<Block> {
                 text: text.into(),
                 group: allowed,
                 move_group: movement,
+                edit_kind,
+                rich,
             }
         })
         .collect()
@@ -159,12 +212,57 @@ fn validate_proposal(original: &[Block], proposal: &[Block]) -> Result<(), Strin
             || old.group != wanted.group
             || (old.id != slot.id
                 && (old.move_group.is_none() || old.move_group != slot.move_group))
-            || (old.text != wanted.text && (old.group.is_none() || !craft_plain(&wanted.text)))
+            || (old.text != wanted.text && !permitted_edit(old, wanted))
         {
             return Err("无法应用跨结构修改".into());
         }
     }
     Ok(())
+}
+fn permitted_edit(old: &Block, wanted: &Block) -> bool {
+    if old.edit_kind != wanted.edit_kind {
+        return false;
+    }
+    match old.edit_kind {
+        None => old.group.is_some() && craft_plain(&wanted.text),
+        Some(EditKind::PageTitle) => craft_rich::literal_title(&wanted.text),
+        Some(EditKind::Rich) => old
+            .rich
+            .as_ref()
+            .zip(craft_rich::parse(&wanted.text).as_ref())
+            .is_some_and(|(before, after)| craft_rich::same_shape(before, after)),
+    }
+}
+
+// Craft accepts "markdown" as the partial update for both text and page titles.
+// Compare the complete native block, including its descendant tree, on readback.
+fn with_text(original: &Value, text: &str) -> Value {
+    let mut expected = original.clone();
+    if original["type"] == "page" && original["title"].is_string() {
+        expected["title"] = json!(text);
+    }
+    if original["markdown"].is_string() {
+        expected["markdown"] = json!(text);
+    }
+    expected
+}
+
+fn text_update(live: &Value, text: &str) -> Value {
+    let mut update = json!({"id":live["id"], "markdown":text});
+    // Craft reparses markdown on update. Explicit source properties take
+    // precedence over parsed defaults; page/card style is preserved natively.
+    for field in ["textStyle", "listStyle", "indentationLevel", "decorations"] {
+        if field == "textStyle" && live["type"] == "page" {
+            continue;
+        }
+        if let Some(value) = live.get(field).filter(|v| !v.is_null()) {
+            update[field] = value.clone();
+        }
+    }
+    if let Some(state) = live["taskInfo"].get("state") {
+        update["taskInfo"] = json!({"state":state});
+    }
+    update
 }
 fn digest(value: &impl serde::Serialize) -> Result<String, String> {
     Ok(obsidian_edit::hash(
@@ -180,9 +278,11 @@ pub(crate) async fn load_craft_preview_blocks(
     page_id: String,
     refresh_cache: Option<bool>,
     known_version: Option<String>,
+    include_page_title: Option<bool>,
 ) -> Result<Value, String> {
     let path = database_path(&app)?;
-    let candidate = target(&open_database(&path)?, &library_id, &document_id, &page_id)?;
+    let mut candidate = target(&open_database(&path)?, &library_id, &document_id, &page_id)?;
+    let include = include_page_title == Some(true);
     let mut session = match session_for_space(&state, &library_id) {
         Ok(session) => session,
         Err(_) => {
@@ -191,19 +291,26 @@ pub(crate) async fn load_craft_preview_blocks(
         }
     };
     let client = reqwest::Client::new();
-    let base = match read(&client, &session, &document_id, &page_id).await {
+    let base = match read(&client, &session, &document_id, &page_id, include).await {
         Err(e) if is_remote_authentication_error(&e) => {
             refresh_craft_session(&library_id, &state).await?;
             session = session_for_space(&state, &library_id)?;
-            read(&client, &session, &document_id, &page_id).await?
+            read(&client, &session, &document_id, &page_id, include).await?
         }
         other => other?,
     };
     let version = digest(&base)?;
     let mut index_warning = None;
     let mut cache_updated = false;
-    if refresh_cache == Some(true) && known_version.as_ref() != Some(&version) {
+    let root_title = (include && page_id.eq_ignore_ascii_case(&document_id))
+        .then(|| base[0]["title"].as_str().or(base[0]["markdown"].as_str()))
+        .flatten();
+    let stale_title = root_title.is_some_and(|title| title != candidate.title);
+    if refresh_cache == Some(true) && (known_version.as_ref() != Some(&version) || stale_title) {
         let refresh = async {
+            if let Some(title) = root_title {
+                candidate.title = title.to_owned();
+            }
             let blobs = blob_store_for(&app, &state)?;
             if let CraftFetchedDocument::Content(content) =
                 fetch_craft_document(&client, &session, library_id.clone(), candidate, true).await?
@@ -223,7 +330,7 @@ pub(crate) async fn load_craft_preview_blocks(
         index_warning = refresh.err();
     }
     Ok(
-        json!({"identity":page_id,"version":version,"rows":rows(&base),"base":base,"cacheUpdated":cache_updated,"indexWarning":index_warning,"indexFlushed":refresh_cache == Some(true) && index_warning.is_none()}),
+        json!({"identity":page_id,"layoutVersion":if include {2} else {1},"version":version,"rows":rows(&base),"base":base,"cacheUpdated":cache_updated,"indexWarning":index_warning,"indexFlushed":refresh_cache == Some(true) && index_warning.is_none()}),
     )
 }
 // Craft exposes no atomic version/parent precondition for block updates or moves.
@@ -247,6 +354,16 @@ pub(crate) async fn commit_craft_preview_blocks(
     if digest(&base)? != version {
         return Err("基线无效".into());
     }
+    let include = base
+        .first()
+        .is_some_and(|row| row["__axisPageTitle"] == true);
+    if include
+        && !base[0]["id"]
+            .as_str()
+            .is_some_and(|id| id.eq_ignore_ascii_case(&page_id))
+    {
+        return Err("页面标题身份无效".into());
+    }
     let original = rows(&base);
     validate_proposal(&original, &proposal)?;
     let mut session = match session_for_space(&state, &library_id) {
@@ -257,11 +374,11 @@ pub(crate) async fn commit_craft_preview_blocks(
         }
     };
     let client = reqwest::Client::new();
-    let mut live = match read(&client, &session, &document_id, &page_id).await {
+    let mut live = match read(&client, &session, &document_id, &page_id, include).await {
         Err(e) if is_remote_authentication_error(&e) => {
             refresh_craft_session(&library_id, &state).await?;
             session = session_for_space(&state, &library_id)?;
-            read(&client, &session, &document_id, &page_id).await?
+            read(&client, &session, &document_id, &page_id, include).await?
         }
         result => result?,
     };
@@ -276,22 +393,19 @@ pub(crate) async fn commit_craft_preview_blocks(
             conflicts.push(id);
             continue;
         };
-        let current = &rows(&live)[i];
-        if current.group.is_none() {
-            conflicts.push(id);
+        let expected = with_text(&base[wanted.id], &wanted.text);
+        if live[i] == expected {
             continue;
         }
-        if current.text == wanted.text {
-            continue;
-        }
-        if current.text != old.text {
+        if live[i] != base[wanted.id] || !permitted_edit(&rows(&live)[i], wanted) {
             conflicts.push(id);
             continue;
         }
         let command = format!(
             "blocks update --json {}",
-            craft_cli_quote(&json!({"id":id,"markdown":wanted.text}).to_string())
+            craft_cli_quote(&text_update(&live[i], &wanted.text).to_string())
         );
+        let title_children = (include && i == 0).then(|| live[1..].to_owned());
         let result = call_craft_tool_raw(
             &client,
             &session,
@@ -300,11 +414,20 @@ pub(crate) async fn commit_craft_preview_blocks(
             81100,
         )
         .await;
-        live = read(&client, &session, &document_id, &page_id).await?;
-        if !live
-            .iter()
-            .any(|r| &r["id"] == id && r["markdown"].as_str() == Some(wanted.text.as_str()))
+        live = read(&client, &session, &document_id, &page_id, include).await?;
+        let observed = live.iter().find(|row| &row["id"] == id);
+        let changed_tree =
+            title_children.is_some_and(|children| live.get(1..) != Some(children.as_slice()));
+        if changed_tree
+            || observed.is_some_and(|row| {
+                row != &expected
+                    && (row["title"].as_str() == Some(wanted.text.as_str())
+                        || row["markdown"].as_str() == Some(wanted.text.as_str()))
+            })
         {
+            return Err("冲突：写回后 Craft 原生结构变化，草稿已保留".into());
+        }
+        if observed != Some(&expected) {
             result?;
             return Err("写入未获来源确认，等待重新核对".into());
         }
@@ -323,7 +446,7 @@ pub(crate) async fn commit_craft_preview_blocks(
             if expected[i] == *id {
                 continue;
             }
-            live = read(&client, &session, &document_id, &page_id).await?;
+            live = read(&client, &session, &document_id, &page_id, include).await?;
             let Some(from) = expected.iter().position(|v| v == id) else {
                 return Err("冲突：移动目标已变化".into());
             };
@@ -349,7 +472,7 @@ pub(crate) async fn commit_craft_preview_blocks(
             .await;
             expected.remove(from);
             expected.insert(i, id.clone());
-            live = read(&client, &session, &document_id, &page_id).await?;
+            live = read(&client, &session, &document_id, &page_id, include).await?;
             if ids(&live) != expected {
                 result?;
                 return Err("冲突：移动结果与预期不同".into());
@@ -385,7 +508,7 @@ mod tests {
         proposal[0..5].rotate_left(1);
         assert!(validate_proposal(&original, &proposal).is_ok());
         let saved = proposal[0].text.clone();
-        proposal[0].text = "篡改子页标题".into();
+        proposal[0].text = "**意外的格式变化**".into();
         assert!(validate_proposal(&original, &proposal).is_err());
         proposal[0].text = saved;
         for boundary in 5..9 {
@@ -394,6 +517,71 @@ mod tests {
             assert!(validate_proposal(&original, &proposal).is_err());
             proposal.swap(0, boundary);
         }
+    }
+
+    #[test]
+    fn rich_updates_preserve_native_syntax_and_titles_preserve_the_subtree() {
+        let md = r##"# <highlight color="gradient-purple">😀**粗体**与*斜体*</highlight> [链接](block://keep)"##;
+        let page = json!({"id":"page","type":"page","textStyle":"page","markdown":"子页","content":[{"id":"child","type":"text","markdown":"正文"}]});
+        let base = vec![
+            json!({"type":"text","textStyle":"h1","markdown":md}),
+            page.clone(),
+        ];
+        let original = rows(&base);
+        let mut proposal = rows(&base);
+        let ui = json!(&original);
+        assert_eq!(ui[0]["editKind"], "rich");
+        assert_eq!(ui[0]["rich"]["level"], 1);
+        let runs = ui[0]["rich"]["runs"].as_array().unwrap();
+        assert_eq!(
+            runs[0]["end"].as_u64().unwrap() - runs[0]["start"].as_u64().unwrap(),
+            2
+        );
+        assert_eq!(runs[1]["marks"], json!(["highlight", "bold"]));
+        assert_eq!(ui[1]["editKind"], "pageTitle");
+        proposal[0].text = md.replace("粗体", "粗体新字").replace("链接", "新名字");
+        proposal[1].text = "工程子页".into();
+        assert!(validate_proposal(&original, &proposal).is_ok());
+        let expected = with_text(&page, &proposal[1].text);
+        assert_eq!(page["id"], expected["id"]);
+        assert_eq!(page["content"], expected["content"]);
+        for invalid in [
+            md.replace("purple", "blue"),
+            md.replace("keep", "other"),
+            md.replace("**", ""),
+            md.replace("# ", "## "),
+            md.replace("粗体", "<i>粗体</i>"),
+        ] {
+            proposal[0].text = invalid;
+            assert!(validate_proposal(&original, &proposal).is_err());
+        }
+        proposal[0].text = md.replace("粗体", "新名字");
+        proposal[0].edit_kind = None;
+        assert!(validate_proposal(&original, &proposal).is_err());
+    }
+
+    #[test]
+    fn selected_title_is_an_editable_fixed_row_and_child_titles_can_contain_pipes() {
+        let base = vec![
+            json!({"type":"page","markdown":"1 线束","__axisPageTitle":true}),
+            json!({"type":"page","markdown":"多主题 | GNSS | 备选","content":[]}),
+        ];
+        let original = rows(&base);
+        let mut proposal = rows(&base);
+        let ui = json!(&original);
+        assert_eq!(ui[0]["editKind"], "pageTitle");
+        assert_eq!(ui[1]["editKind"], "pageTitle");
+        assert!(ui[0]["moveGroup"].is_null());
+        proposal[0].text = "线束目录 [2] | raw_code [".into();
+        assert!(validate_proposal(&original, &proposal).is_ok());
+        assert!(craft_rich::same_shape(
+            &craft_rich::parse("# **目录**").unwrap(),
+            &craft_rich::parse("# **目录 [2] | raw_code [**").unwrap()
+        ));
+        assert!(!craft_rich::literal_title("[目录](block://target)"));
+        assert!(!craft_rich::literal_title("_目录_"));
+        proposal.swap(0, 1);
+        assert!(validate_proposal(&original, &proposal).is_err());
     }
 
     #[test]
@@ -421,7 +609,7 @@ mod tests {
                 .expect("connect to Craft");
             assert_eq!(auth.session.space_id, library);
             for id in [&document, &page] {
-                let blocks = read(&client, &auth.session, &document, id)
+                let blocks = read(&client, &auth.session, &document, id, false)
                     .await
                     .expect("read native Craft blocks");
                 println!(
