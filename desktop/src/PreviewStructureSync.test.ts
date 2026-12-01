@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Draft, Row } from "./PreviewEditSync";
 import {
   nextCraftStructure,
+  checkCraftStructureBase,
   rebindCraftRows,
   verifyStructure,
 } from "./PreviewStructureSync";
@@ -48,6 +49,46 @@ afterEach(() => {
   vi.resetModules();
   localStorage.clear();
 });
+it("undoes a numbered paste and its list conversion without renumbering a pending deletion in Craft", () => {
+  const make = (blocks:{id:string; markdown:string; listStyle?:string}[]): Draft => {
+    const rows = blocks.map((block,i):Row => ({id:i, text:block.markdown.replace(/^\d+\. /,""), depth:0, group:null,
+      blockStyle:block.listStyle === "numbered" ? "numbered" : "body"}));
+    return {identity:"page", version:JSON.stringify(blocks), layoutVersion:3, rows, originalRows:rows, base:blocks};
+  };
+  const blocks = [
+    {id:"untouched",markdown:"开头"}, {id:"leader",markdown:"1. 前甲",listStyle:"numbered"},
+    {id:"pasted-a",markdown:"2. 乙",listStyle:"numbered"}, {id:"pasted-b",markdown:"3. 丙后",listStyle:"numbered"},
+    {id:"neighbor",markdown:"结尾"},
+  ];
+  const original = make(blocks);
+  const wanted:Draft = {...original, createdBindings:{1000000004:"pasted-a",1000000005:"pasted-b"},
+    rows:[original.rows[0],{...original.rows[1],text:"前选后",blockStyle:"body"},original.rows[4]]};
+  const first = nextCraftStructure(wanted)!;
+  expect(first.change).toEqual({kind:"delete",index:3});
+  checkCraftStructureBase(first,original);
+  const afterFirst = make(blocks.filter(block => block.id !== "pasted-b"));
+  verifyStructure(first,afterFirst);
+  const external = make(blocks.filter(block => block.id !== "pasted-b").map(block =>
+    block.id === "neighbor" ? {...block, markdown:"外部修改"} : block));
+  expect(() => verifyStructure(first, external)).toThrow(/其他原生块/);
+  const secondDraft = rebindCraftRows(wanted,afterFirst,undefined,undefined,"pasted-b");
+  const second = nextCraftStructure(secondDraft)!;
+  expect(second.change).toEqual({kind:"delete",index:2});
+  const afterBoth = make(blocks.filter(block => !block.id.startsWith("pasted-")));
+  verifyStructure(second,afterBoth);
+  const lastDraft = rebindCraftRows(secondDraft,afterBoth,undefined,undefined,"pasted-a");
+  const last = nextCraftStructure(lastDraft)!;
+  expect(last.change).toMatchObject({kind:"update",index:1,value:{text:"前选后",blockStyle:"body"}});
+  verifyStructure(last,make([blocks[0],{id:"leader",markdown:"前选后"},blocks[4]]));
+
+  const unproven = nextCraftStructure({...wanted,createdBindings:undefined})!;
+  expect(unproven.change.kind).toBe("update");
+  const renumbered = make([blocks[0], {id:"leader",markdown:"前选后"},
+    {...blocks[2],markdown:"1. 乙"}, {...blocks[3],markdown:"2. 丙后"}, blocks[4]]);
+  expect(() => verifyStructure(unproven,renumbered)).toThrow(/其他原生块/);
+  expect(nextCraftStructure({...wanted, rows:[...wanted.rows.slice(0,2),original.rows[3],wanted.rows[2]]})!.change.kind).toBe("update");
+});
+
 it("groups moves and indentation and deletes children before their parent", () => {
   const [title, a, b, c] = initial.rows;
   const move = nextCraftStructure({ ...initial, rows: [title, c, a, b] })!;

@@ -4,6 +4,7 @@ import { blockTypes, type BlockType } from "./PreviewBlockOperations";
 export function PreviewBlockInput({
   body,
   caret,
+  selection,
   paragraph,
   change,
   split,
@@ -17,6 +18,7 @@ export function PreviewBlockInput({
 }: {
   body: string;
   caret: number | "end";
+  selection: {start:number; end:number; direction?:HTMLTextAreaElement["selectionDirection"]} | null;
   paragraph: number;
   softBreak: boolean;
   change: (value: string) => void;
@@ -24,22 +26,25 @@ export function PreviewBlockInput({
   merge: () => void;
   nest: (outdent: boolean) => boolean;
   format: (type: BlockType) => void;
-  paste: (start: number, end: number, lines: string[]) => void;
+  paste: (start: number, end: number, lines: string[], direction: HTMLTextAreaElement["selectionDirection"]) => void;
   exit: () => void;
   report: (message: string) => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const initialCaret = useRef(caret);
+  const focused = useRef(false);
   const [slash, setSlash] = useState<string | null>(null);
   const [cursor, setCursor] = useState(0);
   const composing = useRef(false);
   useLayoutEffect(() => {
+    if (!selection && focused.current) return;
+    focused.current = true;
     const input = field.current!;
     input.focus({ preventScroll: true });
     const at = initialCaret.current === "end" ? input.value.length : Math.max(0, initialCaret.current - 1);
-    input.setSelectionRange(at, at);
+    input.setSelectionRange(selection?.start ?? at, selection?.end ?? at, selection?.direction);
     input.scrollIntoView?.({ block: "nearest" });
-  }, []);
+  }, [selection]);
   useLayoutEffect(() => {
     const input = field.current!;
     let previousWidth = -1;
@@ -86,7 +91,7 @@ export function PreviewBlockInput({
           if (lines.length < 2) return;
           event.preventDefault();
           const input = event.currentTarget;
-          paste(input.selectionStart, input.selectionEnd, lines);
+          paste(input.selectionStart, input.selectionEnd, lines, input.selectionDirection);
         }}
         onKeyDown={(event) => {
           if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;

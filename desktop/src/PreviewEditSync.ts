@@ -708,7 +708,10 @@ async function deliver(key: string, s: Slot) {
     const refreshCache = t.provider === "craft" || !receipt || typeof receipt !== "object" || !!receipt.version;
     const fresh = verified ?? (await readSource(t, refreshCache, receipt?.version));
     const newer = s.job.revision !== (s.job.confirmedRevision ?? sent.revision);
-    const exactNoteReceipt = t.provider === "obsidian" && s.job.indexReceipt?.version === fresh.version && canonicalNoteMatch(ack,fresh);
+    const writtenNoteVersion = t.provider === "obsidian" && !!receipt?.version && receipt.version === fresh.version;
+    const exactNoteReceipt = writtenNoteVersion && canonicalNoteMatch(ack,fresh);
+    const localNoteReceipt = !s.job.confirmedWithoutWrite && (exactNoteReceipt ||
+      (writtenNoteVersion && ack.layoutVersion !== 3 && sameLayout(ack,fresh)));
     if (t.provider === "obsidian" && !exactNoteReceipt && !sameLayout(ack, fresh) && !retainedNoteEdits(ack, fresh))
       throw Error(
         ack.identity !== fresh.identity
@@ -789,7 +792,7 @@ async function deliver(key: string, s: Slot) {
         s.job = {...s.job,draft,confirmed:undefined,indexReceipt:undefined};
         s.dirty = true;
         persist(key,s);
-        changed(key,"待同步",draft);
+        changed(key,"待同步",draft,"dirty",localNoteReceipt);
         later(key,s,0);
         return;
       }
@@ -818,7 +821,7 @@ async function deliver(key: string, s: Slot) {
       s.job = { ...s.job, draft, confirmed: undefined };
       s.dirty = true;
       persist(key, s);
-      changed(key, "待同步", draft);
+      changed(key, "待同步", draft, "dirty", localNoteReceipt);
       later(key, s, 3000);
     } else {
       clearTimeout(s.local);
@@ -834,11 +837,11 @@ async function deliver(key: string, s: Slot) {
         s.job = {target:t, draft:display, revision:s.job.revision};
         s.dirty = true;
         persist(key,s);
-        changed(key, receipt.indexWarning ? "原件已保存 · 索引待刷新："+receipt.indexWarning : "正文已同步，空段已保存在本机",display,receipt.indexWarning ? "synced_index_warn" : "saved_local",true);
+        changed(key, receipt.indexWarning ? "原件已保存 · 索引待刷新："+receipt.indexWarning : "正文已同步，空段已保存在本机",display,receipt.indexWarning ? "synced_index_warn" : "saved_local",localNoteReceipt);
       } else {
         slots.delete(key);
         userProfileStorage.removeItem(prefix+key);
-        changed(key, receipt.indexWarning ? "原件已保存 · 索引待刷新：" + receipt.indexWarning : "已同步", display, receipt.indexWarning ? "synced_index_warn" : "synced");
+        changed(key, receipt.indexWarning ? "原件已保存 · 索引待刷新：" + receipt.indexWarning : "已同步", display, receipt.indexWarning ? "synced_index_warn" : "synced", localNoteReceipt);
       }
       const versionChanged = observeVersion(t, fresh.version);
       if (versionChanged || cacheRecovered) window.dispatchEvent(new CustomEvent("hub:preview-blocks-committed", {detail:{target:t, version:fresh.version, source:versionChanged ? versionSource : "index", indexFlushed:receipt.indexFlushed, indexWarning:receipt.indexWarning}}));

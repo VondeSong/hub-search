@@ -14,12 +14,35 @@ type Row = Section & { id: number; style?: Style; depth?: number; done?: boolean
 const plain = (row: Row) => !row.items && !row.runs && row.type !== "callout";
 const styleOf = (row: Row): Style => row.style ?? (row.type === "h2" || row.type === "quote" ? row.type : "paragraph");
 const listStyle = (row: Row) => ["bullet","number","task"].includes(styleOf(row));
-function newId(rows: Row[]) {
+function takeId(used: Set<number>) {
   let id: number;
-  do { id = crypto.getRandomValues(new Uint32Array(1))[0]; } while (rows.some(row => row.id === id));
+  do { id = crypto.getRandomValues(new Uint32Array(1))[0]; } while (used.has(id));
+  used.add(id);
   return id;
 }
+const newId = (rows: Row[]) => takeId(new Set(rows.map(row => row.id)));
+function pastedLines(text: string, style: Style) {
+  const lines = text.split(/\r\n|[\r\n]/);
+  if (style !== "number" && style !== "bullet") return lines;
+  const marker = style === "number" ? /^\d{1,9}[.)] / : /^[-+*] /;
+  const complexBody = /^(?:\s|>|#{1,6}[ \t]|(?:[-+*]|\d+[.)])[ \t]|\[[ xX]\](?:\s|$)|`{3,}|~{3,})/;
+  let marked = 0;
+  const stripped: string[] = [];
+  for (const line of lines) {
+    if (!line) { stripped.push(line); continue; }
+    const prefix = marker.exec(line);
+    if (!prefix) return lines;
+    const body = line.slice(prefix[0].length);
+    if (complexBody.test(body)) return lines;
+    marked++;
+    stripped.push(body);
+  }
+  return marked >= 2 ? stripped : lines;
+}
 type Draft = { base: string; rows: Row[] };
+type TextSelection = { id: number; start: number; end: number };
+type SelectionChange = { before: TextSelection; after: TextSelection };
+type HistoryStep = { rows: Row[]; selection?: SelectionChange };
 
 export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }: { provider: "craft" | "obsidian"; documentId: string; sections: Section[]; onOpenPage?: (id: string) => void }) {
   const key = "hub.preview-block-demo." + documentId;
@@ -28,9 +51,9 @@ export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }:
   const [saved, setSaved] = useState<Row[]>(initial);
   const [editing, setEditing] = useState(false);
   const pencil = useRef<HTMLButtonElement>(null);
-  const [redoRows, setRedoRows] = useState<Row[][]>([]);
+  const [redoRows, setRedoRows] = useState<HistoryStep[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [history, setHistory] = useState<Row[][]>([]);
+  const [history, setHistory] = useState<HistoryStep[]>([]);
   const [drag, setDrag] = useState<number | null>(null);
   const [over, setOver] = useState<{index:number; after:boolean; depth:number} | null>(null);
   const [slash, setSlash] = useState<number | null>(null);
@@ -129,13 +152,18 @@ export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }:
     checkpoint(); setEditing(false); setTyping(null); setMenu(null); setSlash(null);
     requestAnimationFrame(() => pencil.current?.focus());
   }
-  function persist(rows: Row[], undo = false) {
+  function updateRows(rows: Row[]) {
     const current = active.current;
     if (!current) return;
     active.current = {...current, rows}; dirty.current = true;
-    if (!undo) setRedoRows([]);
-    setHistory(undo ? history.slice(0,-1) : [...history.slice(-49),current.rows]);
     setDraft(active.current); setMessage("待同步"); schedule();
+  }
+  function persist(rows: Row[], selection?: SelectionChange) {
+    const current = active.current;
+    if (!current) return;
+    setHistory([...history.slice(-49), { rows: current.rows, selection }]);
+    setRedoRows([]);
+    updateRows(rows);
   }
   function movable(from: number, to: number) {
     return !!draft && from >= 0 && to >= 0 && to < draft.rows.length && from !== to &&
@@ -174,11 +202,11 @@ export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }:
     const depth=(row.depth??0)+(after && listStyle(row) && event.clientX>bounds.left+24 ? 1 : 0);
     return {index:i,after,depth};
   }
-  function focusText(id: number, offset = 0) {
+  function focusText(id: number, offset = 0, end = offset) {
     setMenu(null); setSlash(null); setTyping(id);
     requestAnimationFrame(() => {
       const el = region.current?.querySelector<HTMLTextAreaElement>(`[data-block="${id}"] textarea`);
-      el?.focus(); el?.setSelectionRange(offset, offset);
+      el?.focus(); el?.setSelectionRange(offset, end);
     });
   }
   function insertBlock(i: number, duplicate = false) {
@@ -209,6 +237,32 @@ export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }:
     for (let j=i+1;j<rows.length && listStyle(rows[j]) && (rows[j].depth??0)>depth;j++)
       rows[j] = {...rows[j],depth:(rows[j].depth??0)+delta};
     persist(rows);
+  }
+  function pasteText(event: React.ClipboardEvent<HTMLTextAreaElement>, i: number) {
+    const current = active.current;
+    if (!current || composing.current) return;
+    const text = event.clipboardData.getData("text/plain");
+    if (!/[\r\n]/.test(text)) return;
+    event.preventDefault();
+    const row = current.rows[i], style = styleOf(row);
+    const lines = pastedLines(text, style);
+    const { selectionStart: start, selectionEnd: end, value } = event.currentTarget;
+    const continuedStyle = listStyle(row) || style === "quote" ? style : "paragraph";
+    const ids = new Set(current.rows.map(item => item.id));
+    const added: Row[] = lines.slice(1).map(line => ({
+      id: takeId(ids), type: "p", text: line, style: continuedStyle, depth: listStyle(row) ? row.depth : 0,
+    }));
+    const last = added[added.length - 1];
+    const caret = lines[lines.length - 1].length;
+    last.text = lines[lines.length - 1] + value.slice(end);
+    const insertion = branchEnd(current.rows, i);
+    const rows = [
+      ...current.rows.slice(0, i), { ...row, text: value.slice(0, start) + lines[0] },
+      ...current.rows.slice(i + 1, insertion), ...added, ...current.rows.slice(insertion),
+    ];
+    const selection = { before: { id: row.id, start, end }, after: { id: last.id, start: caret, end: caret } };
+    persist(rows, selection);
+    focusText(last.id, caret);
   }
   function editKey(event: React.KeyboardEvent<HTMLTextAreaElement>, i: number) {
     if (event.nativeEvent.isComposing || event.keyCode === 229 || composing.current || !active.current) return;
@@ -249,13 +303,21 @@ export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }:
   }
   function undo() {
     if (!draft || !history.length) return;
-    setRedoRows([...redoRows, draft.rows]); persist(history[history.length - 1], true);
+    const step = history[history.length - 1];
+    setRedoRows([...redoRows, { ...step, rows: draft.rows }]);
+    setHistory(history.slice(0, -1));
+    updateRows(step.rows);
+    const caret = step.selection?.before;
+    if (caret) focusText(caret.id, caret.start, caret.end);
   }
   function redo() {
     if (!draft || !redoRows.length) return;
-    const next = redoRows[redoRows.length - 1];
-    active.current = {...draft,rows:next}; setDraft(active.current); dirty.current=true;
-    setHistory([...history,draft.rows]); setRedoRows(redoRows.slice(0,-1)); setMessage("待同步"); schedule();
+    const step = redoRows[redoRows.length - 1];
+    setHistory([...history, { ...step, rows: draft.rows }]);
+    setRedoRows(redoRows.slice(0, -1));
+    updateRows(step.rows);
+    const caret = step.selection?.after;
+    if (caret) focusText(caret.id, caret.start, caret.end);
   }
   function ordinal(rows: Row[], i: number) {
     const depth = rows[i].depth ?? 0;
@@ -364,7 +426,7 @@ export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }:
             {content}{run.target && <button title="打开链接" aria-label={"打开链接 " + run.text} onClick={()=>onOpenPage?.(run.target!)}>↗</button>}
           </span>;
         })}</Block>;
-      })() : typing === row.id ? <textarea autoFocus rows={1} className="pb-input" onKeyDown={e=>editKey(e,i)} onBlur={()=>{if (!composing.current) {setTyping(null);setSlash(null);}}}
+      })() : typing === row.id ? <textarea autoFocus rows={1} className="pb-input" onPaste={e=>pasteText(e,i)} onKeyDown={e=>editKey(e,i)} onBlur={()=>{if (!composing.current) {setTyping(null);setSlash(null);}}}
         onCompositionStart={() => {composing.current=true; cancel();}} onCompositionEnd={() => {composing.current=false; schedule();}} aria-label={`第 ${i+1} 块正文`} value={row.text ?? ""}
         onChange={e => { const text=e.target.value; setSlash(/^\/[^\s/]*$/.test(text) ? row.id : null); setChoice(0); persist(rows.map(r => r.id === row.id ? { ...r, text } : r)); }}/> :
         <button className="pb-text" aria-label={`编辑第 ${i+1} 段正文`} onClick={()=>{open(); setMenu(null);setTyping(row.id);}}>{row.text || " "}</button>}

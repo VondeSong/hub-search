@@ -6,13 +6,14 @@
 
 | 操作 | 交互与写回验收 |
 | --- | --- |
-| 连续输入 | Enter 从光标或选区拆分，新块获得焦点。段首 Backspace 将可合并的相邻文本接回上一块。中文输入法确认候选时保留原块。 |
+| 连续输入 | 在支持结构编辑的块内，Enter 从光标处拆分或替换选区，新块获得焦点。段首 Backspace 将可合并的相邻文本接回上一块。中文输入法确认候选时保留原块。 |
+| 多行粘贴 | 在项目符号或编号列表中粘贴至少两条同类平级条目，沿用目标列表的一层标记，保留选区两侧正文和剪贴板中的空行。按一次 Ctrl+Z 回到原块并恢复原选区，接着按 Ctrl+Y 或 Ctrl+Shift+Z，光标回到末条粘入文字与原后缀之间。嵌套或混合标记按原字符保留，写回遵循来源的结构保护。 |
 | 变换块 | 输入 `/`，用方向键或鼠标选择正文、三级标题、项目列表、编号、待办或引用。待办状态与来源一起保存。块菜单支持添加、创建副本、删除和撤销。 |
 | 拖放与缩进 | 拖动左侧手柄时显示目标位置。可以落在另一块前、后，或进入支持嵌套的目标。移动父项时带上子项。Tab、Shift+Tab 和键盘移动提供相应操作。 |
 | 保存后继续编辑 | 来源确认后仍可撤销或重做。确认期间继续输入时保留光标和新文字。发生并发修改时保留草稿，裁决前保持来源版本。 |
 | 来源保真 | Obsidian 保留原件换行、日志边界、块引用和受保护的 Markdown。编号列表按实际 Markdown 解析层级验收。Craft 按原生块 ID 核验操作和返回结果，保留富文本、子页、链接及受保护元数据。 |
 
-桌面以两种来源能够回读并保真的能力提供控件。Obsidian 普通正文支持 Shift+Enter 软换行。Craft 的单行块提供回车分段。含子页或富文本的 Craft 页面也可在末尾追加普通正文。在真实验收页上，分别核对分段前后原件、保存后撤销、原始块身份和既有草稿。交互参照 [Notion 的块编辑说明](https://www.notion.com/help/writing-and-editing-basics)。
+普通结构块支持回车分段。Obsidian 普通正文还支持 Shift+Enter 软换行。Craft 页面标题、子页标题、受保护的富文本片段和旧布局的单行输入只支持原位改字，回车结束后焦点回到原处。含子页或富文本的 Craft 页面也可在末尾追加普通正文。在真实验收页上，分别核对分段前后原件、保存后撤销、原始块身份和既有草稿。交互参照 [Notion 的块编辑说明](https://www.notion.com/help/writing-and-editing-basics)。
 
 ## 当前桌面块编辑体验
 
@@ -115,7 +116,7 @@ export type PreviewSyncSnapshot = {
 - **不可编辑与部分可编辑的诚实提示**：
   - 严格遵守各来源真实能力（见第三节矩阵），不支持的来源（飞书、滴答清单、Hub 内置阅读/闪卡、PDF/OCR/附件、任务预览）**不显示编辑按钮**，避免虚假入口。
   - 编辑器按原生返回的能力显示可编辑文字及拖柄。Craft 章节标题、子页标题和已识别的富文本支持原位改字；复杂块继续按阅读样式呈现。混排文档保留视觉层级，不为每个结构块重复添加“只读”前缀。
-  - 若整篇文档加载后 `rows.every(r => r.group === null)`（无可编辑纯文本段），明确展示：“此文档当前无可直接编辑的纯文本段落，可在原应用中完整编辑”，并提供「在 Obsidian / Craft 中打开」与「返回阅读」按钮。
+  - 当整页既无可改字的段落或富文本，也无可编辑的结构块时，提示在原应用中编辑文字和格式。若仍有可移动的同级块，一并提示可拖动调整顺序。
 - **源码落点**：[PreviewPane.tsx](../src/PreviewPane.tsx#L246)、[PreviewEditableBody.tsx](../src/PreviewEditableBody.tsx#L32)、[PreviewBlockEditor.css](../src/PreviewBlockEditor.css)（将基础按钮/工具栏样式从 `LibraryBrowse.css` 下沉到 `PreviewBlockEditor.css`，使搜索/收藏/资料库样式完全统一）。
 
 #### （2）草稿生命周期与本机持久化
@@ -252,17 +253,18 @@ export type PreviewSyncSnapshot = {
 2. **编辑器内快捷键**：
    - `Ctrl/Cmd+S`：阻止浏览器默认保存，立即 `checkpoint` 并触发 `syncNow(target)`；状态栏播报“正在同步…”。
    - `Ctrl/Cmd+Z`：非 IME 组合时撤销上一步；`Ctrl/Cmd+Shift+Z` 与 `Ctrl+Y`：重做。将撤销/重做栈计数同步到 React state（如 `historyState: { past, future }`），按钮 `disabled` 与快捷键状态实时一致。当后台同步带回无冲突合并稿时，若与当前内容相同不清空历史；若因外部合并导致结构/文案变化则清空历史并提示“已合并来源更新”。
-   - `Enter`（在单行段落 `ParagraphInput` 内）：阻止插入非法换行，默认完成本段编辑并将焦点移至下一可编辑段按钮（`Shift+Enter` 或粘贴多行时在 `role="status"` 明确提示“每个块仅支持单行纯文本，请分段编辑”）。
+   - 普通结构块使用 `PreviewBlockInput`。Enter 在光标处分段，有选区时先替换选区，光标落在新块开头。Shift+Enter 只在 Obsidian 普通正文中写入软换行，其他结构块提示按 Enter 新建块。输入法确认候选时按键交给输入法。
+   - 旧布局等仅可改字的段落使用 `ParagraphInput`，Craft 的页面标题、子页标题和受保护的富文本片段使用 `PreviewCraftRichText`。在这些单行输入中，Enter 或 Shift+Enter 结束改字，焦点回到同一段落或同一文字片段。粘贴多行时保留原文并提示分段粘贴。
    - `Alt+ArrowUp` / `Alt+ArrowDown`（焦点在段落按钮或输入框时）：在同组允许范围内快捷上移/下移段落，并保持焦点跟随被移动段落，为拖动手柄提供等效键盘能力（`move()` 完成后焦点跟随目标行的段落按钮或对应移动按钮，而不再粗暴把焦点丢回外层 `<section>`）。
 3. **可访问性规范**：
-   - 编辑器容器：`role="region"`、`aria-label="编辑 Craft 原文"` / `"编辑 Obsidian 原件"`。
+   - 编辑器使用名为「原件块编辑」的 `<section tabIndex={-1}>`。从铅笔进入时，容器接住焦点并限定局部快捷键，读屏可按区域名称定位。Tab 进入工具栏的首个可用控件。
    - 状态播报分离：常规同步进度使用 `<div role="status" aria-live="polite">`，阻塞性冲突/保存失败使用 `role="alert"`（避免静默漏读，也不因每次按键打断读屏）。
    - 每行控件带明确上下文名称：
-     - 段落输入框：`aria-label="编辑第 N 段正文"`、`aria-multiline="false"`；
+     - 普通结构块用原生 `textarea`，名称为「编辑第 N 段正文」。单行改字的输入区声明 `aria-multiline="false"`，名称标明对应段落、标题或富文本片段。
      - 拖动手柄：`aria-label="拖动第 N 段"`；
      - 上移/下移按钮：`aria-label="上移第 N 段"` / `"下移第 N 段"`；
      - 只读块：`aria-label="第 N 块只读内容，保留原格式不可直接编辑"`。
-   - 焦点轮廓统一使用 `--hub-accent` 2px `:focus-visible` 外框，不依赖系统 `Highlight` 颜色导致浅/深色主题下对比度不足。
+   - 编辑器容器获得程序化焦点时，正文沿用阅读版式。键盘移到工具栏、块菜单、段落输入框、富文本片段或可移动块时，在对应控件显示 2px `--hub-accent` 轮廓。退出编辑后焦点回到标题栏铅笔。
 
 ---
 
@@ -270,8 +272,8 @@ export type PreviewSyncSnapshot = {
 
 | 来源 / 内容类型 | 桌面预览可否编辑 | 真实能力边界与交互策略 |
 | --- | --- | --- |
-| **Obsidian 本地 Markdown 笔记**（Windows 桌面） | **支持（受控块级）** | 仅限启用库内、非排除路径、非符号链接/目录联接、单硬链接、UTF-8、≤48 KB、完整 frontmatter 的 `.md`；仅独立单行纯文本段落（不含 Markdown 控制符、`==`、`%%` 注释）可编辑与同组重排；通过 Windows 文件独占锁写回 + SQLite `preview_note_edits` 写前备份 + 增量索引刷新 |
-| **Craft 页面 / 子页面**（桌面） | **支持受控块编辑** | 纯文本、章节标题、受支持的行内样式、链接名称及子页标题按块 ID 改字。同级排序独立核验。Craft 缺少远端原子锁，每次更新或移动后均回读核验。 |
+| **Obsidian 本地 Markdown 笔记**（Windows 桌面） | **支持（受控块级）** | 启用库内的 UTF-8 `.md` 最多 48,000 字节，若有 frontmatter 须闭合。排除路径、符号链接、目录联接和多硬链接受保护。由 Markdown 解析器识别的简单正文、一至三级标题、列表、待办和引用可在组内分段、重排或转换。代码、注释、块引用等受保护内容保留原样，旧草稿沿用原布局。通过 Windows 文件独占锁写回，写前备份到 `preview_note_edits`，随后刷新增量索引。 |
+| **Craft 页面 / 子页面**（桌面） | **支持受控块编辑** | 原生端确认安全的普通正文、标题、列表、待办及引用支持分段、转换和移动。页面标题、子页标题与富文本中的可编辑文字按块 ID 原位改字，保留链接目标、样式和子页身份。同级排序独立核验。Craft 缺少远端原子锁，每次更新或移动后均回读核验。 |
 | **飞书（`feishu`）** | **只读** | 当前仅提供 MCP 只读检索与读取，无写回接口 → 不展示编辑按钮，保留「在飞书中打开」 |
 | **滴答清单（`dida365`）及任务预览** | **不走正文块编辑** | 任务状态与字段由任务管理模块独立处理（`taskPreview` 门控），不混入正文块编辑 |
 | **Hub 内置（阅读 / 闪卡 / 日志）** | **不走正文块编辑** | 各有独立编辑界面（`provider === "hub"`），预览中保持跳转对应模块编辑 |
@@ -307,7 +309,7 @@ export type PreviewSyncSnapshot = {
    - 统一搜索、收藏、资料库单页等全部桌面预览的标题行编辑按钮与阅读态草稿/同步状态胶囊。
    - 编辑态禁用 `PreviewSelectionActions`；阅读态仅在 `idle/synced` 时静默轮询；`usePreviewController` 按 `target` 精准失效缓存；`LibraryDualPaperView` 监听 `hub:preview-blocks-committed` 刷新正文并展示草稿徽标。
 4. **编辑器交互、冲突处理与 A11y**（[PreviewBlockEditor.tsx](../src/PreviewBlockEditor.tsx)、[PreviewBlockEditor.css](../src/PreviewBlockEditor.css)、[LibraryBrowse.css](../src/LibraryBrowse.css)）
-   - 增加 `data-hub-keyboard-scope="preview-block-editor"`、分层 `Esc`、`Ctrl/Cmd+S`、`Ctrl/Cmd+Shift+Z`/`Ctrl+Y`、`Alt+↑/↓`、单行 `Enter` 处理与精确焦点回归。
+   - 增加 `data-hub-keyboard-scope="preview-block-editor"`、分层 `Esc`、`Ctrl/Cmd+S`、`Ctrl/Cmd+Shift+Z`/`Ctrl+Y`、`Alt+↑/↓`、结构块 Enter 分段、Obsidian 普通正文 Shift+Enter 软换行，以及受保护单行输入结束后的焦点回归。
    - 接通 `onOpenOriginal`；增加「立即同步 / 立即重试」、无脏草稿免确认刷新、旧版草稿恢复操作栏、Craft 逐段三选一冲突卡（含基线/远端/本机与跳下一处冲突）、Obsidian 差异核对加载态与复制本机文本兜底。
    - 补齐带段号的 `aria-label`、分离 `role="status"` 与 `role="alert"`、统一样式下沉至 `PreviewBlockEditor.css`。
 

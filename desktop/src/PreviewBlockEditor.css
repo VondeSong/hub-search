@@ -12,8 +12,8 @@
   font: inherit;
   color: inherit;
 }
-.preview-block-editor button:focus-visible,
-.preview-block-editor .tiptap:focus-visible {
+.preview-block-editor:focus { outline: none; }
+html:not([data-runtime-platform="android"]) .preview-block-editor :is(button, summary, input, select, textarea, [contenteditable], [tabindex="0"]):focus-visible {
   outline: 2px solid var(--hub-accent, Highlight);
   outline-offset: 2px;
 }
@@ -123,7 +123,6 @@
   overflow-wrap: anywhere;
 }
 .preview-edit-run:empty::after { content: "\200b"; }
-.preview-edit-run:focus-visible { outline: 2px solid var(--hub-accent, Highlight); outline-offset: 2px; }
 .preview-content > div:not([hidden]):has(> .preview-block-editor [data-same-preview-title]) > .preview-title > .preview-title-row > h1,
 .preview-card:has(> .preview-content > div:not([hidden]) > .preview-block-editor [data-same-preview-title]) > .preview-heading > .preview-title > .preview-title-row > h1 {
   display: none;

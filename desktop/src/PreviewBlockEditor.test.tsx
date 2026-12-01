@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -18,13 +18,11 @@ const draft = {
 };
 const openOriginal = vi.fn();
 const render = async (provider: "craft" | "obsidian" = "craft", documentId = "document",
-  entry?: {initialBlockId?: string; initialTextOffset?: number; previewTitle?: string}) => {
+  entry?: {initialBlockId?: string; initialTextOffset?: number; previewTitle?: string}, strictMode = false) => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  await act(async () =>
-    root.render(
-      <Editor
+  const editor = <Editor
         provider={provider}
         libraryId="space"
         documentId={documentId}
@@ -32,9 +30,8 @@ const render = async (provider: "craft" | "obsidian" = "craft", documentId = "do
         onOpenOriginal={openOriginal}
         onClose={() => {}}
         {...entry}
-      />,
-    ),
-  );
+      />;
+  await act(async () => root.render(strictMode ? <StrictMode>{editor}</StrictMode> : editor));
   const click = async (name: string) => {
     const button = Array.from(container.querySelectorAll("button")).find(
       (b) => b.textContent === name,
@@ -515,11 +512,174 @@ it("splits at a selection, continues source task syntax, converts with slash and
     expect(rows().map(row=>row.text)).toEqual(["* [X] 旧","","甲","乙务","下一项"]);
     await view.click("撤销");
     expect(rows().map(row=>row.text)).toEqual(["* [X] 旧","","务","下一项"]);
-    await view.click("务");
+    expect(textarea().value).toBe("务");
     textarea().setSelectionRange(0,0);
     await press(textarea(),"Backspace");
     expect(rows().map(row=>row.text)).toEqual(["* [X] 旧","务","下一项"]);
   } finally {await view.close();vi.clearAllTimers();vi.useRealTimers();}
+});
+
+it.each([
+  {provider:"obsidian", type:"bullet", prefix:"+ ", clipboard:"- 甲\r\n\r\n- 乙", expected:["+ 前甲","+ ","+ 乙后"]},
+  {provider:"obsidian", type:"numbered", prefix:"9) ", clipboard:"1. 甲\r\n\r\n2. 乙", expected:["9) 前甲","10) ","11) 乙后"]},
+  {provider:"craft", type:"bullet", prefix:"", clipboard:"- 甲\r\n\r\n- 乙", expected:["前甲","","乙后"]},
+] as const)("pastes a flat $type list over a selection in $provider using the destination markers once", async ({
+  provider, type, prefix, clipboard, expected,
+}) => {
+  vi.useFakeTimers();
+  const documentId = `paste-flat-list-${provider}-${type}`;
+  const target = {provider, libraryId:"space", documentId, pageId:"page"};
+  const source = {id:0, group:0, text:prefix + "前选后", ...(provider === "craft" ? {blockStyle:type, depth:0} : {})};
+  const locked = {id:provider === "craft" ? 1 : 70, group:null, text:"受保护的相邻块"};
+  const base = provider === "craft" ? [{id:"source"}, {id:"locked"}] : undefined;
+  const initial = {...draft, layoutVersion:3, rows:[source, locked], base};
+  vi.mocked(invoke).mockResolvedValue(initial);
+  const view = await render(provider, documentId, undefined, true);
+  try {
+    await view.click("前选后");
+    const field = () => view.container.querySelector<HTMLTextAreaElement>(".preview-edit-field")!;
+    field().setSelectionRange(1, 2, "backward");
+    const paste = new Event("paste", {bubbles:true, cancelable:true});
+    Object.defineProperty(paste, "clipboardData", {value:{getData:() => clipboard}});
+    await act(async () => { field().dispatchEvent(paste); });
+    expect(paste.defaultPrevented).toBe(true);
+    const rows = pendingDraft(target)!.rows;
+    expect(rows.map(row => row.text)).toEqual([...expected, locked.text]);
+    expect(rows[rows.length - 1]).toEqual(locked);
+    if (provider === "craft") expect(rows.slice(0, 3).map(row => row.blockStyle)).toEqual([type, type, type]);
+    expect(document.activeElement).toBe(field());
+    expect([field().selectionStart, field().selectionEnd]).toEqual([1, 1]);
+    const press = (key:string, shiftKey=false) => act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", {key, shiftKey, ctrlKey:true, bubbles:true, cancelable:true}));
+    });
+    const selectedOriginal = () => {
+      expect(document.activeElement).toBe(field());
+      expect(field().value).toBe("前选后");
+      expect([field().selectionStart, field().selectionEnd, field().selectionDirection]).toEqual([1, 2, "backward"]);
+    };
+    const selectedTail = () => {
+      expect(document.activeElement).toBe(field());
+      expect(field().value).toBe("乙后");
+      expect([field().selectionStart, field().selectionEnd]).toEqual([1, 1]);
+    };
+    await view.click("前甲");
+    const originalField = field();
+    await press("z");
+    expect(field()).toBe(originalField);
+    expect(pendingDraft(target)!.rows).toEqual([source, locked]);
+    selectedOriginal();
+    await act(async () => {
+      field().dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true, cancelable:true}));
+    });
+    await view.click("前选后");
+    expect([field().selectionStart, field().selectionEnd]).toEqual([3, 3]);
+    await press("y");
+    selectedTail();
+    const confirmedRows = rows.map((row, i) => ({...row, id:provider === "craft" ? i : 20 + i * 10}));
+    const receipt = async (version:string, rows:typeof confirmedRows, ids:string[]) => act(async () => {
+      window.dispatchEvent(new CustomEvent("hub:preview-sync", {detail:{
+        key:editKey(target), sourceReceipt:true, snapshot:{phase:"synced"}, message:"已同步",
+        draft:{...initial, version, rows, base:base && ids.map(id => ({id}))},
+      }}));
+    });
+    await receipt("confirmed paste", confirmedRows, ["source","new-1","new-2","locked"]);
+    selectedTail();
+    await press("z");
+    selectedOriginal();
+    const undone = pendingDraft(target)!.rows;
+    expect(undone.map(row => row.id)).toEqual([confirmedRows[0].id, confirmedRows[3].id]);
+    // Undo deletes the pasted siblings. Their native IDs may no longer be used on redo.
+    await receipt("confirmed undo", undone.map((row,i) => ({...row,id:provider === "craft" ? i : 30 + i * 10})), ["source","locked"]);
+    selectedOriginal();
+    await press("z", true);
+    selectedTail();
+    const redone = pendingDraft(target)!.rows;
+    expect(redone.map(row => row.text)).toEqual([...expected, locked.text]);
+    expect(redone.slice(1,3).every(row => row.id >= 1_000_000_000)).toBe(true);
+    field().setSelectionRange(0, 0);
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("hub:preview-sync", {detail:{key:editKey(target), message:"核对中"}}));
+    });
+    expect(field().selectionStart).toBe(0);
+    const latest = pendingDraft(target)!;
+    const changed = provider === "craft" ? {...latest, structureConflict:"来源位置已变化"}
+      : type === "numbered" ? {...latest, identity:"different-note"} : {...latest, version:"external-save"};
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("hub:preview-sync", {
+        detail:{key:editKey(target), draft:changed, snapshot:{phase:"synced"}, sourceReceipt:false, message:"已核对来源"},
+      }));
+    });
+    expect(view.container.querySelector<HTMLButtonElement>('button[title="撤销"]')!.disabled).toBe(true);
+  } finally { await view.close(); vi.clearAllTimers(); vi.useRealTimers(); }
+});
+
+it("keeps clipboard markers literal for mixed, nested, task and non-list pastes", async () => {
+  const {listPasteBodies} = await import("./PreviewBlockOperations");
+  const lists = [
+    ["- 甲", "普通正文"], ["- 甲", "  - 子项"], ["- 甲", "- > 引用"],
+    ["- 甲", "- ~~~"], ["- 甲", "- [x] 任务"], ["- 甲", ""],
+  ];
+  for (const lines of lists) expect(listPasteBodies("bullet", lines)).toEqual(lines);
+  const marked = ["- 甲", "- 乙"];
+  for (const type of ["body", "h2", "task", "quote", "numbered"] as const)
+    expect(listPasteBodies(type, marked)).toEqual(marked);
+  const longNumber = ["1234567890. 甲", "2. 乙"];
+  expect(listPasteBodies("numbered", longNumber)).toEqual(longNumber);
+});
+
+it("keeps both undo steps when a list-format write is on disk before paste and readback arrives afterward", async () => {
+  vi.useFakeTimers();
+  const {syncNow, getSyncSnapshot} = await import("./PreviewEditSync");
+  const target = {provider:"obsidian" as const, libraryId:"space", documentId:"paste-during-format-receipt", pageId:"page"};
+  const initial = {...draft, layoutVersion:3, rows:[
+    {id:0, group:0, text:"开头"}, {id:69, group:0, text:"前选后"}, {id:109, group:0, text:"下一条"},
+  ]};
+  let remote:import("./PreviewEditSync").Draft = initial;
+  let commits = 0;
+  let release!: () => void;
+  const firstRead = new Promise<void>(resolve => { release = resolve; });
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "commit_preview_blocks") {
+      const rows = (args as {proposal:typeof remote.rows}).proposal;
+      commits++;
+      const ids = rows.length === 4 ? [0,69,101,114] : [0,69,111];
+      remote = {...initial, version:"native-hash-" + commits,
+        rows:rows.map((row,i) => ({...row, id:ids[i], softBreakBefore:rows.length === 4 && i === 2 || undefined}))};
+      return {version:remote.version, indexFlushed:true};
+    }
+    if (commits === 1 && (args as {refreshCache?:boolean})?.refreshCache) await firstRead;
+    return remote;
+  });
+  const view = await render("obsidian", target.documentId);
+  const press = (key:string, shiftKey=false) => act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", {key, shiftKey, ctrlKey:true, bubbles:true, cancelable:true}));
+  });
+  try {
+    const type = view.container.querySelector<HTMLSelectElement>('[aria-label="第 2 段块类型"]')!;
+    await act(async () => { type.value = "bullet"; type.dispatchEvent(new Event("change", {bubbles:true})); });
+    await act(async () => { syncNow(target); await vi.advanceTimersByTimeAsync(30); });
+    expect(remote.rows[1].text).toBe("- 前选后");
+    expect(getSyncSnapshot(target).phase).toBe("syncing");
+    await view.click("前选后");
+    const field = view.container.querySelector<HTMLTextAreaElement>("textarea.preview-edit-field")!;
+    field.setSelectionRange(1,2);
+    const paste = new Event("paste", {bubbles:true,cancelable:true});
+    Object.defineProperty(paste,"clipboardData",{value:{getData:() => "- 甲\r\n- 乙"}});
+    await act(async () => { field.dispatchEvent(paste); });
+    await act(async () => { release(); await vi.advanceTimersByTimeAsync(200); });
+    expect(commits).toBe(2);
+    expect(getSyncSnapshot(target).phase).toBe("synced");
+    expect(remote.rows[2]).toMatchObject({id:101, text:"- 乙后", softBreakBefore:true});
+    expect(view.container.querySelector<HTMLButtonElement>('button[title="撤销"]')!.disabled).toBe(false);
+    await press("z");
+    expect((document.activeElement as HTMLTextAreaElement).value).toBe("前选后");
+    expect(pendingDraft(target)!.rows.map(row => row.text)).toEqual(["开头","- 前选后","下一条"]);
+    await press("y");
+    expect((document.activeElement as HTMLTextAreaElement).value).toBe("乙后");
+    await press("z");
+    await press("z");
+    expect(pendingDraft(target)!.rows.map(row => row.text)).toEqual(initial.rows.map(row => row.text));
+  } finally { release(); await view.close(); vi.clearAllTimers(); vi.useRealTimers(); }
 });
 
 it("appends on a Craft page with only protected children and retains the same textbox across a native insert receipt", async () => {

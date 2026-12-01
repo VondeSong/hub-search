@@ -24,6 +24,25 @@ const value = (row: Row): Text => ({
   depth: row.depth ?? 0,
   checked: row.blockStyle === "task" && !!row.checked,
 });
+// Craft recomputes the Markdown ordinals of trailing siblings when their leading item
+// stops being numbered. Remove a tail created by this editor before changing its leader.
+function deletedNumberedTail(draft: Draft, leader: Row, retained: Set<number>) {
+  const created = new Set(Object.values(draft.createdBindings ?? {}));
+  if (!created.size) return;
+  const depth = leader.depth ?? 0;
+  const original = draft.originalRows!;
+  let tail: Row | undefined;
+  for (let i = leader.id + 1; i < original.length; i++) {
+    const next = original[i];
+    const level = next.depth ?? 0;
+    if (level > depth) return;
+    if (level < depth || next.blockStyle !== "numbered") break;
+    const block = draft.base![next.id];
+    if (!block || retained.has(next.id) || !created.has(block.id)) return;
+    tail = next;
+  }
+  return tail;
+}
 export function nextCraftStructure(draft: Draft): StructuralStep | undefined {
   if (draft.layoutVersion !== 3 || !draft.base || !draft.originalRows) return;
   const before = { ...draft, rows: draft.originalRows };
@@ -97,6 +116,10 @@ export function nextCraftStructure(draft: Draft): StructuralStep | undefined {
             draft.rows.length !== draft.base.length ||
             original.group === null)))
     ) {
+      if (original.blockStyle === "numbered" && row.blockStyle !== "numbered") {
+        const tail = deletedNumberedTail(draft, original, retained);
+        if (tail) return {before, rowId:tail.id, change:{kind:"delete", index:tail.id}};
+      }
       return {
         before,
         rowId: row.id,

@@ -2,7 +2,7 @@ import Document from "@tiptap/extension-document";
 import Paragraph from "@tiptap/extension-paragraph";
 import Text from "@tiptap/extension-text";
 import { EditorContent, useEditor } from "@tiptap/react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { FileText, Plus, GripVertical, MoreHorizontal, Redo2, Undo2 } from "lucide-react";
@@ -11,7 +11,7 @@ import { PreviewMarkdownMedia } from "./PreviewMarkdown";
 import { CraftFormattedVersion, PreviewCraftRichText } from "./PreviewCraftRichText";
 import { isCraftRootTitle, mergeCraftComposition } from "./PreviewCraftMerge";
 import { PreviewBlockInput } from "./PreviewBlockInput";
-import { allocateId, blockLabels, blockTypes, changeDepth, convert, convertBlock, inspectBlock, placeBlocks, sibling, stepBlocks, structural, subtreeEnd, withBody, type BlockType, type Placement } from "./PreviewBlockOperations";
+import { allocateId, blockLabels, blockTypes, changeDepth, convert, convertBlock, inspectBlock, listPasteBodies, placeBlocks, sibling, stepBlocks, structural, subtreeEnd, withBody, type BlockType, type Placement } from "./PreviewBlockOperations";
 import "./PreviewBlockEditor.css";
 import { userProfileStorage } from "./UserProfileStorage";
 import {
@@ -152,6 +152,10 @@ function ParagraphInput({
   return <EditorContent editor={editor} />;
 }
 
+type BlockSelection = { index: number; start: number; end: number; direction?: HTMLTextAreaElement["selectionDirection"] };
+type PasteHistory = { target: string; identity: string; before: BlockSelection; after: BlockSelection };
+type HistoryEntry = { rows: Row[]; paste?: PasteHistory };
+
 export default function PreviewBlockEditor({
   libraryId,
   documentId,
@@ -198,8 +202,13 @@ export default function PreviewBlockEditor({
   const dragDraft = useRef<Draft | null>(null);
   const drag = useRef<number | null>(null);
   const stopTrackingDrag = useRef<() => void>(() => {});
-  const history = useRef<Row[][]>([]);
-  const redoStack = useRef<Row[][]>([]);
+  const history = useRef<HistoryEntry[]>([]);
+  const redoStack = useRef<HistoryEntry[]>([]);
+  const [restoredSelection, setRestoredSelection] = useState<BlockSelection | null>(null);
+  useLayoutEffect(() => {
+    // The active textarea consumes this request in its layout effect.
+    if (restoredSelection) setRestoredSelection(null);
+  }, [restoredSelection]);
   const composing = useRef(false);
   const compositionStart = useRef<Draft | null>(null);
   const compositionReceipt = useRef<Draft | null>(null);
@@ -246,14 +255,16 @@ export default function PreviewBlockEditor({
           // Native readback assigns fresh byte offsets (Obsidian) or sibling indexes (Craft).
           const byOldId = new Map(old.rows.map((row, i) => [row.id, next.rows[i]]));
           const restoredIds = new Map<number,number>();
-          const rebind = (stack: Row[][]) => stack.map(rows => rows.map(row => {
+          function rebindRow(row: Row) {
             const fresh=byOldId.get(row.id);
             if (fresh) return {...fresh, text:row.text, rich:row.rich, blockStyle:row.blockStyle,
               depth:row.depth, checked:row.checked, softBreakBefore:row.softBreakBefore};
             // Deleted rows no longer own a native ID. Undo recreates their content.
             if (!restoredIds.has(row.id)) restoredIds.set(row.id,allocateId(next.rows));
             return {...row,id:restoredIds.get(row.id)!};
-          }));
+          }
+          // The selection indexes belong to each snapshot, whose order stays intact.
+          const rebind = (stack: HistoryEntry[]) => stack.map(entry => ({...entry, rows:entry.rows.map(rebindRow)}));
           history.current = rebind(history.current);
           redoStack.current = rebind(redoStack.current);
           if (provider==="craft") {
@@ -293,6 +304,10 @@ export default function PreviewBlockEditor({
             : null;
         });
       }
+      if (next.structureConflict || Object.keys(next.conflicts ?? {}).length) {
+        history.current = [];
+        redoStack.current = [];
+      }
       current.current = next;
       setDraft(next);
     }
@@ -300,11 +315,13 @@ export default function PreviewBlockEditor({
     function update(e: Event) {
       const d = (e as CustomEvent).detail;
       if (d.key !== editKey(t)) return;
+      const confirmed = d.sourceReceipt === true || (provider === "craft" &&
+        (d.snapshot?.phase === "synced" || d.snapshot?.phase === "synced_index_warn"));
       if (d.draft && composing.current) {
         compositionReceipt.current = d.draft;
-        confirmedCompositionReceipt.current=d.sourceReceipt===true || ["synced","synced_index_warn"].includes(d.snapshot?.phase);
+        confirmedCompositionReceipt.current = confirmed;
       } else if (d.draft && !composing.current) {
-        show(d.draft, d.sourceReceipt === true || d.snapshot?.phase === "synced" || d.snapshot?.phase === "synced_index_warn");
+        show(d.draft, confirmed);
         userProfileStorage.removeItem(key);
       }
       setMessage(d.message);
@@ -381,11 +398,11 @@ export default function PreviewBlockEditor({
       document.removeEventListener("visibilitychange", pull);
     };
   }, [key, libraryId, documentId, pageId, provider, focusStatus, initialRead, initialBlockId, initialTextOffset]);
-  function apply(rows: Row[], undo = false) {
+  function apply(rows: Row[], undo = false, paste?: PasteHistory) {
     const previous = current.current;
     if (!previous) return;
     if (!undo && (!composing.current || previous === compositionStart.current)) {
-      history.current = [...history.current.slice(-49), previous.rows];
+      history.current = [...history.current.slice(-49), {rows:previous.rows, paste}];
       redoStack.current = [];
     }
     const next = { ...previous, rows };
@@ -423,7 +440,7 @@ export default function PreviewBlockEditor({
     apply(rows);
     activateRow(row,0);
   }
-  function splitRow(index:number, start:number, end:number, parts:string[], soft:boolean) {
+  function splitRow(index:number, start:number, end:number, parts:string[], soft:boolean, direction?: HTMLTextAreaElement["selectionDirection"]) {
     const d=current.current;
     if (!d || composing.current) return;
     const rows=d.rows.slice(), row=rows[index], info=inspectBlock(row,provider);
@@ -439,8 +456,13 @@ export default function PreviewBlockEditor({
     const last=inserted[inserted.length-1];
     const lastBody=inspectBlock(last,provider).body;
     inserted[inserted.length-1]=withBody(last,provider,lastBody+tail);
-    rows.splice(subtreeEnd(d,index,provider),0,...inserted);
-    apply(rows);
+    const at = subtreeEnd(d,index,provider);
+    rows.splice(at,0,...inserted);
+    apply(rows, false, direction === undefined ? undefined : {
+      target:key, identity:d.identity,
+      before:{index, start, end, direction},
+      after:{index:at + inserted.length - 1, start:lastBody.length, end:lastBody.length},
+    });
     activateRow(last,lastBody.length);
   }
   function mergePrevious(index:number) {
@@ -538,19 +560,24 @@ export default function PreviewBlockEditor({
       setConfirmReload(false);
     }
   }
-  function undo() {
-    if (composing.current) return;
-    const previous = history.current.pop();
-    if (previous && current.current) {
-      redoStack.current.push(current.current.rows);
-      setActive(null);
-      apply(previous, true);
-    }
+  function restoreHistory(forward: boolean) {
+    const d = current.current;
+    const from = forward ? redoStack.current : history.current;
+    const entry = from[from.length - 1];
+    if (!d || !entry || composing.current) return;
+    const {rows, paste} = entry;
+    if (paste && (paste.target !== key || paste.identity !== d.identity)) return;
+    const selection = (forward ? paste?.after : paste?.before) ?? null;
+    if (selection && (!rows[selection.index] || !structural(d,rows[selection.index],provider))) return;
+    from.pop();
+    (forward ? history.current : redoStack.current).push({...entry, rows:d.rows});
+    apply(rows, true);
+    if (selection) activateRow(rows[selection.index], selection.start);
+    else setActive(null);
+    setRestoredSelection(selection);
   }
-  function redo() {
-    const next = redoStack.current.pop();
-    if (next && current.current) { history.current.push(current.current.rows); setActive(null); apply(next, true); }
-  }
+  function undo() { restoreHistory(false); }
+  function redo() { restoreHistory(true); }
   function conflictCard(row: Row, i: number) {
     const id = draft?.base?.[row.id]?.id;
     const conflict = id && draft?.conflicts?.[id];
@@ -687,7 +714,7 @@ export default function PreviewBlockEditor({
               receipt.base?.[row.id]?.id === start.base?.[previous.id]?.id;
           });
           if (!sameRows) {
-            history.current = merged !== receipt && !Object.keys(merged.conflicts ?? {}).length ? [receipt.rows] : [];
+            history.current = merged !== receipt && !Object.keys(merged.conflicts ?? {}).length ? [{rows:receipt.rows}] : [];
             redoStack.current = [];
           }
           current.current = merged;
@@ -956,10 +983,11 @@ export default function PreviewBlockEditor({
                 </div>
               ) : active === (draft.base?.[row.id]?.id ?? String(row.id)) ? (
                 canStructure ? <PreviewBlockInput report={setMessage} body={info.body} caret={caret.current} paragraph={i+1}
+                  selection={restoredSelection?.index === i ? restoredSelection : null}
                   softBreak={provider==="obsidian" && info.type==="body"}
                   change={body=>apply(current.current!.rows.map(r=>r.id===row.id?withBody(r,provider,body):r))}
                   split={(start,end,soft)=>splitRow(i,start,end,["",""],soft)}
-                  paste={(start,end,lines)=>splitRow(i,start,end,lines,false)}
+                  paste={(start,end,lines,direction)=>splitRow(i,start,end,listPasteBodies(info.type,lines),false,direction)}
                   nest={outdent=>nestRow(i,outdent)} merge={()=>mergePrevious(i)} format={type=>changeType(i,type)}
                   exit={()=>{setActive(null);focusRow(i);}}/> :
                 <ParagraphInput

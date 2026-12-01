@@ -56,6 +56,26 @@ export function inspectBlock(row: Row, provider: Provider) {
 export function isList(type: BlockType) {
   return type === "bullet" || type === "numbered" || type === "task";
 }
+export function listPasteBodies(type: BlockType, lines: string[]): string[] {
+  if (type !== "bullet" && type !== "numbered") return lines;
+  const marker = type === "bullet" ? /^[-+*] / : /^\d{1,9}[.)] /;
+  const bodies: string[] = [];
+  let marked = 0;
+  for (const line of lines) {
+    if (line === "") {
+      bodies.push("");
+      continue;
+    }
+    const prefix = marker.exec(line);
+    if (!prefix) return lines;
+    const body = line.slice(prefix[0].length);
+    // Nested blocks, tasks and indented text keep their literal clipboard content.
+    if (markdownMarker.test(body) || /^(?:\s|\[[ xX]\](?:\s|$)|`{3,}|~{3,})/.test(body)) return lines;
+    bodies.push(body);
+    marked++;
+  }
+  return marked >= 2 ? bodies : lines;
+}
 export function withBody(row: Row, provider: Provider, body: string) {
   const { indent, marker } = inspectBlock(row, provider);
   return { ...row, text: indent + marker + body };
