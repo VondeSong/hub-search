@@ -121,8 +121,12 @@ it("shows the query in the closed row and only attributes explicit matches",asyn
  await act(async()=>group.querySelector("summary")!.click());
  const batch=group.querySelector<HTMLDetailsElement>(".agent-web-activity")!;
  expect(batch.open).toBe(false);
+ expect(batch.querySelector(".agent-source-chips")).toBeNull();
  expect(batch.querySelector("summary")?.textContent).toBe("搜索网页 · 第一条问题另 1 条查询");
- await act(async()=>batch.querySelector("summary")!.click());
+ await act(async()=>{
+   batch.querySelector("summary")!.click();
+   await new Promise(resolve=>setTimeout(resolve,0));
+ });
  const queries=[...batch.querySelectorAll(".agent-web-queries > li")];
  expect(queries[0].querySelector("a")).toBeNull();
  expect(queries[1].querySelector("a")?.getAttribute("href")).toBe("https://example.org/from-second");

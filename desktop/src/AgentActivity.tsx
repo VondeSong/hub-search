@@ -138,7 +138,7 @@ function WebActivity({event,runId,workId}:{event:ActivityEvent;runId:string;work
   const href=publicWebHref(event.url);
   const original=event.label.replace(/^Codex\s*/,"").replace(/[：:]\s*$/,"").trim();
   const legacy=!event.action || /^Codex\s/.test(event.label);
-  const sources=(event.sourceRefs??[]).flatMap(source=>{const url=publicWebHref(source.url);return url?[{...source,url}]:[];});
+  const sources=(open ? event.sourceRefs??[] : []).flatMap(source=>{const url=publicWebHref(source.url);return url?[{...source,url}]:[];});
   const operation=activityOperation(event);
   const queries = operation === "webSearch" ? webQueries(event) : [];
   const sourcesByQuery = new Map<string,ActivitySource[]>();
@@ -173,10 +173,10 @@ function WebActivity({event,runId,workId}:{event:ActivityEvent;runId:string;work
       {!!event.errorCount && <div className="agent-process-failure"><div><p>本批 {event.errorCount} 项未能获取。</p>{!!event.errors?.length && <ul aria-label="网页访问失败详情">{event.errors.map((error,index)=>{const link=publicWebHref(error.url);return <li key={index}>{link ? <a href={link} target="_blank" rel="noreferrer">{new URL(link).hostname}</a> : "网页访问"} · {error.reason || "当前展示记录未包含具体原因"}</li>;})}</ul>}{(!event.errors?.length || event.errors.length<event.errorCount!) && <p>当前展示记录未包含{event.errors?.length ? "其余错误的" : ""}具体原因。</p>}</div></div>}
       {!!queries.length && <ul className="agent-web-queries" aria-label="本批搜索词">{queries.map(query=>{
         const matches = sourcesByQuery.get(query);
-        return <li key={query}>{query}{matches && <SourceChips sources={matches} workId={open ? workId : undefined} label={`查询来源 · ${query}`}/>}</li>;
+        return <li key={query}>{query}{open && matches && <SourceChips sources={matches} workId={workId} label={`查询来源 · ${query}`}/>}</li>;
       })}</ul>}
       {event.pattern && <p>查找内容：{event.pattern}</p>}
-      {!!batchSources.length && <details open={sourcesOpen} onToggle={change=>setSourcesOpen(change.currentTarget.open)}><summary>{operation==="webSearch" ? "本批来源" : "返回来源"} · {batchSources.length}</summary><SourceChips sources={batchSources} workId={open ? workId : undefined} label="本批返回的来源"/></details>}
+      {!!batchSources.length && <details open={sourcesOpen} onToggle={change=>setSourcesOpen(change.currentTarget.open)}><summary>{operation==="webSearch" ? "本批来源" : "返回来源"} · {batchSources.length}</summary>{open && sourcesOpen && <SourceChips sources={batchSources} workId={workId} label="本批返回的来源"/>}</details>}
       {!!event.omittedSourceCount && <p className="agent-note">另有 {event.omittedSourceCount} 项来源未在此展开。</p>}
       </div>
     </details>

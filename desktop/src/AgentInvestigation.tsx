@@ -627,7 +627,11 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
     } catch (reason) { if (alive.current) setError(String(reason)); }
     finally { if (alive.current) { setBusy(false); setLoadingConversation(false); } }
   };
-  useEffect(() => { if (initialOpen) void load(); }, []);
+  useEffect(() => {
+    let mounted = true;
+    if (initialOpen) queueMicrotask(() => { if (mounted) void load(); });
+    return () => { mounted = false; };
+  }, []);
   const loadEarlierWorks = async () => {
     if (!worksCursor || worksJob.current || worksLoading || busy || active) return;
     const ticket=++worksRequest.current;
