@@ -46,6 +46,8 @@ html:not([data-runtime-platform="android"]) .preview-block-editor :is(button, su
   cursor: text;
 }
 .preview-edit-row .tiptap p { margin: 0; }
+.preview-edit-row :is(.preview-edit-text, .preview-edit-run[role=button]) { user-select: text; }
+.preview-edit-row .preview-edit-text:empty::before { content: "空段落"; }
 .preview-edit-grip, .preview-edit-actions {
   position: absolute;
   top: .12em;

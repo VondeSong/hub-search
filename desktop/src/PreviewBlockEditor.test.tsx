@@ -75,6 +75,84 @@ it("preserves native selection copy and restores row menus on the next animation
   }
 });
 
+function copyRange(first: Element, start: number, last: Element, end: number, backwards = false) {
+  const selection = window.getSelection()!;
+  if (backwards) selection.setBaseAndExtent(last.firstChild!, end, first.firstChild!, start);
+  else selection.setBaseAndExtent(first.firstChild!, start, last.firstChild!, end);
+  const copied = new Map<string, string>();
+  const event = new Event("copy", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", { value: { setData: (type: string, value: string) => copied.set(type, value) } });
+  first.dispatchEvent(event);
+  return copied;
+}
+
+it.each([false, true])("copies partial rows across an empty block in either direction (backwards %s)", async backwards => {
+  const rows = ["- Alpha green", "", "- Bravo blue"].map((text, id) => ({ id, group: 0, text }));
+  vi.mocked(invoke).mockResolvedValue({ ...draft, layoutVersion: 3, rows });
+  const view = await render("obsidian");
+  try {
+    const [first, , last] = view.container.querySelectorAll(".preview-edit-text");
+    const copied = copyRange(first, 2, last, 5, backwards);
+    expect(copied.get("text/plain")).toBe("pha green\n\nBravo");
+    const html = new DOMParser().parseFromString(copied.get("text/html")!, "text/html");
+    expect(html.body.textContent).toBe("pha greenBravo");
+    expect(html.querySelectorAll("br")).toHaveLength(2);
+    expect(html.querySelector("button, details, summary, select, option, [role], [aria-label]")).toBeNull();
+    expect(copied.get("text/html")).not.toMatch(/Alpha green|Bravo blue|空段落/);
+  } finally { window.getSelection()?.removeAllRanges(); await view.close(); }
+});
+
+it.each([
+  [["10. Alpha green", "11. Private tail"], "10. Alpha green\n11."],
+  [["- Alpha green", "- Private tail"], "• Alpha green\n•"],
+] as const)("copies list markers with the intervening selected text", async (items, expected) => {
+  const rows = items.map((text, id) => ({ id, group: 0, text }));
+  vi.mocked(invoke).mockResolvedValue({ ...draft, layoutVersion: 3, rows });
+  const view = await render("obsidian");
+  try {
+    const [first, last] = view.container.querySelectorAll("span.preview-block-marker");
+    for (const backwards of [false, true]) {
+      const data = copyRange(first, 0, last, last.textContent!.length, backwards);
+      expect(data.get("text/plain")).toBe(expected);
+      expect(data.get("text/html")).not.toMatch(/Private tail|<button|<details|aria-label/);
+    }
+    if (last.textContent!.length > 1) {
+      expect(copyRange(first, 1, last, 1).get("text/plain")).toBe("0. Alpha green\n1");
+    }
+  } finally { window.getSelection()?.removeAllRanges(); await view.close(); }
+});
+
+it("retains selected Craft marks while excluding unselected text and control attributes", async () => {
+  const rows = ["Alpha green", "Bravo blue"].map((text, id) => ({
+    id, text, group: null, editKind: "rich", rich: { runs: [{ start: 0, end: text.length, marks: [id ? "italic" : "bold"] }] }
+  }));
+  vi.mocked(invoke).mockResolvedValue({ ...draft, layoutVersion: 3, rows, base: rows.map(row => ({ id: String(row.id), markdown: row.text })) });
+  const view = await render();
+  try {
+    const [first, last] = view.container.querySelectorAll(".preview-edit-run");
+    const copied = copyRange(first, 2, last, 5);
+    const html = new DOMParser().parseFromString(copied.get("text/html")!, "text/html");
+    expect(html.querySelector("strong")?.textContent).toBe("pha green");
+    expect(html.querySelector("em")?.textContent).toBe("Bravo");
+    expect(copied.get("text/html")).not.toMatch(/aria-|tabindex|role=|Alpha green|Bravo blue/);
+  } finally { window.getSelection()?.removeAllRanges(); await view.close(); }
+});
+
+it("opens the clicked row when an earlier native selection is still present", async () => {
+  const rows = ["Alpha green", "Bravo blue"].map((text, id) => ({ id, group: 0, text }));
+  vi.mocked(invoke).mockResolvedValue({ ...draft, layoutVersion: 3, rows });
+  const view = await render("obsidian");
+  try {
+    const [first, last] = view.container.querySelectorAll(".preview-edit-text");
+    copyRange(first, 2, last, 5);
+    const press = (type: string, x: number) => last.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, detail: 1 }));
+    await act(async () => { press("pointerdown", 10); press("click", 28); });
+    expect(view.container.querySelector("textarea")).toBeNull();
+    await act(async () => { press("pointerdown", 24.6); press("click", 24); });
+    expect(view.container.querySelector("textarea")?.value).toBe("Bravo blue");
+  } finally { window.getSelection()?.removeAllRanges(); await view.close(); }
+});
+
 it("persists a reorder on close without submitting or opening Craft", async () => {
   vi.useFakeTimers();
   vi.mocked(invoke).mockResolvedValue(draft);

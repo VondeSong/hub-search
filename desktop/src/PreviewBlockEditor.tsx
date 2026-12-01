@@ -11,6 +11,7 @@ import { PreviewMarkdownMedia } from "./PreviewMarkdown";
 import { CraftFormattedVersion, PreviewCraftRichText } from "./PreviewCraftRichText";
 import { isCraftRootTitle, mergeCraftComposition } from "./PreviewCraftMerge";
 import { PreviewBlockInput } from "./PreviewBlockInput";
+import { copyDisplaySelection } from "./PreviewBlockClipboard";
 import { allocateId, blockLabels, blockTypes, changeDepth, convert, convertBlock, inspectBlock, listPasteBodies, placeBlocks, sibling, stepBlocks, structural, subtreeEnd, withBody, type BlockType, type Placement } from "./PreviewBlockOperations";
 import "./PreviewBlockEditor.css";
 import { userProfileStorage } from "./UserProfileStorage";
@@ -199,6 +200,7 @@ export default function PreviewBlockEditor({
   const [openMenu,setOpenMenu] = useState<number|null>(null);
   const reloadButton = useRef<HTMLButtonElement>(null);
   const region = useRef<HTMLElement>(null);
+  const textPress = useRef<{ x: number; y: number } | null>(null);
   const dragDraft = useRef<Draft | null>(null);
   const drag = useRef<number | null>(null);
   const stopTrackingDrag = useRef<() => void>(() => {});
@@ -630,9 +632,30 @@ export default function PreviewBlockEditor({
       tabIndex={-1}
       className="preview-block-editor"
       aria-label="原件块编辑"
+      onPointerDownCapture={event => {
+        const text = (event.target as Element).closest<HTMLElement>(".preview-edit-text, .preview-edit-run[role=button]");
+        textPress.current = text && event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
+        if (event.pointerType === "mouse" && event.button === 0 && text?.matches(".preview-edit-run[tabindex]")) {
+          // Chromium can consume a drag starting at the edge of a focusable inline run.
+          // Keep mouse selection native. A click focuses the input and Tab still reaches the run.
+          text.removeAttribute("tabindex");
+          requestAnimationFrame(() => { text.tabIndex = 0; });
+        }
+      }}
+      onClickCapture={event => {
+        const press = textPress.current;
+        textPress.current = null;
+        if (press && event.detail && (Math.abs(press.x - event.clientX) > 1 || Math.abs(press.y - event.clientY) > 1 || event.shiftKey) &&
+            document.getSelection()?.isCollapsed === false) event.stopPropagation();
+      }}
       onCopy={event => {
         const editor = event.currentTarget;
-        if (document.getSelection()?.isCollapsed !== false || (event.target as Element).closest("input, textarea, select, [contenteditable]")) return;
+        const selection = document.getSelection();
+        if (!selection?.rangeCount || selection.isCollapsed || (event.target as Element).closest("input, textarea, select, [contenteditable]")) return;
+        if (event.clipboardData && copyDisplaySelection(editor, selection, event.clipboardData)) {
+          event.preventDefault();
+          return;
+        }
         // Let the browser serialize the selection with its formatting, excluding editor menus.
         editor.classList.add("preview-copying");
         requestAnimationFrame(() => editor.classList.remove("preview-copying"));
@@ -1020,7 +1043,7 @@ export default function PreviewBlockEditor({
                     setActive(draft.base?.[row.id]?.id ?? String(row.id));
                   }}
                 >
-                  {(canStructure ? info.body : row.text) || "空段落"}
+                  {canStructure ? info.body : row.text}
                 </button>
               )}
             </div>
