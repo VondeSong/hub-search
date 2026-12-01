@@ -464,7 +464,12 @@ pub(super) fn records(
     let c = read(root)?;
     records_on(&c, work, kind, limit)
 }
-fn records_on(c: &Connection, work: &str, kind: &str, limit: usize) -> Result<Vec<Value>, String> {
+pub(super) fn records_on(
+    c: &Connection,
+    work: &str,
+    kind: &str,
+    limit: usize,
+) -> Result<Vec<Value>, String> {
     let mut q=c.prepare("SELECT body_json FROM agent_records WHERE work_id=?1 AND kind=?2 ORDER BY rowid DESC LIMIT ?3").map_err(|e|e.to_string())?;
     let rows = q
         .query_map(params![work, kind, limit.min(64)], |r| {

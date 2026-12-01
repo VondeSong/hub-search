@@ -165,6 +165,15 @@ fn check_action_context(root: &Path, c: &Connection, w: &Work, a: &Action) -> Re
 }
 pub(super) fn reconcile(root: &Path, work: &str, live: Option<&str>) -> Result<(), String> {
     let c = crate::source_evidence::open_read_database(root)?;
+    // Settled conversations have no actions to recover. Check once before
+    // opening the provider-specific recovery connections.
+    let pending: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_actions WHERE work_id=?1 AND state IN ('preparing','executing'))",
+        [work], |row| row.get(0),
+    ).map_err(|e| e.to_string())?;
+    if !pending {
+        return Ok(());
+    }
     let orphan:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM agent_actions WHERE work_id=?1 AND state='preparing' AND id<>COALESCE(?2,''))",params![work,live],|r|r.get(0)).map_err(|e|e.to_string())?;
     drop(c);
     if orphan {

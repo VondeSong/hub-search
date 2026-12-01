@@ -1,8 +1,12 @@
 use super::*;
 mod results;
 
+pub(super) use results::records_on;
+
 pub(super) fn records(root: &Path, work: &str) -> Result<Vec<Value>, String> {
-    results::records(root, work, "tagTaskResult")
+    let c = crate::source_evidence::open_read_database(root)?;
+    let w = store::load(&c, work)?;
+    records_on(root, &c, &w)
 }
 fn model_context(root: &Path, body: &Value) -> Result<Value, String> {
     let mut value = results::model_view(body);

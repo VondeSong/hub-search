@@ -66,9 +66,13 @@ fn filename(title: &str) -> Result<String, String> {
         format!("{name}.md")
     })
 }
-pub(super) fn records(root: &Path, id: &str) -> Result<Value, String> {
+fn records(root: &Path, id: &str) -> Result<Value, String> {
     let c = crate::source_evidence::open_read_database(root)?;
     let w = store::load(&c, id)?;
+    records_on(root, &c, &w)
+}
+pub(super) fn records_on(root: &Path, c: &Connection, w: &Work) -> Result<Value, String> {
+    let id = w.id.as_str();
     if w.state == "revoked" {
         return Ok(json!([]));
     }
@@ -85,11 +89,11 @@ pub(super) fn records(root: &Path, id: &str) -> Result<Value, String> {
     let mut values = Vec::new();
     let mut validity = HashMap::<String, bool>::new();
     for save in ids {
-        let mut plan = load(&c, &save, id)?;
+        let mut plan = load(c, &save, id)?;
         let run = plan["runId"].as_str().ok_or("回答身份缺失")?.to_string();
         let valid = *validity
             .entry(run.clone())
-            .or_insert_with(|| source(root, &c, &w, &run).is_ok());
+            .or_insert_with(|| source(root, c, w, &run).is_ok());
         if !valid {
             plan["text"] = json!("");
             plan["after"] = Value::Null;

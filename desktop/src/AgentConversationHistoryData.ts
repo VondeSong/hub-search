@@ -63,8 +63,10 @@ export function conversationTime(time?: number, now = Date.now()) {
     : `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
 }
 
+const historyDateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
+
 export function conversationDate(time?: number) {
   return validTime(time)
-    ? new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(time)
+    ? historyDateFormat.format(time)
     : "更新时间未知";
 }

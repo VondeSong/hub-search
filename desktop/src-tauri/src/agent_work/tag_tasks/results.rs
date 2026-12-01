@@ -133,10 +133,12 @@ fn restore(c: &Connection, work: &str, record: &mut Value) -> Result<(), String>
     Ok(())
 }
 
-pub(super) fn records(root: &Path, work: &str, kind: &str) -> Result<Vec<Value>, String> {
-    let mut rows = store::records(root, work, kind, 32)?;
-    let c = crate::source_evidence::open_read_database(root)?;
-    let w = store::load(&c, work)?;
+pub(in crate::agent_work) fn records_on(
+    root: &Path,
+    c: &Connection,
+    w: &Work,
+) -> Result<Vec<Value>, String> {
+    let mut rows = store::records_on(c, &w.id, "tagTaskResult", 32)?;
     if w.state == "revoked" {
         return Ok(Vec::new());
     }
@@ -145,7 +147,7 @@ pub(super) fn records(root: &Path, work: &str, kind: &str) -> Result<Vec<Value>,
         w.grant.reader(root)?.catalog()?;
     }
     for row in &mut rows {
-        restore(&c, work, row)?;
+        restore(c, &w.id, row)?;
     }
     Ok(rows)
 }

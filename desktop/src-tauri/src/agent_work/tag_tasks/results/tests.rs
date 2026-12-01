@@ -32,7 +32,7 @@ fn full_large_results_are_immutable_and_share_exact_authoritative_ids() {
     assert!(store::record(&f.root, &run, "tagTaskResult", &input).is_err());
     save(&f.root, &w, &run, &input, "tagTaskCheckpoint").unwrap();
     save(&f.root, &w, &run, &input, "tagTaskResult").unwrap();
-    let restored = records(&f.root, &w.id, "tagTaskResult").unwrap();
+    let restored = records(&f.root, &w.id).unwrap();
     assert_eq!(restored[0]["result"], input["result"]);
     assert_eq!(
         restored[0]["result"]["submitted"][0]["proposalId"],
@@ -52,9 +52,7 @@ fn full_large_results_are_immutable_and_share_exact_authoritative_ids() {
         .unwrap();
     assert!(max < 65536);
     f.c().execute("UPDATE agent_records SET body_json=json_set(body_json,'$.text','changed') WHERE kind='tagTaskResultPart' AND json_extract(body_json,'$.part')=0",[]).unwrap();
-    assert!(records(&f.root, &w.id, "tagTaskResult")
-        .unwrap_err()
-        .contains("快照"));
+    assert!(records(&f.root, &w.id).unwrap_err().contains("快照"));
 }
 #[test]
 fn quotas_roll_back_all_parts_and_revocation_hides_snapshots() {
@@ -75,7 +73,7 @@ fn quotas_roll_back_all_parts_and_revocation_hides_snapshots() {
     let input = body(&w, &run);
     save(&f.root, &w, &run, &input, "tagTaskResult").unwrap();
     store::revoke(&f.root, &w.id).unwrap();
-    assert!(records(&f.root, &w.id, "tagTaskResult").unwrap().is_empty());
+    assert!(records(&f.root, &w.id).unwrap().is_empty());
     assert!(save(&f.root, &w, &run, &input, "tagTaskResult").is_err());
 }
 

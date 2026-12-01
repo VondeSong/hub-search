@@ -696,19 +696,25 @@ fn status(root: &Path, id: &str) -> Result<Value, String> {
     actions::reconcile(root, id, action.as_deref())?;
     drop(map);
     let mut view = store::view(root, id)?;
-    view["codexAccountBinding"] = store::records(root, id, "codexAccountBinding", 1)?
+    let connection = crate::source_evidence::open_read_database(root)?;
+    let snapshot = connection
+        .unchecked_transaction()
+        .map_err(|e| e.to_string())?;
+    let work = store::load(&snapshot, id)?;
+    view["codexAccountBinding"] = store::records_on(&snapshot, id, "codexAccountBinding", 1)?
         .into_iter()
         .next()
         .unwrap_or(Value::Null);
     let run_active = live.is_some() || view["work"]["activeRun"].is_string();
     view["runActive"] = json!(run_active);
-    view["answerSaves"] = answer_save::records(root, id)?;
+    view["answerSaves"] = answer_save::records_on(root, &snapshot, &work)?;
     if view["work"]["state"] != "revoked" {
-        view["tagTasks"] = json!(tag_tasks::records(root, id)?
+        view["tagTasks"] = json!(tag_tasks::records_on(root, &snapshot, &work)?
             .into_iter()
             .filter(|r| r["authorizationVersion"] == view["work"]["authorizationVersion"])
             .collect::<Vec<_>>());
     }
+    snapshot.commit().map_err(|e| e.to_string())?;
     if run_active && live.is_none() {
         view["runOwner"] = json!("externalMcp");
     }
