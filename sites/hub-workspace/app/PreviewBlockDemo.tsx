@@ -1,11 +1,24 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Check, Ellipsis, GripVertical, Pencil, Redo2, Undo2 } from "lucide-react";
+import { Check, Ellipsis, GripVertical, Plus, Pencil, Redo2, Undo2 } from "lucide-react";
 import { CraftDemoText } from "./CraftDemoText";
 import type { Section } from "./data";
 import "./preview-block-demo.css";
 
-type Row = Section & { id: number };
+const blockStyles = [
+  ["paragraph","正文"], ["h1","一级标题"], ["h2","二级标题"], ["h3","三级标题"],
+  ["bullet","项目列表"], ["number","编号列表"], ["task","待办"], ["quote","引用"],
+] as const;
+type Style = typeof blockStyles[number][0];
+type Row = Section & { id: number; style?: Style; depth?: number; done?: boolean };
+const plain = (row: Row) => !row.items && !row.runs && row.type !== "callout";
+const styleOf = (row: Row): Style => row.style ?? (row.type === "h2" || row.type === "quote" ? row.type : "paragraph");
+const listStyle = (row: Row) => ["bullet","number","task"].includes(styleOf(row));
+function newId(rows: Row[]) {
+  let id: number;
+  do { id = crypto.getRandomValues(new Uint32Array(1))[0]; } while (rows.some(row => row.id === id));
+  return id;
+}
 type Draft = { base: string; rows: Row[] };
 
 export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }: { provider: "craft" | "obsidian"; documentId: string; sections: Section[]; onOpenPage?: (id: string) => void }) {
@@ -19,7 +32,9 @@ export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }:
   const [draft, setDraft] = useState<Draft | null>(null);
   const [history, setHistory] = useState<Row[][]>([]);
   const [drag, setDrag] = useState<number | null>(null);
-  const [over, setOver] = useState<number | null>(null);
+  const [over, setOver] = useState<{index:number; after:boolean; depth:number} | null>(null);
+  const [slash, setSlash] = useState<number | null>(null);
+  const [choice, setChoice] = useState(0);
   const [typing, setTyping] = useState<number | null>(null);
   const [menu, setMenu] = useState<number | null>(null);
   const [message, setMessage] = useState("");
@@ -56,14 +71,21 @@ export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }:
         setCompare(null); setConflict(true); setMessage("示例两端调整了顺序"); return;
       }
       const layout = localMoved ? local.rows : remote;
+      const equal = (a: Row, b: Row) => JSON.stringify(a) === JSON.stringify(b);
+      const changedRemoved = base.some(b => {
+        const own = local.rows.find(r => r.id === b.id);
+        const other = remote.find(r => r.id === b.id);
+        return !own && !!other && !equal(b, other) || !other && !!own && !equal(b, own);
+      });
+      if (changedRemoved) { setCompare(null); setConflict(true); setMessage("删除的块在另一端已修改，草稿已保留"); return; }
       let blocked = false;
       const overlap:number[] = [];
       const merged = layout.map(r => {
         const old = base.find(b => b.id === r.id);
         const own = local.rows.find(b => b.id === r.id);
         const other = remote.find(b => b.id === r.id);
+        if (!old && (!own || !other || equal(own, other))) return r;
         if (!old || !own || !other) { blocked = true; return r; }
-        const equal = (a: Row, b: Row) => a.text === b.text && JSON.stringify(a.runs) === JSON.stringify(b.runs);
         if (equal(own, old) || equal(own, other)) return other;
         if (equal(other, old)) return own;
         overlap.push(r.id); blocked = true; return own;
@@ -104,7 +126,7 @@ export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }:
     if (!dirty.current) setMessage("");
   }
   function close() {
-    checkpoint(); setEditing(false); setTyping(null); setMenu(null);
+    checkpoint(); setEditing(false); setTyping(null); setMenu(null); setSlash(null);
     requestAnimationFrame(() => pencil.current?.focus());
   }
   function persist(rows: Row[], undo = false) {
@@ -117,15 +139,104 @@ export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }:
   }
   function movable(from: number, to: number) {
     return !!draft && from >= 0 && to >= 0 && to < draft.rows.length && from !== to &&
-      draft.rows.slice(Math.min(from, to), Math.max(from, to) + 1).every(row => row.type === "p" || provider === "craft" && row.type === "h2");
+      draft.rows.slice(Math.min(from, to), Math.max(from, to) + 1).every(row => plain(row) || provider === "craft" && !!row.runs);
   }
-  function move(from: number, to: number) {
-    if (!draft || !movable(from, to)) return;
+  function branchEnd(rows: Row[], i: number) {
+    let end = i + 1;
+    while (end < rows.length && listStyle(rows[i]) && listStyle(rows[end]) && (rows[end].depth ?? 0) > (rows[i].depth ?? 0)) end++;
+    return end;
+  }
+  function place(from: number, to: number, after: boolean, depth: number) {
+    if (!draft || !movable(from,to)) return;
     const rows = draft.rows.slice();
-    rows.splice(to, 0, rows.splice(from, 1)[0]);
+    const end = branchEnd(rows,from);
+    if (to>=from && to<end) return;
+    const target = after ? branchEnd(rows,to) : to;
+    const branch = rows.splice(from,end-from);
+    const slot = target > from ? target-branch.length : target;
+    const previous = rows[slot-1];
+    const desired = listStyle(branch[0]) ? Math.min(depth, previous && listStyle(previous) ? (previous.depth??0)+1 : 0) : 0;
+    const delta = desired - (branch[0].depth??0);
+    rows.splice(slot,0,...branch.map(row=>delta ? {...row,depth:(row.depth??0)+delta} : row));
+    if (JSON.stringify(rows) === JSON.stringify(draft.rows)) return;
     persist(rows);
     setMenu(null);
-    requestAnimationFrame(() => region.current?.querySelector<HTMLButtonElement>(`[data-block="${rows[to].id}"] .pb-grip`)?.focus());
+    requestAnimationFrame(() => region.current?.querySelector<HTMLButtonElement>(`[data-block="${branch[0].id}"] .pb-grip`)?.focus());
+  }
+  function move(from:number,to:number) {
+    if (!draft || !movable(from,to)) return;
+    if (to>from) to=branchEnd(draft.rows,from);
+    if (to<draft.rows.length) place(from,to,to>from,draft.rows[to].depth??0);
+  }
+  function landing(event:React.DragEvent<HTMLDivElement>,i:number) {
+    const bounds=event.currentTarget.getBoundingClientRect(), row=draft!.rows[i];
+    const after=event.clientY >= bounds.top+bounds.height/2;
+    const depth=(row.depth??0)+(after && listStyle(row) && event.clientX>bounds.left+24 ? 1 : 0);
+    return {index:i,after,depth};
+  }
+  function focusText(id: number, offset = 0) {
+    setMenu(null); setSlash(null); setTyping(id);
+    requestAnimationFrame(() => {
+      const el = region.current?.querySelector<HTMLTextAreaElement>(`[data-block="${id}"] textarea`);
+      el?.focus(); el?.setSelectionRange(offset, offset);
+    });
+  }
+  function insertBlock(i: number, duplicate = false) {
+    const rows = active.current!.rows.slice();
+    const end = branchEnd(rows,i);
+    const used = rows.slice();
+    const group = duplicate ? rows.slice(i,end) : [{type:"p" as const,text:""}];
+    const copies = group.map(row => {const copy = {...row,id:newId(used)};used.push(copy);return copy;});
+    rows.splice(end,0,...copies);persist(rows);focusText(copies[0].id);
+  }
+  function removeBlock(i: number) {
+    const rows = active.current!.rows.slice();
+    rows.splice(i,branchEnd(rows,i)-i);
+    if (!rows.length) rows.push({id:newId(active.current!.rows),type:"p",text:""});
+    persist(rows); focusText(rows[Math.max(0,i-1)].id);
+  }
+  function restyle(i: number, style: Style, fromSlash: boolean) {
+    const rows = active.current!.rows.slice();
+    rows[i] = {...rows[i], style, depth:0, done:false, text:fromSlash ? "" : rows[i].text};
+    persist(rows); focusText(rows[i].id);
+  }
+  function depthAt(i: number, delta: number) {
+    const rows = active.current!.rows.slice(), row = rows[i];
+    if (!listStyle(row) || delta>0 && (!i || !listStyle(rows[i-1]) || (row.depth??0) > (rows[i-1].depth??0))) return;
+    const depth = row.depth??0;
+    if (depth + delta < 0 || depth + delta > 8) return;
+    rows[i] = {...row,depth:depth+delta};
+    for (let j=i+1;j<rows.length && listStyle(rows[j]) && (rows[j].depth??0)>depth;j++)
+      rows[j] = {...rows[j],depth:(rows[j].depth??0)+delta};
+    persist(rows);
+  }
+  function editKey(event: React.KeyboardEvent<HTMLTextAreaElement>, i: number) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || composing.current || !active.current) return;
+    const rows=active.current.rows.slice(), row=rows[i], el=event.currentTarget;
+    const {selectionStart:start,selectionEnd:end,value}=el;
+    if (slash === row.id && ["ArrowDown","ArrowUp","Escape","Enter"].includes(event.key)) {
+      event.preventDefault(); event.stopPropagation();
+      if (event.key==="Escape") setSlash(null);
+      else if (event.key==="Enter") { const option=options(row)[choice]; if (option) restyle(i,option[0],true); }
+      else setChoice(n=>Math.max(0,Math.min(options(row).length-1,n+(event.key==="ArrowDown"?1:-1))));
+      return;
+    }
+    if (event.key==="Tab" && listStyle(row)) { event.preventDefault();depthAt(i,event.shiftKey?-1:1);return; }
+    if (event.key==="Enter" && !event.shiftKey) {
+      event.preventDefault();
+      const id=newId(rows);
+      rows[i]={...row,text:value.slice(0,start)};
+      const next: Row = {id,type:"p",text:value.slice(end),style:listStyle(row)?styleOf(row):"paragraph",depth:listStyle(row)?row.depth:0};
+      rows.splice(i+1,0,next);persist(rows);focusText(id);
+    } else if (event.key==="Backspace" && !start && !end && i>0 && plain(rows[i-1])) {
+      event.preventDefault();
+      const prev=rows[i-1], prefix=prev.text??"";
+      rows.splice(i-1,2,{...prev,text:prefix+value});persist(rows);focusText(prev.id,prefix.length);
+    }
+  }
+  function options(row: Row) {
+    const q=(row.text??"").slice(1).trim().toLowerCase();
+    return blockStyles.filter(([style,name]) => (style+name).toLowerCase().includes(q));
   }
   function useLatest() {
     try {
@@ -145,6 +256,22 @@ export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }:
     const next = redoRows[redoRows.length - 1];
     active.current = {...draft,rows:next}; setDraft(active.current); dirty.current=true;
     setHistory([...history,draft.rows]); setRedoRows(redoRows.slice(0,-1)); setMessage("待同步"); schedule();
+  }
+  function ordinal(rows: Row[], i: number) {
+    const depth = rows[i].depth ?? 0;
+    let number = 1;
+    for (let j=i-1;j>=0;j--) {
+      if ((rows[j].depth ?? 0)>depth) continue;
+      if ((rows[j].depth ?? 0)<depth || styleOf(rows[j])!=="number") break;
+      number++;
+    }
+    return number;
+  }
+  function append() {
+    const rows = active.current?.rows;
+    if (!rows) return;
+    const id = newId(rows);
+    persist([...rows,{id,type:"p",text:""}]);focusText(id);
   }
   const rows = editing && draft ? draft.rows : saved;
   return <section className="pb-document" ref={region} tabIndex={-1} aria-label="正文块" onKeyDown={e => {
@@ -205,12 +332,14 @@ export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }:
           : <input name={String(id)} defaultValue={draft.rows.find(r => r.id === id)?.text} aria-label="合并后的示例段落" />}
       </label>)}<button>应用合并文本</button>
     </form>}
-    {rows.map((row, i) => (provider === "craft" && (row.type === "p" || row.type === "h2") || row.type === "p" && draft && editing) ? <div className="pb-row" tabIndex={-1} key={row.id} data-block={row.id} data-drop={over === i && drag !== null ? (drag > i ? "before" : "after") : undefined} onKeyDown={e=>{if (!e.nativeEvent.isComposing && e.altKey && ["ArrowUp","ArrowDown"].includes(e.key)) {e.preventDefault(); move(i,i+(e.key==="ArrowUp"?-1:1));}}}
-      onDragOver={e => { if (drag !== null && movable(drag, i)) { e.preventDefault(); setOver(i); } }}
-      onDrop={e => { e.preventDefault(); if (drag !== null) move(drag, i); setDrag(null); setOver(null); }}>
+    {rows.map((row, i) => (provider === "craft" && !!row.runs || plain(row) && (editing || !!row.style || provider === "craft")) ? <div className="pb-row" tabIndex={-1} key={row.id} data-block={row.id} data-style={styleOf(row)} style={{marginInlineStart:(row.depth??0)*22}} data-drop={over?.index === i && drag !== null ? (over.after ? "after" : "before") : undefined} onKeyDown={e=>{if (!e.nativeEvent.isComposing && e.altKey && ["ArrowUp","ArrowDown"].includes(e.key)) {e.preventDefault(); move(i,i+(e.key==="ArrowUp"?-1:1));}}}
+      onDragOver={e => { if (drag !== null && movable(drag, i)) { e.preventDefault(); setOver(landing(e,i)); } }}
+      onDrop={e => { e.preventDefault(); if (drag !== null && draft) {const next=landing(e,i); place(drag,i,next.after,next.depth);} setDrag(null); setOver(null); }}>
       {editing && (movable(i,i-1) || movable(i,i+1)) && <button className="pb-grip" draggable aria-label={`拖动第 ${i+1} 段`} title="拖动段落（Alt + ↑ / ↓）" onDragStart={e => { e.dataTransfer.setData("text/plain", String(row.id)); e.dataTransfer.effectAllowed="move"; setDrag(i); }}
         onDragEnd={() => { setDrag(null); setOver(null); }}><GripVertical size={16}/></button>}
-      {provider === "craft" ? (() => {
+      {editing && plain(row) && <button type="button" className="pb-add" aria-label={`在第 ${i+1} 块后添加正文`} onClick={()=>insertBlock(i)}><Plus size={14}/></button>}
+      {listStyle(row) && <span className="pb-prefix">{styleOf(row)==="task" ? <input type="checkbox" aria-label="完成待办" checked={!!row.done} disabled={!editing} onChange={e=>persist(rows.map(r=>r.id===row.id?{...r,done:e.target.checked}:r))}/> : styleOf(row)==="number" ? ordinal(rows,i)+"." : "•"}</span>}
+      {provider === "craft" && !!row.runs ? (() => {
         const Block = row.type === "h2" ? "h2" : "p";
         return <Block className="pb-craft-block">{(row.runs ?? [{text: row.text ?? ""}]).map((run,index) => {
           const label = (row.type === "h2" ? "标题" : "正文") + "第 " + (i+1) + " 块，第 " + (index+1) + " 段文本";
@@ -235,17 +364,21 @@ export function PreviewBlockDemo({ documentId, provider, sections, onOpenPage }:
             {content}{run.target && <button title="打开链接" aria-label={"打开链接 " + run.text} onClick={()=>onOpenPage?.(run.target!)}>↗</button>}
           </span>;
         })}</Block>;
-      })() : typing === row.id ? <textarea autoFocus rows={1} className="pb-input" onBlur={()=>{if (!composing.current) setTyping(null);}}
+      })() : typing === row.id ? <textarea autoFocus rows={1} className="pb-input" onKeyDown={e=>editKey(e,i)} onBlur={()=>{if (!composing.current) {setTyping(null);setSlash(null);}}}
         onCompositionStart={() => {composing.current=true; cancel();}} onCompositionEnd={() => {composing.current=false; schedule();}} aria-label={`第 ${i+1} 块正文`} value={row.text ?? ""}
-        onChange={e => { if (/[\r\n]/.test(e.target.value)) { setMessage("每个块只支持一段文字，请分段输入。"); return; } persist(rows.map(r => r.id === row.id ? { ...r, text: e.target.value } : r)); }}/> :
-        <button className="pb-text" aria-label={`编辑第 ${i+1} 段正文`} onClick={()=>{setMenu(null);setTyping(row.id);}}>{row.text}</button>}
-      {editing && (movable(i,i-1) || movable(i,i+1)) && <div className="pb-options" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setMenu(null);}}>
+        onChange={e => { const text=e.target.value; setSlash(/^\/[^\s/]*$/.test(text) ? row.id : null); setChoice(0); persist(rows.map(r => r.id === row.id ? { ...r, text } : r)); }}/> :
+        <button className="pb-text" aria-label={`编辑第 ${i+1} 段正文`} onClick={()=>{open(); setMenu(null);setTyping(row.id);}}>{row.text || " "}</button>}
+      {editing && typing===row.id && slash===row.id && options(row).length>0 && <div className="pb-slash" role="listbox" aria-label="选择块类型">
+        {options(row).map(([value,label],n)=><button key={value} role="option" aria-selected={choice===n} onMouseDown={e=>e.preventDefault()} onClick={()=>restyle(i,value,true)}>{label}</button>)}
+      </div>}
+      {editing && (plain(row) || movable(i,i-1) || movable(i,i+1)) && <div className="pb-options" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setMenu(null);}}>
         <button className="pb-more" aria-label={`第 ${i+1} 段操作`} aria-expanded={menu===row.id} onClick={()=>setMenu(menu===row.id?null:row.id)}><Ellipsis size={16}/></button>
-        {menu===row.id && <div className="pb-popup"><button disabled={!movable(i,i-1)} onClick={()=>move(i,i-1)}>上移</button><button disabled={!movable(i,i+1)} onClick={()=>move(i,i+1)}>下移</button></div>}
+        {menu===row.id && <div className="pb-popup">{plain(row) && <><button onClick={()=>insertBlock(i)}>下方新建</button><button onClick={()=>insertBlock(i,true)}>创建副本</button><button onClick={()=>removeBlock(i)}>删除块</button></>}<button disabled={!movable(i,i-1)} onClick={()=>move(i,i-1)}>上移</button><button disabled={!movable(i,i+1)} onClick={()=>move(i,i+1)}>下移</button></div>}
       </div>}
     </div> : <div key={row.id}>
       {row.type === "h2" ? <h2>{row.text}</h2> : row.items ? <ul>{row.items.map((item,j) => <li key={j}>{item}</li>)}</ul> :
         row.type === "quote" ? <blockquote>{row.text}</blockquote> : row.type === "callout" ? <aside className="lb-callout">{row.text}</aside> : <p>{row.text}</p>}
     </div>)}
+    {editing && draft && !conflict && <button className="pb-append" onClick={append}><Plus size={14}/>添加正文块</button>}
   </section>;
 }

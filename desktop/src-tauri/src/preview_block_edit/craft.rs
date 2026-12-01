@@ -1,3 +1,5 @@
+#[path = "craft_structure.rs"]
+mod structure;
 use super::{
     craft_rich::{self, EditKind},
     plain, Block,
@@ -42,6 +44,7 @@ async fn read(
         return Err("Craft 页面未完整读取".into());
     }
     let root = value.get("data").unwrap_or(&value);
+    let root = root.get("block").unwrap_or(root);
     let root = match root.as_array() {
         Some(a) if a.len() == 1 => &a[0],
         Some(_) => return Err("页面不唯一".into()),
@@ -192,6 +195,7 @@ fn rows(children: &[Value]) -> Vec<Block> {
                 text: text.into(),
                 group: allowed,
                 move_group: movement,
+                soft_break_before: None,
                 edit_kind,
                 rich,
             }
@@ -279,6 +283,7 @@ pub(crate) async fn load_craft_preview_blocks(
     refresh_cache: Option<bool>,
     known_version: Option<String>,
     include_page_title: Option<bool>,
+    layout_version: Option<u8>,
 ) -> Result<Value, String> {
     let path = database_path(&app)?;
     let mut candidate = target(&open_database(&path)?, &library_id, &document_id, &page_id)?;
@@ -330,7 +335,7 @@ pub(crate) async fn load_craft_preview_blocks(
         index_warning = refresh.err();
     }
     Ok(
-        json!({"identity":page_id,"layoutVersion":if include {2} else {1},"version":version,"rows":rows(&base),"base":base,"cacheUpdated":cache_updated,"indexWarning":index_warning,"indexFlushed":refresh_cache == Some(true) && index_warning.is_none()}),
+        json!({"identity":page_id,"layoutVersion":if include && layout_version == Some(3) {3} else if include {2} else {1},"version":version,"rows":structure::visible_rows(&base, include && layout_version == Some(3)),"base":base,"cacheUpdated":cache_updated,"indexWarning":index_warning,"indexFlushed":refresh_cache == Some(true) && index_warning.is_none()}),
     )
 }
 // Craft exposes no atomic version/parent precondition for block updates or moves.
@@ -343,8 +348,10 @@ pub(crate) async fn commit_craft_preview_blocks(
     page_id: String,
     version: String,
     base: Vec<Value>,
-    proposal: Vec<Block>,
-) -> Result<(), String> {
+    mut proposal: Vec<Block>,
+    structure_change: Option<structure::Change>,
+    layout_version: Option<u8>,
+) -> Result<Option<String>, String> {
     target(
         &open_database(&database_path(&app)?)?,
         &library_id,
@@ -365,7 +372,21 @@ pub(crate) async fn commit_craft_preview_blocks(
         return Err("页面标题身份无效".into());
     }
     let original = rows(&base);
-    validate_proposal(&original, &proposal)?;
+    if structure_change.is_none() {
+        if layout_version == Some(3) {
+            let presented = structure::visible_rows(&base, true);
+            for row in &mut proposal {
+                if let Some(original) = original.get(row.id) {
+                    let shown = &presented[row.id];
+                    if shown["blockStyle"].is_string() && shown["text"] == row.text {
+                        row.text = original.text.clone();
+                        row.edit_kind = original.edit_kind;
+                    }
+                }
+            }
+        }
+        validate_proposal(&original, &proposal)?;
+    }
     let mut session = match session_for_space(&state, &library_id) {
         Ok(session) => session,
         Err(_) => {
@@ -382,6 +403,12 @@ pub(crate) async fn commit_craft_preview_blocks(
         }
         result => result?,
     };
+    if let Some(change) = structure_change {
+        if live != base || !include {
+            return Err("冲突：Craft 来源结构或基线已变化".into());
+        }
+        return structure::apply(&client, &session, &document_id, &page_id, &live, change).await;
+    }
     let mut conflicts = Vec::new();
     for wanted in &proposal {
         let old = &original[wanted.id];
@@ -480,7 +507,7 @@ pub(crate) async fn commit_craft_preview_blocks(
         }
     }
     if conflicts.is_empty() {
-        Ok(())
+        Ok(None)
     } else {
         Err(format!("冲突：来源段落已变化 {}", json!(conflicts)))
     }

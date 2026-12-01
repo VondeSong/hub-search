@@ -35,6 +35,38 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it("opens an Obsidian reading heading at its visible caret while leaving selections and links intact", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const {PreviewEditableBody} = await import("./PreviewEditableBody");
+  vi.mocked(invoke).mockResolvedValue({...note(["另一段", "## 正文标题"], "r1"), layoutVersion:3});
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(PreviewEditableBody, {
+      target:obsidian, result:{id:"file"} as import("./SearchTypes").SearchResult, onOpenOriginal() {},
+      children:<div className="preview-document-obsidian"><h2>正文标题</h2><p><a href="#target">链接</a></p></div>,
+    })));
+    const heading = host.querySelector("h2")!;
+    const selection = window.getSelection()!;
+    const range = document.createRange();
+    range.selectNodeContents(heading);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    await act(async () => { heading.click(); host.querySelector("a")!.click(); });
+    expect(host.querySelector(".preview-block-editor")).toBeNull();
+    selection.collapse(heading.firstChild, 2);
+    await act(async () => heading.click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const input = host.querySelector("textarea");
+    expect(input?.value).toBe("正文标题");
+    expect(input?.selectionStart).toBe(2);
+    expect(document.activeElement).toBe(input);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 it.each([1, 2])("opens the clicked Craft heading among %i matches while preserving link clicks and selection", async count => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const {PreviewEditableBody} = await import("./PreviewEditableBody");
@@ -359,4 +391,32 @@ it.each(["native subtitle", "stale heading", "stale bold range"])("checks the re
     if (mode === "native subtitle") expect(host.querySelector("h2 [role=textbox]")).toBe(document.activeElement);
     else expect(host.querySelector("[role=textbox]")).toBeNull();
   } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it.each(["h2","bullet","quote","task"] as const)("opens a native v3 Craft %s without a legacy edit group", async blockStyle=>{
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  const {PreviewEditableBody}=await import("./PreviewEditableBody");
+  const text="ReadyHeading";
+  const row={id:0,text,group:null,blockStyle,depth:0,...(blockStyle==="task" ? {checked:false} : {})};
+  const prefix={h2:"## ",quote:"> ",bullet:"- ",task:"- [ ] "}[blockStyle];
+  const base={id:"native",type:"text",textStyle:blockStyle==="h2" ? "h2" : "body",markdown:prefix+text,
+    ...(blockStyle==="quote" ? {decorations:["quote"]} : blockStyle==="h2" ? {} : {listStyle:blockStyle}),
+    ...(blockStyle==="task" ? {taskInfo:{state:"todo"}} : {})};
+  vi.mocked(invoke).mockResolvedValue({identity:"subpage",version:"v3",layoutVersion:3,base:[base],rows:[row],originalRows:[row]});
+  const children=blockStyle==="h2"? <h2>{text}</h2> : blockStyle==="quote"? <blockquote><p>{text}</p></blockquote>
+    : <ul><li>{blockStyle==="task" && <input type="checkbox" disabled/>}{text}</li></ul>;
+  const host=document.body.appendChild(document.createElement("div"));
+  const root=createRoot(host);
+  try {
+    await act(async()=>root.render(<PreviewEditableBody target={craft} result={{id:"doc"} as import("./SearchTypes").SearchResult} onOpenOriginal={()=>{}}>
+      <div className="preview-document-craft">{children}</div></PreviewEditableBody>));
+    const line=host.querySelector("h2,p,li") as HTMLElement;
+    window.getSelection()?.collapse(line.lastChild,3);
+    await act(async()=>line.click());
+    await act(async()=>{await vi.dynamicImportSettled();});
+    const input=host.querySelector("textarea");
+    expect(input?.value).toBe(text);
+    expect(input?.selectionStart).toBe(3);
+    expect(document.activeElement).toBe(input);
+  } finally {await act(async()=>root.unmount());host.remove();}
 });

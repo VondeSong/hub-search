@@ -481,3 +481,150 @@ it("keeps the IME selection and rebases its final text on a receipt for the same
     expect(getSyncSnapshot(target).phase).toBe("synced");
   } finally { await view.close(); vi.clearAllTimers(); vi.useRealTimers(); }
 });
+
+it("splits at a selection, continues source task syntax, converts with slash and restores a paste in one undo", async () => {
+  vi.useFakeTimers();
+  const target = {provider:"obsidian" as const, libraryId:"space", documentId:"note-structure-controls", pageId:"page"};
+  vi.mocked(invoke).mockResolvedValue({...draft, layoutVersion:3, rows:[
+    {id:0,group:0,text:"* [X] 旧任务"}, {id:20,group:0,text:"下一项"},
+  ]});
+  const view=await render("obsidian",target.documentId);
+  const textarea=()=>view.container.querySelector<HTMLTextAreaElement>(".preview-edit-field")!;
+  const rows=()=>pendingDraft(target)!.rows;
+  const press=(input:HTMLElement,key:string,extra:KeyboardEventInit={})=>act(async()=>{
+    input.dispatchEvent(new KeyboardEvent("keydown",{key,bubbles:true,cancelable:true,...extra}));
+  });
+  try {
+    await view.click("旧任务");
+    textarea().setSelectionRange(1,2);
+    await press(textarea(),"Enter");
+    expect(rows().map(row=>row.text)).toEqual(["* [X] 旧","* [ ] 务","下一项"]);
+    expect(document.activeElement).toBe(textarea());
+    expect(textarea().selectionStart).toBe(0);
+    await press(textarea(),"/");
+    const query=view.container.querySelector<HTMLInputElement>('[aria-label="搜索块类型"]')!;
+    expect(document.activeElement).toBe(query);
+    await press(query,"Enter");
+    expect(rows()[1].text).toBe("务");
+    textarea().setSelectionRange(0,0);
+    await press(textarea(),"Enter",{shiftKey:true});
+    expect(rows()[2]).toMatchObject({text:"务",softBreakBefore:true});
+    const event=new Event("paste",{bubbles:true,cancelable:true});
+    Object.defineProperty(event,"clipboardData",{value:{getData:()=>"甲\r\n乙"}});
+    await act(async()=>{textarea().dispatchEvent(event);});
+    expect(rows().map(row=>row.text)).toEqual(["* [X] 旧","","甲","乙务","下一项"]);
+    await view.click("撤销");
+    expect(rows().map(row=>row.text)).toEqual(["* [X] 旧","","务","下一项"]);
+    await view.click("务");
+    textarea().setSelectionRange(0,0);
+    await press(textarea(),"Backspace");
+    expect(rows().map(row=>row.text)).toEqual(["* [X] 旧","务","下一项"]);
+  } finally {await view.close();vi.clearAllTimers();vi.useRealTimers();}
+});
+
+it("appends on a Craft page with only protected children and retains the same textbox across a native insert receipt", async () => {
+  const target={provider:"craft" as const, libraryId:"space", documentId:"craft-add-to-pages",pageId:"page"};
+  const base=[{id:"child",type:"page",title:"子页"}];
+  const child={id:0,text:"子页",group:null,editKind:"pageTitle" as const,moveGroup:0};
+  const original={...draft,layoutVersion:3,base,rows:[child],originalRows:[child]};
+  let fresh:import("./PreviewEditSync").Draft=original;
+  const {syncNow}=await import("./PreviewEditSync");
+  vi.useFakeTimers();
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+    if (command==="commit_craft_preview_blocks") {
+      const step=(args as {structureChange?:{kind:string}}).structureChange;
+      expect(step?.kind).toBe("insert");
+      const row={id:1,text:"",blockStyle:"body" as const,depth:0,group:null,moveGroup:1};
+      fresh={...original,version:"created",base:[...base,{id:"created",markdown:""}],
+        rows:[child,row],originalRows:[child,row],indexFlushed:true};
+      return "created";
+    }
+    return fresh;
+  });
+  const view=await render("craft",target.documentId);
+  try {
+    await view.click("添加正文块");
+    const field=view.container.querySelector<HTMLTextAreaElement>(".preview-edit-field")!;
+    const row=pendingDraft(target)!.rows[1];
+    expect(row).toMatchObject({text:"",depth:0,blockStyle:"body"});
+    expect(row.id).toBeGreaterThanOrEqual(1_000_000_000);
+    await act(async()=>{syncNow(target);await vi.advanceTimersByTimeAsync(25);});
+    expect(fresh.version).toBe("created");
+    expect(view.container.querySelector(".preview-edit-field")).toBe(field);
+    expect(document.activeElement).toBe(field);
+    await view.click("撤销");
+    expect(pendingDraft(target)!.rows.map(row=>row.id)).toEqual([0]);
+  } finally {await view.close();vi.clearAllTimers();vi.useRealTimers();}
+});
+
+it("moves whole Markdown subtrees with their original list markers, ordered indentation and protected boundaries", async () => {
+  const {placeBlocks,changeDepth,stepBlocks}=await import("./PreviewBlockOperations");
+  const rows=["10. 父项","* [X] 任务","  + 子项","- 同级","保护"].map((text,id)=>({id,text,group:id===4?null:0}));
+  const note={...draft,layoutVersion:3,rows};
+  const nested=changeDepth(note,1,false,"obsidian")!;
+  expect(nested.map(r=>r.text)).toEqual(["10. 父项","    * [X] 任务","      + 子项","- 同级","保护"]);
+  expect(changeDepth({...note,rows:nested},1,true,"obsidian")).toEqual(rows);
+  expect(stepBlocks(note,1,1,"obsidian")!.map(r=>r.id)).toEqual([0,3,1,2,4]);
+  expect(placeBlocks(note,1,2,"inside","obsidian")).toBeNull();
+  expect(placeBlocks(note,1,4,"after","obsidian")).toBeNull();
+});
+
+it("nests a dragged list with its children at the pointer and outdents it from the keyboard", async () => {
+  const target={provider:"obsidian" as const,libraryId:"space",documentId:"drag-nested",pageId:"page"};
+  const texts=["10. 父项","* 来源","  + 子项","- 末尾"];
+  vi.mocked(invoke).mockResolvedValue({...draft,layoutVersion:3,rows:texts.map((text,id)=>({text,id,group:0}))});
+  const view=await render("obsidian",target.documentId);
+  const rows=()=>Array.from(view.container.querySelectorAll<HTMLElement>("[data-row-index]"));
+  const handle=rows()[1].querySelector<HTMLButtonElement>(".preview-edit-grip")!;
+  handle.setPointerCapture=()=>{};
+  handle.hasPointerCapture=()=>false;
+  const first=rows()[0];
+  first.getBoundingClientRect=()=>new DOMRect(10,10,200,40);
+  const original=Object.getOwnPropertyDescriptor(document,"elementFromPoint");
+  Object.defineProperty(document,"elementFromPoint",{configurable:true,value:()=>first});
+  try {
+    for (const type of ["pointerdown","pointermove","pointerup"]) {
+      await act(async()=>{handle.dispatchEvent(Object.assign(new MouseEvent(type,{button:0,bubbles:true,clientX:60,clientY:30}),
+        {pointerId:2,isPrimary:true}));});
+      if (type==="pointermove") expect(first.dataset.placement).toBe("inside");
+    }
+    expect(pendingDraft(target)!.rows.map(r=>r.text)).toEqual(["10. 父项","    * 来源","      + 子项","- 末尾"]);
+    expect(rows()[1].style.marginInlineStart).toBe("20px");
+    expect(rows()[2].style.marginInlineStart).toBe("40px");
+    await view.click("来源");
+    await act(async()=>{document.activeElement!.dispatchEvent(new KeyboardEvent("keydown",{key:"Tab",shiftKey:true,bubbles:true,cancelable:true}));});
+    expect(pendingDraft(target)!.rows.map(r=>r.text)).toEqual(texts);
+  } finally {
+    if (original) Object.defineProperty(document,"elementFromPoint",original);
+    else Reflect.deleteProperty(document,"elementFromPoint");
+    await view.close();
+  }
+});
+
+it("keeps a new Markdown block focused while its native offset arrives during IME composition", async () => {
+  const target={provider:"obsidian" as const,libraryId:"space",documentId:"ime-structure-note",pageId:"page"};
+  const initial={...draft,layoutVersion:3,rows:[{id:0,text:"甲乙",group:0}]};
+  vi.mocked(invoke).mockResolvedValue(initial);
+  const view=await render("obsidian",target.documentId);
+  try {
+    await view.click("甲乙");
+    const source=view.container.querySelector<HTMLTextAreaElement>(".preview-edit-field")!;
+    source.setSelectionRange(1,1);
+    await act(async()=>{source.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));});
+    const field=view.container.querySelector<HTMLTextAreaElement>(".preview-edit-field")!;
+    await act(async()=>{field.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));});
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(field,"乙丙");
+      field.dispatchEvent(new Event("input",{bubbles:true}));
+      field.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:true,bubbles:true,cancelable:true}));
+      window.dispatchEvent(new CustomEvent("hub:preview-sync",{detail:{key:editKey(target),sourceReceipt:true,snapshot:{phase:"dirty"},
+        message:"待同步",draft:{...initial,version:"written",rows:[{id:0,text:"甲",group:0},{id:8,text:"乙",group:0}]}}}));
+    });
+    expect(field.value).toBe("乙丙");
+    await act(async()=>{field.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true}));});
+    expect(pendingDraft(target)!.rows).toMatchObject([{id:0,text:"甲"},{id:8,text:"乙丙"}]);
+    expect(document.activeElement).toBe(field);
+    await view.click("撤销");
+    expect(pendingDraft(target)!.rows[1].text).toBe("乙");
+  } finally {await view.close();}
+});

@@ -2,7 +2,11 @@ import type { Draft, Row } from "./PreviewEditSync";
 
 export const movementGroup = (row: Row) => row.moveGroup ?? row.group;
 export const canEditCraftRow = (row: Row) => row.group !== null || !!row.editKind;
-export function craftSourceText(block: { markdown?: string; title?: string } | undefined, kind: Row["editKind"]) {
+export function craftSourceText(block: { markdown?: string; title?: string; textStyle?: string } | undefined, kind: Row["editKind"]) {
+  if (!kind && block?.textStyle && /^h[123]$/.test(block.textStyle)) {
+    const prefix = "#".repeat(Number(block.textStyle[1])) + " ";
+    if (block.markdown?.startsWith(prefix)) return block.markdown.slice(prefix.length);
+  }
   return kind === "pageTitle" ? block?.title ?? block?.markdown : block?.markdown;
 }
 
@@ -100,6 +104,27 @@ export function legacyRootChildrenMatch(intent: Draft, fresh: Draft, writtenIds:
 // Rebase only composition edits; the receipt owns all other row positions and drafts.
 export function mergeCraftComposition(start: Draft, typed: Draft, receipt: Draft): Draft {
   if (!start.base || !receipt.base || start.identity !== receipt.identity) return typed;
+  const structuralComposition = typed.rows.some(row => row.blockStyle &&
+    start.rows.find(previous=>previous.id===row.id)?.text!==row.text);
+  if (structuralComposition || typed.rows.some(r=>!start.base![r.id]) || receipt.rows.some(r=>!receipt.base![r.id])) {
+    const rows = receipt.rows.slice();
+    const conflicts = {...receipt.conflicts};
+    let structureConflict = receipt.structureConflict;
+    for (const row of typed.rows) {
+      const old = start.rows.find(r=>r.id===row.id);
+      if (!old || old.text===row.text) continue;
+      const id = start.base[row.id]?.id ?? receipt.createdBindings?.[row.id];
+      const index = rows.findIndex(r=>id ? receipt.base?.[r.id]?.id===id : r.id===row.id);
+      const current = rows[index];
+      if (!current || (current.text!==old.text && current.text!==row.text)) {
+        structureConflict = [structureConflict,"输入期间来源段落已变化。本机保留的文字："+row.text].filter(Boolean).join("\n");
+      } else {
+        rows[index] = {...current,text:row.text,rich:row.rich};
+        if (id && conflicts[id]) conflicts[id] = {...conflicts[id],local:row.text};
+      }
+    }
+    return {...receipt,rows,conflicts,structureConflict};
+  }
   const base: NativeBlock[] = [];
   const rows: Row[] = [];
   const conflicts = {...receipt.conflicts};

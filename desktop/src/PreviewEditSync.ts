@@ -1,3 +1,5 @@
+import { canonicalNoteMatch, noteStructureChanged, onlyTransientNoteRows, rebindNoteStructure } from "./PreviewNoteStructure";
+import { checkCraftStructureBase, nextCraftStructure, rebindCraftRows, verifyStructure, type StructuralStep } from "./PreviewStructureSync";
 import { canEditCraftRow, craftConflict, craftSourceText, isCraftRootTitle, legacyRootChildrenMatch, mergeCraft, protectedCraftFieldsMatch, type Conflict } from "./PreviewCraftMerge";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -13,6 +15,10 @@ export type Row = {
   text: string;
   group: number | null;
   moveGroup?: number;
+  blockStyle?: "body" | "h1" | "h2" | "h3" | "bullet" | "numbered" | "task" | "quote";
+  checked?: boolean;
+  depth?: number;
+  softBreakBefore?: boolean;
   editKind?: "rich" | "pageTitle";
   rich?: { level?: number; runs: { start: number; end: number; marks: string[]; color?: string }[] };
 };
@@ -24,6 +30,7 @@ export type Draft = IndexReceipt & {
   rows: Row[];
   base?: { id: string; markdown?: string; title?: string; textStyle?: string; __axisPageTitle?: boolean }[];
   originalRows?: Row[];
+  createdBindings?: Record<number,string>;
   conflicts?: Record<string, Conflict>;
   desiredOrder?: string[];
   structureConflict?: string;
@@ -35,6 +42,7 @@ export type Target = {
   pageId: string;
 };
 type Job = {
+  structureStep?: StructuralStep;
   indexReceipt?: IndexReceipt;
   reviewedVersion?: string;
   noteRejections?: number;
@@ -75,14 +83,14 @@ export const readSource = (
       : "load_preview_blocks",
     { ...t, refreshCache, knownVersion, ...(t.provider === "obsidian"
       ? { layoutVersion: layoutVersion ?? draftLayoutVersion(t) }
-      : { includePageTitle: (layoutVersion ?? draftLayoutVersion(t)) >= 2 }) },
+      : { includePageTitle: (layoutVersion ?? draftLayoutVersion(t)) >= 2, layoutVersion: layoutVersion ?? draftLayoutVersion(t) }) },
   ).then((d) =>
-    t.provider === "obsidian" ? { ...d, originalRows: d.rows } : d,
+    t.provider === "obsidian" || d.layoutVersion === 3 ? { ...d, originalRows: d.rows } : d,
   );
 function draftLayoutVersion(target: Target) {
   const saved = pendingDraft(target);
   if (saved) return saved.layoutVersion ?? 1;
-  return userProfileStorage.getItem("hub.preview-edit." + editKey(target)) ? 1 : 2;
+  return userProfileStorage.getItem("hub.preview-edit." + editKey(target)) ? 1 : 3;
 }
 type Slot = {
   job: Job;
@@ -110,7 +118,7 @@ export function observeVersion(target: Target, version: string) {
   return true;
 }
 const snapshots = new Map<string, PreviewSyncSnapshot>();
-function changed(key: string, message: string, draft?: Draft, phase: Phase = "dirty") {
+function changed(key: string, message: string, draft?: Draft, phase: Phase = "dirty", sourceReceipt = false) {
   const slot = slots.get(key);
   const snapshot = { key, phase, message, updatedAt: Date.now(), hasDraft: !!slot,
     canSyncNow: !!slot && !slot.paused && phase !== "syncing",
@@ -127,7 +135,7 @@ function changed(key: string, message: string, draft?: Draft, phase: Phase = "di
       if (!slots.has(recent)) { snapshots.delete(recent); break; }
     }
   }
-  window.dispatchEvent(new CustomEvent("hub:preview-sync", { detail: { key, message, draft, snapshot } }));
+  window.dispatchEvent(new CustomEvent("hub:preview-sync", { detail: { key, message, draft, snapshot, sourceReceipt } }));
 }
 export function getSyncSnapshot(target: Target): PreviewSyncSnapshot {
   const key = editKey(target);
@@ -168,7 +176,7 @@ export function syncNow(target: Target) {
 export async function discardDraft(target: Target) {
   const slot = slots.get(editKey(target)), revision = slot?.job.revision;
   if (slot?.busy) throw Error("正在同步，请稍后重读");
-  const fresh = await readSource(target, false, undefined, 2);
+  const fresh = await readSource(target, false, undefined, 3);
   if (slots.get(editKey(target)) !== slot || slot?.job.revision !== revision) throw Error("草稿已变化，请重新核对");
   resolveFromSource(target);
   userProfileStorage.removeItem("hub.preview-edit." + editKey(target));
@@ -284,7 +292,7 @@ function sameLayout(a: Draft, b: Draft) {
     a.identity === b.identity &&
     a.rows.length === b.rows.length &&
     a.rows.every(
-      (r, i) => r.text === b.rows[i].text && r.group === b.rows[i].group,
+      (r, i) => r.text === b.rows[i].text && r.group === b.rows[i].group && !!r.softBreakBefore === !!b.rows[i].softBreakBefore,
     )
   );
 }
@@ -336,6 +344,7 @@ function uniqueParagraphAt(rows: Row[], text: string, index: number) {
 }
 function mergeNote(local: Draft, remote: Draft): Draft {
   const base = local.originalRows!;
+  if (local.layoutVersion === 3 && noteStructureChanged(local)) throw Error("冲突：结构编辑期间原笔记已变化，本机草稿已保留");
   if (
     base.length !== remote.rows.length ||
     base.some((r, i) => r.group !== remote.rows[i].group)
@@ -365,7 +374,7 @@ function mergeNote(local: Draft, remote: Draft): Draft {
 }
 function orderedNote(d: Draft) {
   return !!d.originalRows && d.rows.length === d.originalRows.length &&
-    d.rows.every((r, i) => r.id === d.originalRows![i].id && r.group === d.originalRows![i].group);
+    d.rows.every((r, i) => r.id === d.originalRows![i].id && r.group === d.originalRows![i].group && !!r.softBreakBefore===!!d.originalRows![i].softBreakBefore);
 }
 function sameNoteShape(a: Draft, b: Draft) {
   return a.identity === b.identity && a.rows.length === b.rows.length &&
@@ -443,6 +452,10 @@ async function pauseChangedCraftWrites(key: string, slot: Slot, step: Draft, rem
         !legacyRootChildrenMatch(original, remote, receipts)) ||
       (intent?.editKind && !protectedCraftFieldsMatch(original, intent, remote, observed)));
     if (observed?.text === written.text && !structureChanged) continue;
+    if (nextCraftStructure(latest)) {
+      draft = {...latest,structureConflict:"已写入的段落又发生变化，请复制本机修改并核对原页。"};
+      break;
+    }
     draft ??= mergeCraft(latest, remote).draft;
     if (!observed) {
       draft.structureConflict ??= "已写入段落已移出此页。本机保留的文字：" + written.text;
@@ -484,7 +497,46 @@ async function deliver(key: string, s: Slot) {
     await flushUserProfileStorage();
     if (t.provider === "craft" && !navigator.onLine)
       throw Error("离线 · 待同步");
+    if (t.provider === "obsidian" && !sent.confirmed && !sent.inFlight && onlyTransientNoteRows(sent.draft)) {
+      changed(key,"空段已保存在本机，输入正文后同步",undefined,"saved_local");
+      return;
+    }
     changed(key, "正在同步", undefined, "syncing");
+    if (t.provider === "craft" && !sent.confirmed && !sent.inFlight) {
+      const step = sent.structureStep ?? nextCraftStructure(sent.draft);
+      if (step) {
+        let current = await readSource(t, false, undefined, 3);
+        if (!sent.structureStep) {
+          checkCraftStructureBase(step, current);
+          s.job = {...s.job, structureStep:step};
+          s.dirty = true;
+          persist(key, s);
+          await flushUserProfileStorage();
+          const id = await invoke<string | null>("commit_craft_preview_blocks", {
+            ...t, ...current, proposal:[], structureChange:step.change,
+          });
+          step.returned = true;
+          step.createdId = id ?? undefined;
+          s.dirty = true;
+          persist(key, s);
+          await flushUserProfileStorage();
+          current = await readSource(t, true, undefined, 3);
+        } else if (!step.returned && step.change.kind === "insert") {
+          throw Error("冲突：Craft 新增请求的来源回执缺失，请核对原页，草稿已保留");
+        }
+        verifyStructure(step,current);
+        const created = step.createdId ? {localId:step.rowId,nativeId:step.createdId} : undefined;
+        const deleted = step.change.kind === "delete" ? step.before.base![step.change.index].id : undefined;
+        const draft = rebindCraftRows(s.job.draft,current,created,undefined,deleted);
+        s.job = {...s.job,draft,structureStep:undefined};
+        s.dirty = true;
+        persist(key,s);
+        changed(key,"待同步",s.job.draft,"dirty",true);
+        await flushUserProfileStorage();
+        later(key,s,0);
+        return;
+      }
+    }
     const batch = sent.inFlight ?? {
       draft: sent.draft,
       revision: sent.revision,
@@ -581,11 +633,16 @@ async function deliver(key: string, s: Slot) {
           if (!sent.inFlight && sent.reviewedVersion && sent.reviewedVersion !== remote.version)
             throw Error("冲突：核对差异后原件又有修改，请重新查看差异");
           if (sent.inFlight && sameLayout(ack, remote)) needsWrite = false;
-          else if (sent.inFlight)
-            throw Error("冲突：写入结果未知，原件已有其他版本");
+          else if (sent.inFlight) {
+            // Native v3 compares the original file identity and hash, or verifies
+            // the exact proposal's recorded post-write hash. This also covers
+            // Markdown removing an empty row when a response was lost.
+            if (ack.layoutVersion !== 3 || (remote.version !== ack.version && !canonicalNoteMatch(ack,remote)))
+              throw Error("冲突：写入结果未知，原件已有其他版本");
+          }
           else {
             const unchanged = ack.originalRows && ack.rows.length === ack.originalRows.length &&
-              ack.rows.every((row, i) => row.id === ack.originalRows![i].id && row.text === ack.originalRows![i].text);
+              ack.rows.every((row, i) => row.id === ack.originalRows![i].id && row.text === ack.originalRows![i].text && !!row.softBreakBefore === !!ack.originalRows![i].softBreakBefore);
             if (unchanged) ack = remote;
             else if (remote.version !== ack.version) ack = mergeNote(ack, remote);
             needsWrite = !sameLayout(ack, remote);
@@ -651,7 +708,8 @@ async function deliver(key: string, s: Slot) {
     const refreshCache = t.provider === "craft" || !receipt || typeof receipt !== "object" || !!receipt.version;
     const fresh = verified ?? (await readSource(t, refreshCache, receipt?.version));
     const newer = s.job.revision !== (s.job.confirmedRevision ?? sent.revision);
-    if (t.provider === "obsidian" && !sameLayout(ack, fresh) && !retainedNoteEdits(ack, fresh))
+    const exactNoteReceipt = t.provider === "obsidian" && s.job.indexReceipt?.version === fresh.version && canonicalNoteMatch(ack,fresh);
+    if (t.provider === "obsidian" && !exactNoteReceipt && !sameLayout(ack, fresh) && !retainedNoteEdits(ack, fresh))
       throw Error(
         ack.identity !== fresh.identity
           ? "冲突：提交返回成功，回读文件身份已变化"
@@ -679,6 +737,17 @@ async function deliver(key: string, s: Slot) {
       if (t.provider === "craft") {
         const local = s.job.draft;
         const previousIntent = s.job.confirmedIntent ?? sent.draft;
+        if (nextCraftStructure(local)) {
+          if (!sameLayout(ack,fresh) || !sameCraftOrder(ack,fresh) || s.job.confirmedConflicts && Object.keys(s.job.confirmedConflicts).length)
+            throw Error("冲突：继续编辑结构时原页发生变化");
+          const draft = rebindCraftRows(local,fresh,undefined,previousIntent);
+          s.job = {...s.job,draft,confirmed:undefined};
+          s.dirty = true;
+          persist(key,s);
+          changed(key,"待同步",draft);
+          later(key,s,0);
+          return;
+        }
         const prior = new Map(
           previousIntent.rows.map((r) => [
             previousIntent.base![r.id].id,
@@ -715,6 +784,15 @@ async function deliver(key: string, s: Slot) {
       }
       // Obsidian offsets change after writing. Rebind only to the verified written layout.
       const intent = s.job.confirmedIntent ?? ack;
+      if (intent.layoutVersion === 3 && (noteStructureChanged(intent) || noteStructureChanged(s.job.draft) || exactNoteReceipt && !sameLayout(ack,fresh))) {
+        const draft = rebindNoteStructure(intent,s.job.draft,fresh);
+        s.job = {...s.job,draft,confirmed:undefined,indexReceipt:undefined};
+        s.dirty = true;
+        persist(key,s);
+        changed(key,"待同步",draft);
+        later(key,s,0);
+        return;
+      }
       const layoutChanged = !sameLayout(ack, fresh);
       const mapping = new Map(
         intent.rows.map((row, i) => [row.id, { row, index: i, fresh: fresh.rows[i], written: ack.rows[i] }]),
@@ -744,13 +822,25 @@ async function deliver(key: string, s: Slot) {
       later(key, s, 3000);
     } else {
       clearTimeout(s.local);
-      slots.delete(key);
-      userProfileStorage.removeItem(prefix + key);
       const receipt = t.provider === "obsidian" && s.job.indexReceipt && typeof s.job.indexReceipt === "object" && (!s.job.indexReceipt.version || s.job.indexReceipt.version === fresh.version) ? s.job.indexReceipt : fresh;
       const cacheRecovered = !!getSyncSnapshot(t).indexWarning && fresh.cacheUpdated && !receipt.indexWarning;
-      changed(key, receipt.indexWarning ? "原件已保存 · 索引待刷新：" + receipt.indexWarning : "已同步", fresh, receipt.indexWarning ? "synced_index_warn" : "synced");
-      const versionChanged = observeVersion(t, fresh.version);
+      const keepCaret = exactNoteReceipt && ack.rows.some(row => row.text === "") && ack.rows.length !== fresh.rows.length;
+      let display = sent.draft.createdBindings ? {...fresh,createdBindings:sent.draft.createdBindings} : fresh;
+      if (keepCaret) {
+        try { display = rebindNoteStructure(ack,ack,fresh); } catch { /* Source merged adjacent protected ranges. */ }
+      }
       const versionSource = s.job.confirmedWithoutWrite ? "external" : "local";
+      if (t.provider === "obsidian" && onlyTransientNoteRows(display)) {
+        s.job = {target:t, draft:display, revision:s.job.revision};
+        s.dirty = true;
+        persist(key,s);
+        changed(key, receipt.indexWarning ? "原件已保存 · 索引待刷新："+receipt.indexWarning : "正文已同步，空段已保存在本机",display,receipt.indexWarning ? "synced_index_warn" : "saved_local",true);
+      } else {
+        slots.delete(key);
+        userProfileStorage.removeItem(prefix+key);
+        changed(key, receipt.indexWarning ? "原件已保存 · 索引待刷新：" + receipt.indexWarning : "已同步", display, receipt.indexWarning ? "synced_index_warn" : "synced");
+      }
+      const versionChanged = observeVersion(t, fresh.version);
       if (versionChanged || cacheRecovered) window.dispatchEvent(new CustomEvent("hub:preview-blocks-committed", {detail:{target:t, version:fresh.version, source:versionChanged ? versionSource : "index", indexFlushed:receipt.indexFlushed, indexWarning:receipt.indexWarning}}));
     }
     s.failure = 0;
@@ -763,7 +853,7 @@ async function deliver(key: string, s: Slot) {
       ? "冲突：原件连续变化，已暂停重试，草稿已保留"
       : errorMessage(e);
     const invalid =
-      /无法应用跨结构修改|仅支持单行纯文本段落|改变了 Markdown 结构|段落数量不匹配|无法跨越只读块|只读块发生变化/.test(
+      /无法应用跨结构修改|仅支持单行纯文本段落|改变了 Markdown 结构|段落数量不匹配|无法跨越只读块|只读块发生变化|无法修改只读块|只读块顺序发生变化|段落包含不支持|修改改变了受保护|新增段落身份无效|段落所在分组无效|段落身份重复/.test(
         message,
       );
     const conflict = /冲突|身份已变化|原件内容已变化/.test(message);
@@ -782,6 +872,11 @@ async function deliver(key: string, s: Slot) {
       ) &&
       !message.includes("提交后");
     s.paused = invalid || (rejectedBeforeWrite ? rejectionLimit : conflict && !craftRecheck);
+    if (invalid && s.job.structureStep) {
+      s.job = {...s.job,structureStep:undefined};
+      s.dirty = true;
+      persist(key,s);
+    }
     if ((invalid || rejectedBeforeWrite || fileLocked) && s.job.inFlight) {
       s.job = { ...s.job, noteRejections: rejectionCount, inFlight: undefined };
       s.dirty = true;

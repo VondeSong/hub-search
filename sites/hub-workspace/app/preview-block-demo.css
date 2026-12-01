@@ -49,3 +49,16 @@
 .pb-child-page { display: flex; gap: 10px; align-items: center; padding: 12px; border-bottom: 1px solid var(--line); }
 .pb-child-page span:not(.pb-craft-text) { flex: 1; }
 .pb-child-page small { display: block; color: var(--subtle); }
+
+.pb-add { position:absolute; right:calc(100% + 24px); top:0; opacity:0; border:0; background:transparent; color:var(--subtle); padding:4px 0; cursor:pointer; }
+.pb-row:hover .pb-add,.pb-row:focus-within .pb-add {opacity:1}
+.pb-row[data-style="h1"] {font-size:1.55em;font-weight:700;line-height:1.3}
+.pb-row[data-style="h2"] {font-size:1.25em;font-weight:650}
+.pb-row[data-style="h3"] {font-size:1.1em;font-weight:650}
+.pb-row[data-style="quote"] {border-inline-start:3px solid var(--line);padding-inline-start:12px}
+.pb-row:has(.pb-prefix) {padding-inline-start:1.5em}
+.pb-prefix {position:absolute;inset-inline-start:0;top:0}
+.pb-slash {position:absolute;z-index:4;top:100%;display:grid;background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:4px;min-width:150px}
+.pb-slash button {border:0;text-align:left;background:transparent;color:inherit;padding:5px 10px}
+.pb-slash [aria-selected=true],.pb-slash button:hover {background:var(--surface-2)}
+.pb-append { border:0; display:inline-flex; align-items:center; gap:5px; padding:4px 0; background:transparent; color:var(--subtle); cursor:pointer; }

@@ -1,0 +1,449 @@
+use super::{Block, Event, Options, Parser, Range, Tag, TagEnd};
+use regex::Regex;
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
+// A row contains its literal Markdown prefix. The parser establishes context so text
+// inside a code fence, table, callout, complex list or reference stays protected.
+static LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:(?:#{1,3}|>) | *(?:[-+*]|[0-9]{1,9}[.)]) (?:\[[ xX]\] )?)?(.*)$").unwrap()
+});
+
+fn supported_line(line: &str) -> bool {
+    let Some(parts) = LINE.captures(line) else {
+        return false;
+    };
+    let content = parts.get(1).unwrap().as_str();
+    content.trim() == content
+        && !content.chars().any(char::is_control)
+        && !["[[", "]]", "[!", "==", "%%", "::", "^[", "^", "<", ">"]
+            .iter()
+            .any(|s| content.contains(s))
+}
+
+fn comment_ranges(body: &str) -> Vec<Range<usize>> {
+    if !body.contains("%%") {
+        return Vec::new();
+    }
+    let literals: Vec<_> = Parser::new_ext(body, Options::all())
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            Event::Start(Tag::CodeBlock(_))
+            | Event::Code(_)
+            | Event::Html(_)
+            | Event::InlineHtml(_)
+            | Event::InlineMath(_)
+            | Event::DisplayMath(_) => Some(range),
+            _ => None,
+        })
+        .collect();
+    let mut comments = body.match_indices("%%").filter(|(i, _)| {
+        let pos = literals.partition_point(|span| span.end <= *i);
+        !literals.get(pos).is_some_and(|span| span.contains(i))
+    });
+    let mut protected = Vec::new();
+    while let Some((start, _)) = comments.next() {
+        protected.push(start..comments.next().map_or(body.len(), |(i, _)| i + 2));
+    }
+    protected
+}
+
+pub(super) fn spans(body: &str) -> Vec<Range<usize>> {
+    let protected = comment_ranges(body);
+    let mut spans = Vec::new();
+    let mut depth = 0;
+    let mut list_depth = 0usize;
+    let mut item_depths = Vec::new();
+    let mut allowed = false;
+    let mut start = 0;
+    for (event, offset) in Parser::new_ext(body, Options::all()).into_offset_iter() {
+        match event {
+            Event::Start(tag) => {
+                if depth == 0 {
+                    start = offset.start;
+                    allowed = true;
+                    item_depths.clear();
+                }
+                if matches!(tag, Tag::List(_)) {
+                    list_depth += 1;
+                }
+                if matches!(tag, Tag::Item) {
+                    item_depths.push(list_depth);
+                }
+                depth += 1;
+                if let Tag::Heading {
+                    id, classes, attrs, ..
+                } = &tag
+                {
+                    allowed &= id.is_none() && classes.is_empty() && attrs.is_empty();
+                }
+                allowed &= matches!(
+                    tag,
+                    Tag::Paragraph
+                        | Tag::Heading { .. }
+                        | Tag::List(_)
+                        | Tag::Item
+                        | Tag::BlockQuote(None)
+                );
+            }
+            Event::End(tag) => {
+                if matches!(tag, TagEnd::List(_)) {
+                    list_depth -= 1;
+                }
+                depth -= 1;
+                if depth == 0 && allowed {
+                    let end = offset.end;
+                    let raw = &body[start..end];
+                    if tag == TagEnd::Paragraph && raw.is_empty() {
+                        continue;
+                    }
+                    if protected
+                        .get(protected.partition_point(|r| r.end <= start))
+                        .is_some_and(|r| r.start < end)
+                    {
+                        continue;
+                    }
+                    let mut rows = Vec::new();
+                    let mut list_indents = Vec::new();
+                    let mut pos = start;
+                    for raw_line in raw.split_inclusive('\n') {
+                        let line = raw_line.trim_end_matches(['\r', '\n']);
+                        if !line.is_empty() {
+                            let trimmed = line.trim_start();
+                            let typed = match tag {
+                                TagEnd::Heading(_) => {
+                                    ["# ", "## ", "### "].iter().any(|s| line.starts_with(s))
+                                }
+                                TagEnd::BlockQuote(_) => line.starts_with("> "),
+                                TagEnd::List(_) => list_line(trimmed),
+                                TagEnd::Paragraph => !list_line(line) && !line.starts_with("> "),
+                                _ => false,
+                            };
+                            if !typed || !supported_line(line) {
+                                allowed = false;
+                                break;
+                            }
+                            if matches!(tag, TagEnd::List(_)) {
+                                // A one-space offset can still be a sibling in CommonMark.
+                                // Expose tree operations only when the editor's indentation
+                                // model agrees with the parser on every source item.
+                                let indent = line.len() - trimmed.len();
+                                let line_start = body[..pos].rfind('\n').map_or(0, |end| end + 1);
+                                if item_depths.get(rows.len()) == Some(&1)
+                                    && pos - line_start + indent > 0
+                                {
+                                    allowed = false;
+                                    break;
+                                }
+                                while list_indents.last().is_some_and(|parent| *parent >= indent) {
+                                    list_indents.pop();
+                                }
+                                list_indents.push(indent);
+                                if item_depths.get(rows.len()) != Some(&list_indents.len()) {
+                                    allowed = false;
+                                    break;
+                                }
+                            }
+                            rows.push(pos..pos + line.len());
+                        }
+                        pos += raw_line.len();
+                    }
+                    if allowed {
+                        spans.extend(rows);
+                    }
+                }
+            }
+            Event::Text(_) | Event::SoftBreak | Event::TaskListMarker(_) => (),
+            _ => allowed = false,
+        }
+    }
+    spans
+}
+
+const FIRST_NEW_ID: usize = 1_000_000_000;
+
+pub(super) fn compose(body: &str, rows: &[Block], default_eol: &str) -> Result<String, String> {
+    let original = super::blocks(body, Some(3));
+    let by_id: HashMap<_, _> = original.iter().map(|row| (row.id, row)).collect();
+    let mut used = HashSet::new();
+    for row in rows {
+        if !used.insert(row.id) {
+            return Err("段落身份重复".into());
+        }
+        if let Some(old) = by_id.get(&row.id) {
+            if row.group != old.group || (old.group.is_none() && row.text != old.text) {
+                return Err("无法修改只读块或跨越其边界".into());
+            }
+        } else if row.id < FIRST_NEW_ID || row.group.is_none() {
+            return Err("新增段落身份无效".into());
+        }
+        if row.group.is_some() && !supported_line(&row.text) {
+            return Err("段落包含不支持的 Markdown 内容".into());
+        }
+    }
+    let mut result = String::new();
+    let mut end = 0;
+    let mut next = 0;
+    let mut i = 0;
+    while i < original.len() {
+        let first = &original[i];
+        result.push_str(&body[end..first.id]);
+        if first.group.is_none() {
+            if rows.get(next).map(|r| r.id) != Some(first.id) {
+                return Err("只读块顺序发生变化".into());
+            }
+            result.push_str(&first.text);
+            next += 1;
+            end = first.id + first.text.len();
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < original.len() && original[i].group == first.group {
+            i += 1;
+        }
+        let slots = &original[start..i];
+        let last = &slots[slots.len() - 1];
+        end = last.id + last.text.len();
+        let mut local_eol = default_eol;
+        if let Some(pos) = body[first.id..].find('\n') {
+            local_eol = if body[..first.id + pos].ends_with('\r') {
+                "\r\n"
+            } else {
+                "\n"
+            };
+        }
+        let mut slot_index = 0;
+        while let Some(row) = rows.get(next).filter(|r| r.group == first.group) {
+            if slot_index > 0 {
+                let prev = &rows[next - 1];
+                let preserved = by_id
+                    .get(&prev.id)
+                    .zip(by_id.get(&row.id))
+                    .and_then(|(a, b)| {
+                        let gap = body.get(a.id + a.text.len()..b.id)?;
+                        (gap.trim().is_empty() && row.soft_break_before == b.soft_break_before)
+                            .then_some(gap)
+                    });
+                let needs_blank = (list_line(&prev.text) || prev.text.starts_with("> "))
+                    && !list_line(&row.text)
+                    && !row.text.starts_with("> ")
+                    && !row.text.starts_with('#');
+                let numbered_after_text = !["1. ", "1) "]
+                    .iter()
+                    .any(|p| row.text.trim_start().starts_with(p))
+                    && list_line(&row.text)
+                    && (!list_line(&prev.text)
+                        || row.text.len() - row.text.trim_start().len()
+                            > prev.text.len() - prev.text.trim_start().len())
+                    && row
+                        .text
+                        .trim_start()
+                        .as_bytes()
+                        .first()
+                        .is_some_and(u8::is_ascii_digit);
+                if let Some(gap) = preserved.filter(|gap| {
+                    by_id.get(&prev.id).is_some_and(|a| a.text == prev.text)
+                        && by_id.get(&row.id).is_some_and(|b| b.text == row.text)
+                        || !(needs_blank || numbered_after_text)
+                        || gap.bytes().filter(|&b| b == b'\n').count() >= 2
+                }) {
+                    result.push_str(gap);
+                } else {
+                    result.push_str(local_eol);
+                    if needs_blank
+                        || numbered_after_text
+                        || (row.soft_break_before != Some(true)
+                            && !(list_line(&prev.text) && list_line(&row.text)))
+                    {
+                        result.push_str(local_eol);
+                    }
+                }
+            }
+            result.push_str(&row.text);
+            slot_index += 1;
+            next += 1;
+        }
+    }
+    if next != rows.len() {
+        return Err("段落所在分组无效".into());
+    }
+    result.push_str(&body[end..]);
+    // Reparse before writing. Newly typed Markdown must remain editable and
+    // must never absorb or reinterpret a protected source line.
+    let parsed = super::blocks(&result, Some(3));
+    if signature(rows) != signature(&parsed) {
+        return Err("修改改变了受保护的 Markdown 结构".into());
+    }
+    Ok(result)
+}
+
+fn list_line(line: &str) -> bool {
+    let text = line.trim_start();
+    ["- ", "* ", "+ "].iter().any(|s| text.starts_with(s))
+        || text.split_once(['.', ')']).is_some_and(|(digits, rest)| {
+            !digits.is_empty()
+                && digits.bytes().all(|b| b.is_ascii_digit())
+                && rest.starts_with(' ')
+        })
+}
+
+fn signature(rows: &[Block]) -> Vec<(bool, &str)> {
+    rows.iter()
+        .flat_map(|row| {
+            row.text
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| (row.group.is_some(), line))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indented_numbered_item_keeps_its_number_and_becomes_a_child_list() {
+        let body = "1. Parent\n2. Child";
+        let mut rows = super::super::blocks(body, Some(3));
+        rows[1].text = "   2. Child".into();
+        let changed = compose(body, &rows, "\n").unwrap();
+        let mut list_depth = 0;
+        let mut child_depth = None;
+        for event in Parser::new(&changed) {
+            match event {
+                Event::Start(Tag::List(_)) => list_depth += 1,
+                Event::End(TagEnd::List(_)) => list_depth -= 1,
+                Event::Text(text) if text.as_ref() == "Child" => child_depth = Some(list_depth),
+                _ => {}
+            }
+        }
+        assert_eq!(child_depth, Some(2), "{changed}");
+        assert!(changed.contains("   2. Child"));
+    }
+
+    #[test]
+    fn inconsistent_offsets_cannot_reparent_existing_siblings() {
+        for list in [
+            "- root\n - sibling",
+            "- root\n  - first\n   - second",
+            "1. root\n  - sibling",
+        ] {
+            let body = format!("{list}\n\n尾段");
+            let rows = super::super::blocks(&body, Some(3));
+            assert!(rows
+                .iter()
+                .any(|row| row.group.is_none()
+                    && row.text.contains(list.lines().last().unwrap().trim())));
+            assert!(rows
+                .iter()
+                .any(|row| row.group.is_some() && row.text == "尾段"));
+            assert_eq!(compose(&body, &rows, "\n").unwrap(), body);
+        }
+    }
+
+    #[test]
+    fn comment_delimiters_in_code_do_not_hide_following_paragraphs() {
+        let body = "~~~text\n%%\n~~~\n\nfirst\n\n`%%`\n\nsecond\n\n%%hidden%%\n\nlast";
+        let editable: Vec<_> = spans(body).into_iter().map(|range| &body[range]).collect();
+        assert_eq!(editable, ["first", "second", "last"]);
+    }
+
+    fn new_row(text: &str, serial: usize, group: usize) -> Block {
+        Block {
+            id: FIRST_NEW_ID + serial,
+            text: text.into(),
+            group: Some(group),
+            move_group: None,
+            soft_break_before: None,
+            edit_kind: None,
+            rich: None,
+        }
+    }
+
+    #[test]
+    fn editable_types_and_nested_lists_preserve_crlf() {
+        let body = "# 甲\r\n\r\n## 乙\r\n\r\n### 丙\r\n\r\n- 项目\r\n  - [x] 子项\r\n\r\n1. 编号\r\n\r\n> 引用\r\n\r\n段落\r\n";
+        let rows = super::super::blocks(body, Some(3));
+        assert_eq!(rows.len(), 8);
+        assert!(rows.iter().all(|r| r.group == Some(0)));
+        assert_eq!(compose(body, &rows, "\n").unwrap(), body);
+        let mut rows = rows;
+        rows.insert(5, new_row("  - [ ] 新任务", 1, 0));
+        let edited = compose(body, &rows, "\n").unwrap();
+        assert!(edited.contains("  - [x] 子项\r\n  - [ ] 新任务"));
+        assert!(!edited.replace("\r\n", "").contains('\n'));
+    }
+
+    #[test]
+    fn split_merge_duplicate_and_empty_notes() {
+        let body = "第一段\n\n尾段";
+        let mut rows = super::super::blocks(body, Some(3));
+        rows[0].text = "第一".into();
+        rows.insert(1, new_row("段", 1, 0));
+        assert_eq!(compose(body, &rows, "\n").unwrap(), "第一\n\n段\n\n尾段");
+        rows[1].soft_break_before = Some(true);
+        assert_eq!(compose(body, &rows, "\n").unwrap(), "第一\n段\n\n尾段");
+        rows.remove(1);
+        rows[0].text = "合并".into();
+        rows.pop();
+        rows.push(new_row("合并", 2, 0));
+        assert_eq!(compose(body, &rows, "\n").unwrap(), "合并\n\n合并");
+        assert_eq!(compose(body, &[], "\n").unwrap(), "");
+        assert_eq!(
+            compose("", &[new_row("开始", 3, 0)], "\r\n").unwrap(),
+            "开始"
+        );
+    }
+
+    #[test]
+    fn conversion_in_soft_lines_separates_lazy_list_continuation() {
+        let body = "一行\r\n二行\r\n三行";
+        let mut rows = super::super::blocks(body, Some(3));
+        rows[1].text = "- [ ] 二行".into();
+        assert_eq!(
+            compose(body, &rows, "\n").unwrap(),
+            "一行\r\n- [ ] 二行\r\n\r\n三行"
+        );
+        let original = "引言\n1. 第一项";
+        assert_eq!(
+            compose(original, &super::super::blocks(original, Some(3)), "\n").unwrap(),
+            original
+        );
+    }
+
+    #[test]
+    fn protected_source_and_boundaries_survive_or_reject_proposal() {
+        let body="甲\r\n\r\n<!-- hub-journal:v1 begin entry -->\r\n乙\r\n丙\r\n<!-- hub-journal:v1 end entry -->\r\n\r\n```\ncode\n```\n\n[[链接]]\n\n尾";
+        let mut rows = super::super::blocks(body, Some(3));
+        assert_eq!(compose(body, &rows, "\n").unwrap(), body);
+        let editable: Vec<_> = rows
+            .iter()
+            .filter(|r| r.group.is_some())
+            .map(|r| r.text.as_str())
+            .collect();
+        assert_eq!(editable, ["甲", "乙", "丙", "尾"]);
+        let last = rows.len() - 1;
+        rows.swap(0, last);
+        assert!(compose(body, &rows, "\n").is_err());
+        rows.swap(0, last);
+        rows[0].text = "```".into();
+        assert!(compose(body, &rows, "\n").is_err());
+        rows.remove(1);
+        assert!(compose(body, &rows, "\n").is_err());
+    }
+
+    #[test]
+    fn comments_and_callouts_keep_inner_headings_protected() {
+        let body =
+            "%% 如下\n\n# 隐藏\n\n%%\n\n> [!NOTE]\n> 提示\n\n# 标题 {#keep}\n\n乙 ^anchor\n\n正常";
+        let rows = super::super::blocks(body, Some(3));
+        let editable: Vec<_> = rows
+            .iter()
+            .filter(|r| r.group.is_some())
+            .map(|r| r.text.as_str())
+            .collect();
+        assert_eq!(editable, ["正常"]);
+    }
+}

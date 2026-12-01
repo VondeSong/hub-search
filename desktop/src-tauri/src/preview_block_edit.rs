@@ -1,5 +1,6 @@
 pub(crate) mod craft;
 mod craft_rich;
+mod obsidian;
 use crate::{
     database_path, obsidian_edit as files, open_database, sync_obsidian_changed_paths_database,
 };
@@ -17,6 +18,8 @@ pub(crate) struct Block {
     group: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     move_group: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    soft_break_before: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     edit_kind: Option<craft_rich::EditKind>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
@@ -89,7 +92,12 @@ fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
     let mut rows = Vec::new();
     let mut end = 0;
     let mut group = 0;
-    for span in paragraph_ranges(body, layout_version == Some(2)) {
+    let spans = if layout_version == Some(3) {
+        obsidian::spans(body)
+    } else {
+        paragraph_ranges(body, layout_version == Some(2))
+    };
+    for span in spans {
         let gap = &body[end..span.start];
         if !gap.trim().is_empty() {
             rows.push(Block {
@@ -97,6 +105,7 @@ fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
                 text: gap.into(),
                 group: None,
                 move_group: None,
+                soft_break_before: None,
                 edit_kind: None,
                 rich: None,
             });
@@ -107,6 +116,10 @@ fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
             text: body[span.clone()].into(),
             group: Some(group),
             move_group: None,
+            soft_break_before: (layout_version == Some(3)
+                && end != 0
+                && matches!(gap, "\n" | "\r\n"))
+            .then_some(true),
             edit_kind: None,
             rich: None,
         });
@@ -118,11 +131,62 @@ fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
             text: body[end..].into(),
             group: None,
             move_group: None,
+            soft_break_before: None,
+            edit_kind: None,
+            rich: None,
+        });
+    }
+    if layout_version == Some(3) && rows.is_empty() {
+        rows.push(Block {
+            id: body.len(),
+            text: String::new(),
+            group: Some(0),
+            move_group: None,
+            soft_break_before: None,
             edit_kind: None,
             rich: None,
         });
     }
     rows
+}
+
+fn compose_legacy(
+    body: &str,
+    rows: &[Block],
+    layout_version: Option<u8>,
+) -> Result<String, String> {
+    let original = blocks(body, layout_version);
+    if rows.len() != original.len() {
+        return Err("段落数量不匹配".into());
+    }
+    let by_id: std::collections::HashMap<_, _> = original.iter().map(|row| (row.id, row)).collect();
+    let mut used = HashSet::new();
+    let mut result = body.to_owned();
+    for (slot, row) in original.iter().zip(rows).rev() {
+        let source = by_id.get(&row.id).ok_or("段落身份无效")?;
+        if !used.insert(row.id) || slot.group != source.group || slot.group != row.group {
+            return Err("无法跨越只读块".into());
+        }
+        if slot.group.is_none() {
+            if row.id != slot.id || row.text != slot.text {
+                return Err("只读块发生变化".into());
+            }
+        } else {
+            if !plain(&row.text) {
+                return Err("仅支持单行纯文本段落".into());
+            }
+            result.replace_range(slot.id..slot.id + slot.text.len(), &row.text);
+        }
+    }
+    let parsed = blocks(&result, layout_version);
+    if !parsed
+        .iter()
+        .map(|r| (&r.text, r.group))
+        .eq(rows.iter().map(|r| (&r.text, r.group)))
+    {
+        return Err("修改改变了 Markdown 结构".into());
+    }
+    Ok(result)
 }
 
 async fn flush_preview_index(
@@ -212,39 +276,30 @@ pub(crate) async fn commit_preview_blocks(
         }
     } else {
         let (prefix, body) = files::split(&base.before)?;
-        let original = blocks(body, layout_version);
-        if rows.len() != original.len() {
-            return Err("段落数量不匹配".into());
-        }
-        let by_id: std::collections::HashMap<_, _> =
-            original.iter().map(|row| (row.id, row)).collect();
-        let mut used = HashSet::new();
-        let mut result = body.to_owned();
-        for (slot, row) in original.iter().zip(&rows).rev() {
-            let source = by_id.get(&row.id).ok_or("段落身份无效")?;
-            if !used.insert(row.id) || slot.group != source.group || slot.group != row.group {
-                return Err("无法跨越只读块".into());
-            }
-            if slot.group.is_none() {
-                if row.id != slot.id || row.text != slot.text {
-                    return Err("只读块发生变化".into());
-                }
+        let result = if layout_version == Some(3) {
+            let eol = if base.before.contains("\r\n") {
+                "\r\n"
             } else {
-                if !plain(&row.text) {
-                    return Err("仅支持单行纯文本段落".into());
-                }
-                result.replace_range(slot.id..slot.id + slot.text.len(), &row.text);
-            }
-        }
-        let parsed = blocks(&result, layout_version);
-        if !parsed
-            .iter()
-            .map(|r| (&r.text, r.group))
-            .eq(rows.iter().map(|r| (&r.text, r.group)))
+                "\n"
+            };
+            obsidian::compose(body, &rows, eol)?
+        } else {
+            compose_legacy(body, &rows, layout_version)?
+        };
+        let frontmatter_newline = if body.is_empty()
+            && !prefix.ends_with('\n')
+            && prefix.trim_start_matches('\u{feff}').starts_with("---")
+            && !result.is_empty()
         {
-            return Err("修改改变了 Markdown 结构".into());
-        }
-        let after = format!("{prefix}{result}");
+            if prefix.contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            }
+        } else {
+            ""
+        };
+        let after = format!("{prefix}{frontmatter_newline}{result}");
         if after != base.before {
             let mut locked = files::LockedNote::open(&c, &base)?;
             c.execute(
