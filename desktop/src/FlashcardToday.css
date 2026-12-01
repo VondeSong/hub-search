@@ -29,7 +29,7 @@
 .flashcards-workspace .flashcards-overview.flashcards-overview-due button:focus-visible,
 .flashcards-workspace .flashcards-overview.flashcards-overview-due select:focus-visible,
 .flashcard-today-heading button:focus-visible { outline: 2px solid var(--flashcards-action); outline-offset: 3px; }
-.flashcard-today-progress { width: min(100%,1080px); margin: 0 auto 24px; color: var(--flashcards-text); }
+.flashcard-today-progress { container: flashcard-today / inline-size; width: min(100%,1080px); margin: 0 auto 24px; color: var(--flashcards-text); }
 .flashcard-today-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
 .flashcard-today-progress h2 { margin: 0; font-size: 1rem; font-weight: 650; line-height: 1.4; }
 .flashcard-today-heading button { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 6px 10px; border: 1px solid var(--flashcards-hairline); border-radius: 9px; background: white; color: var(--flashcards-secondary); font: inherit; font-size: .8125rem; cursor: pointer; }
@@ -82,14 +82,16 @@
   .flashcard-today-metrics { gap: 8px; }
   .flashcard-today-metrics article { padding: 14px 10px; }
   .flashcard-today-metric-heading { margin: 0 0 12px; }
-  .flashcard-today-metric-heading h3 { font-size: .75rem; }
+  .flashcard-today-metric-heading h3 { font-size: .75rem; white-space: nowrap; }
   .flashcard-today-metric-heading svg { display: none; }
   .flashcard-today-value { display: grid; gap: 4px; min-height: 0; }
   .flashcard-today-value strong { font-size: 1.75rem; }
   .flashcard-today-metrics p { display: none; }
   .flashcard-today-new .study-progress svg { display: none; }
-  .flashcard-today-new .study-progress { min-height: 0; }
+  .flashcard-today-new .study-progress { min-height: 0; justify-content: flex-start; }
+  .flashcard-today-new .study-progress > span { display: grid; gap: 4px; }
   .flashcard-today-new .study-progress strong { font-size: 1.75rem; }
+  .flashcard-today-new .study-progress small { white-space: nowrap; }
   .flashcard-today-rhythm { padding: 16px 12px; }
   .flashcard-today-rhythm ol { gap: 4px; }
   .flashcard-today-bar-track { height: 60px; }

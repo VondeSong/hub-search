@@ -179,8 +179,17 @@ it("opens the first card editor from an empty Android library", async () => {
   stats.totalCards = stats.dueCards = stats.newCards = stats.newDueCards = 0;
   available = [];
   const original = invokeMock.getMockImplementation()!;
-  invokeMock.mockImplementation((cmd, args) => cmd === "list_flashcard_decks" ? Promise.resolve([]) : original(cmd, args));
+  invokeMock.mockImplementation((cmd, args) => cmd === "list_flashcard_decks" ? Promise.resolve([])
+    : cmd === "plan_flashcard_review_session" ? Promise.resolve({ sessionIds: [], sessionCount: 0, eligibleCount: 0, newAvailable: 0, newWaiting: 0, revision: "0", asOf: 1 })
+    : original(cmd, args));
   await render();
+  expect(host.querySelector("#android-flashcards")).toBeTruthy();
+  expect(host.querySelector(".mobile-flashcard-today h2")?.textContent).toBe("还没有闪卡");
+  await act(async () => find("数据").click());
+  await vi.waitFor(() => expect(host.querySelector(".flashcards-mobile-topbar strong")?.textContent).toBe("学习统计"));
+  expect(host.querySelector(".flashcards-overview")).toBeNull();
+  await act(async () => find("今日复习").click());
+  await vi.waitFor(() => expect(host.querySelector(".study-today-actions .mobile-flashcard-primary")).toBeTruthy());
   const start = host.querySelector<HTMLButtonElement>(".study-today-actions .mobile-flashcard-primary")!;
   expect(start.textContent).toBe("新建卡片");
   await act(async () => start.click());

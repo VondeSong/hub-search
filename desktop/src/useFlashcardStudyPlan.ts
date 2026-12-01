@@ -48,5 +48,6 @@ export function useFlashcardStudyPlan(options:Options){
     }catch(reason){if(current())latest.current.onError(String(reason));return false;}
     finally{owner.current.starting=false;if(owner.current.mounted)setStarting(false);}
   },[]);
-  return {plan:loadedPlan?.scopeKey===scopeKey?loadedPlan.plan:empty(),starting,start};
+  const ready=loadedPlan?.scopeKey===scopeKey;
+  return {plan:ready?loadedPlan.plan:empty(),ready,starting,start};
 }

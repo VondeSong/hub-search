@@ -170,7 +170,22 @@ html[data-runtime-platform="android"] .task-workspace:not(:has(.task-query-tools
 #android-study .flashcards-ratings button.recommended :is(strong,small) { color: var(--mobile-surface); }
 .flashcards-android .study-inbox, .flashcards-android .study-stat-strip, .flashcards-android .study-today-actions,
 .flashcards-android .mobile-flashcard-today > header { display:flex; align-items:center; gap:8px; }
-.flashcards-android .study-inbox { width:100%; justify-content:space-between; padding:10px; margin-bottom:12px; }
+.flashcards-android .study-inbox {
+  box-sizing:border-box; width:100%; min-height:44px; justify-content:space-between;
+  padding:11px 14px; margin:0 0 12px; border:1px solid var(--mobile-separator);
+  border-radius:14px; background:var(--mobile-surface); color:var(--mobile-ink);
+  font:inherit; font-size:13.5px; font-weight:600; text-align:left;
+  box-shadow:0 1px 2px rgb(15 23 42 / .03);
+}
+.flashcards-android .study-inbox > span { flex:0 0 auto; font-size:12.5px; font-weight:550; color:var(--mobile-secondary); white-space:nowrap; }
+#android-flashcards .flashcard-study-forecast ol { gap:4px; }
+#android-flashcards .flashcard-study-forecast li > span { font-size:10.5px; white-space:nowrap; }
+#android-flashcards .mobile-flashcard-deck-management .flashcards-mobile-library-intro { display:none; }
+#android-flashcards .study-data-table > summary {
+  display:inline-flex; align-items:center; gap:6px; min-height:40px; padding:6px 12px;
+  border:1px solid var(--mobile-separator); border-radius:10px; background:var(--mobile-surface);
+  color:var(--mobile-secondary); font-size:12.5px; font-weight:550;
+}
 .flashcards-android .mobile-flashcard-today[aria-label] { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:16px; }
 .flashcards-android .mobile-flashcard-today header { justify-content:space-between; flex-wrap:wrap; }
 .flashcards-android .mobile-flashcard-today h2 strong { font-size:32px; }

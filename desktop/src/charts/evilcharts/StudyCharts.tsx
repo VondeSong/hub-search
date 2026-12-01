@@ -19,6 +19,7 @@ function StudyTooltip({ active, payload, label }: {
 export function StudyArea({ data }: { data: { date: string; label: string; count: number }[] }) {
   const id = `study-area-${useId().replace(/:/g, "")}`;
   const reduced = useReducedMotion();
+  const hasData = data.some((item) => item.count > 0);
   return <div className="study-chart-canvas" role="img" aria-label={`复习趋势，共 ${data.reduce((n, item) => n + item.count, 0)} 次。下方可查看数据表。`}>
     <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 400, height: 220 }}>
       <AreaChart data={data} margin={{ top: 12, right: 12, left: -22, bottom: 0 }} accessibilityLayer>
@@ -29,7 +30,7 @@ export function StudyArea({ data }: { data: { date: string; label: string; count
         <CartesianGrid vertical={false} stroke="var(--study-grid)" strokeDasharray="3 5" />
         <XAxis dataKey="label" axisLine={false} tickLine={false} minTickGap={34} tick={{ fontSize: 11, fill: "var(--study-muted)" }} />
         <YAxis allowDecimals={false} axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: "var(--study-muted)" }} domain={[0, (max: number) => Math.max(4, max)]} />
-        <Tooltip content={<StudyTooltip />} cursor={{ stroke: "#8dbbf5", strokeDasharray: "3 3" }} />
+        {hasData && <Tooltip content={<StudyTooltip />} cursor={{ stroke: "#8dbbf5", strokeDasharray: "3 3" }} />}
         <Area type="monotone" dataKey="count" name="复习次数" stroke="#3888ed" strokeWidth={2.5} fill={`url(#${id}-fill)`} isAnimationActive={false} dot={false} activeDot={{ r: 5, fill: "#3888ed", stroke: "#fff", strokeWidth: 3 }} style={reduced ? undefined : { mask: `url(#${id}-reveal)` }} />
       </AreaChart>
     </ResponsiveContainer>
@@ -52,6 +53,7 @@ export function StudyBars({ data }: { data: ChartDatum[] }) {
   const [startedAt] = useState(Date.now);
   const reduced = Boolean(useReducedMotion());
   const id = `study-bars-${useId().replace(/:/g, "")}`;
+  const hasData = data.some((item) => item.value > 0);
   return <div className="study-chart-canvas" role="img" aria-label={data.map((item) => `${item.label} ${item.value} 次`).join("，")}>
     <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 400, height: 220 }}>
       <BarChart data={data} margin={{ top: 16, right: 4, left: -22, bottom: 0 }} accessibilityLayer barCategoryGap="26%">
@@ -59,7 +61,7 @@ export function StudyBars({ data }: { data: ChartDatum[] }) {
         <CartesianGrid vertical={false} stroke="var(--study-grid)" strokeDasharray="3 5" />
         <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: "var(--study-muted)" }} />
         <YAxis allowDecimals={false} axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: "var(--study-muted)" }} domain={[0, (max: number) => Math.max(4, max)]} />
-        <Tooltip content={<StudyTooltip />} cursor={{ fill: "var(--study-hover)" }} />
+        {hasData && <Tooltip content={<StudyTooltip />} cursor={{ fill: "var(--study-hover)" }} />}
         <Bar dataKey="value" name="复习次数" maxBarSize={54} isAnimationActive={false} shape={(props: unknown) => <GrowingBar {...props as BarShape} startedAt={startedAt} reduced={reduced} />}>
           {data.map((_, index) => <Cell key={index} fill={`url(#${id}-${index})`} />)}
         </Bar>
