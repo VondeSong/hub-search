@@ -1,5 +1,13 @@
 # 桌面正文双向编辑同步交互方案
 
+## 当前桌面块编辑体验
+
+点击标题栏铅笔后，阅读正文在首次载入期间继续可见。已取得的同页近期版本或正在进行的读取可供编辑器复用。点击普通段落原位输入，悬停段落或用键盘聚焦时，左侧显示拖柄，右侧提供段落操作。键盘可用 Alt 加上下方向键调整顺序。
+
+Obsidian 日志的同步注释留在原文件。段落按可安全修改的文本范围写回，原有草稿继续使用建立时的段落布局。Craft 标题、高亮、子页和块链接显示为文档内容。同级可移动块按来源 ID 排序，保留子页身份和格式。可编辑文字与可移动位置分别由原生端核验。
+
+验收时分别检查首次打开、阅读轮询中打开和已有缓存时打开，确认点击前后正文可见、同一次读取可复用。对真实日志和含子页的 Craft 目录核对可见文本、拖柄和原件身份；用定向测试验证写回、撤销和不允许跨越的结构边界。
+
 以下方案基于对 `AGENTS.md`、桌面端现有实现（[PreviewEditableBody.tsx](../src/PreviewEditableBody.tsx)、[PreviewEditSync.ts](../src/PreviewEditSync.ts)、[PreviewBlockEditor.tsx](../src/PreviewBlockEditor.tsx)、[PreviewCraftMerge.ts](../src/PreviewCraftMerge.ts)、[PreviewPane.tsx](../src/PreviewPane.tsx)、[usePreviewController.ts](../src/usePreviewController.ts)、[App.tsx](../src/App.tsx)、[LibraryBrowse.tsx](../src/LibraryBrowse.tsx)、[LibraryDualPaperView.tsx](../src/LibraryDualPaperView.tsx)、[main.tsx](../src/main.tsx)）、Rust 后端写回与索引链路（[preview_block_edit.rs](../src-tauri/src/preview_block_edit.rs)、[craft.rs](../src-tauri/src/preview_block_edit/craft.rs)、[obsidian_edit.rs](../src-tauri/src/obsidian_edit.rs)、[lib.rs](../src-tauri/src/lib.rs)）及既有原型与设计（[PreviewBlockDemo.tsx](file:///D:/03_Resources/Software/Apps/Craft/search/sites/hub-workspace/app/PreviewBlockDemo.tsx)、[ASSISTANT_SITE_ALIGNMENT_20261111.md](../docs/ASSISTANT_SITE_ALIGNMENT_20261111.md)）的源码核查整理，供 Astra 实施、Sol Max 独立验收。
 
 ---

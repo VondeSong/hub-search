@@ -14,11 +14,17 @@ pub(crate) struct Block {
     id: usize,
     text: String,
     group: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    move_group: Option<usize>,
 }
 
 // Only standalone, single-line literal paragraphs are writable. Preserve every
 // other source range, including separators, exactly as read from the file.
 fn ranges(body: &str) -> Vec<Range<usize>> {
+    paragraph_ranges(body, false)
+}
+
+fn paragraph_ranges(body: &str, soft_lines: bool) -> Vec<Range<usize>> {
     // Obsidian comments can span several Markdown paragraphs.
     let mut comments = body.match_indices("%%");
     let mut protected = Vec::new();
@@ -39,17 +45,26 @@ fn ranges(body: &str) -> Vec<Range<usize>> {
                 if depth == 0 && tag == TagEnd::Paragraph {
                     if let Some(span) = candidate.take() {
                         let raw = body[span.clone()].trim_end_matches(['\r', '\n']);
-                        if plain(raw)
-                            && !protected
-                                .iter()
-                                .any(|r| r.start < span.end && span.start < r.end)
+                        if !protected
+                            .iter()
+                            .any(|r| r.start < span.end && span.start < r.end)
                         {
-                            result.push(span.start..span.start + raw.len());
+                            if plain(raw) {
+                                result.push(span.start..span.start + raw.len());
+                            } else if soft_lines && raw.lines().all(plain) {
+                                let mut start = span.start;
+                                for line in raw.split_inclusive('\n') {
+                                    let text = line.trim_end_matches(['\r', '\n']);
+                                    result.push(start..start + text.len());
+                                    start += line.len();
+                                }
+                            }
                         }
                     }
                 }
             }
             Event::Text(_) => {}
+            Event::SoftBreak if soft_lines => {}
             _ => candidate = None,
         }
     }
@@ -65,17 +80,18 @@ fn plain(s: &str) -> bool {
             .any(|c| c.is_control() || "[]{}<>#^*_`~|!\\$%&".contains(c))
 }
 
-fn blocks(body: &str) -> Vec<Block> {
+fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
     let mut rows = Vec::new();
     let mut end = 0;
     let mut group = 0;
-    for span in ranges(body) {
+    for span in paragraph_ranges(body, layout_version == Some(2)) {
         let gap = &body[end..span.start];
         if !gap.trim().is_empty() {
             rows.push(Block {
                 id: end,
                 text: gap.into(),
                 group: None,
+                move_group: None,
             });
             group += 1;
         }
@@ -83,6 +99,7 @@ fn blocks(body: &str) -> Vec<Block> {
             id: span.start,
             text: body[span.clone()].into(),
             group: Some(group),
+            move_group: None,
         });
         end = span.end;
     }
@@ -91,6 +108,7 @@ fn blocks(body: &str) -> Vec<Block> {
             id: end,
             text: body[end..].into(),
             group: None,
+            move_group: None,
         });
     }
     rows
@@ -121,6 +139,7 @@ pub(crate) async fn load_preview_blocks(
     document_id: String,
     refresh_cache: Option<bool>,
     known_version: Option<String>,
+    layout_version: Option<u8>,
 ) -> Result<serde_json::Value, String> {
     let db = database_path(&app)?;
     let c = open_database(&db)?;
@@ -150,7 +169,7 @@ pub(crate) async fn load_preview_blocks(
     }
     let (_, body) = files::split(&base.before)?;
     Ok(
-        serde_json::json!({"version":base.hash,"identity":base.file_identity,"rows":blocks(body),"cacheUpdated":cache_updated,"indexWarning":warning,"indexFlushed":refresh_cache == Some(true) && warning.is_none()}),
+        serde_json::json!({"version":base.hash,"identity":base.file_identity,"layoutVersion":layout_version.unwrap_or(1),"rows":blocks(body, layout_version),"cacheUpdated":cache_updated,"indexWarning":warning,"indexFlushed":refresh_cache == Some(true) && warning.is_none()}),
     )
 }
 
@@ -163,6 +182,7 @@ pub(crate) async fn commit_preview_blocks(
     version: String,
     identity: String,
     rows: Vec<Block>,
+    layout_version: Option<u8>,
 ) -> Result<serde_json::Value, String> {
     let db = database_path(&app)?;
     let c = open_database(&db)?;
@@ -181,7 +201,7 @@ pub(crate) async fn commit_preview_blocks(
         }
     } else {
         let (prefix, body) = files::split(&base.before)?;
-        let original = blocks(body);
+        let original = blocks(body, layout_version);
         if rows.len() != original.len() {
             return Err("段落数量不匹配".into());
         }
@@ -205,7 +225,7 @@ pub(crate) async fn commit_preview_blocks(
                 result.replace_range(slot.id..slot.id + slot.text.len(), &row.text);
             }
         }
-        let parsed = blocks(&result);
+        let parsed = blocks(&result, layout_version);
         if !parsed
             .iter()
             .map(|r| (&r.text, r.group))
@@ -255,7 +275,7 @@ mod tests {
     fn preserves_readonly_markdown_and_byte_offsets() {
         let body =
             "甲\r\n\r\n乙\n\n# 标题\n\n%%\n\n隐藏段落\n\n%%\n\n```\n代码\n```\n\n[[链接]]\n\n尾段";
-        let table = blocks(body);
+        let table = blocks(body, Some(2));
         let editable: Vec<_> = table.iter().filter(|r| r.group.is_some()).collect();
         assert_eq!(
             editable.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
@@ -268,8 +288,27 @@ mod tests {
         }
     }
     #[test]
+    fn journal_soft_lines_keep_markers_and_formatting_boundaries() {
+        let body = "# 日志\r\n<!-- hub-journal:v1 begin a -->\r\n第一行\r\n第二行\r\n<!-- hub-journal:v1 end a -->\n\n段落\n\n\x60\x60\x60\n代码\n\x60\x60\x60\n\n%%\n\n隐藏\n\n%%";
+        for (layout, expected) in [
+            (None, vec!["段落"]),
+            (Some(2), vec!["第一行", "第二行", "段落"]),
+        ] {
+            let rows = blocks(body, layout);
+            let editable = rows
+                .iter()
+                .filter(|r| r.group.is_some())
+                .map(|r| r.text.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(editable, expected);
+            for row in rows {
+                assert_eq!(&body[row.id..row.id + row.text.len()], row.text);
+            }
+        }
+    }
+    #[test]
     fn obsidian_highlights_remain_read_only() {
-        let rows = blocks("==高亮==\n\n可编辑段落");
+        let rows = blocks("==高亮==\n\n可编辑段落", Some(2));
         assert!(rows[0].group.is_none());
         assert!(rows[1].group.is_some());
         assert!(!plain("段中==标记=="));
@@ -297,7 +336,7 @@ mod tests {
             let Ok((_, body)) = files::split(&base.before) else {
                 continue;
             };
-            let rows = blocks(body);
+            let rows = blocks(body, Some(2));
             if !rows.iter().any(|r| r.group.is_some()) {
                 continue;
             }

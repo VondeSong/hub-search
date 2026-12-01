@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { Check, Ellipsis, GripVertical, Pencil, Redo2, Undo2 } from "lucide-react";
 import type { Section } from "./data";
+import "./preview-block-demo.css";
 
 type Row = Section & { id: number };
 type Draft = { base: string; rows: Row[] };
@@ -17,6 +19,8 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
   const [history, setHistory] = useState<Row[][]>([]);
   const [drag, setDrag] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
+  const [typing, setTyping] = useState<number | null>(null);
+  const [menu, setMenu] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const [compare, setCompare] = useState<{version:string; remote:Row[]; ids:number[]} | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -94,10 +98,10 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
     const current = localStorage.getItem(key) ?? JSON.stringify(initial);
     active.current ??= {base:current,rows:JSON.parse(current)};
     setDraft(active.current); setEditing(true); setHistory([]); setRedoRows([]);
-    if (!dirty.current) setMessage("浏览器示例 · 可在两个标签页编辑同一页");
+    if (!dirty.current) setMessage("");
   }
   function close() {
-    checkpoint(); setEditing(false);
+    checkpoint(); setEditing(false); setTyping(null); setMenu(null);
     requestAnimationFrame(() => pencil.current?.focus());
   }
   function persist(rows: Row[], undo = false) {
@@ -116,7 +120,8 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
     const rows = draft.rows.slice();
     rows.splice(to, 0, rows.splice(from, 1)[0]);
     persist(rows);
-    requestAnimationFrame(() => region.current?.querySelector<HTMLTextAreaElement>(`[data-block="${rows[to].id}"] textarea`)?.focus());
+    setMenu(null);
+    requestAnimationFrame(() => region.current?.querySelector<HTMLButtonElement>(`[data-block="${rows[to].id}"] .pb-grip`)?.focus());
   }
   function useLatest() {
     try {
@@ -138,21 +143,33 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
     setHistory([...history,draft.rows]); setRedoRows(redoRows.slice(0,-1)); setMessage("待同步"); schedule();
   }
   const rows = editing && draft ? draft.rows : saved;
-  return <section ref={region} tabIndex={-1} aria-label="正文块" onKeyDown={e => {
+  return <section className="pb-document" ref={region} tabIndex={-1} aria-label="正文块" onKeyDown={e => {
     if (!editing || e.nativeEvent.isComposing) return;
-    if (e.key === "Escape") { e.preventDefault(); close(); return; }
+    if (e.key === "Escape") {
+      e.preventDefault(); e.stopPropagation();
+      if (menu !== null || typing !== null) {
+        const id = menu ?? typing;
+        const button = menu !== null ? ".pb-more" : ".pb-text";
+        setMenu(null); setTyping(null);
+        requestAnimationFrame(() => region.current?.querySelector<HTMLButtonElement>(`[data-block="${id}"] ${button}`)?.focus());
+      } else close();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || e.shiftKey && e.key.toLowerCase() === "z")) { e.preventDefault(); redo(); return; }
     if (draft && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); refresh(); return; }
     if (draft && history.length && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault(); undo();
     }
   }}>
-    {editing && draft ? <div>
-      <button disabled={!dirty.current || conflict} onClick={refresh}>立即同步</button>
-      <button disabled={!history.length} onClick={undo}>撤销</button>
-      <button disabled={!redoRows.length} onClick={redo}>重做</button>
-      <button onClick={close}>返回阅读</button></div> : <button ref={pencil} aria-label="编辑正文块" onClick={open}>编辑正文块</button>}
-    <div role="status">{message}</div>
+    <div className="pb-actions">
+      <span role="status">{message}</span>
+      {editing && draft ? <>
+        <button title="撤销" aria-label="撤销" disabled={!history.length} onClick={undo}><Undo2 size={15}/></button>
+        <button title="重做" aria-label="重做" disabled={!redoRows.length} onClick={redo}><Redo2 size={15}/></button>
+        {dirty.current && <button disabled={conflict} onClick={refresh}>立即同步</button>}
+        <button aria-label="返回阅读" title="返回阅读" onClick={close}><Check size={16}/>完成</button>
+      </> : <button ref={pencil} title="编辑正文块" aria-label="编辑正文块" onClick={open}><Pencil size={16}/></button>}
+    </div>
     {editing && draft && conflict && <button onClick={useLatest}>放弃当前草稿并读取最新示例</button>}
     {editing && draft && conflict && compare && compare.ids.length > 0 && <form onSubmit={e => {
       e.preventDefault();
@@ -175,18 +192,20 @@ export function PreviewBlockDemo({ documentId, provider, sections }: { provider:
         <input name={String(id)} defaultValue={draft.rows.find(r => r.id === id)?.text} aria-label="合并后的示例段落" />
       </label>)}<button>应用合并文本</button>
     </form>}
-    {rows.map((row, i) => row.type === "p" && draft && editing ? <div key={row.id} data-block={row.id} onKeyDown={e=>{if (!e.nativeEvent.isComposing && e.altKey && ["ArrowUp","ArrowDown"].includes(e.key)) {e.preventDefault(); move(i,i+(e.key==="ArrowUp"?-1:1));}}}
-      style={{ borderTop: over === i && drag !== null && drag > i ? "2px solid currentColor" : "2px solid transparent",
-        borderBottom: over === i && drag !== null && drag < i ? "2px solid currentColor" : "2px solid transparent" }}
+    {rows.map((row, i) => row.type === "p" && draft && editing ? <div className="pb-row" key={row.id} data-block={row.id} data-drop={over === i && drag !== null ? (drag > i ? "before" : "after") : undefined} onKeyDown={e=>{if (!e.nativeEvent.isComposing && e.altKey && ["ArrowUp","ArrowDown"].includes(e.key)) {e.preventDefault(); move(i,i+(e.key==="ArrowUp"?-1:1));}}}
       onDragOver={e => { if (drag !== null && movable(drag, i)) { e.preventDefault(); setOver(i); } }}
       onDrop={e => { e.preventDefault(); if (drag !== null) move(drag, i); setDrag(null); setOver(null); }}>
-      <button draggable aria-label={`拖动第 ${i+1} 段`} onDragStart={e => { e.dataTransfer.setData("text/plain", String(row.id)); setDrag(i); }}
-        onDragEnd={() => { setDrag(null); setOver(null); }}>⠿</button>
-      <button disabled={!movable(i, i-1)} onClick={() => move(i, i-1)}>上移</button>
-      <button disabled={!movable(i, i+1)} onClick={() => move(i, i+1)}>下移</button>
-      <textarea onCompositionStart={() => {composing.current=true; cancel();}} onCompositionEnd={() => {composing.current=false; schedule();}} aria-label={`第 ${i+1} 块正文`} value={row.text ?? ""} style={{ width: "100%" }}
-        onChange={e => { if (/[\r\n]/.test(e.target.value)) { setMessage("每个块只支持一段文字，请分段输入。"); return; } persist(rows.map(r => r.id === row.id ? { ...r, text: e.target.value } : r)); }}/>
-    </div> : <div key={row.id}>{editing && draft && <small>只读块</small>}
+      {(movable(i,i-1) || movable(i,i+1)) && <button className="pb-grip" draggable aria-label={`拖动第 ${i+1} 段`} title="拖动段落（Alt + ↑ / ↓）" onDragStart={e => { e.dataTransfer.setData("text/plain", String(row.id)); e.dataTransfer.effectAllowed="move"; setDrag(i); }}
+        onDragEnd={() => { setDrag(null); setOver(null); }}><GripVertical size={16}/></button>}
+      {typing === row.id ? <textarea autoFocus rows={1} className="pb-input" onBlur={()=>{if (!composing.current) setTyping(null);}}
+        onCompositionStart={() => {composing.current=true; cancel();}} onCompositionEnd={() => {composing.current=false; schedule();}} aria-label={`第 ${i+1} 块正文`} value={row.text ?? ""}
+        onChange={e => { if (/[\r\n]/.test(e.target.value)) { setMessage("每个块只支持一段文字，请分段输入。"); return; } persist(rows.map(r => r.id === row.id ? { ...r, text: e.target.value } : r)); }}/> :
+        <button className="pb-text" aria-label={`编辑第 ${i+1} 段正文`} onClick={()=>{setMenu(null);setTyping(row.id);}}>{row.text}</button>}
+      {(movable(i,i-1) || movable(i,i+1)) && <div className="pb-options" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setMenu(null);}}>
+        <button className="pb-more" aria-label={`第 ${i+1} 段操作`} aria-expanded={menu===row.id} onClick={()=>setMenu(menu===row.id?null:row.id)}><Ellipsis size={16}/></button>
+        {menu===row.id && <div className="pb-popup"><button disabled={!movable(i,i-1)} onClick={()=>move(i,i-1)}>上移</button><button disabled={!movable(i,i+1)} onClick={()=>move(i,i+1)}>下移</button></div>}
+      </div>}
+    </div> : <div key={row.id}>
       {row.type === "h2" ? <h2>{row.text}</h2> : row.items ? <ul>{row.items.map((item,j) => <li key={j}>{item}</li>)}</ul> :
         row.type === "quote" ? <blockquote>{row.text}</blockquote> : row.type === "callout" ? <aside className="lb-callout">{row.text}</aside> : <p>{row.text}</p>}
     </div>)}

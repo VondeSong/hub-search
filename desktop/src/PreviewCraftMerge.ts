@@ -1,5 +1,7 @@
 import type { Draft, Row } from "./PreviewEditSync";
 
+export const movementGroup = (row: Row) => row.moveGroup ?? row.group;
+
 function change(base: string, text: string) {
   const a = Array.from(base),
     b = Array.from(text);
@@ -80,8 +82,8 @@ export function mergeCraft(local: Draft, remote: Draft) {
         reordered.some(
           (r, i) =>
             !r ||
-            r.group !== remote.rows[i]?.group ||
-            (r.group === null && r.id !== remote.rows[i]?.id),
+            movementGroup(r) !== movementGroup(remote.rows[i]) ||
+            (movementGroup(r) === null && r.id !== remote.rows[i].id),
         )
       ) {
         desiredOrder = local.rows.map((r) => local.base![r.id].id);

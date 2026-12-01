@@ -2,10 +2,16 @@ import Document from "@tiptap/extension-document";
 import Paragraph from "@tiptap/extension-paragraph";
 import Text from "@tiptap/extension-text";
 import { EditorContent, useEditor } from "@tiptap/react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { FileText, GripVertical, MoreHorizontal, Redo2, Undo2 } from "lucide-react";
+import { remarkBlockAnchors, renderablePreviewMarkdown } from "./PreviewRenderer";
+import { PreviewMarkdownMedia } from "./PreviewMarkdown";
 import "./PreviewBlockEditor.css";
 import { userProfileStorage } from "./UserProfileStorage";
 import {
+  movementGroup,
   editKey,
   queueEdit,
   pendingDraft,
@@ -33,19 +39,45 @@ const schema = [
   Text,
 ];
 
+type SourceBlock = { id: string; type?: string; title?: string; markdown?: string; textStyle?: string; content?: SourceBlock[] };
+
+const ReadonlyBlock = memo(function ReadonlyBlock({ text, provider, block, libraryId, documentId }: {
+  text: string;
+  provider: "craft" | "obsidian";
+  block?: SourceBlock;
+  libraryId: string;
+  documentId: string;
+}) {
+  const level = /^h([1-6])$/.exec(block?.textStyle ?? "")?.[1];
+  const markdown = renderablePreviewMarkdown(provider, block?.type === "page" ? block.title ?? text : text);
+  const heading = level && !/^#{1,6}\s/.test(markdown.trimStart()) ? "#".repeat(Number(level)) + " " : "";
+  return <>
+    {block?.type === "page" && <FileText className="preview-edit-page-icon" size={16} aria-hidden="true" />}
+    <Markdown remarkPlugins={[remarkGfm, remarkBlockAnchors]} skipHtml components={{
+      a: ({ href, children }) => href?.startsWith("#preview-highlight=")
+        ? <mark className="preview-source-highlight" data-color={href.slice("#preview-highlight=".length)}>{children}</mark>
+        : <span className="preview-edit-link">{children}</span>,
+      img: ({ alt, src }) => <PreviewMarkdownMedia src={src} alt={alt} provider={provider} spaceId={libraryId} documentId={documentId} />,
+    }}>{heading + markdown}</Markdown>
+    {block?.type !== "page" && Array.isArray(block?.content) && block.content.map(child => <div className="preview-edit-child" key={child.id}>
+      <ReadonlyBlock provider={provider} libraryId={libraryId} documentId={documentId} block={child} text={child.markdown ?? child.title ?? child.type ?? ""} />
+    </div>)}
+  </>;
+});
+
 function ParagraphInput({
   row,
+  caret,
   sourceBlockId,
   paragraph,
   change,
-  finish,
   report,
 }: {
   row: Row;
+  caret: number | "end";
   sourceBlockId: string;
   paragraph: number;
   change: (text: string) => void;
-  finish: () => void;
   report: (message: string) => void;
 }) {
   const editor = useEditor({
@@ -60,7 +92,7 @@ function ParagraphInput({
         },
       ],
     },
-    autofocus: "end",
+    autofocus: caret,
     editorProps: {
       handlePaste: (_view, event, slice) => {
         const data = event.clipboardData;
@@ -113,12 +145,7 @@ function ParagraphInput({
         .setMeta("preventUpdate", true),
     );
   }, [editor, row.text]);
-  return (
-    <>
-      <EditorContent editor={editor} />
-      <button aria-label={`结束第 ${paragraph} 段输入`} onClick={finish}>结束输入</button>
-    </>
-  );
+  return <EditorContent editor={editor} />;
 }
 
 export default function PreviewBlockEditor({
@@ -128,6 +155,8 @@ export default function PreviewBlockEditor({
   provider,
   onOpenOriginal,
   focusStatus = false,
+  initialRead,
+  readingBody,
   onClose,
 }: {
   libraryId: string;
@@ -135,6 +164,8 @@ export default function PreviewBlockEditor({
   pageId: string;
   provider: "craft" | "obsidian";
   focusStatus?: boolean;
+  initialRead?: Promise<Draft> | null;
+  readingBody?: React.ReactNode;
   onOpenOriginal: () => void | Promise<void>;
   onClose: () => void;
 }) {
@@ -154,9 +185,11 @@ export default function PreviewBlockEditor({
   const region = useRef<HTMLElement>(null);
   const dragDraft = useRef<Draft | null>(null);
   const drag = useRef<number | null>(null);
+  const stopTrackingDrag = useRef<() => void>(() => {});
   const history = useRef<Row[][]>([]);
   const redoStack = useRef<Row[][]>([]);
   const composing = useRef(false);
+  const caret = useRef<number | "end">("end");
   const current = useRef<Draft | null>(null);
   const target = { provider, libraryId, documentId, pageId };
   const viewKeys = useRef(new Map<number, string>());
@@ -169,16 +202,34 @@ export default function PreviewBlockEditor({
       failures = 0;
     let timer: ReturnType<typeof setTimeout>;
     const t = { provider, libraryId, documentId, pageId };
-    function show(next: Draft) {
+    function show(next: Draft, confirmed = false) {
       const old = current.current;
-      if (old && (old.version !== next.version || old.identity !== next.identity)) {
-        history.current = [];
-        redoStack.current = [];
+      const layoutChanged = provider === "obsidian" && (old?.layoutVersion ?? 1) !== (next.layoutVersion ?? 1);
+      if (old && (old.version !== next.version || old.identity !== next.identity || layoutChanged)) {
+        const sameContent = confirmed && !layoutChanged && old.identity === next.identity &&
+          old.rows.length === next.rows.length && old.rows.every((row, i) => {
+            const fresh = next.rows[i];
+            return row.text === fresh.text && (row.group === null) === (fresh.group === null) &&
+              movementGroup(row) === movementGroup(fresh) &&
+              old.base?.[row.id]?.id === next.base?.[fresh.id]?.id;
+          });
+        if (sameContent) {
+          // Native readback assigns fresh byte offsets (Obsidian) or sibling indexes (Craft).
+          const byOldId = new Map(old.rows.map((row, i) => [row.id, next.rows[i]]));
+          const rebind = (stack: Row[][]) => stack.map(rows => rows.map(row => ({
+            ...byOldId.get(row.id)!, text: row.text,
+          })));
+          history.current = rebind(history.current);
+          redoStack.current = rebind(redoStack.current);
+        } else {
+          history.current = [];
+          redoStack.current = [];
+        }
       }
-      if (old && provider === "obsidian" && old.version !== next.version) {
+      if (old && provider === "obsidian" && (old.version !== next.version || layoutChanged || old.identity !== next.identity)) {
         const oldKeys = viewKeys.current;
         const sameShape =
-          old.identity === next.identity &&
+          !layoutChanged && old.identity === next.identity &&
           old.rows.length === next.rows.length &&
           old.rows.every((r, i) => r.group === next.rows[i].group);
         viewKeys.current = new Map(
@@ -186,7 +237,7 @@ export default function PreviewBlockEditor({
             r.id,
             sameShape
               ? (oldKeys.get(old.rows[i].id) ?? String(old.rows[i].id))
-              : next.version + "/" + r.id,
+              : [next.identity, next.version, next.layoutVersion ?? 1, r.id].join("/"),
           ]),
         );
         setActive((id) => {
@@ -205,12 +256,13 @@ export default function PreviewBlockEditor({
       const d = (e as CustomEvent).detail;
       if (d.key !== editKey(t)) return;
       if (d.draft && !composing.current) {
-        show(d.draft);
+        show(d.draft, d.snapshot?.phase === "synced" || d.snapshot?.phase === "synced_index_warn");
         userProfileStorage.removeItem(key);
       }
       setMessage(d.message);
       if (d.draft) setReview(undefined);
     }
+    let firstRead = initialRead;
     async function pull() {
       clearTimeout(timer);
       if (reading) return;
@@ -224,13 +276,15 @@ export default function PreviewBlockEditor({
           (!userProfileStorage.getItem(key) || edited.current)
         ) {
           const before = current.current;
-          const fresh = await readSource(t);
+          const request = firstRead ?? readSource(t);
+          firstRead = null;
+          const fresh = await request;
           if (
             live &&
             !composing.current &&
             current.current === before &&
             !pendingDraft(t) &&
-            (fresh.version !== before?.version ||
+            (fresh.layoutVersion !== before?.layoutVersion || fresh.version !== before?.version ||
               fresh.identity !== before?.identity)
           )
             show(fresh);
@@ -250,6 +304,7 @@ export default function PreviewBlockEditor({
     }
     const restored = pendingDraft(t);
     const old = userProfileStorage.getItem(key);
+    if (restored || old) firstRead = null;
     if (restored) {
       show(restored);
       setMessage(pendingMessage(t));
@@ -269,6 +324,7 @@ export default function PreviewBlockEditor({
     document.addEventListener("visibilitychange", pull);
     return () => {
       live = false;
+      stopTrackingDrag.current();
       if (composing.current && document.activeElement instanceof HTMLElement && region.current?.contains(document.activeElement)) document.activeElement.blur();
       clearTimeout(timer);
       flushDocument(t);
@@ -276,7 +332,7 @@ export default function PreviewBlockEditor({
       window.removeEventListener("focus", pull);
       document.removeEventListener("visibilitychange", pull);
     };
-  }, [key, libraryId, documentId, pageId, provider, focusStatus]);
+  }, [key, libraryId, documentId, pageId, provider, focusStatus, initialRead]);
   function apply(rows: Row[], undo = false) {
     const previous = current.current;
     if (!previous) return;
@@ -300,8 +356,9 @@ export default function PreviewBlockEditor({
     return (
       rows &&
       from !== to &&
-      rows[from]?.group != null &&
-      rows[from].group === rows[to]?.group
+      rows[from] && rows[to] &&
+      movementGroup(rows[from]) != null &&
+      movementGroup(rows[from]) === movementGroup(rows[to])
     );
   }
   function move(from: number, to: number) {
@@ -315,7 +372,7 @@ export default function PreviewBlockEditor({
     const previous = document.activeElement;
     requestAnimationFrame(() => {
       if (document.activeElement === previous || document.activeElement === document.body)
-        region.current?.querySelector<HTMLButtonElement>(`[data-row-index="${index}"] .preview-edit-text`)?.focus();
+        region.current?.querySelector<HTMLElement>(`[data-row-index="${index}"] :is(.preview-edit-text, .preview-edit-readonly[tabindex])`)?.focus();
     });
   }
   function save() {
@@ -414,7 +471,9 @@ export default function PreviewBlockEditor({
         const index = Number(row?.dataset.rowIndex);
         if (event.key === "Escape" || (event.key === "Enter" && active && (event.target as Element).closest("[contenteditable]"))) {
           event.preventDefault(); event.stopPropagation();
+          const menu = (event.target as Element).closest<HTMLDetailsElement>(".preview-edit-actions[open], .preview-edit-tools[open]");
           if (confirmReload) { setConfirmReload(false); reloadButton.current?.focus(); }
+          else if (menu) { menu.open = false; menu.querySelector("summary")?.focus(); }
           else if (active) { setActive(null); focusRow(index); }
           else onClose();
           return;
@@ -447,25 +506,30 @@ export default function PreviewBlockEditor({
         <legend>
           {provider === "craft" ? "编辑 Craft 原文" : "编辑 Obsidian 原件"}
         </legend>
+        <div className="preview-edit-toolbar" role="group" aria-label="文档操作">
         <button onClick={onClose}>返回阅读</button>
-        <button onClick={() => void onOpenOriginal()}>在 {provider === "craft" ? "Craft" : "Obsidian"} 中打开</button>
         <button disabled={!getSyncSnapshot(target).canSyncNow && !userProfileStorage.getItem(key)} onClick={save}>{getSyncSnapshot(target).canRetry ? "立即重试" : "立即同步"}</button>
         {getSyncSnapshot(target).phase === "synced_index_warn" && <button onClick={async () => {
           setPending(true);
           try { await retryPreviewIndex(target); } catch (e) { setMessage(String(e)); } finally { setPending(false); }
         }}>重试刷新索引</button>}
-        <button disabled={!redoStack.current.length} onClick={redo}>重做</button>
-        <button disabled={!history.current.length} onClick={undo}>
-          撤销
-        </button>
+        <button title="撤销" disabled={!history.current.length} onClick={undo}><Undo2 size={15}/><span className="preview-edit-sr">撤销</span></button>
+        <button title="重做" disabled={!redoStack.current.length} onClick={redo}><Redo2 size={15}/><span className="preview-edit-sr">重做</span></button>
+        <details className="preview-edit-tools"><summary aria-label="更多文档操作"><MoreHorizontal size={16}/></summary><div>
+        <button onClick={() => void onOpenOriginal()}>在 {provider === "craft" ? "Craft" : "Obsidian"} 中打开</button>
         <button ref={reloadButton} onClick={() => void reload()}>
           {confirmReload ? "确认用原件替换草稿" : "重新读取原件"}
         </button>
         {confirmReload && (
           <button onClick={() => { setConfirmReload(false); reloadButton.current?.focus(); }}>保留草稿</button>
         )}
+        </div></details></div>
         {legacy && <div><button onClick={() => { setLegacy(false); region.current?.querySelector<HTMLButtonElement>(".preview-edit-text")?.focus(); }}>继续编辑</button><button onClick={() => void reload()}>放弃草稿并读取原件</button></div>}
-        {draft && draft.rows.every(row => row.group === null) && <p>此文档没有可直接编辑的纯文本段落。</p>}
+        {draft && draft.rows.every(row => row.group === null) && <p className="preview-edit-hint">
+          {draft.rows.some((_, i) => allowed(i, i + 1))
+            ? "可拖动块调整顺序。文字和格式请在原件中编辑。"
+            : "文字和格式请在原件中编辑。"}
+        </p>}
         <div tabIndex={-1} className="preview-edit-sync-message" role={["conflict","blocked"].includes(getSyncSnapshot(target).phase) ? "alert" : "status"}>{message || (!draft ? "正在读取原件…" : "")}</div>
         {noteNeedsReview(target) && (
           <button disabled={reviewLoading} onClick={async () => {
@@ -521,20 +585,8 @@ export default function PreviewBlockEditor({
             </button>
           </aside>
         )}
+        <div className="preview-edit-document">
         {draft?.rows.map((row, i) =>
-          row.group === null ? (
-            <div key={draft.base?.[row.id]?.id ?? row.id}><pre
-              key={
-                draft.base?.[row.id]?.id ??
-                viewKeys.current.get(row.id) ??
-                String(row.id)
-              }
-              aria-label={`第 ${i + 1} 块只读内容，保留原格式不可直接编辑`}
-              style={{ whiteSpace: "pre-wrap" }}
-            >
-              <small title="保留来源排版">只读</small> {draft.conflicts?.[draft.base?.[row.id]?.id ?? ""]?.remote ?? row.text}
-            </pre>{conflictCard(row, i)}</div>
-          ) : (
             <div
               className="preview-edit-row"
               key={
@@ -554,53 +606,82 @@ export default function PreviewBlockEditor({
               }}
               data-row-index={i}
             >
+              {movementGroup(row) != null && <>
               <button
-                style={{ touchAction: "none" }}
+                className="preview-edit-grip"
+                title="拖动段落，或按 Alt + ↑ / ↓ 移动"
                 aria-label={`拖动第 ${i + 1} 段`}
                 onPointerDown={(event) => {
                   if (!event.isPrimary || event.button !== 0) return;
-                  event.currentTarget.setPointerCapture(event.pointerId);
+                  event.preventDefault();
+                  stopTrackingDrag.current();
+                  const handle = event.currentTarget;
+                  const pointerId = event.pointerId;
+                  handle.setPointerCapture(pointerId);
                   drag.current = i;
                   dragDraft.current = current.current;
-                }}
-                onPointerMove={(event) => {
-                  if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-                  const to = rowAt(event.clientX, event.clientY);
-                  setOver(to !== null && allowed(i, to) ? to : null);
-                }}
-                onPointerUp={(event) => {
-                  if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-                  const to = rowAt(event.clientX, event.clientY);
-                  if (to !== null && drag.current === i && dragDraft.current === current.current) move(i, to);
-                  event.currentTarget.releasePointerCapture(event.pointerId);
-                }}
-                onLostPointerCapture={() => {
-                  drag.current = null;
-                  dragDraft.current = null;
-                  setOver(null);
+                  function track(e: PointerEvent) {
+                    if (e.pointerId !== pointerId) return;
+                    const to = rowAt(e.clientX, e.clientY);
+                    setOver(to !== null && allowed(i, to) ? to : null);
+                  }
+                  function finish(e: PointerEvent) {
+                    if (e.pointerId !== pointerId) return;
+                    const to = e.type === "pointerup" ? rowAt(e.clientX, e.clientY) : null;
+                    if (to !== null && dragDraft.current === current.current) move(i, to);
+                    stopTrackingDrag.current();
+                  }
+                  function cleanup() {
+                    window.removeEventListener("pointermove", track);
+                    window.removeEventListener("pointerup", finish, true);
+                    window.removeEventListener("pointercancel", finish, true);
+                    window.removeEventListener("blur", cleanup);
+                    if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+                    drag.current = null;
+                    dragDraft.current = null;
+                    setOver(null);
+                    stopTrackingDrag.current = () => {};
+                  }
+                  stopTrackingDrag.current = cleanup;
+                  window.addEventListener("pointermove", track);
+                  window.addEventListener("pointerup", finish, true);
+                  window.addEventListener("pointercancel", finish, true);
+                  window.addEventListener("blur", cleanup);
                 }}
               >
-                ⠿
+                <GripVertical size={16} />
               </button>
-              <button
-                aria-label={`上移第 ${i + 1} 段`} disabled={!allowed(i, i - 1)}
-                onClick={() => move(i, i - 1)}
-              >
-                上移
-              </button>
-              <button
-                aria-label={`下移第 ${i + 1} 段`} disabled={!allowed(i, i + 1)}
-                onClick={() => move(i, i + 1)}
-              >
-                下移
-              </button>
+              <details className="preview-edit-actions" onBlur={event => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) event.currentTarget.open = false;
+              }}>
+                <summary aria-label={`第 ${i + 1} 段更多操作`}><MoreHorizontal size={16} /></summary>
+                <div>
+                  <button onClick={async event => {
+                    const rowElement = event.currentTarget.closest("[data-row-index]");
+                    const text = rowElement?.querySelector(".preview-edit-readonly")?.textContent ?? row.text;
+                    event.currentTarget.closest("details")!.open = false;
+                    focusRow(i);
+                    try { await navigator.clipboard.writeText(text); }
+                    catch { setMessage("剪贴板不可用，请选择并复制正文"); }
+                  }}>复制文本</button>
+                  {([-1, 1] as const).map(offset => <button key={offset} disabled={!allowed(i, i + offset)}
+                  onClick={event => {
+                    event.currentTarget.closest("details")!.open = false;
+                    move(i, i + offset);
+                  }}>{offset < 0 ? "上移" : "下移"}</button>)}</div>
+              </details>
+              </>}
               {conflictCard(row, i)}
-              {active === (draft.base?.[row.id]?.id ?? String(row.id)) ? (
+              {row.group === null ? (
+                <div className="preview-edit-readonly" tabIndex={movementGroup(row) != null ? 0 : undefined}>
+                  <ReadonlyBlock provider={provider} libraryId={libraryId} documentId={documentId} block={draft.base?.[row.id]}
+                    text={draft.conflicts?.[draft.base?.[row.id]?.id ?? ""]?.remote ?? row.text} />
+                </div>
+              ) : active === (draft.base?.[row.id]?.id ?? String(row.id)) ? (
                 <ParagraphInput
-                  row={row} paragraph={i + 1}
+                  row={row} paragraph={i + 1} caret={caret.current}
                   sourceBlockId={draft.base?.[row.id]?.id ?? String(row.id)}
                   report={setMessage}
-                  finish={() => { setActive(null); focusRow(i); }}
                   change={(text) =>
                     apply(
                       current.current!.rows.map((r) =>
@@ -613,17 +694,21 @@ export default function PreviewBlockEditor({
                 <button
                   className="preview-edit-text"
                   aria-label={`编辑第 ${i + 1} 段：${row.text || "空段落"}`}
-                  onClick={() =>
-                    setActive(draft.base?.[row.id]?.id ?? String(row.id))
-                  }
+                  onClick={event => {
+                    const range = event.detail ? document.caretRangeFromPoint?.(event.clientX, event.clientY) : null;
+                    caret.current = range?.startContainer === event.currentTarget.firstChild
+                      ? Math.min(row.text.length, range.startOffset) + 1 : "end";
+                    setActive(draft.base?.[row.id]?.id ?? String(row.id));
+                  }}
                 >
                   {row.text || "空段落"}
                 </button>
               )}
             </div>
-          ),
         )}
+        </div>
       </fieldset>
+      {!draft && readingBody}
     </section>
   );
 }

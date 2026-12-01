@@ -7,11 +7,13 @@ import {
   userProfileStorage,
 } from "./UserProfileStorage";
 
-export type Row = { id: number; text: string; group: number | null };
+export { movementGroup } from "./PreviewCraftMerge";
+export type Row = { id: number; text: string; group: number | null; moveGroup?: number };
 type IndexReceipt = { version?: string; cacheUpdated?: boolean; indexFlushed?: boolean; indexWarning?: string };
 export type Draft = IndexReceipt & {
   identity: string;
   version: string;
+  layoutVersion?: number;
   rows: Row[];
   base?: { id: string; markdown?: string }[];
   originalRows?: Row[];
@@ -56,15 +58,21 @@ export const readSource = (
   t: Target,
   refreshCache = false,
   knownVersion?: string,
+  layoutVersion?: number,
 ) =>
   invoke<Draft>(
     t.provider === "craft"
       ? "load_craft_preview_blocks"
       : "load_preview_blocks",
-    { ...t, refreshCache, knownVersion },
+    { ...t, refreshCache, knownVersion, ...(t.provider === "obsidian" && {layoutVersion: layoutVersion ?? noteLayoutVersion(t)}) },
   ).then((d) =>
     t.provider === "obsidian" ? { ...d, originalRows: d.rows } : d,
   );
+function noteLayoutVersion(target: Target) {
+  const saved = pendingDraft(target);
+  if (saved) return saved.layoutVersion ?? 1;
+  return userProfileStorage.getItem("hub.preview-edit." + editKey(target)) ? 1 : 2;
+}
 type Slot = {
   job: Job;
   dirty: boolean;
@@ -149,7 +157,7 @@ export function syncNow(target: Target) {
 export async function discardDraft(target: Target) {
   const slot = slots.get(editKey(target)), revision = slot?.job.revision;
   if (slot?.busy) throw Error("正在同步，请稍后重读");
-  const fresh = await readSource(target);
+  const fresh = await readSource(target, false, undefined, 2);
   if (slots.get(editKey(target)) !== slot || slot?.job.revision !== revision) throw Error("草稿已变化，请重新核对");
   resolveFromSource(target);
   userProfileStorage.removeItem("hub.preview-edit." + editKey(target));

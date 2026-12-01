@@ -82,6 +82,7 @@ async fn read(
 }
 fn rows(children: &[Value]) -> Vec<Block> {
     let mut group = 0;
+    let mut move_group = 0;
     children
         .iter()
         .enumerate()
@@ -121,16 +122,49 @@ fn rows(children: &[Value]) -> Vec<Block> {
                 group += 1;
                 None
             };
+            // Reorder native siblings by ID. Labels, formatted text, dividers and
+            // page subtrees travel intact; an indented run stays with its anchor.
+            let top_level = |item: &Value| {
+                item["indentationLevel"].is_null() || item["indentationLevel"].as_u64() == Some(0)
+            };
+            let movable = matches!(r["type"].as_str(), Some("text" | "page" | "line"))
+                && top_level(r)
+                && children.get(id + 1).is_none_or(top_level);
+            let movement = if movable {
+                Some(move_group)
+            } else {
+                move_group += 1;
+                None
+            };
             Block {
                 id,
                 text: text.into(),
                 group: allowed,
+                move_group: movement,
             }
         })
         .collect()
 }
 fn craft_plain(s: &str) -> bool {
     plain(s) && super::ranges(s) == [0..s.len()]
+}
+fn validate_proposal(original: &[Block], proposal: &[Block]) -> Result<(), String> {
+    if original.len() != proposal.len() {
+        return Err("基线无效".into());
+    }
+    let mut used = HashSet::new();
+    for (slot, wanted) in original.iter().zip(proposal) {
+        let old = original.get(wanted.id).ok_or("段落身份无效")?;
+        if !used.insert(wanted.id)
+            || old.group != wanted.group
+            || (old.id != slot.id
+                && (old.move_group.is_none() || old.move_group != slot.move_group))
+            || (old.text != wanted.text && (old.group.is_none() || !craft_plain(&wanted.text)))
+        {
+            return Err("无法应用跨结构修改".into());
+        }
+    }
+    Ok(())
 }
 fn digest(value: &impl serde::Serialize) -> Result<String, String> {
     Ok(obsidian_edit::hash(
@@ -210,22 +244,11 @@ pub(crate) async fn commit_craft_preview_blocks(
         &document_id,
         &page_id,
     )?;
-    if digest(&base)? != version || base.len() != proposal.len() {
+    if digest(&base)? != version {
         return Err("基线无效".into());
     }
     let original = rows(&base);
-    let mut used = HashSet::new();
-    for (slot, wanted) in original.iter().zip(&proposal) {
-        let old = original.get(wanted.id).ok_or("段落身份无效")?;
-        if !used.insert(wanted.id)
-            || old.group != slot.group
-            || old.group != wanted.group
-            || (old.group.is_none() && (old.id != slot.id || old.text != wanted.text))
-            || (old.text != wanted.text && !craft_plain(&wanted.text))
-        {
-            return Err("无法应用跨结构修改".into());
-        }
-    }
+    validate_proposal(&original, &proposal)?;
     let mut session = match session_for_space(&state, &library_id) {
         Ok(session) => session,
         Err(_) => {
@@ -306,8 +329,8 @@ pub(crate) async fn commit_craft_preview_blocks(
             };
             let checked = rows(&live);
             if ids(&live) != expected
-                || checked[i].group.is_none()
-                || checked[i].group != checked[from].group
+                || checked[i].move_group.is_none()
+                || checked[i].move_group != checked[from].move_group
             {
                 return Err("冲突：来源顺序或同父锚点已变化".into());
             }
@@ -343,6 +366,35 @@ pub(crate) async fn commit_craft_preview_blocks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_siblings_move_without_rewriting_structured_content() {
+        let children = vec![
+            json!({"type":"text","textStyle":"h1","markdown":"# <highlight>标题</highlight>"}),
+            json!({"type":"page","title":"子页","content":[{"type":"text","markdown":"正文"}]}),
+            json!({"type":"line","markdown":"***"}),
+            json!({"type":"text","markdown":"[文档](block://id)"}),
+            json!({"type":"text","markdown":"普通段"}),
+            json!({"type":"text","markdown":"缩进父段"}),
+            json!({"type":"text","markdown":"嵌套段","indentationLevel":1}),
+            json!({"type":"attachment"}),
+            json!({"type":"text","markdown":"尾段"}),
+        ];
+        let original = rows(&children);
+        let mut proposal = rows(&children);
+        proposal[0..5].rotate_left(1);
+        assert!(validate_proposal(&original, &proposal).is_ok());
+        let saved = proposal[0].text.clone();
+        proposal[0].text = "篡改子页标题".into();
+        assert!(validate_proposal(&original, &proposal).is_err());
+        proposal[0].text = saved;
+        for boundary in 5..9 {
+            proposal.swap(0, boundary);
+            proposal[0].move_group = Some(0);
+            assert!(validate_proposal(&original, &proposal).is_err());
+            proposal.swap(0, boundary);
+        }
+    }
 
     #[test]
     #[ignore = "requires a selected daily Craft library; source reads only"]

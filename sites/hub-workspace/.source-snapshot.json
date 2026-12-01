@@ -3,9 +3,9 @@
   "site": "workspace",
   "project_id": "appgprj_6aeffedbff408191858a4bbb6643e4f6",
   "site_url": "https://hub-workspace-von11.song02211368537057.chatgpt.site",
-  "source_commit": "ccc4537ca99614612b176b15559975270c20be62",
-  "published_version": 169,
-  "deployment_id": "appgdep_6b0e8af5a0a48191ab4d85d907b34011",
+  "source_commit": "03649ce546128abb27552bd88f41caa43874903a",
+  "published_version": 170,
+  "deployment_id": "appgdep_6b0ee91ea4208191a739273eeb218755",
   "files": {
     ".gitignore": {
       "sha256": "ca0e1575efb181d784f15bf6c86e3c012fd5c7ede4daa34b924d0d8b590d4e77",
@@ -213,9 +213,9 @@
       "bytes": 5909
     },
     "app/PreviewBlockDemo.tsx": {
-      "sha256": "d702db5953b76423a8fd8ae39269d783d8285cc25d6a11de0a6d7fd692f2cc2b",
+      "sha256": "53747b03202ccd43e1cf341bdd99f24911052d05d56e57d6333b13aa099eff12",
       "mode": "100644",
-      "bytes": 11836
+      "bytes": 13311
     },
     "app/PreviewTheme.tsx": {
       "sha256": "bac617a8f1f00ad0f41e3405d4944f958967bd3e3aef4bd9f2d52cef8deab3af",
@@ -611,6 +611,11 @@
       "sha256": "e0ea5428976be62cf576990b284c50c90a7dfa0042be09539078f70a5d717e84",
       "mode": "100644",
       "bytes": 2054
+    },
+    "app/preview-block-demo.css": {
+      "sha256": "36262024d101b33efa06974fc2ccd61054ea589c7b4f9288826c3bb05617e6b5",
+      "mode": "100644",
+      "bytes": 2007
     },
     "app/preview-theme.css": {
       "sha256": "ec63207ec95cba72d4c3e49f266d0f007bbf7692ca5c6d83266c0e3be694b215",
@@ -1543,5 +1548,5 @@
       "bytes": 1303
     }
   },
-  "imported_at": "2026-12-01T08:54:40.564799+00:00"
+  "imported_at": "2026-12-01T15:35:55.892076+00:00"
 }

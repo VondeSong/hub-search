@@ -35,6 +35,44 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it.each(["cold", "polling", "cached"])("keeps the reading body available and uses one source read on %s editor opens", async mode => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const {PreviewEditableBody} = await import("./PreviewEditableBody");
+  const result = {id: "doc", documentId: "doc", pageId: "subpage"} as import("./SearchTypes").SearchResult;
+  let finish!: (draft: Draft) => void;
+  const source = new Promise<Draft>(resolve => { finish = resolve; });
+  vi.mocked(invoke).mockImplementation(async name => {
+    if (name === "load_craft_preview_blocks") return source;
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(PreviewEditableBody, {
+      target: craft, result, onOpenOriginal() {}, children: createElement("article", null, "Readable while opening")
+    })));
+    if (mode !== "cold") await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("load_craft_preview_blocks", expect.anything()), {timeout: 3500});
+    if (mode === "cached") await act(async () => finish(page("Live paragraph", "v1")));
+    await act(async () => { host.querySelector("button")!.click(); await vi.dynamicImportSettled(); });
+    if (mode !== "cached") {
+      expect(host.querySelector("article")?.textContent).toBe("Readable while opening");
+      await act(async () => finish(page("Live paragraph", "v1")));
+    }
+    expect(host.textContent).toContain("Live paragraph");
+    expect(host.textContent).not.toContain("Readable while opening");
+    const close = [...host.querySelectorAll("button")].find(button => button.textContent === "返回阅读")!;
+    await act(async () => close.click());
+    await act(async () => host.querySelector("button")!.click());
+    expect(host.textContent).toContain("Live paragraph");
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "load_craft_preview_blocks")).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+  }
+});
+
 it.each([
   { base: ["Same", "Same", "Third"], remote: ["Same", "External", "Third"] },
   { base: ["First", "Second", "Third"], remote: ["First", "First", "Third"] },
