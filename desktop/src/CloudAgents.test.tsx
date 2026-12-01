@@ -418,6 +418,47 @@ it("opens actual material receipts during a run and remembers a manual collapse"
   expect(node.querySelector("details.bw-activity-receipt")).toBeNull();
 });
 
+it.each([
+  { scenario: "reads earlier steps", distances: [340], manual: undefined, staysOpen: true },
+  { scenario: "moves just outside the mobile follow range", distances: [48], manual: undefined, staysOpen: true },
+  { scenario: "stays at the latest step", distances: [0], manual: undefined, staysOpen: false },
+  { scenario: "returns to the latest step", distances: [340, 0], manual: undefined, staysOpen: false },
+  { scenario: "explicitly reopens the process before returning", distances: [340, 0], manual: "open", staysOpen: true },
+  { scenario: "explicitly closes the process before reading earlier messages", distances: [340], manual: "close", staysOpen: false },
+])("respects the mobile reader who $scenario when an answer arrives", async ({ distances, manual, staysOpen }) => {
+  runtimeCapabilities.mobile = true;
+  let answer = "", status = "running";
+  const handler = invoke.getMockImplementation()!;
+  invoke.mockImplementation((cmd, args) => args.action.op === "read" ? Promise.resolve({ thread: {
+    ...entries[0], before: null, turns: [{
+      id: "active", seq: 1, text: "问题", answer, status, attachments: [],
+      progress: { updates: Array.from({ length: 24 }, (_, i) => `步骤 ${i + 1}`) },
+    }],
+  } }) : handler(cmd, args));
+  await render();
+  await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
+  const messages = node.querySelector<HTMLDivElement>(".cloud-agents-messages")!;
+  Object.defineProperties(messages, { scrollHeight: { value: 1600 }, clientHeight: { value: 480 } });
+  const header = messages.querySelector<HTMLButtonElement>(".bw-cot-header")!;
+  expect(header.getAttribute("aria-expanded")).toBe("true");
+  if (manual) {
+    await act(async () => header.click());
+    if (manual === "open") await act(async () => header.click());
+  }
+  for (const distance of distances) {
+    messages.scrollTop = messages.scrollHeight - messages.clientHeight - distance;
+    await act(async () => messages.dispatchEvent(new Event("scroll")));
+  }
+  const readingPosition = messages.scrollTop;
+  answer = "答复";
+  for (status of ["running", "completed"]) {
+    await act(async () => window.dispatchEvent(new Event("online")));
+    expect(messages.textContent).toContain(answer);
+    expect(header.getAttribute("aria-expanded")).toBe(String(staysOpen));
+    if (distances[distances.length - 1] > 0) expect(messages.scrollTop).toBe(readingPosition);
+  }
+});
+
 it("shows inline collapsible process, single model trigger, and secondary materials/results views on mobile", async () => {
   runtimeCapabilities.mobile = true;
   const handler = invoke.getMockImplementation()!;

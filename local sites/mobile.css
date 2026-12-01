@@ -2710,6 +2710,7 @@ html, body {
 .agent-compose-icon svg { width:19px; height:19px; }
 .agent-composer .agent-compose-send { background:var(--m-accent); color:white; }
 .agent-composer #input-agent-prompt { min-width:0; width:0; padding:10px 3px; font:inherit; font-size:14px; line-height:22px; }
+.agent-composer #input-agent-prompt:enabled::placeholder { color:var(--m-ink-2); }
 .agent-composer:focus-within { border-color:var(--m-accent-border); }
 .agent-composer .agent-mode-trigger { gap:2px; padding:0 5px; color:var(--m-accent-ink); font-size:11.5px; font-weight:650; white-space:nowrap; }
 .agent-mode-trigger svg { width:12px; height:12px; }

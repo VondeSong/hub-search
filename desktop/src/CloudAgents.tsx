@@ -351,6 +351,7 @@ export default function CloudAgents({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const autoOpenProcess = useRef<string | undefined>(undefined);
   const sending = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -581,7 +582,7 @@ export default function CloudAgents({
         access(data);
         const result = data.thread;
         if (!result) return;
-        if (thread === selected) setSnapshot(result);
+        if (thread === selected) showSnapshot(result);
         if (data.account) setAccount(data.account);
         if (active(result.turns[result.turns.length - 1])) running = true;
         if (pending?.thread === thread && result.turns.some(item => item.id === pending.turn)) {
@@ -612,6 +613,20 @@ export default function CloudAgents({
     void sync();
     return () => { live = false; clearTimeout(timer); document.removeEventListener("visibilitychange", wake); window.removeEventListener("online", wake); };
   }, [binding, selected, chatOpen, settings, known, pending, syncVersion, query]);
+
+  function showSnapshot(thread: Thread) {
+    if (mobile) {
+      const latest = thread.turns[thread.turns.length - 1];
+      const next = latest && active(latest) && !latest.answer ? latest.id : undefined;
+      const previous = autoOpenProcess.current;
+      if (previous && previous !== next && !follow.current && thread.turns.some(turn => turn.id === previous)) {
+        // Keep the process mounted as its answer arrives, unless the reader explicitly closed it.
+        setCotExpanded(choices => choices[previous] === undefined ? { ...choices, [previous]: true } : choices);
+      }
+      autoOpenProcess.current = next;
+    }
+    setSnapshot(thread);
+  }
 
   useEffect(() => {
     if (follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
@@ -752,7 +767,7 @@ export default function CloudAgents({
     try {
       const result = await call<{ thread: Thread }>("update", { thread, ...changes });
       if (selectedRef.current === thread) {
-        setSnapshot(result.thread); setRename(undefined);
+        showSnapshot(result.thread); setRename(undefined);
         if (changes.archived) showList();
       }
       refresh(v => v + 1);
@@ -1446,7 +1461,7 @@ export default function CloudAgents({
         {notice && <p className="cloud-agents-notice" role="status">{notice}</p>}
         <div ref={scroll} className="cloud-agents-messages" role="log" aria-label="会话消息" aria-live="off" hidden={view !== "chat"} onScroll={event => {
           const el = event.currentTarget;
-          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < (mobile ? 36 : 96);
         }}>
           {(before === undefined ? current?.before : before) && <button type="button" disabled={loadingEarlier} onClick={() => void loadEarlier()}>查看更早消息</button>}
           {turns.length === 0 && !displayedPending && (selected && known ? <p className="cloud-agents-empty" role="status">正在读取对话…</p> :
