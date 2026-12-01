@@ -739,13 +739,13 @@
         return { dot: "m-dot-amber", pillClass: "m-receipt-local", short: "未配 API", label: "未配置" };
       }
       if (state.apiFault === "401") {
-        return { dot: "m-dot-red", pillClass: "m-receipt-error", short: "API 401", label: `${providerLabel(active.provider)} · 401 失效` };
+        return { dot: "m-dot-red", pillClass: "m-receipt-error", short: "API 401", warning: "401", label: `${providerLabel(active.provider)} · 401 失效` };
       }
       if (state.apiFault === "timeout") {
-        return { dot: "m-dot-amber", pillClass: "m-receipt-local", short: "API 超时", label: `${providerLabel(active.provider)} · 网络超时` };
+        return { dot: "m-dot-amber", pillClass: "m-receipt-local", short: "API 超时", warning: "超时", label: `${providerLabel(active.provider)} · 网络超时` };
       }
       if (state.apiFault === "offline" || state.agentOfflineMode) {
-        return { dot: "m-dot-amber", pillClass: "m-receipt-local", short: "助手离线", label: `${providerLabel(active.provider)} · 离线暂存` };
+        return { dot: "m-dot-amber", pillClass: "m-receipt-local", short: "助手离线", warning: "离线", label: `${providerLabel(active.provider)} · 离线暂存` };
       }
       return { dot: "m-dot-blue", pillClass: "m-receipt-cloud", short: "连接", label: `${providerLabel(active.provider)} 已配置` };
     }
@@ -1028,11 +1028,13 @@
       });
     }
 
-    function renderAgentHeader(left, apiMeta) {
+    function renderAgentHeader(left, apiMeta, ossMeta) {
       const session = activeSession();
       const api = state.personalApi?.active;
       const model = api?.modelName || "未配置 API";
       const modelDetails = api ? `${model} · ${configurationLabel(api)} · ${apiMeta.label}` : model;
+      const warning = [apiMeta.warning, state.ossStatus === "failed" ? ossMeta.label : ""].filter(Boolean).join(" · ");
+      const modelLabel = `模型与连接：${modelDetails}；资料同步：${ossMeta.label}`;
       const sessionLabel = `切换会话：${session.title}${session.legacyHandoff ? "（历史交接）" : ""}`;
       left.innerHTML = `
         <button type="button" id="btn-agent-session-sheet" class="m-scope-trigger" aria-haspopup="dialog"
@@ -1042,9 +1044,9 @@
           <i data-lucide="chevron-down" aria-hidden="true"></i>
         </button>
         <button type="button" id="btn-open-model-sheet" class="m-scope-trigger" aria-haspopup="dialog"
-          aria-label="模型设置：${escapeHtml(modelDetails)}" title="${escapeHtml(modelDetails)}">
+          aria-label="${escapeHtml(modelLabel)}" title="${escapeHtml(modelLabel)}">
           <span class="m-dot ${apiMeta.dot}"></span>
-          <span class="m-truncate">${escapeHtml(model)}</span>
+          <span class="agent-model-name"><span class="m-truncate">${escapeHtml(model)}</span>${warning ? `<small>${escapeHtml(warning)}</small>` : ""}</span>
           <i data-lucide="chevron-down" aria-hidden="true"></i>
         </button>`;
       left.querySelector("#btn-agent-session-sheet").onclick = openAgentSessionSheet;
@@ -1067,7 +1069,7 @@
       const apiMeta = getApiStatusMeta();
       const isAgentTab = state.activeTab === "agents";
       document.getElementById("m-header").classList.toggle("is-agents", isAgentTab);
-      if (isAgentTab) renderAgentHeader(left, apiMeta);
+      if (isAgentTab) renderAgentHeader(left, apiMeta, ossMeta);
       else left.innerHTML = `<div class="m-header-title">${current.title}</div>`;
       const connLabel = state.apiFault !== "ready"
         ? apiMeta.short
@@ -1078,17 +1080,17 @@
         : "连接";
 
       actions.innerHTML = `
-        <button type="button" class="m-conn-pill" id="btn-open-conn-sheet" title="查看阿里云 OSS 内容同步与个人模型 API 独立连接状态">
+        ${isAgentTab ? "" : `<button type="button" class="m-conn-pill" id="btn-open-conn-sheet" title="查看阿里云 OSS 内容同步与个人模型 API 独立连接状态">
           <span class="m-dot ${ossMeta.dot}"></span>
           <span class="m-dot ${apiMeta.dot}"></span>
           <span>${connLabel}</span>
-        </button>
+        </button>`}
         <button type="button" class="m-icon-btn" id="btn-open-space-menu" aria-label="快捷空间菜单" title="打开快捷菜单与外观设置">
           <i data-lucide="sliders-horizontal" style="width:17px;height:17px;"></i>
         </button>
       `;
 
-      document.getElementById("btn-open-conn-sheet").onclick = () => openConnectionSheet();
+      actions.querySelector("#btn-open-conn-sheet")?.addEventListener("click", openConnectionSheet);
       document.getElementById("btn-open-space-menu").onclick = () => openSpaceMenuSheet();
 
       // Hide FAB on Agents chat or Review to avoid blocking composer / rating buttons
@@ -4563,102 +4565,87 @@
       });
     }
 
-    function openConnectionSheet() {
-      openSheet((box) => {
-        function renderConnSheet() {
-          const ossMeta = getOssStatusMeta();
-          const apiMeta = getApiStatusMeta();
-          const summary = getJournalReceiptSummary();
-          const activeApi = state.personalApi?.active;
-          const apiDetail = activeApi
-            ? `当前：${providerLabel(activeApi.provider)} · ${activeApi.modelName}（${configurationLabel(activeApi)}）· 手机使用个人 API Key 直连模型，不依赖桌面开机；实时余额以服务商控制台为准。`
-            : "手机使用自己的 API Key 直接请求 DeepSeek / OpenAI，不依赖桌面开机。";
+    function renderConnectionSections(box, embedded = false) {
+      const apiMeta = getApiStatusMeta();
+      const ossMeta = getOssStatusMeta();
+      const active = state.personalApi?.active;
+      const sectionClass = embedded ? "pm-link-section" : "m-card m-card-padded pm-link-section";
+      const api = `
+        <section class="${sectionClass}" aria-label="模型 API">
+          <div class="pm-link-heading"><strong>${embedded ? "模型 API" : "助手（DeepSeek / OpenAI API）"}</strong><span class="m-receipt-pill ${apiMeta.pillClass}">${escapeHtml(apiMeta.label)}</span></div>
+          ${!embedded ? `<p class="pm-note">${active ? `当前：${providerLabel(active.provider)} · ${escapeHtml(active.modelName)}（${escapeHtml(configurationLabel(active))}）。` : ""}手机使用个人 API Key 直连模型，不依赖桌面开机。实时余额以服务商控制台为准。</p>` : ""}
+          <div class="m-conn-actions">
+            ${!embedded ? `<button type="button" id="conn-open-agents" class="pm-quiet">打开助手</button>
+              <button type="button" id="conn-open-model-settings" class="pm-quiet">${active ? "模型设置" : "配置 API"}</button>` : ""}
+            ${state.apiFault === "offline" || state.apiFault === "timeout" || state.agentOfflineMode
+              ? '<button type="button" id="conn-recover-api" class="pm-quiet">恢复 API 连接</button>' : ""}
+          </div>
+        </section>`;
+      const oss = `
+        <section class="${sectionClass}" aria-label="资料同步（OSS）">
+          <div class="pm-link-heading"><strong>${embedded ? "资料同步（OSS）" : "内容同步（阿里云 OSS ↔ 桌面 OS）"}</strong><span class="m-receipt-pill ${ossMeta.pillClass}">${escapeHtml(ossMeta.label)}</span></div>
+          <p class="pm-note">${escapeHtml(getJournalReceiptSummary().text)}${embedded ? "" : "。桌面关机时，速记仍可保存在本机与 OSS 队列中。"}</p>
+          <div class="m-conn-actions">
+            <button type="button" id="conn-open-journals" class="pm-quiet">查看日志回执</button>
+            ${state.ossStatus !== "os" ? '<button type="button" id="conn-retry-oss" class="pm-quiet">重试 OSS 同步</button>'
+              : '<button type="button" id="conn-sim-oss-fail" class="pm-quiet">模拟 OSS 失败</button>'}
+          </div>
+        </section>`;
+      box.innerHTML = embedded ? api + oss : oss + api;
 
-          box.innerHTML = `
-            <div style="padding:10px 16px;border-bottom:0.5px solid var(--m-hairline);display:flex;align-items:center;justify-content:space-between;">
-              <div>
-                <div style="font-size:15.5px;font-weight:700;color:var(--m-ink);">连接总览 · 双链路独立状态</div>
-                <div style="font-size:11px;color:var(--m-ink-3);">内容同步（OSS）与个人模型 API 互不阻塞</div>
-              </div>
-              <button type="button" id="conn-close" style="background:none;border:none;color:var(--m-ink-2);font-weight:600;cursor:pointer;">完成</button>
-            </div>
-            <div style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;">
-              <div class="m-card m-card-padded">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-                  <span style="font-size:13.5px;font-weight:700;color:var(--m-ink);">1. 内容同步（阿里云 OSS ↔ 桌面 OS）</span>
-                  <span class="m-receipt-pill ${ossMeta.pillClass}">${escapeHtml(ossMeta.label)}</span>
-                </div>
-                <div style="font-size:12px;color:var(--m-ink-2);line-height:1.55;">
-                  ${escapeHtml(summary.text)}。桌面关机时速记仍安全保存在本机与 OSS 队列中。
-                </div>
-                <div class="m-conn-actions">
-                  <button type="button" id="conn-open-journals" class="m-scope-trigger" style="height:30px;font-size:11.5px;">查看日志回执</button>
-                  ${state.ossStatus !== "os"
-                    ? `<button type="button" id="conn-retry-oss" class="m-scope-trigger is-filtered" style="height:30px;font-size:11.5px;">重试 OSS 同步</button>`
-                    : `<button type="button" id="conn-sim-oss-fail" class="m-scope-trigger" style="height:30px;font-size:11.5px;">模拟 OSS 失败</button>`}
-                </div>
-              </div>
-
-              <div class="m-card m-card-padded">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-                  <span style="font-size:13.5px;font-weight:700;color:var(--m-ink);">2. 助手（DeepSeek / OpenAI API）</span>
-                  <span class="m-receipt-pill ${apiMeta.pillClass}">${escapeHtml(apiMeta.label)}</span>
-                </div>
-                <div style="font-size:12px;color:var(--m-ink-2);line-height:1.55;">
-                  ${escapeHtml(apiDetail)}
-                </div>
-                <div class="m-conn-actions">
-                  <button type="button" id="conn-open-agents" class="m-scope-trigger" style="height:30px;font-size:11.5px;">打开助手</button>
-                  <button type="button" id="conn-open-model-settings" class="m-scope-trigger is-filtered" style="height:30px;font-size:11.5px;">${activeApi ? "模型设置" : "配置 API"}</button>
-                  ${state.apiFault === "offline" || state.apiFault === "timeout"
-                    ? `<button type="button" id="conn-recover-api" class="m-scope-trigger" style="height:30px;font-size:11.5px;">恢复 API 连接</button>`
-                    : ""}
-                </div>
-              </div>
-            </div>
-          `;
-
-          box.querySelector("#conn-close").onclick = () => closeSheet();
-          box.querySelector("#conn-open-journals").onclick = () => {
-            closeSheet();
-            openPushView("journals", null);
-          };
-          const retryOssBtn = box.querySelector("#conn-retry-oss");
-          if (retryOssBtn) {
-            retryOssBtn.onclick = () => {
-              retryOssSync();
-              renderConnSheet();
-            };
-          }
-          const simOssFailBtn = box.querySelector("#conn-sim-oss-fail");
-          if (simOssFailBtn) {
-            simOssFailBtn.onclick = () => {
-              setOssSimStatus("failed");
-              showToast("已模拟 OSS 同步失败（模型 API 不受影响）");
-              renderConnSheet();
-            };
-          }
-          box.querySelector("#conn-open-agents").onclick = () => {
-            closeSheet();
-            state.pushStack = [];
-            state.activeTab = "agents";
-            renderAll();
-          };
-          box.querySelector("#conn-open-model-settings").onclick = () => {
-            openPersonalModelSheet({ returnToAgents: state.activeTab === "agents" });
-          };
-          const recoverApiBtn = box.querySelector("#conn-recover-api");
-          if (recoverApiBtn) {
-            recoverApiBtn.onclick = () => {
-              state.apiFault = "ready";
-              state.agentOfflineMode = false;
-              showToast("模型 API 状态已恢复（未改动 OSS 与任务队列）");
-              renderAll();
-              renderConnSheet();
-            };
-          }
+      const journals = box.querySelector("#conn-open-journals");
+      journals.disabled = box.closest("form")?.getAttribute("aria-busy") === "true";
+      journals.onclick = () => {
+        // Keep the model sheet's history entry and its unsaved form when opening receipts.
+        if (embedded) history.pushState(snapshot(), "");
+        closeSheet();
+        openPushView("journals", null);
+      };
+      const ossAction = box.querySelector("#conn-retry-oss") || box.querySelector("#conn-sim-oss-fail");
+      ossAction.onclick = () => {
+        if (state.ossStatus !== "os") retryOssSync();
+        else {
+          setOssSimStatus("failed");
+          showToast("已模拟 OSS 同步失败");
         }
-        renderConnSheet();
+        renderConnectionSections(box, embedded);
+      };
+      const recover = box.querySelector("#conn-recover-api");
+      if (recover) recover.onclick = () => {
+        state.apiFault = "ready";
+        state.agentOfflineMode = false;
+        showToast("模型 API 状态已恢复");
+        renderAll();
+        renderConnectionSections(box, embedded);
+      };
+      if (!embedded) {
+        box.querySelector("#conn-open-agents").onclick = () => {
+          closeSheet();
+          state.pushStack = [];
+          state.activeTab = "agents";
+          renderAll();
+        };
+        box.querySelector("#conn-open-model-settings").onclick = () => {
+          openPersonalModelSheet({ returnToAgents: state.activeTab === "agents" });
+        };
+      }
+    }
+
+    function refreshOpenConnectionDetails() {
+      const sections = document.getElementById("m-sheet-content").querySelector("[data-connection-sections]");
+      if (!sections) return;
+      const details = sections.closest("#pm-connection");
+      if (!details || details.open) renderConnectionSections(sections, Boolean(details));
+    }
+
+    function openConnectionSheet() {
+      openSheet(box => {
+        box.innerHTML = `<div style="padding:10px 16px;border-bottom:0.5px solid var(--m-hairline);" class="pm-link-heading">
+          <div><strong>连接总览 · 双链路独立状态</strong><p class="pm-note">内容同步（OSS）与个人模型 API 互不阻塞</p></div>
+          <button type="button" id="conn-close" class="pm-quiet">完成</button>
+        </div><div class="pm-form" data-connection-sections></div>`;
+        box.querySelector("#conn-close").onclick = closeSheet;
+        renderConnectionSections(box.querySelector("[data-connection-sections]"));
       });
     }
 
@@ -4805,7 +4792,7 @@
       let provider = PERSONAL_PROVIDERS[initialProvider] ? initialProvider : "deepseek";
       let keyInput = "";
       let showKey = false;
-      let models = null; // null until verified!
+      let models = null;
       let modelId = "";
       let speed = "standard";
       let effort;
@@ -4814,6 +4801,19 @@
       let infoNote = "";
       let verifyToken = 0;
       let verifyTimer = null;
+      let connectionOpen = false;
+
+      const active = state.personalApi?.active;
+      const initialSpec = PERSONAL_PROVIDERS[provider];
+      const current = initialSpec.models.find(m => m.id === active?.modelId);
+      if (current && active.provider === provider && !opts.targetProvider &&
+          initialSpec.demoKeys.includes(active.demoKeyValue) && active.demoKeyValue !== state.personalApi.invalidatedKeys?.[provider]) {
+        models = initialSpec.models;
+        modelId = current.id;
+        speed = current.fast && active.speed === "fast" ? "fast" : "standard";
+        effort = current.levels?.includes(active.effort) ? active.effort : current.initial;
+        keyInput = active.demoKeyValue;
+      }
 
       function cancelInFlight(reason = "") {
         verifyToken++;
@@ -4840,7 +4840,7 @@
           box.innerHTML = `
             <div style="padding:10px 16px;border-bottom:0.5px solid var(--m-hairline);display:flex;align-items:center;justify-content:space-between;">
               <div>
-                <div style="font-size:15px;font-weight:700;color:var(--m-ink);">个人模型设置</div>
+                <div style="font-size:15px;font-weight:700;color:var(--m-ink);">模型与连接</div>
                 <div style="font-size:11px;color:var(--m-ink-3);">个人 API 演示 · 展示示例模型，未查询账号权限</div>
               </div>
               <button type="button" id="pm-top-cancel" style="background:none;border:none;color:var(--m-ink-2);font-weight:600;cursor:pointer;">取消</button>
@@ -4899,7 +4899,7 @@
                   </div>
                   <div class="pm-row pm-row-key">
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                      <label class="pm-label" for="pm-key-input">演示 API 密钥</label>
+                      <label class="pm-label" for="pm-key-input">${saved && saved.demoKeyValue === invalidated ? "401 · 更换失效密钥" : "演示 API 密钥"}</label>
                       ${saved ? `<span style="font-size:11px;color:var(--m-ink-3);font-family:var(--m-font-mono);">已存 ${escapeHtml(saved.keyMasked)}</span>` : ""}
                     </div>
                     <div class="pm-key-wrap">
@@ -4928,6 +4928,10 @@
               ${infoNote ? `<p class="pm-note" style="color:var(--m-accent-ink);">${escapeHtml(infoNote)}</p>` : ""}
               ${error ? `<p class="pm-error" role="alert">${escapeHtml(error)}</p>` : ""}
 
+              <details class="pm-card pm-connection" id="pm-connection" ${connectionOpen ? "open" : ""}>
+                <summary><span>连接详情</span><i data-lucide="chevron-right" aria-hidden="true"></i></summary>
+                <div data-connection-sections></div>
+              </details>
               <div class="pm-actions">
                 <button type="button" class="pm-quiet" id="pm-cancel">取消</button>
                 <button type="submit" class="pm-primary" id="pm-submit" ${(!verified && !canVerify) ? "disabled" : ""}>
@@ -4946,6 +4950,14 @@
           };
           box.querySelector("#pm-top-cancel").onclick = closeAndDiscard;
           box.querySelector("#pm-cancel").onclick = closeAndDiscard;
+          const connections = box.querySelector("#pm-connection");
+          const sections = connections.querySelector("[data-connection-sections]");
+          if (connectionOpen) renderConnectionSections(sections, true);
+          connections.ontoggle = () => {
+            if (!connections.isConnected) return;
+            connectionOpen = connections.open;
+            if (connectionOpen) renderConnectionSections(sections, true);
+          };
 
           if (!verified) {
             box.querySelectorAll("[data-pm-provider]").forEach(btn => {
@@ -5012,6 +5024,7 @@
             box.querySelector("#pm-edit-key").onclick = () => {
               cancelInFlight();
               models = null;
+              keyInput = "";
               error = "";
               infoNote = "";
               renderForm();
@@ -5391,6 +5404,7 @@
       btn.onclick = () => {
         const next = btn.getAttribute("data-sim-oss");
         setOssSimStatus(next);
+        refreshOpenConnectionDetails();
         const labels = { os: "OSS 已写入 OS", pending: "OSS 待上传", failed: "OSS 同步失败" };
         showToast(`已切换 ${labels[next] || next}（不影响个人模型 API）`);
       };
@@ -5399,6 +5413,7 @@
     document.querySelectorAll("[data-sim-api]").forEach(btn => {
       btn.onclick = () => {
         setApiSimState(btn.getAttribute("data-sim-api"));
+        refreshOpenConnectionDetails();
       };
     });
 

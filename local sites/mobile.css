@@ -367,7 +367,7 @@ html, body {
 .is-agents .m-header-left {
   flex: 1;
   display: grid;
-  grid-template-columns: fit-content(48%) minmax(0, 1fr);
+  grid-template-columns: minmax(64px, 1fr) fit-content(calc(100% - 68px));
   gap: 4px;
 }
 .is-agents .m-header-left .m-scope-trigger {
@@ -379,12 +379,14 @@ html, body {
   font-size: 12px;
 }
 .is-agents #btn-open-model-sheet { justify-self: end; }
+.is-agents #btn-agent-session-sheet { justify-self: start; }
+.agent-model-name { display: grid; min-width: 0; text-align: start; line-height: 15px; }
+.agent-model-name small { font-size: 10px; line-height: 12px; font-weight: 500; color: var(--m-ink-2); }
 .is-agents .m-header-left svg { width: 13px; height: 13px; flex: none; }
 .is-agents .m-header-left .m-dot { flex: none; }
 .is-agents .m-header-actions { gap: 2px; }
 .is-agents .m-header-actions .m-icon-btn { width: 44px; height: 44px; }
-.is-agents .m-header-actions .m-conn-pill { position: relative; padding-inline: 6px; }
-.is-agents .m-scope-trigger::after, .is-agents .m-conn-pill::after {
+.is-agents .m-scope-trigger::after {
   content: "";
   position: absolute;
   inset-inline: 0;
@@ -1567,6 +1569,31 @@ html, body {
   border-radius: 14px;
   overflow: hidden;
 }
+.pm-connection > summary, .pm-link-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pm-connection > summary {
+  min-height: 44px;
+  padding-inline: 12px;
+  color: var(--m-ink-2);
+  font-size: 13px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+.pm-connection > summary::-webkit-details-marker { display: none; }
+.pm-connection > summary svg { width: 14px; height: 14px; }
+.pm-connection[open] > summary svg { transform: rotate(90deg); }
+.pm-link-section { padding: 10px 12px; }
+.pm-connection .pm-link-section, .pm-link-section + .pm-link-section {
+  border-top: 0.5px solid var(--m-hairline);
+}
+.pm-link-heading { font-size: 13px; }
+.pm-link-section .pm-note { margin-top: 5px; }
+.pm-link-section .m-conn-actions:not(:has(button)) { display: none; }
 .pm-row {
   display: flex;
   align-items: center;
