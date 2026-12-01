@@ -99,3 +99,40 @@ it("validates local preview results too while preserving a saved primary video c
   expect(host.querySelector("video")?.autoplay).toBe(false);
   expect(host.querySelector("img")).toBeNull();
 });
+
+it("keeps the video hint until this source presents a frame", async () => {
+  const proto = HTMLVideoElement.prototype;
+  const oldRequest = Object.getOwnPropertyDescriptor(proto, "requestVideoFrameCallback");
+  const oldCancel = Object.getOwnPropertyDescriptor(proto, "cancelVideoFrameCallback");
+  const callbacks: (() => void)[] = [];
+  const cancel = vi.fn();
+  Object.defineProperty(proto, "requestVideoFrameCallback", { configurable: true, value: (cb: () => void) => callbacks.push(cb) });
+  Object.defineProperty(proto, "cancelVideoFrameCallback", { configurable: true, value: cancel });
+  try {
+    invoke.mockResolvedValue({ source: "/first.mp4", mediaType: "video", mimeType: "video/mp4" });
+    await mount({ saved: true, media: { kind: "video", url: "first" } }); await show();
+    const first = host.querySelector("video")!;
+    expect(callbacks).toHaveLength(1);
+    Object.defineProperty(first, "readyState", { value: HTMLMediaElement.HAVE_CURRENT_DATA });
+    await act(async () => { first.dispatchEvent(new Event("loadeddata")); });
+    expect(host.textContent).toContain("打开卡片查看视频");
+    await act(async () => { callbacks[0](); });
+    expect(host.textContent).not.toContain("打开卡片查看视频");
+    await act(async () => { first.dispatchEvent(new Event("emptied")); });
+    expect(host.textContent).toContain("打开卡片查看视频");
+
+    invoke.mockResolvedValue({ source: "/next.mp4", mediaType: "video", mimeType: "video/mp4" });
+    await mount({ itemKey: "next", saved: true, media: { kind: "video", url: "next" } }); await show();
+    expect(cancel).toHaveBeenCalledWith(2);
+    expect(callbacks).toHaveLength(3);
+    await act(async () => { callbacks[1](); });
+    expect(host.textContent).toContain("打开卡片查看视频");
+    await act(async () => { root.render(null); });
+    expect(cancel).toHaveBeenCalledWith(3);
+  } finally {
+    if (oldRequest) Object.defineProperty(proto, "requestVideoFrameCallback", oldRequest);
+    else Reflect.deleteProperty(proto, "requestVideoFrameCallback");
+    if (oldCancel) Object.defineProperty(proto, "cancelVideoFrameCallback", oldCancel);
+    else Reflect.deleteProperty(proto, "cancelVideoFrameCallback");
+  }
+});

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { FileText, Film, ImageOff } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LifecycleVideo } from "./LifecycleVideo";
 
 type CoverSource = { source: string; mediaType: string; mimeType: string };
@@ -54,13 +54,40 @@ export function CollectionGalleryCover({itemKey, media, saved, cloudPreview = fa
     observer.observe(element);
     return () => {cancelled=true;observer.disconnect();};
   }, [itemKey, url, media?.kind, available, isPreview, cloudPreview, revision]);
+  useLayoutEffect(() => {
+    const video = ref.current?.querySelector("video");
+    if (!video || typeof video.requestVideoFrameCallback !== "function") return;
+    let frameId: number | undefined;
+    const waitForFrame = () => {
+      if (frameId !== undefined) video.cancelVideoFrameCallback(frameId);
+      const id = video.requestVideoFrameCallback(() => {
+        if (frameId !== id) return;
+        frameId = undefined;
+        setVideoHasFrame(true);
+      });
+      frameId = id;
+    };
+    // Reattaching to an already displayed, paused video may not produce another callback.
+    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.getVideoPlaybackQuality?.().totalVideoFrames > 0) {
+      setVideoHasFrame(true);
+    } else waitForFrame();
+    video.addEventListener("emptied", waitForFrame);
+    return () => {
+      video.removeEventListener("emptied", waitForFrame);
+      if (frameId !== undefined) video.cancelVideoFrameCallback(frameId);
+      frameId = undefined;
+    };
+  }, [source, failed]);
   const textOnly = !media && !!text.trim();
   return <div ref={ref} className={`collection-gallery-cover${textOnly ? " collection-gallery-cover-text" : ""}`} aria-hidden={!textOnly}>
     {textOnly ? <div className="collection-gallery-text">{text}</div> : source&&!failed ? source.mediaType === "image"
       ? <img src={source.source} alt="" loading="lazy" decoding="async" onError={()=>setFailed(true)}/>
       : <>
         <LifecycleVideo src={source.source} preload="metadata" muted playsInline
-          onLoadedData={event=>setVideoHasFrame(event.currentTarget.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)}
+          onLoadedData={event=>{
+            const video = event.currentTarget;
+            if (typeof video.requestVideoFrameCallback !== "function") setVideoHasFrame(video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
+          }}
           onEmptied={()=>setVideoHasFrame(false)} onError={()=>setFailed(true)}/>
         {!videoHasFrame&&<span className="collection-gallery-video-feedback"><Film size={26}/><small>打开卡片查看视频</small></span>}
       </>
