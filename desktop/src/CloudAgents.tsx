@@ -168,7 +168,7 @@ function InlineRunProgress({
     ? Math.max(1, Math.round((progress.finishedAt - progress.startedAt) / 1000))
     : undefined;
   const steps: { kind: "local" | "update" | "summary"; text: string }[] = [];
-  if (parsedMaterial) {
+  if (parsedMaterial?.items.length) {
     const kb = formatMaterialKb(parsedMaterial.totalBytes);
     const names = parsedMaterial.items.slice(0, 2).map(item => `《${item.title.slice(0, 14)}》`).join("、");
     steps.push({
@@ -184,27 +184,27 @@ function InlineRunProgress({
   for (const item of summary) {
     if (item.trim()) steps.push({ kind: "summary", text: item.trim() });
   }
-  const latest = (summary[summary.length - 1] ?? updates[updates.length - 1] ?? steps[0]?.text)
-    ?.trim().split(/\r?\n/, 1)[0].replace(/^#+\s+/, "").replace(/\*\*/g, "");
-  const collapsedCopy = latest
-    ? `${latest}${durationSec ? ` (${durationSec} 秒)` : ""}`
-    : active(turn) ? state : `运行过程${durationSec ? ` (${durationSec} 秒)` : ""}`;
+  if (!steps.length) {
+    return active(turn) ? <p className="bw-cot-state" role="status">
+      <LoaderCircle size={13} className="cloud-agents-spinner" aria-hidden="true"/>{state}
+    </p> : null;
+  }
+  const latest = steps[steps.length - 1].text.split(/\r?\n/, 1)[0].replace(/^#+\s+/, "").replace(/\*\*/g, "");
   return <div className={`bw-cot-card${expanded ? " is-open" : ""}`}>
     <button
       type="button"
       className="bw-cot-header"
-      aria-label="查看运行过程"
       aria-expanded={expanded}
       onClick={onToggle}
     >
       <span className="bw-cot-header-main">
         {active(turn) ? <LoaderCircle size={13} className="cloud-agents-spinner"/> : <Cpu size={13}/>}
-        <span>{expanded ? `检索与推理过程明细（${Math.max(1, steps.length)} 步${durationSec ? ` · ${durationSec} 秒` : ""}）` : collapsedCopy}</span>
+        <span>工作过程 · {steps.length} 步{durationSec ? ` · ${durationSec} 秒` : ""}{!expanded && latest ? ` · ${latest}` : ""}</span>
       </span>
       {expanded ? <ChevronUp size={14}/> : <ChevronDown size={14}/>}
     </button>
     {expanded && <div className="bw-cot-steps">
-      {steps.length > 0 ? <ol className="bw-cot-list" aria-label="模型进度">
+      <ol className="bw-cot-list" aria-label="模型进度">
         {steps.map((step, index) => <li key={index} className={`is-${step.kind}`}>
           <span className="bw-cot-index">{index + 1}.</span>
           <span className="bw-cot-text">
@@ -212,7 +212,7 @@ function InlineRunProgress({
             {step.text}
           </span>
         </li>)}
-      </ol> : <p className="bw-cot-empty">{active(turn) ? "等待模型回复。" : "本轮没有可显示的模型摘要。"}</p>}
+      </ol>
       <p className="bw-cot-state" role="status">
         {active(turn) && <LoaderCircle size={13} className="cloud-agents-spinner"/>}
         <span>模型执行 · {state}{durationSec ? ` · ${durationSec} 秒` : ""}</span>
@@ -1460,6 +1460,7 @@ export default function CloudAgents({
               <p>{mobile ? "从一个问题开始" : "新对话"}</p>
             </div>)}
           {turns.map(turn => {
+            const stoppingTurn = waitingToStop !== undefined && waitingToStop === turn.attempt && Boolean(active(turn));
             const parsedTurnMaterials = mobile ? parseMaterialBundle(turn.material) : null;
             let zeroRecall = false;
             if (mobile && !turn.material && turn.status === "completed") {
@@ -1489,11 +1490,11 @@ export default function CloudAgents({
                 </div>}
                 {mobile ? <InlineRunProgress
                   turn={turn}
-                  waitingToStop={waitingToStop === (turn.attempt) && Boolean(active(turn))}
+                  waitingToStop={stoppingTurn}
                   expanded={Boolean(cotExpanded[turn.id])}
                   onToggle={() => setCotExpanded(prev => ({ ...prev, [turn.id]: !prev[turn.id] }))}
-                /> : (desktopEmbedded && (active(turn) || (turn.progress?.summary?.length ?? 0) > 0 || (turn.progress?.updates?.length ?? 0) > 0)) && <RunProgress turn={turn} waitingToStop={waitingToStop === (turn.attempt) && Boolean(active(turn))}/>}
-                {turn.answer ? markdown(turn.answer) : !mobile && !desktopEmbedded && active(turn) && <p className="cloud-agents-answer-state" role="status">{waitingToStop === (turn.attempt) ? statusText.stopping : statusText[turn.status]}</p>}
+                /> : (desktopEmbedded && (active(turn) || (turn.progress?.summary?.length ?? 0) > 0 || (turn.progress?.updates?.length ?? 0) > 0)) && <RunProgress turn={turn} waitingToStop={stoppingTurn}/>}
+                {turn.answer ? markdown(turn.answer) : !mobile && !desktopEmbedded && active(turn) && <p className="cloud-agents-answer-state" role="status">{stoppingTurn ? statusText.stopping : statusText[turn.status]}</p>}
                 {mobile && parsedTurnMaterials && turn.answer && <div className="bw-citation-row">
                   {parsedTurnMaterials.items.map((item, idx) => <button type="button" key={`${item.title}-${idx}`} className="bw-citation-pill" onClick={() => setPreview(item)}>
                     <b>[{idx + 1}]</b> {item.source} · {item.title.length > 14 ? `${item.title.slice(0, 14)}…` : item.title}

@@ -359,6 +359,31 @@ it("keeps the photo visible and reconciles a lost upload receipt even before the
   expect(outbox).toHaveBeenCalledWith("device", null, submitted?.turn);
 });
 
+it("shows a single mobile status while waiting and only offers disclosure for recorded steps", async () => {
+  runtimeCapabilities.mobile = true;
+  const handler = invoke.getMockImplementation()!;
+  const turns = [
+    { status: "completed", answer: "简短回答", progress: { summary: [" "], updates: ["\n"] } },
+    { status: "failed", error: "连接中断" },
+    { status: "stopped" },
+    { status: "queued" },
+    { status: "stopping" },
+    { status: "running" },
+  ].map((turn, index) => ({ id: String(index), seq: index + 1, text: "问题", answer: "", attachments: [], ...turn }));
+  invoke.mockImplementation((cmd, args) => args.action.op === "read" ? Promise.resolve({
+    thread: { ...entries[0], before: null, turns },
+  }) : handler(cmd, args));
+  await render();
+  await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
+
+  const cards = [...node.querySelectorAll(".bw-answer-card")];
+  expect(cards).toHaveLength(turns.length);
+  expect(node.querySelector(".bw-cot-header")).toBeNull();
+  expect(cards[0].textContent).toContain("简短回答");
+  const statuses = cards.map(card => [...card.querySelectorAll('[role="status"]')].map(el => el.textContent).filter(Boolean));
+  expect(statuses).toEqual([[], ["连接中断"], ["已停止"], ["本机已接收，等待执行"], ["等待停止确认"], ["正在回复"]]);
+});
+
 it("shows inline collapsible process, single model trigger, and secondary materials/results views on mobile", async () => {
   runtimeCapabilities.mobile = true;
   const handler = invoke.getMockImplementation()!;
@@ -374,13 +399,14 @@ it("shows inline collapsible process, single model trigger, and secondary materi
   // Only one model trigger exists in the mobile chat view (no duplicate in composer).
   expect(node.querySelectorAll('button[aria-label="选择模型"]')).toHaveLength(1);
   // Collapsible process expands in place without a modal dialog.
-  await click("查看运行过程");
+  await click("工作过程 · 2 步 · 3 秒 · 核对图片中的日期。");
   expect(node.querySelector('[role="dialog"]')).toBeNull();
+  expect(node.textContent).toContain("2 步");
   expect(node.textContent).toContain("已读取用户选定的图片。");
   expect(node.textContent).toContain("模型公开摘要");
   expect(node.textContent).toContain("核对图片中的日期。");
   expect(node.textContent).toContain("3 秒");
-  await click("查看运行过程");
+  await click("工作过程 · 2 步 · 3 秒");
   expect(node.textContent).not.toContain("已读取用户选定的图片。");
   // Secondary materials/results views remain reachable from the session menu.
   await click("会话选项");

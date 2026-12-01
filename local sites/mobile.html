@@ -1790,8 +1790,8 @@
       const steps = msg.cotSteps;
       const current = player && steps[player.count];
       const kind = current && activityKind(current);
-      const elapsed = player && (steps[player.count - 1]?.time || "0s");
-      const status = player ? `已处理 ${elapsed}` : (msg.cotDuration ? `用时 ${msg.cotDuration}` : "工作过程");
+      const elapsed = player ? steps[player.count - 1]?.time || "0s" : msg.cotDuration;
+      const status = elapsed ? `· ${String(elapsed).replace(/ms$/, " 毫秒").replace(/s$/, " 秒")}` : "";
       const label = row.querySelector(".m-activity-label");
       if (label.textContent !== status) label.textContent = status;
       const activeLabel = row.querySelector(".m-activity-current");
@@ -1812,9 +1812,9 @@
       return `<details class="m-activity" id="activity-${escapeHtml(msg.id)}" data-activity-id="${escapeHtml(msg.id)}" ${open ? "open" : ""}>
         <summary data-toggle-cot="${escapeHtml(msg.id)}">
           <span class="m-activity-mark" aria-hidden="true"></span>
-          <span class="m-activity-label">${msg.cotDuration ? "用时 " + escapeHtml(msg.cotDuration) : "工作过程"}</span>
-          <i data-lucide="chevron-right" class="m-activity-caret"></i><small>示例</small>
+          <strong>工作过程</strong><span class="m-activity-label"></span>
           <span class="m-activity-current" role="status" hidden></span>
+          <small>示例</small><i data-lucide="chevron-right" class="m-activity-caret" aria-hidden="true"></i>
         </summary>
         <ol class="m-activity-events">${msg.cotSteps.map((step, index) => {
           const kind = activityKind(step);
@@ -1888,15 +1888,7 @@
       const modes = [["auto-rag", "自动关联", "search"], ["manual", "手动指定", "paperclip"], ["cloud-only", "仅问模型", "globe"]];
       const modeLabel = state.agentContextMode === "manual" && attachedDocs.length ? `手动 (${attachedDocs.length})`
         : state.agentContextMode === "auto-rag" && isScopeFiltered() ? "限定范围" : modes.find(([value]) => value === state.agentContextMode)?.[1] || "自动关联";
-      const statusBannerHtml = isLegacy ? `
-        <div class="m-api-banner">
-          <div class="m-api-banner-body">
-            <div class="m-api-banner-title">历史旧交接（已退役）· 只读保留</div>
-            <div class="m-api-banner-sub">历史消息与原始归属保留在这里。</div>
-            ${legacyDraft ? `<div class="m-api-banner-sub" style="overflow-wrap:anywhere;">未发草稿：${escapeHtml(legacyDraft)}</div>` : ""}
-          </div>
-        </div>
-      ` : !activeApi ? `
+      const statusBannerHtml = isLegacy ? "" : !activeApi ? `
         <section class="agent-welcome" id="api-setup-banner">
           <i data-lucide="sparkles" aria-hidden="true"></i>
           <h2>欢迎使用手机助手</h2>
@@ -1955,13 +1947,6 @@
         </div>
 
         ${statusBannerHtml}
-
-        <!-- archived banner if archived -->
-        ${activeSess.archived ? `
-          <div class="m-applied-strip" style="margin-bottom:10px;">
-            <span>📁 此会话已归档（只读保护，消息与成果完整保留）</span>
-          </div>
-        ` : ""}
 
         <!-- Preserved Historical Desktop Handoff Card (Read-only attribution, never impersonates Personal API) -->
         ${activeSess.hasHandoff ? `
@@ -2124,6 +2109,7 @@
           }).join("")}
         </div>
 
+        ${legacyDraft ? `<p class="m-api-banner-sub" style="overflow-wrap:anywhere;">未发草稿：${escapeHtml(legacyDraft)}</p>` : ""}
         <div class="agent-composer">
           ${isReadOnly ? `
             <div class="agent-readonly-bar">
