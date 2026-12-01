@@ -22,7 +22,7 @@ type SearchRequestOptions = {
 export function buildLocalSearchRequest(options: SearchRequestOptions) {
   const sources=normalizeSourceFilters(options.sourceFilters);
   return {
-    query: options.query,
+    query: options.query.trim(),
     limit: 60,
     spaceIds: options.spaceIds,
     folderId: options.folderId || null,
@@ -66,73 +66,92 @@ type UseLocalSearchOptions = SearchRequestOptions & {
 
 export function useLocalSearch(options: UseLocalSearchOptions) {
   const [searching, setSearching] = useState(false);
+  const query = options.query.trim();
   const requestKey = JSON.stringify(buildLocalSearchRequest(options));
   const [settledKey, setSettledKey] = useState("");
   const requestGate = useRef(new LatestRequestGate());
   const publishedKey = useRef<string | null>(null);
+  const completedGeneration = useRef<string | null>(null);
+  const queryBeforeComposition = useRef<string | null>(null);
+  const reads = useRef<{ active: number; queued: (() => void) | null }>({ active: 0, queued: null });
   const {
     ready, hasSpaces, syncing, isComposing, normalizeResults,
     publishResults, setError,
   } = options;
   const sourceTypes=normalizeSourceFilters(options.sourceFilters);
   const canSearch=hasSpaces||(options.spaceIds===null&&(sourceTypes.reading||sourceTypes.flashcard));
-  const publish = useCallback((value: unknown) => {
-    const next = normalizeResults(value);
-    const keepSelection = publishedKey.current === requestKey;
-    publishedKey.current = requestKey;
-    publishResults(next, keepSelection);
-    setSettledKey(requestKey);
-  }, [normalizeResults, requestKey, publishResults]);
+  const generation = JSON.stringify([requestKey, options.refreshRevision, hasSpaces, options.recentPageLimit, options.recentTaskLimit]);
 
-  const loadRecent = useCallback(async () => {
-    if (!ready || !canSearch) return;
-    const requestSequence = requestGate.current.begin();
+  const runSearch = useCallback(async (command: "recent_documents" | "local_search", args: Record<string, unknown>) => {
+    const sequence = requestGate.current.begin();
+    const pending = reads.current;
+    pending.active++;
     setSearching(true);
     setError("");
     try {
-      const result = hasSpaces?await invoke<unknown>("recent_documents", buildRecentDocumentsRequest(options)):await invoke<unknown>("local_search", buildLocalSearchRequest(options));
-      if (!requestGate.current.isCurrent(requestSequence)) return;
-      publish(result);
+      const result = await invoke<unknown>(command, args);
+      if (!requestGate.current.isCurrent(sequence)) return;
+      const next = normalizeResults(result);
+      const keepSelection = publishedKey.current === requestKey;
+      publishedKey.current = requestKey;
+      completedGeneration.current = generation;
+      publishResults(next, keepSelection);
+      setSettledKey(requestKey);
     } catch (reason) {
-      if (requestGate.current.isCurrent(requestSequence)) setError(String(reason));
+      if (requestGate.current.isCurrent(sequence)) {
+        completedGeneration.current = null;
+        setError(String(reason));
+      }
     } finally {
-      if (requestGate.current.isCurrent(requestSequence)) setSearching(false);
+      if (requestGate.current.isCurrent(sequence)) setSearching(false);
+      pending.active--;
+      if (pending.queued && pending.active < 2) {
+        const next = pending.queued;
+        pending.queued = null;
+        next();
+      }
     }
-  }, [hasSpaces, canSearch, options.folderId, options.recentPageLimit, options.recentTaskLimit, options.spaceIds, options.updatedAfter, ready, publish, setError]);
+  }, [generation, normalizeResults, publishResults, requestKey, setError]);
+
+  const loadRecent = useCallback(async () => {
+    if (!ready || !canSearch) return;
+    return hasSpaces
+      ? runSearch("recent_documents", buildRecentDocumentsRequest(options))
+      : runSearch("local_search", buildLocalSearchRequest(options));
+  }, [hasSpaces, canSearch, ready, runSearch]);
 
   useEffect(() => {
-    if (!ready || !canSearch || syncing || isComposing) {
+    const before = queryBeforeComposition.current;
+    queryBeforeComposition.current = isComposing ? query : null;
+    const available = ready && canSearch && !syncing;
+    if (!available) completedGeneration.current = null;
+    if (!available || isComposing || (before !== null && completedGeneration.current === generation)) {
       requestGate.current.invalidate();
       setSearching(false);
       return;
     }
-    const timer = window.setTimeout(async () => {
-      if (!options.query.trim() && !usesFilteredEmptySearch(options)) {
-        await loadRecent();
-        return;
-      }
-      const requestSequence = requestGate.current.begin();
-      setSearching(true);
-      setError("");
-      try {
-        const result = await invoke<unknown>("local_search", buildLocalSearchRequest(options));
-        if (!requestGate.current.isCurrent(requestSequence)) return;
-        publish(result);
-      } catch (reason) {
-        if (requestGate.current.isCurrent(requestSequence)) setError(String(reason));
-      } finally {
-        if (requestGate.current.isCurrent(requestSequence)) setSearching(false);
-      }
-    }, 280);
+    const committed = before !== null && before !== query && query !== "";
+    const pending = reads.current;
+    const run = () => {
+      if (!query && !usesFilteredEmptySearch(options)) void loadRecent();
+      else void runSearch("local_search", buildLocalSearchRequest(options));
+    };
+    // Merge adjacent IME commits. A later ordinary edit keeps its own deadline,
+    // even when native reads from an obsolete composition are still running.
+    const timer = window.setTimeout(() => {
+      if (committed && pending.active >= 2) {
+        pending.queued = run;
+        setSearching(true);
+      } else run();
+    }, committed && pending.active === 0 ? 140 : 280);
     return () => {
       window.clearTimeout(timer);
+      if (pending.queued === run) pending.queued = null;
       requestGate.current.invalidate();
       setSearching(false);
     };
   }, [
-    hasSpaces, canSearch, isComposing, loadRecent, normalizeResults, requestKey, options.folderId,
-    options.query, options.searchScope, options.sourceFilters, options.spaceIds,
-    options.updatedAfter, options.refreshRevision, ready, setError, publish, syncing,
+    canSearch, generation, isComposing, loadRecent, query, runSearch, ready, syncing,
   ]);
 
   return { searching, loadRecent, resultsCurrent: settledKey === requestKey };
