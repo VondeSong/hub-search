@@ -1,5 +1,10 @@
 use super::*;
 
+// Also used by the collection-time index so equal timestamps keep the same
+// numeric post order across page boundaries. Older rows may lack a usable ID.
+pub(super) const POST_ID_ORDER: &str =
+    "CASE WHEN json_valid(post_json) THEN CAST(json_extract(post_json,'$.id') AS INTEGER) END";
+
 #[derive(Clone, Deserialize)]
 pub(crate) struct Rule {
     pub field: String,
@@ -189,6 +194,13 @@ pub(super) fn order(
     if order.is_empty() {
         order.push("collected_at DESC".into());
     }
-    order.push("CAST(json_extract(post_json,'$.id') AS INTEGER) DESC,item_key".into());
+    let post_id = if matches!(order.as_slice(), [field] if field == "collected_at DESC") {
+        POST_ID_ORDER
+    } else {
+        // Other sort orders already read the post and cannot use this index
+        // for the entire ordering. Keep their existing tie-break expression.
+        "CAST(json_extract(post_json,'$.id') AS INTEGER)"
+    };
+    order.push(format!("{post_id} DESC,item_key"));
     Ok(order.join(","))
 }

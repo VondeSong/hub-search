@@ -1206,6 +1206,27 @@ fn collection_navigation_rejects_invalid_view_filters() {
 }
 
 #[test]
+fn compact_pages_keep_numeric_order_when_capture_times_match() {
+    let c = database();
+    for id in 1..=62 {
+        seed(&c, &id.to_string(), "bookmarks", NOW_MS);
+    }
+    ensure_list_index(&c).unwrap();
+    let filters = Filters {
+        compact: true,
+        ..Default::default()
+    };
+    let mut rows = run(&c, "all", "all", 0, filters.clone()).3;
+    rows.extend(run(&c, "all", "all", 60, filters).3);
+    let keys: Vec<_> = rows
+        .iter()
+        .map(|row| row["key"].as_str().unwrap())
+        .collect();
+    let expected: Vec<_> = (1..=62).rev().map(|id| id.to_string()).collect();
+    assert_eq!(keys, expected);
+}
+
+#[test]
 fn compact_list_preserves_search_and_updates_its_excerpt_after_a_post_edit() {
     let c = database();
     seed(&c, "summary-test", "bookmarks", NOW_MS);

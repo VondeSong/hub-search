@@ -29,7 +29,10 @@ const LIST_POST: &str = "CASE WHEN json_valid(post_json) THEN json_set(
 pub(super) fn ensure_list_index(c: &Connection) -> Result<(), String> {
     c.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS collection_list_summary_v1
-        ON collection_x_items(item_key,{LIST_POST},content_hash)"
+        ON collection_x_items(item_key,{LIST_POST},content_hash);
+        CREATE INDEX IF NOT EXISTS collection_page_order_v1
+        ON collection_x_items(collected_at DESC,{} DESC,item_key,read_at)",
+        sorting::POST_ID_ORDER
     ))
     .map_err(|e| e.to_string())
 }
@@ -311,7 +314,12 @@ fn items_at(
     let (total, unread): (i64, i64) = if let Some([total, unread, _]) = cached_counts {
         (total, unread)
     } else {
-        c.query_row(&format!("SELECT COALESCE(SUM({STATE}='active'),0),COALESCE(SUM({STATE}='active' AND read_at=0),0) FROM collection_x_items"), [], |r|Ok((r.get(0)?,r.get(1)?))).map_err(|e|e.to_string())?
+        c.query_row(
+            &format!("SELECT count(*),count(*) FILTER (WHERE read_at=0) FROM collection_x_items WHERE {STATE}='active'"),
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|e| e.to_string())?
     };
     let order = sorting::order(sorts, sort, ascending)?;
     let search = query.trim().chars().take(200).collect::<String>();
