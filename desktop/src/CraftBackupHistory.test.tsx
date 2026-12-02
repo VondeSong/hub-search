@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CraftBackupHistory } from "./CraftBackupHistory";
+import { CraftExportQualityPanel } from "./CraftExportQualityPanel";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), open: vi.fn(), openPath: vi.fn(), reveal: vi.fn(), listeners: new Map<string, (event: { payload: unknown }) => void>() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
@@ -27,6 +28,20 @@ async function click(label: string) {
   const button = [...container.querySelectorAll("button")].find(b => b.textContent === label)!;
   await act(async () => { button.click(); });
 }
+
+it("uses readable report titles and distinguishes different pages with the same name", async () => {
+  const first = "11111111-2222-3333-4444-555555555555";
+  const second = "22222222-2222-3333-4444-555555555555";
+  const qualityPages = {
+    [`说明 · 中文 · ${first}`]: ["图片离线不可用"],
+    [`同名 · ${first}`]: ["外链需要联网"],
+    [`同名 · ${second}`]: ["链接目标缺失"],
+    "其他待核对项目": ["有保留文件"],
+  };
+  await act(async () => root.render(<CraftExportQualityPanel result={{ qualityReportPath: "report.json", qualityPages }} />));
+  const headings = [...container.querySelectorAll("details details > summary")].map(node => node.textContent);
+  expect(headings).toEqual(["说明 · 中文（1）", `同名 · ${first}（1）`, `同名 · ${second}（1）`, "其他待核对项目（1）"]);
+});
 
 it("keeps incomplete reading export separate from restore and automatic backup", async () => {
   const value = { ...history, snapshots: [], reading: { vaultPath:"D:/normal/Main", vaultExists:false, generatedAt:null,
