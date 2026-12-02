@@ -7,8 +7,9 @@ import type {
 } from "react";
 import { PreviewPane } from "./PreviewPane";
 import { SearchResultsPane } from "./SearchResultsPane";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { DesktopTagsWorkspace, type DesktopTopicCatalog } from "./DesktopTagsWorkspace";
+import { WorkspaceHeaderContext } from "./WorkspaceChrome";
 
 type SearchResultsPaneProps = ComponentProps<typeof SearchResultsPane>;
 type PreviewPaneProps = ComponentProps<typeof PreviewPane>;
@@ -46,13 +47,37 @@ function WorkspaceContent({
   const [view, setView] = useState({ context, management: false, evidence: false });
   const current = view.context === context ? view : { context, management: false, evidence: false };
   const previewVisible = showPreviewPane && (current.evidence || !current.management);
+  const favorites = layout === "desktop" && resultsPaneProps.collectionView === "favorites" && !resultsPaneProps.query.trim();
+  const workspaceHeader = useContext(WorkspaceHeaderContext);
+  const preview = previewVisible && <>
+    {!previewFocusMode && <div
+      className="pane-resizer"
+      role="separator"
+      aria-label="调整搜索结果和预览的宽度"
+      aria-orientation="vertical"
+      aria-valuemin={25}
+      aria-valuemax={75}
+      aria-valuenow={Math.round(resultsPanePercent)}
+      title="拖动调整宽度，双击恢复默认"
+      onPointerDown={onResizePreviewPanes}
+      onDoubleClick={onResetPreviewSplit}
+    />}
+    <PreviewPane {...previewPaneProps}
+      favoritesLayout={favorites}
+      sourceIcon={favorites && previewPaneProps.selected ? resultsPaneProps.renderLibraryIcon(previewPaneProps.selected, previewPaneProps.selected.libraryName) : undefined}
+      moreMenuItems={favorites && previewPaneProps.selected && workspaceHeader?.actions ? <>
+        {previewPaneProps.moreMenuItems}
+        <div className="favorite-paper-workspace-actions">{workspaceHeader.actions}</div>
+      </> : previewPaneProps.moreMenuItems}
+    />
+  </>;
   return (
     <section
       ref={workspaceRef}
-      className={`workspace ${layout}-workspace ${previewVisible ? "with-preview" : ""}${previewVisible && previewFocusMode ? " preview-focus-mode" : ""}`}
-      style={{ "--results-pane-percent": `${resultsPanePercent}%` } as CSSProperties}
+      className={`workspace ${layout}-workspace ${previewVisible ? "with-preview" : ""}${previewVisible && previewFocusMode ? " preview-focus-mode" : ""}${favorites ? " favorites-workspace" : ""}`}
+      style={{ "--results-pane-percent": `${resultsPanePercent}%`, "--favorites-list-percent": favorites ? `${resultsPanePercent}%` : undefined } as CSSProperties}
     >
-      {searchHeader ? <div className="search-results-column">
+      {favorites ? <SearchResultsPane {...resultsPaneProps} favoritesPreview={preview} favoritePreviewHasActions={previewVisible && Boolean(previewPaneProps.selected && workspaceHeader?.actions)} /> : searchHeader ? <div className="search-results-column">
         {searchHeader}
         <SearchResultsPane {...resultsPaneProps}
           onTagTabChange={management => setView({ context, management, evidence: false })}
@@ -61,20 +86,7 @@ function WorkspaceContent({
         onTagTabChange={management => setView({ context, management, evidence: false })}
         onPreviewEvidence={result => { setView({ ...current, context, evidence: true }); (resultsPaneProps.onPreviewEvidence ?? resultsPaneProps.onOpenResult)(result); }} />}
 
-      {previewVisible && <div
-        className="pane-resizer"
-        role="separator"
-        aria-label="调整搜索结果和预览的宽度"
-        aria-orientation="vertical"
-        aria-valuemin={25}
-        aria-valuemax={75}
-        aria-valuenow={Math.round(resultsPanePercent)}
-        title="拖动调整宽度，双击恢复默认"
-        onPointerDown={onResizePreviewPanes}
-        onDoubleClick={onResetPreviewSplit}
-      />}
-
-      {previewVisible && <PreviewPane {...previewPaneProps} />}
+      {!favorites && preview}
     </section>
   );
 }

@@ -1,5 +1,30 @@
 import type { SearchResult } from "./SearchTypes";
 
+export type DesktopFavoriteKind = "all" | "page" | "snippet" | "task";
+
+export function desktopFavoriteKind(result: SearchResult): Exclude<DesktopFavoriteKind, "all"> {
+  if (result.favoriteKind === "snippet") return "snippet";
+  return result.provider === "dida365" ? "task" : "page";
+}
+
+export function favoriteSourceColor(provider: SearchResult["provider"]): string {
+  switch (provider) {
+    case "craft": return "#B5822D";
+    case "obsidian": return "#7554F6";
+    case "dida365": return "#3478F6";
+    case "feishu": return "#41885E";
+    default: return "var(--hub-text-tertiary)";
+  }
+}
+
+export function favoriteDate(timestamp?: number): string {
+  if (!timestamp) return "";
+  const date = new Date(timestamp * 1000);
+  if (!Number.isFinite(date.getTime())) return "";
+  const twoDigits = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`;
+}
+
 // Use the same document boundary as search's page groups. Hit/block IDs must
 // never affect whether the containing page is already saved.
 export function pageFavoriteKey(result: SearchResult): string {
@@ -51,7 +76,7 @@ export function togglePageFavorite(current: SearchResult[], result: SearchResult
   const pages = normalizePageFavorites(current);
   return pages.some(item => item.favoriteKind !== "snippet" && pageFavoriteKey(item) === key)
     ? pages.filter(item => item.favoriteKind === "snippet" || pageFavoriteKey(item) !== key)
-    : [asPageFavorite(result), ...pages].slice(0, 200);
+    : [{ ...asPageFavorite(result), favoritedAt: result.favoritedAt ?? Date.now() / 1000 }, ...pages].slice(0, 200);
 }
 
 export function snippetFavoriteKey(result: SearchResult): string {
@@ -62,5 +87,5 @@ export function toggleSnippetFavorite(current: SearchResult[], result: SearchRes
   const key = snippetFavoriteKey(result);
   return current.some(item => item.favoriteKind === "snippet" && snippetFavoriteKey(item) === key)
     ? current.filter(item => item.favoriteKind !== "snippet" || snippetFavoriteKey(item) !== key)
-    : [{ ...result, favoriteKind: "snippet", entityKey: key, subMatches: [] } as SearchResult, ...current].slice(0, 200);
+    : [{ ...result, favoriteKind: "snippet" as const, favoritedAt: result.favoritedAt ?? Date.now() / 1000, entityKey: key, subMatches: [] }, ...current].slice(0, 200);
 }

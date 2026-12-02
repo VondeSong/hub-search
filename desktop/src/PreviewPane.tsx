@@ -13,6 +13,9 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Copy,
+  FolderSearch,
+  Link2,
   LoaderCircle,
   Maximize2,
   Minimize2,
@@ -22,7 +25,7 @@ import {
   Star,
 } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useEffect, useRef, useState, type Dispatch, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject, type SetStateAction } from "react";
-import { snippetFavoriteKey } from "./PageFavorites";
+import { favoriteDate, snippetFavoriteKey } from "./PageFavorites";
 import { PreviewSelectionActions, type SelectionNotifyTone, type SelectionSnippetOutcome } from "./PreviewSelectionActions";
 import { PreviewTocPopover } from "./PreviewTocPopover";
 import { userProfileStorage } from "./UserProfileStorage";
@@ -58,6 +61,9 @@ function loadPreviewWideText(): boolean {
 
 export type PreviewPaneProps = {
   libraryLayout?: boolean;
+  favoritesLayout?: boolean;
+  sourceIcon?: ReactNode;
+  onLocateInLibrary?: (result: SearchResult) => void;
   className?: string;
   label?: string;
   onClose?: () => void;
@@ -108,6 +114,9 @@ export type PreviewPaneProps = {
 
 export const PreviewPane = memo(function PreviewPane({
   libraryLayout = false,
+  favoritesLayout = false,
+  sourceIcon,
+  onLocateInLibrary,
   className,
   label,
   onClose,
@@ -160,6 +169,19 @@ export const PreviewPane = memo(function PreviewPane({
   const libraryScrollRef = useRef<HTMLDivElement>(null);
   const scrollRef = libraryPaper ? libraryScrollRef : contentRef;
   const previewTheme = usePreviewTheme(scrollRef);
+  const moreMenuRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!favoritesLayout) return;
+    const closeOutside = (event: PointerEvent) => {
+      const menu = moreMenuRef.current;
+      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [favoritesLayout]);
+  const closeMoreMenu = () => {
+    if (moreMenuRef.current) moreMenuRef.current.open = false;
+  };
   const [wideText, setWideText] = useState<boolean>(loadPreviewWideText);
   const toggleWideText = useCallback(() => {
     setWideText((current) => {
@@ -211,7 +233,11 @@ export const PreviewPane = memo(function PreviewPane({
   const themedDocument = runtimeCapabilities.platform !== "android" && !isPdfContent(selected?.contentType) && !pdfPreview && !ocrImagePreview && !taskPreview && !!renderedPreviewMarkdown;
   const canOpenSource = canOpenResultSource(selected, spaces, runtimeCapabilities.platform);
   const supportsFavorites = Boolean(selected && selected.provider !== "hub");
-  const showMoreMenu = Boolean(journalDate || moreMenuItems || (runtimeCapabilities.platform !== "android" && onTogglePreviewFocus));
+  const copyTitleText = selected && isPdfContent(selected.contentType) ? "复制本机 PDF 当前页链接" : selected?.provider === "hub" ? "复制内容" : "复制结果链接";
+  const openTitleText = selected
+    ? (selected.provider === "hub" ? `在${selected.contentType === "reading" ? "阅读" : "闪卡"}中打开` : runtimeCapabilities.platform === "android" && selected.provider === "craft" ? "在浏览器中打开 Craft" : `在 ${providerName(selected.provider)} 中打开`)
+    : "";
+  const showMoreMenu = Boolean(favoritesLayout || journalDate || moreMenuItems || (runtimeCapabilities.platform !== "android" && onTogglePreviewFocus));
   const [editHost, setEditHost] = useState<HTMLSpanElement | null>(null);
   const titleEditor = useRef<(() => void) | null>(null);
   const [sourceTitle, setSourceTitle] = useState<{pageId: string; text: string}>();
@@ -240,15 +266,22 @@ export const PreviewPane = memo(function PreviewPane({
   </>;
   const libraryHeader = (editAction?: ReactNode) => <>{titleContent(editAction)}{contentBefore}</>;
   const libraryUpdated = libraryPaper && formatDate(selected?.modifiedAt);
+  const favoriteDates = favoritesLayout && selected && [
+    favoriteDate(selected.favoritedAt) && `收藏于 ${favoriteDate(selected.favoritedAt)}`,
+    favoriteDate(selected.modifiedAt) && `原文更新于 ${favoriteDate(selected.modifiedAt)}`,
+  ].filter(Boolean).join(" · ");
+  const favoriteIsSnippet = favoritesLayout && selected?.favoriteKind === "snippet";
+  const previewFavorite = favoriteIsSnippet && selected ? Boolean(snippetFavoriteIds?.has(snippetFavoriteKey(selected))) : isFavorite;
+  const previewFavoriteLabel = `${previewFavorite ? "取消收藏" : "收藏"}${favoriteIsSnippet ? "片段" : "本页"}`;
+
   const previewHeading = selected ? (
     <PreviewHeading provider={selected.provider} source={<>
-          <span className={`provider-badge ${selected.provider}`}>{providerName(selected.provider)}</span>
-          <span className="preview-path">{selected.spaceName} / {selected.path}{selected.sourceTitle && <span> / {selected.sourceTitle}</span>}{(isPdfContent(selected.contentType)?pdfPreviewPage??pdfPreview?.pageNumber??selected.pageNumber:selected.pageNumber) && <span> / 第 {isPdfContent(selected.contentType)?pdfPreviewPage??pdfPreview?.pageNumber??selected.pageNumber:selected.pageNumber} 页</span>}</span>
+          {sourceIcon ?? <span className={`provider-badge ${selected.provider}`}>{providerName(selected.provider)}</span>}
+          <span className="preview-path">{sourceIcon && `${providerName(selected.provider)} · `}{selected.spaceName} / {selected.path}{selected.sourceTitle && <span> / {selected.sourceTitle}</span>}{(isPdfContent(selected.contentType)?pdfPreviewPage??pdfPreview?.pageNumber??selected.pageNumber:selected.pageNumber) && <span> / 第 {isPdfContent(selected.contentType)?pdfPreviewPage??pdfPreview?.pageNumber??selected.pageNumber:selected.pageNumber} 页</span>}</span>
     </>} actions={<PreviewToolbar
       copied={copiedResultId === selected.id} onCopy={copySelectedLink}
-      copyTitle={isPdfContent(selected.contentType)?"复制本机 PDF 当前页链接":selected.provider==="hub"?"复制内容":undefined}
-      onClose={onClose}
-      openTitle={selected.provider==="hub"?`在${selected.contentType==="reading"?"阅读":"闪卡"}中打开`:runtimeCapabilities.platform === "android" && selected.provider === "craft" ? "在浏览器中打开 Craft" : `在 ${providerName(selected.provider)} 中打开`}
+      copyTitle={copyTitleText} openTitle={openTitleText}
+      hideDefaultActions={favoritesLayout} onClose={favoritesLayout ? undefined : onClose}
       openDisabled={!canOpenSource} onOpen={() => openSelectedResult(selected, "preview")}
     >
           <button className="mobile-preview-back" title="返回结果列表" onClick={onCloseMobilePreview}><ChevronLeft size={20} /><span>返回</span></button>
@@ -259,9 +292,14 @@ export const PreviewPane = memo(function PreviewPane({
             <button title="上一个命中" aria-label="上一个命中" onClick={() => navigatePreviewMatch(-1)}><ChevronUp size={16} /></button>
             <button title="下一个命中" aria-label="下一个命中" onClick={() => navigatePreviewMatch(1)}><ChevronDown size={16} /></button>
           </>}
-          <button title="上一个预览（Alt+←）" aria-label="上一个预览" disabled={!canGoBack} onClick={() => onNavigatePreviewHistory(-1)}><ArrowLeft size={16} /></button>
-          <button title="下一个预览（Alt+→）" aria-label="下一个预览" disabled={!canGoForward} onClick={() => onNavigatePreviewHistory(1)}><ArrowRight size={16} /></button>
-          {onTogglePreviewPinned && <button className={`preview-pin ${previewPinned ? "active" : ""}`} title={previewPinned ? "解除固定预览" : "固定预览"} aria-label={previewPinned ? "解除固定预览" : "固定预览"} aria-pressed={previewPinned} onClick={onTogglePreviewPinned}>{previewPinned ? <PinOff size={16} /> : <Pin size={16} />}</button>}
+          {favoritesLayout && onLocateInLibrary && selected.provider !== "hub" && (
+            <button type="button" className="preview-locate-btn" title="在资料库层级中打开" aria-label="在资料库层级中打开" onClick={() => onLocateInLibrary(selected)}><FolderSearch size={15} /></button>
+          )}
+          {!favoritesLayout && <>
+            <button title="上一个预览（Alt+←）" aria-label="上一个预览" disabled={!canGoBack} onClick={() => onNavigatePreviewHistory(-1)}><ArrowLeft size={16} /></button>
+            <button title="下一个预览（Alt+→）" aria-label="下一个预览" disabled={!canGoForward} onClick={() => onNavigatePreviewHistory(1)}><ArrowRight size={16} /></button>
+            {onTogglePreviewPinned && <button className={`preview-pin ${previewPinned ? "active" : ""}`} title={previewPinned ? "解除固定预览" : "固定预览"} aria-label={previewPinned ? "解除固定预览" : "固定预览"} aria-pressed={previewPinned} onClick={onTogglePreviewPinned}>{previewPinned ? <PinOff size={16} /> : <Pin size={16} />}</button>}
+          </>}
           {!libraryPaper && runtimeCapabilities.platform !== "android" && !citation && !isPdfContent(selected.contentType) && (
             <PreviewTocPopover contentRef={contentRef} contentKey={`${selected.id}:${previewMarkdown?.length ?? 0}`} />
           )}
@@ -280,10 +318,10 @@ export const PreviewPane = memo(function PreviewPane({
           {supportsFavorites && onToggleFavorite && (
             <button
               type="button"
-              className={`preview-favorite-btn${isFavorite ? " active" : ""}`}
-              title={isFavorite ? "取消收藏本页" : "收藏本页"}
-              aria-label={isFavorite ? "取消收藏本页" : "收藏本页"}
-              aria-pressed={isFavorite}
+              className={`preview-favorite-btn${previewFavorite ? " active" : ""}`}
+              title={previewFavoriteLabel}
+              aria-label={previewFavoriteLabel}
+              aria-pressed={previewFavorite}
               onClick={() => {
                 try {
                   onToggleFavorite(selected);
@@ -293,12 +331,12 @@ export const PreviewPane = memo(function PreviewPane({
                 }
               }}
             >
-              <Star size={15} fill={isFavorite ? "currentColor" : "none"} />
+              <Star size={15} fill={previewFavorite ? "currentColor" : "none"} />
             </button>
           )}
           {toolbarActions}
-          {runtimeCapabilities.desktop && selected.provider !== "hub" && <Suspense fallback={null}><LazyAgentInvestigation result={selected} compact onPreviewCitation={showCitation} /></Suspense>}
-          {showMoreMenu && <details className="preview-more-menu" onKeyDown={(event) => {
+          {runtimeCapabilities.desktop && selected.provider !== "hub" && <Suspense fallback={null}><LazyAgentInvestigation result={selected} compact favoritesStyle={favoritesLayout} onPreviewCitation={showCitation} /></Suspense>}
+          {showMoreMenu && <details ref={moreMenuRef} className="preview-more-menu" onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.stopPropagation();
               event.currentTarget.open = false;
@@ -307,11 +345,39 @@ export const PreviewPane = memo(function PreviewPane({
           }}>
             <summary title="更多预览操作" aria-label="更多预览操作"><MoreHorizontal size={18} /></summary>
             <div>
+              {favoritesLayout && <>
+                <button type="button" className="preview-copy-action" aria-label={copiedResultId === selected.id ? "已复制" : copyTitleText} title={copiedResultId === selected.id ? "已复制" : copyTitleText} onClick={() => { void copySelectedLink(); closeMoreMenu(); }}>
+                  {copiedResultId === selected.id ? <Check size={14} /> : copyTitleText === "复制内容" ? <Copy size={14} /> : <Link2 size={14} />}
+                  <span>{copiedResultId === selected.id ? "已复制" : copyTitleText}</span>
+                </button>
+                <button type="button" className="preview-open-action" aria-label={openTitleText} title={openTitleText} disabled={!canOpenSource} onClick={() => { openSelectedResult(selected, "preview"); closeMoreMenu(); }}>
+                  <ArrowUpRight size={14} />
+                  <span>{openTitleText}</span>
+                </button>
+                <div className="preview-more-divider" role="separator" />
+                {onTogglePreviewPinned && <button type="button" aria-pressed={previewPinned} aria-label={previewPinned ? "解除固定预览" : "固定预览"} onClick={() => { onTogglePreviewPinned(); closeMoreMenu(); }}>
+                  {previewPinned ? <PinOff size={14} /> : <Pin size={14} />}
+                  <span>{previewPinned ? "解除固定预览" : "固定预览"}</span>
+                </button>}
+                {onClose && <button type="button" onClick={() => { onClose(); closeMoreMenu(); }}><span>关闭预览</span></button>}
+                <button type="button" disabled={!canGoBack} onClick={() => { onNavigatePreviewHistory(-1); closeMoreMenu(); }}>
+                  <ArrowLeft size={14} />
+                  <span>上一个预览</span>
+                  <small>Alt+←</small>
+                </button>
+                <button type="button" disabled={!canGoForward} onClick={() => { onNavigatePreviewHistory(1); closeMoreMenu(); }}>
+                  <ArrowRight size={14} />
+                  <span>下一个预览</span>
+                  <small>Alt+→</small>
+                </button>
+                <div className="preview-more-divider" role="separator" />
+              </>}
               {journalDate && <>
                 <button disabled={!canNavigateJournalOlder} onClick={() => onNavigateJournalDate?.(1)}><ChevronLeft size={16} /><span>较早的日志</span></button>
                 <button disabled={!canNavigateJournalNewer} onClick={() => onNavigateJournalDate?.(-1)}><ChevronRight size={16} /><span>较新的日志</span><small>{journalDate}</small></button>
               </>}
               {moreMenuItems}
+              {favoritesLayout && themedDocument && !citation && <div className="preview-more-theme"><PreviewThemePicker {...previewTheme} sourceLayout={selected.provider === "craft"} /></div>}
               {runtimeCapabilities.platform !== "android" && onTogglePreviewFocus && (
                 <button type="button" aria-pressed={wideText} onClick={toggleWideText}>
                   {wideText ? <Check size={14} /> : null}
@@ -321,7 +387,7 @@ export const PreviewPane = memo(function PreviewPane({
             </div>
           </details>}
     </PreviewToolbar>}>
-      {!libraryPaper && titleContent()}
+      {!libraryPaper && !favoritesLayout && titleContent()}
     </PreviewHeading>
   ) : null;
   const scrollTopButton = !citation && showScrollTop && (
@@ -334,16 +400,20 @@ export const PreviewPane = memo(function PreviewPane({
     <PreviewFrame toolbar={libraryPaper ? previewHeading : undefined}
       paperScroll={libraryPaper ? { className: "preview-library-scroll", ref: libraryScrollRef, onScroll: updateScrollTop } : undefined}
       overlay={libraryPaper ? scrollTopButton : undefined}
-      className={`${className || ""}${citation ? " preview-citation-active" : ""}${themedDocument && previewTheme.theme === "craft" ? " preview-theme-craft" : ""}${runtimeCapabilities.platform !== "android" && wideText ? " preview-wide-text" : ""}${libraryPaper ? " preview-library-paper" : ""}`} label={label} cardRef={previewCard} empty={!selected ? <div className="preview-placeholder">选择一个结果以预览完整页面</div> : undefined} onMouseDown={(event) => {
+      className={`${className || ""}${citation ? " preview-citation-active" : ""}${themedDocument && previewTheme.theme === "craft" ? " preview-theme-craft" : ""}${runtimeCapabilities.platform !== "android" && wideText ? " preview-wide-text" : ""}${favoritesLayout ? " favorite-paper preview-unified-bar" : ""}${libraryPaper ? " preview-library-paper" : ""}`} label={label} cardRef={previewCard} empty={!selected ? <div className="preview-placeholder">选择一个结果以预览完整页面</div> : undefined} onMouseDown={(event) => {
       if (event.target === event.currentTarget) startWindowDrag(event);
     }}>
       {selected && (
         <>
             {!libraryPaper && previewHeading}
-            {themedDocument && !citation && <PreviewThemePicker {...previewTheme} sourceLayout={selected.provider === "craft"} />}
+            {!favoritesLayout && themedDocument && !citation && <PreviewThemePicker {...previewTheme} sourceLayout={selected.provider === "craft"} />}
             <div className="preview-content" ref={contentRef} onScroll={libraryPaper ? undefined : updateScrollTop}>
               {citation && <AgentCitationPreview value={{...citation,onReturn:()=>{showCitation(null);citation.onReturn();}}}/> }
               <div hidden={!!citation}>
+              {favoritesLayout && <>
+                {favoriteDates && <div className="favorite-paper-dates">{favoriteDates}</div>}
+                {titleContent()}
+              </>}
               {libraryPaper && <div className="preview-library-metadata">
                 <span>{selected.libraryName || selected.spaceName || providerName(selected.provider)}</span>
                 {libraryUpdated && <span>更新于 {libraryUpdated}</span>}

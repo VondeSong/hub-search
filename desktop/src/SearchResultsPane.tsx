@@ -1,9 +1,12 @@
 import { useContext } from "react";
-import { AgentPanelContext, AgentTagRequestContext } from "./StandaloneAgentLauncher";
+import { AgentPanelContext, AgentTagRequestContext, AgentTextMaterialContext } from "./StandaloneAgentLauncher";
+import { resultDisplayTitle } from "./SearchResultPresentation";
 import { userProfileStorage } from "./UserProfileStorage";
-import { CalendarDays, Grid2X2, List, Plus, Search, Tags, TriangleAlert } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { CalendarDays, Grid2X2, List, Plus, Search, StarOff, Tags, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CSSProperties, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import { FavoritesToolbar, type FavoriteSortMode } from "./FavoritesToolbar";
+import { FavoritesSidebar } from "./FavoritesSidebar";
 import { tagCleanupReason } from "./DesktopSidebar";
 import type { SidebarTagSummary } from "./DesktopSidebar";
 import { RecentResultList, type RecentGroup } from "./RecentResultList";
@@ -17,7 +20,7 @@ import type { TagTaxonomySummary } from "./TagTaxonomy";
 import { TagLibraryFilter } from "./TagLibraryFilter";
 import type { LibrarySummary } from "./SearchTypes";
 import { useResultContextMemory } from "./useResultContextMemory";
-import { snippetFavoriteKey } from "./PageFavorites";
+import { desktopFavoriteKind, snippetFavoriteKey, type DesktopFavoriteKind } from "./PageFavorites";
 import { journalScopeTitle } from "./JournalPresentation";
 import { JournalWorkspace } from "./JournalWorkspace";
 import { useJournalViews } from "./JournalViews";
@@ -80,7 +83,13 @@ type SearchResultsPaneProps = {
   selectedTagLibraryIds?: string[] | null;
   onChangeTagLibraries?: (ids: string[] | null) => void;
   favoriteIds?: Set<string>;
+  allFavorites?: SearchResult[];
+  favoritesPreview?: ReactNode;
+  favoritePreviewHasActions?: boolean;
+  favoriteDocumentFilter?: { libraryId: string; documentId: string; title: string } | null;
+  onClearFavoriteDocumentFilter?: () => void;
   onToggleFavorite?: (result: SearchResult) => void;
+  onSearchGlobally?: (query: string) => void;
   onCreateJournal?: () => void;
   selectedJournalDate?: string;
   journalDataVersion?: string;
@@ -104,7 +113,8 @@ export function SearchResultsPane({
   isMobileLayout, semanticRecentDates, onHoverResult, onSelectResult,
   onOpenResult, onPrepareResultLink, onDragResult, onCopyResultLink, onCopyResultMarkdown,
   onCopyResultTitle, onCopyResultSummary, onRevealResult, canRevealResult, onLocateInLibrary, renderLibraryIcon, collectionView, collectionQuery = "", selectedCollectionTag,
-  collectionTags, onSelectCollectionTag, tagOverviewMode = "all", favoriteIds, onToggleFavorite,
+  collectionTags, onSelectCollectionTag, tagOverviewMode = "all", favoriteIds, allFavorites, favoritesPreview, favoritePreviewHasActions,
+  favoriteDocumentFilter = null, onClearFavoriteDocumentFilter, onToggleFavorite, onSearchGlobally,
   collectionTagColors = {},
   tagLibraries = [], tagsLoading = false, selectedTagLibraryIds = null, onChangeTagLibraries,
   selectedTagColor = "#4C8FD4", selectedTagDescription = "", selectedTagGroup = "未分组",
@@ -121,13 +131,32 @@ export function SearchResultsPane({
   );
 
   const [tagView, setTagView] = useState<{ tag: string; tab: "content" | "assignment" | "relations" }>({ tag: "", tab: "content" });
-  const assistantPanel=useContext(AgentPanelContext),tagAssistant=useContext(AgentTagRequestContext);
+  const assistantPanel=useContext(AgentPanelContext),tagAssistant=useContext(AgentTagRequestContext),textMaterial=useContext(AgentTextMaterialContext);
   const tab = isMobileLayout ? "content" : tagView.tag === selectedCollectionTag?.normalizedName ? tagView.tab : "content";
   const tagPage = collectionView === "tags" && !!selectedCollectionTag && !query.trim();
   const showContent = !tagPage || tab === "content";
   const [tagSort, setTagSort] = useState<"name" | "count">("name");
   const [compact, setCompact] = useState(() => { try { return userProfileStorage.getItem("hub.results.compact") === "true"; } catch { return false; } });
   const [tagLayout, setTagLayout] = useState<"grid" | "list">("grid");
+  const [localFavQuery, setLocalFavQuery] = useState("");
+  const [favSortMode, setFavSortMode] = useState<FavoriteSortMode>("favorited");
+  const [favNavOpen, setFavNavOpen] = useState(true);
+  const [favNavLib, setFavNavLib] = useState("all");
+  const [favoriteTaskOnly, setFavoriteTaskOnly] = useState(false);
+  const desktopFavoriteFilter = favoriteTaskOnly && favoriteFilter === "all" ? "task" : favoriteFilter;
+  const selectFavoriteKind = (filter: DesktopFavoriteKind) => {
+    setFavoriteTaskOnly(filter === "task");
+    onFavoriteFilterChange?.(filter === "task" ? "all" : filter);
+  };
+  const [lastRemovedFav, setLastRemovedFav] = useState<SearchResult | null>(null);
+  useEffect(() => {
+    if (collectionView !== "favorites") {
+      setLocalFavQuery("");
+      setFavNavLib("all");
+      setFavoriteTaskOnly(false);
+      setLastRemovedFav(null);
+    }
+  }, [collectionView]);
   const [contextMenu, setContextMenu] = useState<ResultContextMenuState | null>(null);
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
   const openContextMenu = useCallback((event: ReactMouseEvent, result: SearchResult, index: number) => {
@@ -144,10 +173,116 @@ export function SearchResultsPane({
       ? left.name.localeCompare(right.name, "zh-CN") || right.count - left.count
       : right.count - left.count || left.name.localeCompare(right.name, "zh-CN")
   )), [collectionTags, tagSort]);
+  const desktopFavoritesMode = collectionView === "favorites" && !query.trim() && !isMobileLayout;
+  const favoritesPool = allFavorites ?? results;
+  const favoritesInScope = useMemo(() => {
+    if (!desktopFavoritesMode) return [];
+    if (selectedTagLibraryIds === null) return favoritesPool;
+    const allowed = new Set(selectedTagLibraryIds);
+    return favoritesPool.filter((item) => allowed.has(item.libraryId));
+  }, [desktopFavoritesMode, favoritesPool, selectedTagLibraryIds]);
+  const favSnippetCount = useMemo(() => favoritesInScope.filter((item) => item.favoriteKind === "snippet").length, [favoritesInScope]);
+  const favTaskCount = favoritesInScope.filter((item) => desktopFavoriteKind(item) === "task").length;
+  const favPageCount = favoritesInScope.length - favSnippetCount - favTaskCount;
+  const favoritesInNavScope = favNavLib === "all"
+    ? favoritesInScope
+    : favoritesInScope.filter((result) => result.libraryId === favNavLib || result.spaceId === favNavLib);
+  const navFavoriteSnippetCount = favoritesInNavScope.filter((item) => item.favoriteKind === "snippet").length;
+  const navFavoriteTaskCount = favoritesInNavScope.filter((item) => desktopFavoriteKind(item) === "task").length;
+  const favLibraryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of favoritesInScope) {
+      counts.set(item.libraryId, (counts.get(item.libraryId) ?? 0) + 1);
+    }
+    return counts;
+  }, [favoritesInScope]);
+  const favHiddenByLibraryCount = desktopFavoritesMode ? Math.max(0, favoritesPool.length - favoritesInScope.length) : 0;
+  const displayedRecentGroups = useMemo(() => {
+    if (!desktopFavoritesMode) return recentGroups;
+    const term = localFavQuery.trim().toLocaleLowerCase();
+    const entries = recentGroups.flatMap((group) => group.entries).filter(({ result }) => {
+      if (desktopFavoriteFilter !== "all" && desktopFavoriteKind(result) !== desktopFavoriteFilter) return false;
+      if (favNavLib !== "all" && result.libraryId !== favNavLib && result.spaceId !== favNavLib) return false;
+      if (favoriteDocumentFilter && (
+        (result.libraryId !== favoriteDocumentFilter.libraryId && result.spaceId !== favoriteDocumentFilter.libraryId)
+        || result.documentId !== favoriteDocumentFilter.documentId
+      )) return false;
+      return !term || `${result.title} ${result.snippet} ${result.path} ${result.libraryName}`.toLocaleLowerCase().includes(term);
+    });
+    if (favSortMode === "modified") {
+      entries.sort((left, right) => (right.result.modifiedAt ?? 0) - (left.result.modifiedAt ?? 0));
+    }
+    return entries.length ? [{ key: "favorites", label: "", entries }] : [];
+  }, [desktopFavoritesMode, desktopFavoriteFilter, favNavLib, favSortMode, favoriteDocumentFilter, localFavQuery, recentGroups]);
+  useEffect(() => {
+    if (!desktopFavoritesMode || searching) return;
+    const entries = displayedRecentGroups[0]?.entries;
+    if (entries?.length && !entries.some((entry) => entry.index === selectedIndex)) {
+      onSelectResult(entries[0].index);
+    }
+  }, [desktopFavoritesMode, displayedRecentGroups, onSelectResult, searching, selectedIndex]);
+  const favVisibleCount = useMemo(
+    () => (desktopFavoritesMode ? displayedRecentGroups.reduce((sum, group) => sum + group.entries.length, 0) : 0),
+    [desktopFavoritesMode, displayedRecentGroups],
+  );
+  const favHeaderTitle = useMemo(() => {
+    const kindLabel = { all: "全部收藏", page: "页面", snippet: "片段", task: "任务" }[desktopFavoriteFilter];
+    if (favNavLib === "all") return kindLabel;
+    const libName = tagLibraries.find((lib) => lib.id === favNavLib)?.name;
+    return libName ? `${libName} · ${kindLabel}` : kindLabel;
+  }, [desktopFavoriteFilter, favNavLib, tagLibraries]);
+  const hasVisibleFavorites = !desktopFavoritesMode || displayedRecentGroups.some((group) => group.entries.length > 0);
+  const visibleFavoriteSnippets = useMemo(
+    () => (desktopFavoritesMode ? displayedRecentGroups.flatMap((group) => group.entries.map((entry) => entry.result).filter((item) => item.favoriteKind === "snippet")) : []),
+    [desktopFavoritesMode, displayedRecentGroups],
+  );
+  const handleAskAssistant = useCallback((result: SearchResult) => {
+    if (!assistantPanel) return;
+    if (result.favoriteKind === "snippet" && textMaterial && result.snippet.trim()) {
+      const trimmed = result.snippet.trim();
+      textMaterial.setPending({
+        kind: "text",
+        title: resultDisplayTitle(result),
+        text: trimmed.length <= 2450 ? trimmed : `${trimmed.slice(0, 2430)}…（已按助手字数上限节选）`,
+      });
+      assistantPanel(null);
+      return;
+    }
+    assistantPanel({ result });
+  }, [assistantPanel, textMaterial]);
+  const handleSendSnippetsToAssistant = useCallback(() => {
+    if (!assistantPanel || !textMaterial || visibleFavoriteSnippets.length < 2) return;
+    const formatted = visibleFavoriteSnippets
+      .map((item, idx) => `【片段 ${idx + 1}】${resultDisplayTitle(item)}（${item.libraryName}${item.path ? ` / ${item.path}` : ""}）\n${item.snippet.trim()}`)
+      .join("\n\n");
+    textMaterial.setPending({
+      kind: "text",
+      title: `收藏片段汇总（${visibleFavoriteSnippets.length} 条）`,
+      text: formatted.length <= 2450 ? formatted : `${formatted.slice(0, 2430)}…（已按助手字数上限节选）`,
+    });
+    assistantPanel(null);
+  }, [assistantPanel, textMaterial, visibleFavoriteSnippets]);
+  const handleToggleFavorite = useCallback((result: SearchResult) => {
+    if (!onToggleFavorite) return;
+    if (desktopFavoritesMode) {
+      setLastRemovedFav(result);
+    }
+    onToggleFavorite(result);
+  }, [desktopFavoritesMode, onToggleFavorite]);
+  const handleUndoRemoveFavorite = useCallback(() => {
+    if (!lastRemovedFav || !onToggleFavorite) return;
+    const target = lastRemovedFav;
+    setLastRemovedFav(null);
+    onToggleFavorite(target);
+  }, [lastRemovedFav, onToggleFavorite]);
+
+  const activeFavQuery = desktopFavoritesMode ? localFavQuery.trim() : collectionQuery.trim();
+  const hasFavoriteFilters = desktopFavoritesMode && (Boolean(activeFavQuery) || desktopFavoriteFilter !== "all" || favNavLib !== "all");
+  const favSourceName = desktopFavoritesMode ? tagLibraries.find((library) => library.id === favNavLib)?.name : undefined;
   const emptyTitle = collectionView === "journals"
     ? selectedJournalDate ? `${journalScopeTitle(selectedJournalDate)}还没有日志` : "还没有日志页面"
     : collectionView === "favorites"
-    ? collectionQuery.trim() ? "没有匹配的收藏" : favoriteFilter === "snippet" ? "当前范围没有收藏片段" : favoriteFilter === "page" ? "当前范围没有收藏页面" : "当前范围没有收藏"
+    ? activeFavQuery ? `收藏中未找到“${activeFavQuery}”` : favSourceName ? `「${favSourceName}」没有符合筛选的收藏` : desktopFavoriteFilter === "task" ? "当前分类下暂无收藏任务" : favoriteFilter === "snippet" ? "当前范围没有收藏片段" : favoriteFilter === "page" ? "当前范围没有收藏页面" : "当前分类下暂无收藏"
     : collectionView === "history"
       ? "还没有浏览记录"
       : collectionView === "tags"
@@ -166,7 +301,7 @@ export function SearchResultsPane({
   const searchLanding = !query.trim() && !collectionView;
   const mobileSearchPage = isMobileLayout && !collectionView;
   const collectionList = !query.trim() && (collectionView === "journals" || collectionView === "favorites" || collectionView === "history");
-  const emptyResults = showContent && !error && !searching && !showTagOverview && results.length === 0;
+  const emptyResults = showContent && !error && !searching && !showTagOverview && (results.length === 0 || !hasVisibleFavorites);
   const displayedSelectedIndex = showSelection ? selectedIndex : -1;
 
   if (collectionView === "journals" && !query.trim() && journalViews) return <JournalWorkspace
@@ -175,13 +310,49 @@ export function SearchResultsPane({
     onPreview={onPreviewEvidence ?? onOpenResult} onOpen={onOpenResult} onCreate={onCreateJournalDate}
     renderIcon={renderLibraryIcon} favoriteIds={favoriteIds} onFavorite={onToggleFavorite} />;
 
-  return (
+  const favoritesToolbar = desktopFavoritesMode && (
+        <FavoritesToolbar
+          favoriteFilter={desktopFavoriteFilter}
+          onFavoriteFilterChange={selectFavoriteKind}
+          allCount={favoritesInNavScope.length}
+          pageCount={favoritesInNavScope.length - navFavoriteSnippetCount - navFavoriteTaskCount}
+          snippetCount={navFavoriteSnippetCount}
+          taskCount={navFavoriteTaskCount}
+          visibleCount={favVisibleCount}
+          headerTitle={favHeaderTitle}
+          navOpen={favNavOpen}
+          onToggleNav={() => setFavNavOpen((open) => !open)}
+          showWorkspaceActions={!hasVisibleFavorites || !favoritePreviewHasActions}
+          sourceFilter={{ libraries: tagLibraries, counts: favLibraryCounts, globalIds: selectedTagLibraryIds, activeId: favNavLib, onChange: setFavNavLib }}
+          totalFavoriteCount={favoritesPool.length}
+          hiddenByLibraryCount={favHiddenByLibraryCount}
+          localQuery={localFavQuery}
+          onLocalQueryChange={setLocalFavQuery}
+          sortMode={favSortMode}
+          onToggleSort={() => setFavSortMode((current) => current === "favorited" ? "modified" : "favorited")}
+          compact={compact}
+          onChangeCompact={(next) => {
+            setCompact(next);
+            try { userProfileStorage.setItem("hub.results.compact", String(next)); } catch { /* Keep the selection for this session. */ }
+          }}
+          visibleSnippetCount={visibleFavoriteSnippets.length}
+          onSendSnippetsToAssistant={assistantPanel && textMaterial ? handleSendSnippetsToAssistant : undefined}
+          onClearScope={onClearScope}
+          lastRemoved={lastRemovedFav}
+          onUndoRemove={handleUndoRemoveFavorite}
+          onDismissUndo={() => setLastRemovedFav(null)}
+          sourceDocumentFilter={favoriteDocumentFilter}
+          onClearSourceDocumentFilter={onClearFavoriteDocumentFilter}
+        />
+  );
+
+  const paneNode = (
     <div ref={resultMemory.ref} onScroll={resultMemory.onScroll} className={`results-pane ${compact ? "compact-results" : ""} ${collectionView === "journals" ? "journal-results" : ""} ${searchLanding ? "search-home-results" : ""} ${collectionList ? "collection-list-results" : ""} ${emptyResults ? "empty-results" : ""} ${scopeLabel && scopeLabel !== "全部资料库" ? "scoped-results" : ""} ${mobileSearchPage ? "mobile-search-results" : ""}`}>
       {mobileSearchIntro}
-      {collectionView === "favorites" && !query.trim() && <div className="favorite-kind-filter" role="group" aria-label="收藏类型">
+      {!desktopFavoritesMode && collectionView === "favorites" && !query.trim() && <div className="favorite-kind-filter" role="group" aria-label="收藏类型">
         {([['all', '全部'], ['page', '页面'], ['snippet', '片段']] as const).map(([value, label]) => <button key={value} className="result-density" aria-pressed={favoriteFilter === value} onClick={() => onFavoriteFilterChange?.(value)}>{label}</button>)}
       </div>}
-      {!mobileSearchPage && scopeLabel && scopeLabel !== "全部资料库" && <div className="workspace-scope"><span>当前范围：{scopeLabel}</span>{onClearScope && <button onClick={onClearScope}>查看全部资料库</button>}</div>}
+      {!mobileSearchPage && scopeLabel && scopeLabel !== "全部资料库" && !(desktopFavoritesMode && favHiddenByLibraryCount > 0) && <div className="workspace-scope"><span>当前范围：{scopeLabel}</span>{onClearScope && <button onClick={onClearScope}>查看全部资料库</button>}</div>}
       {collectionView === "tags" && selectedCollectionTag && !query.trim() && (
         <>
         <TagPropertiesCard
@@ -227,7 +398,7 @@ export function SearchResultsPane({
           {onCreateJournal && <button className="journal-create-action" onClick={onCreateJournal}><Plus size={15} />写这一天</button>}
         </div>
       </header>}
-      {showContent && resultLabel && !mobileSearchPage && !(collectionView === "journals" && !query.trim()) && <div className={`section-label ${collectionView === "journals" ? "journal-section-label" : ""}`}>
+      {showContent && resultLabel && !mobileSearchPage && !desktopFavoritesMode && !(collectionView === "journals" && !query.trim()) && <div className={`section-label ${collectionView === "journals" ? "journal-section-label" : ""}`}>
         <span className="section-label-text">{resultLabel}</span>
         {!showTagOverview && results.length > 0 && <button className="result-density" aria-label={`显示模式：${compact ? "紧凑" : "详情"}，切换为${compact ? "详情" : "紧凑"}`} aria-pressed={compact} onClick={() => { setCompact(!compact); try { userProfileStorage.setItem("hub.results.compact", String(!compact)); } catch { /* Keep the selection for this session. */ } }}>{compact ? "紧凑" : "详情"}</button>}
         {collectionView === "journals" && results.length === 0 && onCreateJournal && (
@@ -246,7 +417,29 @@ export function SearchResultsPane({
         </section>
       )}
       {emptyResults && !mobileSearchPage && (
-        <div className="empty-state">{collectionView === "journals" ? <CalendarDays size={30} /> : <Search size={30} />}<strong>{emptyTitle}</strong><span>{emptyHint}</span></div>
+        desktopFavoritesMode ? <div className="empty-state">
+          <span className="empty-state-icon" aria-hidden="true"><StarOff size={20} /></span>
+          <strong>{emptyTitle}</strong>
+          <span>{emptyHint}</span>
+          {(onClearScope || hasFavoriteFilters) && (
+            <div className="empty-state-actions">
+              {localFavQuery.trim() && onSearchGlobally && (
+                <button type="button" className="empty-state-action primary" onClick={() => onSearchGlobally(localFavQuery.trim())}>
+                  在全部资料库中搜索 “{localFavQuery.trim()}”
+                </button>
+              )}
+              {hasFavoriteFilters && (
+                <button type="button" className="empty-state-action" onClick={() => { setLocalFavQuery(""); setFavNavLib("all"); selectFavoriteKind("all"); }}>
+                  重置筛选
+                </button>
+              )}
+              {onClearScope && (
+                <button type="button" className="empty-state-action primary" onClick={onClearScope}>扩大到全部资料库</button>
+              )}
+            </div>
+          )}
+        </div>
+        : <div className="empty-state">{collectionView === "journals" ? <CalendarDays size={30} /> : <Search size={30} />}<strong>{emptyTitle}</strong><span>{emptyHint}</span></div>
       )}
       {showTagOverview ? (
         <section className="tag-overview" aria-label="全部标签" aria-busy={tagsLoading}>
@@ -291,7 +484,9 @@ export function SearchResultsPane({
       ) : !showContent || (mobileSearchPage && emptyResults) ? null : !query.trim() ? (
         <RecentResultList
           deferOffscreen={searchLanding && compact && !isMobileLayout}
-          recentGroups={recentGroups}
+          compact={compact}
+          favoritesSort={desktopFavoritesMode ? favSortMode : undefined}
+          recentGroups={displayedRecentGroups}
           selectedIndex={displayedSelectedIndex}
           isMobileLayout={isMobileLayout}
           semanticRecentDates={semanticRecentDates}
@@ -304,7 +499,9 @@ export function SearchResultsPane({
           renderLibraryIcon={renderLibraryIcon}
           favoriteIds={favoriteIds}
           snippetFavoriteIds={snippetFavoriteIds}
-          onToggleFavorite={onToggleFavorite}
+          onToggleFavorite={onToggleFavorite ? handleToggleFavorite : undefined}
+          onLocateInLibrary={desktopFavoritesMode ? onLocateInLibrary : undefined}
+          onAskAssistant={desktopFavoritesMode && assistantPanel ? handleAskAssistant : undefined}
         />
       ) : (
         <QuickSearchResultList
@@ -340,6 +537,36 @@ export function SearchResultsPane({
         onReveal={onRevealResult}
         onLocateInLibrary={onLocateInLibrary}
       />}
+    </div>
+  );
+
+  if (!desktopFavoritesMode) return paneNode;
+
+  return (
+    <div className={`favorites-workspace-shell${favNavOpen ? " nav-open" : ""}`}>
+      {favNavOpen && (
+        <FavoritesSidebar
+          favoriteFilter={desktopFavoriteFilter}
+          onFavoriteFilterChange={selectFavoriteKind}
+          allCount={favoritesInScope.length}
+          pageCount={favPageCount}
+          snippetCount={favSnippetCount}
+          taskCount={favTaskCount}
+          totalFavoriteCount={favoritesPool.length}
+          libraries={tagLibraries}
+          selectedGlobalLibraryIds={selectedTagLibraryIds}
+          selectedNavLibraryId={favNavLib}
+          onSelectNavLibraryId={setFavNavLib}
+          libraryCounts={favLibraryCounts}
+        />
+      )}
+      <div className="favorites-content">
+        {favoritesToolbar}
+        <div className={`favorites-split-stage${hasVisibleFavorites && favoritesPreview ? " has-preview" : ""}${!hasVisibleFavorites ? " is-empty" : ""}`}>
+          {paneNode}
+          {hasVisibleFavorites && favoritesPreview}
+        </div>
+      </div>
     </div>
   );
 }

@@ -39,6 +39,7 @@ export type SearchResult = {
   taskSourceId?: string;
   journalDate?: string;
   favoriteKind?: "page" | "snippet";
+  favoritedAt?: number;
   id: string;
   entityKey: string;
   blockId?: string;

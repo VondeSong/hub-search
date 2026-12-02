@@ -47,6 +47,7 @@ import "./MobileNavigationDesign.css";
 import "./MobilePrototype.css";
 import "./MobileV13.css";
 import "./MobileBaseWhite.css";
+import "./FavoritesWorkspace.css";
 import "./DesktopPaneScrollbars.css";
 import "./DesktopContextNavSpacing.css";
 import { GlobalExclusionReviewProvider } from "./GlobalExclusionReviewReminder";
@@ -185,6 +186,11 @@ function AppContent() {
   const isMobileLayout = runtimeCapabilities.mobile;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [mobileJournalFilter, setMobileJournalFilter] = useState(false);
+  const searchGloballyFromCollection = useCallback((nextQuery: string) => {
+    setDesktopSidebarView("home");
+    setQuery(nextQuery);
+    setSelectedIndex(0);
+  }, [setQuery]);
   const [desktopSidebarView, setDesktopSidebarView] = useState<DesktopSidebarView>("home");
   const mobileSearchRoute = isMobileLayout && desktopSidebarView === "home";
   const { position: libraryPosition, setPosition: setLibraryPosition, preview: libraryPreview, setPreview: setLibraryPreview } = useLibraryBrowseNavigation();
@@ -212,6 +218,7 @@ function AppContent() {
   const [isComposing, setIsComposing] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const restoreMobileSearchFocus = useRef(false);
+  const [favoritesPanePercent, setFavoritesPanePercent] = useState(46);
   const { resultsPanePercent, setResultsPanePercent, savePreviewSplit, resetPreviewSplit, startWindowDrag, hideWindow } = useWindowLifecycleControls({ appSettings, loadAppSettings, searchInput });
 
   const mobileSearch = useMobileSearch({ enabled: isMobileLayout, query, setQuery, input: searchInput });
@@ -269,13 +276,15 @@ function AppContent() {
     const pointerId = event.pointerId;
     const startX = event.clientX;
     handle.setPointerCapture?.(pointerId);
-    const bounds = workspace.getBoundingClientRect();
+    const favoritesSplit = handle.closest(".favorites-split-stage");
+    const bounds = (favoritesSplit ?? workspace).getBoundingClientRect();
+    const setSplit = favoritesSplit ? setFavoritesPanePercent : setResultsPanePercent;
     if (bounds.width <= 0) return;
     const minimum = Math.min(42, Math.max(25, (320 / bounds.width) * 100));
     const clamp = (clientX: number) =>
       Math.min(100 - minimum, Math.max(minimum, ((clientX - bounds.left) / bounds.width) * 100));
     let dragged = false;
-    let latest = resultsPanePercent;
+    let latest = favoritesSplit ? favoritesPanePercent : resultsPanePercent;
     const move = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== pointerId) return;
       if (!dragged) {
@@ -284,7 +293,7 @@ function AppContent() {
         document.body.classList.add("resizing-panes");
       }
       latest = clamp(moveEvent.clientX);
-      setResultsPanePercent(latest);
+      setSplit(latest);
     };
     const cleanup = () => {
       document.body.classList.remove("resizing-panes");
@@ -297,20 +306,20 @@ function AppContent() {
       if (upEvent.pointerId !== pointerId) return;
       if (dragged) {
         latest = clamp(upEvent.clientX);
-        setResultsPanePercent(latest);
-        savePreviewSplit(latest);
+        setSplit(latest);
+        if (!favoritesSplit) savePreviewSplit(latest);
       }
       cleanup();
     };
     const cancel = (cancelEvent: PointerEvent) => {
       if (cancelEvent.pointerId !== pointerId) return;
-      if (dragged) savePreviewSplit(latest);
+      if (dragged && !favoritesSplit) savePreviewSplit(latest);
       cleanup();
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", cancel);
-  }, [resultsPanePercent, savePreviewSplit, setResultsPanePercent]);
+  }, [favoritesPanePercent, resultsPanePercent, savePreviewSplit, setResultsPanePercent]);
   const { indexStatus, refreshStatus } = useIndexStatus(ready, currentStatusSpaceArg);
   const { storageInfo, storageMode, setStorageMode, storageCustomPath, setStorageCustomPath, changingStorage, chooseStorageFolder, applyStorageLocation, revealStorageLocation, cleaning, cleanupLocalData, retryingOcr, retryFailedOcr, retryingFailedJobs, retryFailedJobs, dismissingFailedJobs, dismissFailedJobs, restartingWatcher, restartWatcher, exportingLibraryId, exportProgress, lastExportPath, lastExportSummary, exportError, exportCraftVault, chooseExportDirectory, openExportInObsidian, openExportPath, maintenanceMessage, setMaintenanceMessage } = useStorageMaintenance({ statusSpaceId: currentStatusSpaceArg, refreshStatus, settingsOpen: showConnection });
   useEffect(() => { if (maintenanceMessage) showOperationStatus(maintenanceMessage, "success", 6000); }, [maintenanceMessage, showOperationStatus]);
@@ -1249,9 +1258,9 @@ useEffect(() => {
     } : undefined,
     showPreviewPane,
     previewFocusMode,
-    resultsPanePercent,
+    resultsPanePercent: desktopSidebarView === "favorites" && !isMobileLayout && !query.trim() ? favoritesPanePercent : resultsPanePercent,
     onResizePreviewPanes: resizePreviewPanes,
-    onResetPreviewSplit: resetPreviewSplit,
+    onResetPreviewSplit: desktopSidebarView === "favorites" && !isMobileLayout && !query.trim() ? () => setFavoritesPanePercent(46) : resetPreviewSplit,
     resultsPaneProps: {
       resultLabel: resultLabel,
       navigationContext: JSON.stringify([desktopSidebarView, query, desktopSidebarView === "tags" ? selectedSidebarTag : "", desktopSidebarView === "journals" ? selectedJournalDate : "", selectedLibraryIds, folderId, dateFilter, searchScope, sourceFilters]),
@@ -1358,10 +1367,12 @@ useEffect(() => {
         setSelectedIndex(0);
       },
       favoriteIds: desktopSidebarEnabled || isMobileLayout ? favoriteIds : undefined,
+      allFavorites: desktopSidebarEnabled && !isMobileLayout ? favoriteResults : undefined,
       snippetFavoriteIds,
       onToggleSnippetFavorite: (result) => toggleFavorite({ ...result, favoriteKind: "snippet" }),
       favoriteFilter,
       onFavoriteFilterChange: setFavoriteFilter,
+      onSearchGlobally: desktopSidebarEnabled && !isMobileLayout ? searchGloballyFromCollection : undefined,
       onToggleFavorite: desktopSidebarEnabled || isMobileLayout ? toggleFavorite : undefined,
       selectedJournalDate,
       journalDataVersion: journalDataVersion(indexStatus, currentSpaceIds),
@@ -1380,6 +1391,7 @@ useEffect(() => {
       previewPinned: !librariesActive && previewPinned,
       onNavigatePreviewHistory: navigatePreviewHistory,
       onTogglePreviewPinned: librariesActive ? undefined : togglePreviewPinned,
+      onLocateInLibrary: desktopSidebarView === "favorites" && !isMobileLayout && desktopSidebarEnabled ? locateInLibrary : undefined,
       selectedMatchTerms,
       selectedSectionTitle,
       previewMatchCount,

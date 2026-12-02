@@ -131,11 +131,11 @@ function WindowShapeIcon({shape}:{shape:typeof windowShapes[number]["id"]}) {
   </svg>;
 }
 
-export function AgentInvestigation(props: { result: SearchResult; compact?: boolean; onPreviewCitation?: (value: CitationLocation | null) => void }) {
+export function AgentInvestigation(props: { result: SearchResult; compact?: boolean; favoritesStyle?: boolean; onPreviewCitation?: (value: CitationLocation | null) => void }) {
  const open=useContext(AgentPanelContext);
  const browsing=useContext(AgentBrowsingContext);
  useEffect(()=>{const entry={result:props.result};browsing?.setEntry(entry);return()=>browsing?.setEntry(current=>current===entry?null:current);},[props.result,browsing?.setEntry]);
- return open ? <button type="button" className="agent-launcher agent-launcher-compact" aria-label="询问助手" title="打开 Hub 助手" onClick={()=>open({result:props.result})}><MessageSquare size={18}/></button> : <PersistentSourceInvestigation {...props}/>;
+ return open ? <button type="button" className={`agent-launcher agent-launcher-compact${props.favoritesStyle ? " favorite-agent-launcher" : ""}`} aria-label="询问助手" title="打开 Hub 助手" onClick={()=>open({result:props.result})}>{props.favoritesStyle ? <><Sparkles size={14} aria-hidden="true" /><span>问助手</span></> : <MessageSquare size={18}/>}</button> : <PersistentSourceInvestigation {...props}/>;
 }
 export function PersistentSourceInvestigation({ result, compact = false, onPreviewCitation, initiallyOpen=false, startFresh=false }: { result: SearchResult; compact?: boolean; onPreviewCitation?: (value: CitationLocation | null) => void; initiallyOpen?:boolean; startFresh?:boolean }) {
   const [pinned, setPinned] = useState<SearchResult | null>(initiallyOpen?result:null);
