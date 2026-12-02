@@ -4,6 +4,45 @@ mod full_rows;
 mod row_shape;
 
 #[test]
+fn evidence_tools_keep_one_native_budgeted_dispatch_each() {
+    let f = Fixture::new();
+    let environment = crate::hub_capabilities::Session::new(
+        &f.root,
+        Some(EvidenceScope::new(vec![], vec![]).unwrap()),
+    )
+    .unwrap();
+    let specs = tools(Some(&environment)).unwrap();
+    let mut steps = 0;
+    for (name, args) in [
+        (
+            "hub_search",
+            json!({"sourceKind":"task","query":"买菜","limit":2}),
+        ),
+        (
+            "hub_read",
+            json!({"locator":{"kind":"reading","itemKey":"x"},"startChar":0,"maxChars":20,"expectedVersion":null}),
+        ),
+    ] {
+        assert_eq!(
+            specs
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|s| s["name"] == name)
+                .count(),
+            1
+        );
+        let call = json!({"tool":name,"callId":"evidence","arguments":args});
+        assert!(matches!(
+            decode(&f.root, "valid-input", &specs, &call, &mut steps, 24)
+                .unwrap()
+                .unwrap(),
+            Tool::Search { .. } | Tool::Read { .. }
+        ));
+    }
+}
+
+#[test]
 fn reliability_rejected_trace_read_returns_the_actual_page_limit() {
     let (f, id, run, specs) = setup();
     let call = json!({"tool":"hub_traceResult","callId":"oversized-page","arguments":{"recordId":"record","expectedSha256":"a".repeat(64),"startChar":0,"maxChars":32000}});

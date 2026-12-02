@@ -27,8 +27,16 @@ pub(super) fn scope(root: &Path, work: &Work) -> Result<Vec<Value>, String> {
     if unique.is_empty() || unique.len() > 32 {
         return Err("请选择1–32份明确资料再核对，未扩大范围".into());
     }
+    source_headers(root, work, &unique)
+}
+
+pub(super) fn source_headers(
+    root: &Path,
+    work: &Work,
+    locators: &[EvidenceLocator],
+) -> Result<Vec<Value>, String> {
     let reader = current_reader(root, work)?;
-    unique.iter().map(|locator|{
+    locators.iter().map(|locator|{
         let e=reader.read(locator,0,1,None)?;
         Ok(json!({"locator":locator,"version":e.version,"title":e.title,"sourcePath":e.source_path}))
     }).collect()
@@ -37,6 +45,14 @@ pub(super) fn ui(root: &Path, args: &Value) -> Result<Value, String> {
     let id = text(args, "id", 150)?;
     store::write(root, |c| {
         let work = work_on(c, &id)?;
+        if args["action"] == "insightAnalysisScope" {
+            if let Some(saved) = discovery::search_scope_on(c, &work)? {
+                let sources = saved.seeds(root, &work)?;
+                return Ok(
+                    json!({"workId":id,"workRevision":work.revision,"sources":sources,"searchScope":saved,"remoteFreshness":"notVerified"}),
+                );
+            }
+        }
         let sources = scope(root, &work)?;
         if args["action"] == "insightAnalysisScope" {
             return Ok(

@@ -260,7 +260,7 @@ fn library_name_search_pages_only_through_authorized_notes() {
 }
 
 #[test]
-fn mcp_and_embedded_catalogs_have_identical_definitions_and_one_domain_executor() {
+fn mcp_and_embedded_catalogs_have_identical_shared_definitions_and_one_domain_executor() {
     let f = Fixture::new();
     let mut external = Session::new(&f.root, None).unwrap();
     let mut internal = Session::new(
@@ -268,8 +268,25 @@ fn mcp_and_embedded_catalogs_have_identical_definitions_and_one_domain_executor(
         Some(EvidenceScope::new(vec!["notes".into()], vec![]).unwrap()),
     )
     .unwrap();
-    let a = external.tools().unwrap();
+    let mut a = external.tools().unwrap();
     let b = internal.tools().unwrap();
+    // Work exports the corresponding budgeted operations in its native catalog.
+    for name in ["hub_search", "hub_read"] {
+        assert!(a["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == name && t["available"] == true));
+        assert!(!b["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == name));
+    }
+    a["tools"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|t| t["name"] != "hub_search" && t["name"] != "hub_read");
     let definitions = |v: &Value| {
         v["tools"].as_array().unwrap().iter().map(|t|json!({"name":t["name"],"schema":t["inputSchema"],"description":t["description"]})).collect::<Vec<_>>()
     };
@@ -284,6 +301,34 @@ fn mcp_and_embedded_catalogs_have_identical_definitions_and_one_domain_executor(
         .unwrap()
         .iter()
         .all(|t| t["available"] == true));
+}
+
+#[test]
+fn ordinary_and_scoped_note_search_describe_the_same_result_limit_and_coverage() {
+    let f = Fixture::new();
+    f.note("notes", "first", "April marker");
+    f.note("notes", "second", "April marker");
+    f.index();
+    let mut ordinary = Session::new(&f.root, None).unwrap();
+    let scope = EvidenceScope::new(vec!["notes".into()], vec![]).unwrap();
+    let mut scoped = Session::new(&f.root, Some(scope)).unwrap();
+    for session in [&mut ordinary, &mut scoped] {
+        for (query, count, limited) in [("marker", 1, true), ("MissingCobalt", 0, false)] {
+            let page = session
+                .call(
+                    "hub_search_notes",
+                    &json!({"libraryId":"notes","query":query,"limit":1}),
+                    "",
+                )
+                .unwrap();
+            assert_eq!(page["count"], count);
+            assert_eq!(page["limit"], 1);
+            assert_eq!(page["limitReached"], limited);
+            assert_eq!(page["exhaustive"], false);
+            assert_eq!(page["coverage"], "authorizedLocalCache");
+            assert_eq!(page["sourceFreshness"], "notVerifiedWithRemote");
+        }
+    }
 }
 
 #[test]

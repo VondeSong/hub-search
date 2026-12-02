@@ -3246,6 +3246,20 @@ pub(super) fn hub_reopen_tag_governance_proposal(
     }))
 }
 
+pub(crate) fn note_search_page(
+    query: &str,
+    results: Vec<Value>,
+    limit: usize,
+    limit_reached: bool,
+) -> Value {
+    json!({
+        "query": query, "count": results.len(), "results": results, "limit": limit,
+        "limitReached": limit_reached, "exhaustive": false,
+        "coverage": "authorizedLocalCache", "sourceFreshness": "notVerifiedWithRemote",
+        "policy": "count 仅计本次返回的命中。摘要用于定位，结论请用原文核对。"
+    })
+}
+
 fn hub_search_notes(data_root: &Path, arguments: &Value) -> Result<Value, String> {
     let query = argument_text(arguments, "query");
     if query.is_empty() {
@@ -3267,6 +3281,7 @@ fn hub_search_notes(data_root: &Path, arguments: &Value) -> Result<Value, String
         .filter(|id| visible.contains(id))
         .collect::<Vec<_>>();
     let hits = source_evidence::search_note_hits(data_root, &connection, &libraries, query, limit)?;
+    let limit_reached = hits.len() >= limit;
     let results = hits
         .into_iter()
         .map(|hit| {
@@ -3293,7 +3308,7 @@ fn hub_search_notes(data_root: &Path, arguments: &Value) -> Result<Value, String
         return Err("搜索期间资料库状态已改变，请重试".into());
     }
     permit.checkpoint()?;
-    Ok(json!({"query": query, "count": results.len(), "results": results}))
+    Ok(note_search_page(query, results, limit, limit_reached))
 }
 
 fn tag_assignment_source_tags(
@@ -3807,6 +3822,33 @@ fn hub_find_tag_assignment_candidates(
     }))
 }
 
+/// The legacy preview may contain the beginning and end of a note. A missing
+/// range makes that explicit and offers a version-bound first contiguous page.
+pub(crate) fn set_note_read_page(
+    result: &mut Value,
+    args: &Value,
+    range: Option<(usize, usize)>,
+    total: usize,
+) {
+    let next = match range {
+        Some((_, end)) if end < total => Some(end),
+        Some(_) => None,
+        None => Some(0),
+    };
+    result["startChar"] = json!(range.map(|(start, _)| start));
+    result["endChar"] = json!(range.map(|(_, end)| end));
+    result["nextStartChar"] = json!(next);
+    result["next"] = match next {
+        Some(start) => {
+            let mut args = args.clone();
+            args["expectedSourceHash"] = result["sourceHash"].clone();
+            args["startChar"] = json!(start);
+            args
+        }
+        None => Value::Null,
+    };
+}
+
 fn hub_read_note(data_root: &Path, arguments: &Value) -> Result<Value, String> {
     let library_id = argument_text(arguments, "libraryId");
     let document_id = argument_text(arguments, "documentId");
@@ -3814,11 +3856,19 @@ fn hub_read_note(data_root: &Path, arguments: &Value) -> Result<Value, String> {
         return Err("libraryId 和 documentId 均为必填项".to_string());
     }
     let block_id = argument_text(arguments, "blockId");
+    let start = arguments
+        .get("startChar")
+        .map(|v| {
+            v.as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or("startChar 必须是非负字符位置")
+        })
+        .transpose()?;
     let max_chars = arguments
         .get("maxChars")
         .and_then(Value::as_u64)
         .unwrap_or(60_000)
-        .clamp(1_000, 200_000) as usize;
+        .clamp(if start.is_some() { 1 } else { 1_000 }, 200_000) as usize;
     let permit = library_runtime::cached_read_permit(data_root)?;
     let connection = source_evidence::open_read_database(data_root)?;
     if !visible_library_ids(&data_root.join("craft-search.sqlite3"), &connection)?
@@ -3836,11 +3886,15 @@ fn hub_read_note(data_root: &Path, arguments: &Value) -> Result<Value, String> {
         content_hash,
         ..
     } = record;
-    let media_scope_content = content.clone();
+    if arguments
+        .get("expectedSourceHash")
+        .is_some_and(|expected| expected.as_str() != Some(content_hash.as_str()))
+    {
+        return Err("笔记版本已改变，请从当前原文重新读取".to_string());
+    }
     let original_chars = content.chars().count();
-    let truncated = original_chars > max_chars;
-    if truncated {
-        content = flashcard_source_excerpt(&content, max_chars);
+    if start.is_some_and(|start| start > original_chars) {
+        return Err("字符起点超出当前笔记范围".into());
     }
     let media_candidates = hub_note_media_candidates(
         data_root,
@@ -3848,16 +3902,37 @@ fn hub_read_note(data_root: &Path, arguments: &Value) -> Result<Value, String> {
         library_id,
         document_id,
         block_id,
-        &media_scope_content,
+        &content,
     )?;
+    let range = if let Some(start) = start {
+        let end = (start.saturating_add(max_chars)).min(original_chars);
+        content = content.chars().skip(start).take(end - start).collect();
+        Some((start, end))
+    } else if original_chars > max_chars {
+        content = flashcard_source_excerpt(&content, max_chars);
+        None
+    } else {
+        Some((0, original_chars))
+    };
     if !visible_library_ids(&data_root.join("craft-search.sqlite3"), &connection)?
         .iter()
         .any(|id| id == library_id)
     {
         return Err("取证期间资料库状态已改变，请重试".into());
     }
+    let current_hash: Option<String> = connection
+        .query_row(
+            "SELECT content_hash FROM documents WHERE space_id=?1 AND id=?2",
+            params![library_id, document_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if current_hash.as_deref() != Some(content_hash.as_str()) {
+        return Err("读取期间笔记版本已改变，请从当前原文重新读取".into());
+    }
     permit.checkpoint()?;
-    Ok(json!({
+    let mut result = json!({
         "libraryId": library_id,
         "documentId": document_id,
         "blockId": (!block_id.is_empty()).then_some(block_id),
@@ -3867,10 +3942,12 @@ fn hub_read_note(data_root: &Path, arguments: &Value) -> Result<Value, String> {
         "sourceHash": content_hash,
         "content": content,
         "originalChars": original_chars,
-        "truncated": truncated,
+        "truncated": range != Some((0, original_chars)),
         "mediaCandidateCount": media_candidates.len(),
         "mediaCandidates": media_candidates,
-    }))
+    });
+    set_note_read_page(&mut result, arguments, range, original_chars);
+    Ok(result)
 }
 
 fn hub_note_media_candidates(
@@ -4198,7 +4275,7 @@ pub(crate) fn domain_tools() -> Value {
         },
         {
             "name":"hub_search_notes",
-            "description":"搜索 Hub 本地索引。返回可用于 hub_read_note 的 libraryId、documentId、blockId 和来源摘要。只读。",
+            "description":"在授权的本地索引中搜索。结果提供 hub_read_note 所需的标识和摘要。count 只计返回条数，limitReached 表示触及结果上限，零条命中不能证明事情不存在。",
             "inputSchema":{"type":"object","properties":{
                 "query":{"type":"string","description":"搜索词或短语"},
                 "limit":{"type":"integer","minimum":1,"maximum":50,"default":20},
@@ -4208,12 +4285,14 @@ pub(crate) fn domain_tools() -> Value {
         },
         {
             "name":"hub_read_note",
-            "description":"按搜索结果中的稳定 ID 读取 Hub 笔记正文，并返回仅属于该来源范围的图片候选。可限定 Craft 区块并控制最大字符数。只读。",
+            "description":"按笔记 ID 读原文及该来源的图片候选。省略 startChar 时保留原有预览，长文可能省略中段。指定 startChar 可按 Unicode 字符位置连续读取 [startChar,endChar)，直接使用返回的 next 对象继续，next 为 null 时读完。续读核对原文版本。",
             "inputSchema":{"type":"object","properties":{
                 "libraryId":{"type":"string"},
                 "documentId":{"type":"string"},
                 "blockId":{"type":"string"},
-                "maxChars":{"type":"integer","minimum":1000,"maximum":200000,"default":60000}
+                "maxChars":{"type":"integer","minimum":1,"maximum":200000,"default":60000,"description":"连续阅读每页最多字符数；旧版预览最少按 1000 字符截取。"},
+                "startChar":{"type":"integer","minimum":0,"description":"从此字符位置起连续读取；从头开始时填 0。"},
+                "expectedSourceHash":{"type":"string","minLength":1,"maxLength":128,"description":"使用前页返回的 sourceHash 检查来源版本。"}
             },"required":["libraryId","documentId"],"additionalProperties":false},
             "annotations":{"title":"读取 Hub 笔记","readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}
         },
@@ -4555,7 +4634,8 @@ pub(super) fn hub_mcp_capability_summary() -> Value {
         }
 
         match name {
-            "hub_list_libraries" | "hub_search_notes" | "hub_read_note" => content += 1,
+            "hub_list_libraries" | "hub_search_notes" | "hub_read_note" | "hub_search"
+            | "hub_read" => content += 1,
             "hub_tag_catalog"
             | "hub_tag_profile"
             | "hub_tag_compare"
@@ -4707,7 +4787,7 @@ pub(crate) fn domain_call(data_root: &Path, params: &Value) -> Value {
 }
 
 fn hub_mcp_tools() -> Value {
-    crate::hub_capabilities::catalog()
+    crate::hub_capabilities::mcp_catalog()
 }
 
 fn shared_tool_call(session: &mut crate::hub_capabilities::Session, params: &Value) -> Value {
@@ -4929,6 +5009,46 @@ mod tests {
     }
 
     #[test]
+    fn note_read_pages_recover_middle_corrections_and_refuse_stale_or_revoked_sources() {
+        let f = crate::source_evidence::tests::Fixture::new();
+        let body = format!("{}更正😀{}", "甲".repeat(1000), "乙".repeat(1000));
+        f.note("notes", "venue", &body);
+        let args = json!({"libraryId":"notes","documentId":"venue","maxChars":1000});
+        let call = |args: &Value| {
+            handle_tool_call(&f.root, &json!({"name":"hub_read_note","arguments":args}))
+        };
+        let preview = call(&args)["structuredContent"].clone();
+        assert_eq!(preview["truncated"], true);
+        assert!(!preview["content"].as_str().unwrap().contains("更正"));
+        assert!(preview["startChar"].is_null() && preview["endChar"].is_null());
+        assert_eq!(preview["nextStartChar"], 0);
+        let first = call(&preview["next"])["structuredContent"].clone();
+        assert_eq!(first["content"], "甲".repeat(1000));
+        assert_eq!(first["next"]["expectedSourceHash"], preview["sourceHash"]);
+        let middle = call(&first["next"])["structuredContent"].clone();
+        assert_eq!(middle["startChar"], 1000);
+        assert_eq!(middle["endChar"], 2000);
+        assert!(middle["content"].as_str().unwrap().starts_with("更正😀"));
+        let last = call(&middle["next"])["structuredContent"].clone();
+        assert_eq!(last["content"], "乙乙乙");
+        assert!(last["next"].is_null());
+        let past_end = json!({"libraryId":"notes","documentId":"venue","startChar":2004});
+        assert_eq!(call(&past_end)["isError"], true);
+
+        f.note("notes", "venue", "已搬到二楼");
+        assert_eq!(call(&first["next"])["isError"], true);
+        let changed =
+            call(&json!({"libraryId":"notes","documentId":"venue","startChar":0,"maxChars":2}))
+                ["structuredContent"]
+                .clone();
+        assert_eq!(changed["content"], "已搬");
+        f.c()
+            .execute("UPDATE libraries SET enabled=0 WHERE id='notes'", [])
+            .unwrap();
+        assert_eq!(call(&changed["next"])["isError"], true);
+    }
+
+    #[test]
     fn source_evidence_shared_document_keeps_tag_quotes_and_media_candidates() {
         let f = crate::source_evidence::tests::Fixture::new();
         f.note("notes", "tagged", "# UnitMarker\n必须使用毫米单位。");
@@ -4970,6 +5090,8 @@ mod tests {
             "hub_readSkillReference",
             "hub_get_library_rules",
             "hub_list_libraries",
+            "hub_search",
+            "hub_read",
             "hub_search_notes",
             "hub_read_note",
             "hub_tag_catalog",
@@ -5184,11 +5306,11 @@ mod tests {
     fn capability_summary_is_derived_from_the_tool_catalog() {
         let summary = hub_mcp_capability_summary();
         assert_eq!(summary["schemaVersion"], json!("hub.mcp-capabilities.v1"));
-        assert_eq!(summary["toolCount"], json!(48));
-        assert_eq!(summary["readOnlyToolCount"], json!(35));
+        assert_eq!(summary["toolCount"], json!(50));
+        assert_eq!(summary["readOnlyToolCount"], json!(37));
         assert_eq!(summary["writeToolCount"], json!(13));
         assert_eq!(summary["destructiveToolCount"], json!(2));
-        assert_eq!(summary["groups"]["content"], json!(3));
+        assert_eq!(summary["groups"]["content"], json!(5));
         assert_eq!(summary["groups"]["tagEvidence"], json!(7));
         assert_eq!(summary["groups"]["tagWorkflow"], json!(19));
         assert_eq!(summary["groups"]["flashcardMedia"], json!(8));

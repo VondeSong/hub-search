@@ -21,6 +21,30 @@ fn context(f: &Fixture, id: &str) -> Context {
 }
 
 #[test]
+fn shared_note_tool_preserves_model_page_offsets_and_pins_continuations() {
+    let (f, id, _, _, _) = setup();
+    f.note("notes", "current", "开头😀中段与更正");
+    let mut c = context(&f, &id);
+    let read = |arguments| Tool::Capability {
+        name: "hub_read_note".into(),
+        arguments,
+    };
+    let page = c
+        .dispatch(read(
+            json!({"libraryId":"notes","documentId":"current","startChar":3,"maxChars":2}),
+        ))
+        .unwrap();
+    assert_eq!(page["content"], "中段");
+    assert_eq!(page["readEvidence"]["startChar"], 3);
+    assert_eq!(page["nextStartChar"], 5);
+    let rest = c.dispatch(read(page["next"].clone())).unwrap();
+    assert_eq!(rest["content"], "与更");
+    assert_eq!(rest["readEvidence"]["startChar"], 5);
+    f.note("notes", "current", "资料已经重写");
+    assert!(c.dispatch(read(rest["next"].clone())).is_err());
+}
+
+#[test]
 fn repeated_current_reads_keep_identity_but_charge_the_actual_read_and_tool_budget() {
     let (f, id, _run, _catalog, _tools) = setup();
     let work = store::load(&f.c(), &id).unwrap();

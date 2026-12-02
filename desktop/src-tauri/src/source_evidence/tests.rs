@@ -134,6 +134,11 @@ fn qualified_attachment_ranges_bind_input_and_text_and_legacy_chunks_stay_uncita
         EvidenceScope::new(vec!["notes".into()], vec![]).unwrap(),
     );
     assert!(legacy.read(&locator, 0, 100, None).is_err()); // Old whole-library grants never expand silently.
+    f.index();
+    let hidden = legacy.search(EvidenceKind::Note, "工艺要求", 1).unwrap();
+    assert!(hidden.candidates.is_empty());
+    assert!(!hidden.limit_reached);
+    assert_eq!(hidden.unavailable_candidates, 0);
     let reader = EvidenceReader::new(
         &f.root,
         EvidenceScope::new(vec![], vec![])

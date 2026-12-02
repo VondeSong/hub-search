@@ -56,6 +56,16 @@ it('carries the saved identity into a follow-up and keeps an explicit maintain o
  expect(invoke.mock.calls.filter(([,v])=>v.args.action==='respond')).toHaveLength(2);
  await click('另开始一次发现');expect(button('开始发现').disabled).toBe(true);expect(host.textContent).not.toContain('原判断');
 });
+it('can investigate a single lead in the selected library without making the user write a prompt',async()=>{
+ localStorage.setItem("hub.insights.search-scope.v1",JSON.stringify({libraries:[{id:"notes",name:"笔记"}],readings:[]}));
+ await mount();
+ expect(button('开始发现').disabled).toBe(true);
+ await act(async()=>host.querySelector<HTMLInputElement>('.agent-material-choice input')!.click());
+ await click('开始发现');
+ expect(prepares).toHaveLength(1);
+ expect(prepares[0]).toMatchObject({notes:[source.locator],searchScope:{libraryIds:["notes"],readingItemKeys:[]}});
+ expect(prepares[0].question).toEqual(expect.any(String));
+});
 it('hides the displayed answer and source when current authorization becomes unreadable',async()=>{
  await mount();await act(async()=>host.querySelector<HTMLInputElement>('.agent-material-choice input')!.click());await click('开始发现');await click('旧复盘');expect(host.querySelector('blockquote')?.textContent).toBe(source.content);
  revoked=true;await act(async()=>listeners.get('library-runtime-updated')?.());

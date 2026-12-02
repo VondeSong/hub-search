@@ -127,6 +127,47 @@ fn tools(environment: Option<&crate::hub_capabilities::Session>) -> Result<Value
     Ok(json!(tools))
 }
 
+fn discovery_tools() -> Result<Value, String> {
+    let mut specs = tools(None)?;
+    let tools = specs.as_array_mut().unwrap();
+    tools.retain(|tool| {
+        let name = tool["name"]
+            .as_str()
+            .and_then(|name| name.strip_prefix("hub_"));
+        discovery_operation(name) || matches!(name, Some("finish" | "toolSchema"))
+    });
+    require_discovery_findings(&mut tools.last_mut().unwrap()["inputSchema"]);
+    Ok(specs)
+}
+
+#[test]
+fn discovery_admits_only_evidence_methods_and_structured_delivery() {
+    let specs = discovery_tools().unwrap();
+    let tools = specs.as_array().unwrap();
+    let names: std::collections::BTreeSet<_> =
+        tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "hub_search",
+            "hub_read",
+            "hub_loadSkill",
+            "hub_readSkillReference",
+            "hub_toolSchema",
+            "hub_finish"
+        ]
+        .into_iter()
+        .collect()
+    );
+    assert_eq!(tools.last().unwrap()["name"], "hub_finish");
+    assert!(tools.last().unwrap()["inputSchema"]["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|field| field == "findings"));
+    assert!(input::tool_schema(&specs, "hub_importFlashcards").is_err());
+}
+
 pub(super) fn investigate(
     context: &mut Context,
     session: &assistant::Session<'_>,
@@ -136,6 +177,7 @@ pub(super) fn investigate(
     request_images: &[images::ImageGrant],
     memory: Option<&crate::shared_memory::Context>,
     mut receipts: Value,
+    discovery: bool,
 ) -> Result<(), String> {
     let root = session.root;
     let _database_session = database::hold(root)?;
@@ -151,7 +193,13 @@ pub(super) fn investigate(
             .map_err(|_| "图片输入编码失败")?
             .len()
     };
-    let options = options::load(root, &work.id)?;
+    // A discovery turn uses the user's model and its own local evidence tools.
+    // Per-chat external, workspace and delegation settings resume on ordinary turns.
+    let options = if discovery {
+        options::Options::default()
+    } else {
+        options::load(root, &work.id)?
+    };
     let instructions = if options.mcp_services.is_empty() || options.materials_only() {
         INSTRUCTIONS.to_owned()
     } else {
@@ -167,7 +215,16 @@ pub(super) fn investigate(
         instructions
     };
     let instructions = format!("{instructions}\n用户明确要求有依据的结构化发现时，使用 hub_finish 的 findings 交付独立结论与本轮 quoteCatalog 引用；不强制固定条数。普通问答仍可直接输出自然正文，findings 为空。用户补充与资料引文分开说明，不能把用户自述写成原文引句。发现需要共同背景时在正文说明，便于用户保存时核对依赖；网页、图像、统计或未核验背景不冒充普通笔记证据。");
-    let mut tool_specs = tools(context.skills.as_ref())?;
+    let instructions = if discovery {
+        format!("{DISCOVERY_GUIDE}\n用 hub_search 搜索、hub_read 读原文；按需查阅已启用的技能。用 hub_finish 交付 findings 或说明本次没有发现，每个引文只填当前 quoteCatalog 中支持它的 quoteId。用 hub_toolSchema 读取完整交付格式。")
+    } else {
+        instructions
+    };
+    let mut tool_specs = if discovery {
+        discovery_tools()?
+    } else {
+        tools(context.skills.as_ref())?
+    };
     if options.external_mcp {
         tool_specs
             .as_array_mut()
@@ -367,6 +424,12 @@ pub(super) fn investigate(
         &receipts,
         &tool_specs,
     )?;
+    if discovery {
+        // The function definitions already describe the complete discovery surface.
+        let fields = material.as_object_mut().unwrap();
+        fields.remove("hubCapabilities");
+        fields.remove("capabilities");
+    }
     material["webSearch"] = json!({"mode":web_search,"scope":"public web only; queries leave this device","evidence":"provider web output is not a Hub full-text snapshot; webSources contain public HTTPS url and title only","snapshot":"For saved original-text evidence use the existing user-visible public URL import, then read its authorized snapshot. Do not silently expand source grants."});
     material["originalImages"] = image_metadata.clone();
     let mut guidance = guidance::GuidanceRef::new(&material["knowledgeRules"]);
@@ -486,6 +549,7 @@ pub(super) fn investigate(
         if kind=="poll" {
             let (updated, additions)=store::followups::admit(root,&runtime_work,run)?;
             if updated.revision!=runtime_work.revision {
+                if discovery {return Err("调查进行中收到了新的资料，请按新的范围重新开始调查".into());}
                 context.reader=updated.grant.reader(root)?.controlled(control.clone());
                 if let Some(skills)=&mut context.skills {skills.update_read_scope(updated.grant.scope()?)?;}
                 runtime_catalog=context.reader.catalog()?;
@@ -992,7 +1056,7 @@ pub(super) fn investigate(
             &operation.record_agent_completion(&measured),
         )?;
     }
-    if accepted.is_none() && provider_completed {
+    if accepted.is_none() && provider_completed && !discovery {
         if let Some(report) = direct_answer.prepare_cited(
             structured_tools,
             finish_attempts,

@@ -17,12 +17,13 @@ import {findingCommand,previousFindings,QuestionCitations,InsightQuestionCompose
 export type {InsightQuestionIntent} from "./InsightQuestionComposer";
 import {InsightInlineHistory} from "./InsightInlineHistory";
 import {InsightHistoryLookup} from "./InsightHistoryLookup";
+import {InsightSearchScopePicker,readInsightSelection,selectedSearchScope,type InsightSearchScope} from "./InsightSearchScope";
 import {insightSourceChanged} from "./InsightTypes";
 import "./InsightDiscovery.css";
 
 const call=<T,>(args:Record<string,unknown>)=>invoke<T>("agent_investigation",{args});
 const LAST="hub.insights.discovery.last.v1",PENDING="hub.insights.discovery.prepare.v1";
-type Discovery={workId:string;workRevision:number;config:{question:string;targetInsightId?:string;targetRevision?:number;previousText:string};sources:{title:string;path:string;locator:unknown;version:unknown}[];results:InsightCandidates|null};
+type Discovery={workId:string;workRevision:number;config:{question:string;targetInsightId?:string;targetRevision?:number;previousText:string;searchScope?:InsightSearchScope};sources:{title:string;path:string;locator:unknown;version:unknown}[];results:InsightCandidates|null};
 type Status={work:{id:string;revision:number;state:string;report?:{summary:string;prose?:{markdown:string}}|null};runActive?:boolean;run?:{error?:string}|null;lifecycle?:Lifecycle;assistantOptions?:{model?:{provider?:string}};modelSelection?:{provider?:string}};
 export async function startDiscoveryRun(id:string,status:Status){
  if(!status.lifecycle||!canRunMode(status.lifecycle,"quick"))throw Error("当前分析不能开始，请查看原分析的额度或待处理结果");
@@ -38,6 +39,11 @@ export function InsightDiscovery({data,target,intent,onOpenWork,onView,onShowFol
  const [id,setId]=useState(target?.workId??(intent?"":userProfileStorage.getItem(LAST)??""));
  const [question,setQuestion]=useState(intent?.question??(target?"这些新记录是否影响原判断？请说明应该维持还是调整，以及依据。":""));
  const [materials,setMaterials]=useState<AgentMaterial[]>(intent?.materials??[]),[bundle,setBundle]=useState<Discovery|null>(null),[status,setStatus]=useState<Status|null>(null);
+ const [selection,setSelection]=useState(readInsightSelection);
+ const [loadedScope,setLoadedScope]=useState<{workId:string;scope?:InsightSearchScope}>();
+ const activeSearch=id
+  ? (bundle?.workId===id ? bundle.config.searchScope : loadedScope?.workId===id ? loadedScope.scope : undefined)
+  : selectedSearchScope(selection);
  const draftListener=useRef(onDraftChange);draftListener.current=onDraftChange;
  useEffect(()=>{draftListener.current?.({question,materials});},[question,materials]);
  const [selecting,setSelecting]=useState(false),[notice,setNotice]=useState(""),[choice,setChoice]=useState<{command:FindingCommand;delivery:string}|null>(null);
@@ -50,7 +56,7 @@ export function InsightDiscovery({data,target,intent,onOpenWork,onView,onShowFol
  const restoreQuestion=useRef(!target&&!intent);
  const currentTarget=useRef(targetItem);currentTarget.current=targetItem;
  const openSource=useRef({source,previewing});openSource.current={source,previewing};
- const scope=useRef<string[]>([]),readingLibrary=useRef<string|undefined>(undefined);scope.current=[...materials.map(m=>m.locator.libraryId),...inherited.map(s=>(s.locator as {libraryId?:string})?.libraryId)].filter((id):id is string=>typeof id==="string");
+ const scope=useRef<string[]>([]),readingLibrary=useRef<string|undefined>(undefined);scope.current=[...(activeSearch?.libraryIds??[]),...materials.map(m=>m.locator.libraryId),...inherited.map(s=>(s.locator as {libraryId?:string})?.libraryId)].filter((id):id is string=>typeof id==="string");
  const scopeWork=useRef(""),scopeEpoch=useRef(0);
  currentId.current=id;
  useEffect(()=>{try{pending.current=JSON.parse(userProfileStorage.getItem(PENDING)||"null");setPendingPreparation(!!pending.current);}catch{}},[]);
@@ -61,13 +67,13 @@ export function InsightDiscovery({data,target,intent,onOpenWork,onView,onShowFol
    const targetId=currentTarget.current?.id??next.config.targetInsightId;
    const restored=targetId?await call<Insight>({action:"insightDetail",insightId:targetId}):null;
    if(!alive.current||currentId.current!==workId||ticket!==request.current)return;
-   scopeWork.current=workId;setBundle(targetId&&next.config.targetInsightId!==targetId?null:next);setStatus(work);if(restored)setTargetItem(restored);setInherited(next.sources.map(s=>({title:s.title,locator:s.locator,sourcePath:s.path})));if(restoreQuestion.current){setQuestion(next.config.question);restoreQuestion.current=false;}setError("");
+   scopeWork.current=workId;setLoadedScope({workId,scope:next.config.searchScope});setBundle(targetId&&next.config.targetInsightId!==targetId?null:next);setStatus(work);if(restored)setTargetItem(restored);setInherited(next.sources.map(s=>({title:s.title,locator:s.locator,sourcePath:s.path})));if(restoreQuestion.current){setQuestion(next.config.question);restoreQuestion.current=false;}setError("");
   }catch(e){if(alive.current&&ticket===request.current){scopeWork.current="";setBundle(null);setSource(null);setStatus(null);setInherited([]);setError(String(e));}}
  }
  useEffect(()=>{
   alive.current=true;let disposed=false;const stops:(()=>void)[]=[];
   if(id){
-   if(target){const epoch=scopeEpoch.current;void Promise.all([call<Status>({action:"status",id}),call<{sources:typeof inherited}>({action:"insightAnalysisScope",id})]).then(([v,s])=>{if(!disposed&&epoch===scopeEpoch.current&&currentId.current===id){scopeWork.current=id;setStatus(v);setInherited(s.sources);}},e=>{if(!disposed&&epoch===scopeEpoch.current){setError(String(e));setTargetItem(old=>old?{...old,snapshot:undefined}:old);}});}
+   if(target){const epoch=scopeEpoch.current;void Promise.all([call<Status>({action:"status",id}),call<{sources:typeof inherited;searchScope?:InsightSearchScope}>({action:"insightAnalysisScope",id})]).then(([v,s])=>{if(!disposed&&epoch===scopeEpoch.current&&currentId.current===id){scopeWork.current=id;setLoadedScope({workId:id,scope:s.searchScope});setStatus(v);setInherited(s.sources);}},e=>{if(!disposed&&epoch===scopeEpoch.current){setError(String(e));setTargetItem(old=>old?{...old,snapshot:undefined}:old);}});}
    else void refresh(id);
   }
   for(const event of ["library-registry-updated","library-runtime-updated","data-portability-updated"]){void listen(event,e=>{if(disposed||!insightSourceChanged(event,e?.payload,currentId.current&&scopeWork.current!==currentId.current?undefined:[...scope.current,...(readingLibrary.current?[readingLibrary.current]:[])]))return;++request.current;++scopeEpoch.current;scopeWork.current="";readingLibrary.current=undefined;setBundle(null);setSource(null);setStatus(null);setInherited([]);setTargetItem(old=>old?{...old,snapshot:undefined}:old);setChecked({});if(currentId.current)void refresh(currentId.current);}).then(stop=>disposed?stop():stops.push(stop));}
@@ -83,7 +89,10 @@ export function InsightDiscovery({data,target,intent,onOpenWork,onView,onShowFol
    const q=question.trim()||"从这些资料中找出当前可用的旧经验、值得注意的联系或变化，说明条件与未知。";
    const workId=nextTarget?.workId??id;
    const current=workId?await call<Status>({action:"status",id:workId}):null;
-   const args={action:"insightDiscoveryPrepare",id:workId,expectedRevision:current?.work.revision,question:q,notes:materials.map(m=>m.locator),...(nextTarget?{targetInsightId:nextTarget.id,targetRevision:nextTarget.rowRevision}:{})};
+   const searchScope=workId?undefined:selectedSearchScope(readInsightSelection());
+   if(!workId&&JSON.stringify(searchScope)!==JSON.stringify(activeSearch)){setSelection(readInsightSelection());throw Error("资料范围已更新，请核对后再开始。");}
+   if(!workId&&materials.length+(searchScope?.readingItemKeys?.length??0)>32)throw Error("单独选择的笔记和阅读条目合计最多 32 份。");
+   const args={action:"insightDiscoveryPrepare",id:workId,expectedRevision:current?.work.revision,question:q,notes:materials.map(m=>m.locator),...(searchScope?{searchScope}:{}),...(nextTarget?{targetInsightId:nextTarget.id,targetRevision:nextTarget.rowRevision}:{})};
    const old=pending.current;const {operationId:_,expectedRevision:__,...oldRequest}=old??{};const {expectedRevision:___,...identity}=args;
    if(old&&JSON.stringify(oldRequest)!==JSON.stringify(identity))throw Error("请先核对上次准备的结果，再开始不同的分析");
    if(!old)pending.current={...args,operationId:crypto.randomUUID()};
@@ -92,14 +101,38 @@ export function InsightDiscovery({data,target,intent,onOpenWork,onView,onShowFol
    setPendingPreparation(true);await completePreparation();
   }catch(e){if(alive.current)setError(String(e));}finally{locked.current=false;if(alive.current)setBusy(false);}
  }
+ function releasePreparation(operationId:unknown){
+  if(pending.current?.operationId!==operationId)return;
+  const stored=JSON.parse(userProfileStorage.getItem(PENDING)||"null");
+  if(stored?.operationId===operationId)userProfileStorage.removeItem(PENDING);
+  pending.current=null;setPendingPreparation(false);
+ }
  async function completePreparation(){
-  if(!pending.current)return;
-  const prepared=await call<Discovery>(pending.current);
+  const request=pending.current;
+  if(!request)return;
+  let prepared:Discovery|{prepareState:"superseded"|"committedUnavailable";workId:string}|{prepareState:"conflict"};
+  try{prepared=await call<typeof prepared>(request);}
+  catch(error){
+   if(!alive.current)return;
+   const message=error instanceof Error?error.message:String(error);
+   const rejected="INSIGHT_PREPARE_REJECTED: ";
+   if(!message.startsWith(rejected))throw error;
+   releasePreparation(request.operationId);
+   throw Error(message.slice(rejected.length));
+  }
   if(!alive.current)return;
+  if("prepareState" in prepared){
+   releasePreparation(request.operationId);
+   if(prepared.prepareState==="conflict")throw Error("上次请求与当前草稿不一致，请重新开始。");
+   fresh();currentId.current=prepared.workId;setId(prepared.workId);userProfileStorage.setItem(LAST,prepared.workId);
+   if(prepared.prepareState==="committedUnavailable")throw Error("这次调查的资料权限已改变，请按当前范围开始新的调查。");
+   await refresh(prepared.workId);
+   return;
+  }
   ++scopeEpoch.current;scopeWork.current="";currentId.current=prepared.workId;setId(prepared.workId);setBundle(prepared);setMaterials([]);setSaved({});
   setInherited(prepared.sources.map(s=>({title:s.title,locator:s.locator,sourcePath:s.path})));
   if(intent){setQuestion("");setSelecting(false);setNotice("");setChoice(null);setChoosePrior(false);}
-  userProfileStorage.setItem(LAST,prepared.workId);userProfileStorage.removeItem(PENDING);pending.current=null;setPendingPreparation(false);
+  userProfileStorage.setItem(LAST,prepared.workId);releasePreparation(request.operationId);
   if(!prepared.results)await run(prepared.workId);else await refresh(prepared.workId);
  }
  async function run(workId:string){
@@ -166,7 +199,7 @@ export function InsightDiscovery({data,target,intent,onOpenWork,onView,onShowFol
    if(eligible.length>1){setChoice({command,delivery:results!.origin.deliveryRecordId});setNotice("本次有多条发现，请选择要处理的一条。");return;}
    chooseCommand(command,eligible[0]);return;
   }
-  if(!materials.length&&!inherited.length){setSelecting(true);setNotice("请选择本次要分析的资料，再发送这个问题。");return;}
+  if(!materials.length&&!inherited.length&&!activeSearch&&!targetItem){setSelecting(true);setNotice("请选择本次要分析的资料，或在「洞察可以查哪里」中选库。");return;}
   if(!id&&!targetItem&&/(?:上次|之前|以往|原来|已有|过去).{0,5}(?:判断|结论|发现)|(?:原|旧)判断/.test(question)){
    if(priorOptions.length===1&&!data.more){void start(priorOptions[0]);return;}
    if(priorOptions.length){setChoosePrior(true);setNotice("这份资料关联已有判断，请选择要接续的一条。");return;}
@@ -191,13 +224,15 @@ export function InsightDiscovery({data,target,intent,onOpenWork,onView,onShowFol
      onChoose={candidate=>{if(choice)chooseCommand(choice.command,candidate);}}/>:
     <label className="idd-question">{targetItem?"这次要核对什么":"当前关心什么"}<textarea aria-label="发现问题" rows={2} maxLength={1200} disabled={busy||running} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="例如：这些旧经验能怎样帮助目前的工作？也可以留空，开放探索。"/></label>}
    {intent&&choosePrior&&<div className="insight-question-options">{priorOptions.map(item=><button type="button" key={item.id} disabled={busy||running||!!data.unresolved} onClick={()=>{setChoosePrior(false);void start(item);}}>{item.snapshot?.text.slice(0,90)} · v{item.headRevision}</button>)}<button type="button" disabled={busy||running||!!data.unresolved} onClick={()=>{setChoosePrior(false);void start();}}>仅分析本次资料</button></div>}
+   {!id&&<InsightSearchScopePicker value={selection} onChange={setSelection} disabled={busy||running||pendingPreparation||!!data.unresolved}/>}
+   {id&&activeSearch&&<p className="insights-muted">本次可查 {activeSearch.libraryIds.length} 个资料库和 {activeSearch.readingItemKeys?.length??0} 条阅读。</p>}
    {intent&&scopeNote&&<p className="insights-muted">{scopeNote}</p>}
    {(!intent||selecting)&&<div>
    {!!inherited.length&&<details className="idd-scope"><summary>继续使用的 {inherited.length} 份资料</summary>{inherited.map((s,i)=><p key={i}>{s.title}<small> · {s.sourcePath}</small></p>)}</details>}
    <details className="idd-materials" open={!!intent||(!bundle&&!targetItem)}><summary>{id?"加入后续本地记录":"这次允许使用哪些本地资料"}{materials.length?` · 已选 ${materials.length} 份`:""}</summary><AgentMaterials onPreview={note=>void readSource({locator:note.locator},0,true)} description="选中的笔记只用于这次发现，不授权整个资料库。" embedded hideFooter selected={materials} retained={inherited.map(s=>s.locator) as AgentMaterial["locator"][]} disabled={busy||running} onChange={setMaterials}/></details>
    <InsightHistoryLookup notes={[...inherited.map(s=>s.locator),...materials.map(s=>s.locator)] as AgentMaterial["locator"][]} disabled={busy||running} onPreview={note=>void readSource(note,0,true)} onAdd={note=>setMaterials(old=>old.some(s=>JSON.stringify(s.locator)===JSON.stringify(note.locator))?old:[...old,note])}/>
    </div>}
-   {!intent&&<div className="idd-start"><p className="insights-muted">每轮只读明确选中的1–32份资料。保存、查看和展开原文不启动模型；本次不启用持续观察。</p><button type="button" className="insights-primary" disabled={busy||running||(!materials.length&&!inherited.length)||!!data.unresolved} onClick={()=>void start()}>{busy||running?"正在核对…":targetItem?"核对这次变化":id?"结合新记录再发现":"开始发现"}<ArrowRight size={15}/></button></div>}
+   {!intent&&<div className="idd-start"><p className="insights-muted">给一个问题或选一条线索，洞察会在允许的范围里核对原文。</p><button type="button" className="insights-primary" disabled={busy||running||(!materials.length&&!inherited.length&&!(activeSearch&&question.trim()))||!!data.unresolved} onClick={()=>void start()}>{busy||running?"正在核对…":targetItem?"核对这次变化":id?"结合新记录再发现":"开始发现"}<ArrowRight size={15}/></button></div>}
    {(busy||running)&&<div className="idd-progress" role="status"><RefreshCw size={15}/>正在读取资料和分析，结果会直接显示在这里。<button type="button" disabled={!status?.lifecycle||!running} onClick={()=>{if(status?.lifecycle)void call({action:"cancel",id,...lifecycleRequest(status.lifecycle,crypto.randomUUID())}).then(()=>refresh(id)).catch(e=>setError(String(e)));}}>停止本轮</button></div>}
    {id&&!running&&!busy&&!results&&bundle&&<div className="idd-progress"><p>尚未得到可读取的本轮成果。可以查看实际状态，或明确开始下一轮。</p><button type="button" onClick={()=>void refresh(id)}>核对运行状态</button><button type="button" onClick={()=>{setBusy(true);void run(id).catch(e=>setError(String(e))).finally(()=>setBusy(false));}}>继续本次分析</button></div>}
    {results&&<section aria-label="本次发现" className="idd-results"><p className="idd-kicker">本次结果 · {bundle?.sources.length} 份明确资料</p>{!results.candidates.some(c=>c.eligibility==="verifiedSources")&&<p>{results.reason??"这次没有可保留的有依据发现；这不代表其他资料中没有联系。"}</p>}{(showAll?results.candidates:results.candidates.slice(0,3)).map(candidate=><article className="idd-finding" key={candidate.findingPointer}>{candidate.eligibility!=="verifiedSources"?<p className="insights-muted">{candidate.reason??"此条依据当前不可采用"}</p>:<>

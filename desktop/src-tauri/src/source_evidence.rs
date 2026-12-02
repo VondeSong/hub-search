@@ -15,7 +15,7 @@ mod task_hints;
 #[cfg(test)]
 pub(crate) mod tests;
 
-const MAX_RESULTS: usize = 50;
+pub(crate) const MAX_RESULTS: usize = 50;
 const MAX_READ_CHARS: usize = 20_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -52,6 +52,29 @@ pub(crate) enum EvidenceKind {
     Note,
     Task,
     Reading,
+}
+
+/// Both the Work runner and external MCP accept the same source identities.
+pub(crate) fn identity_schemas() -> (Value, Value) {
+    fn object(properties: Value) -> Value {
+        let required: Vec<_> = properties.as_object().unwrap().keys().collect();
+        json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
+    }
+    let string = json!({"type":"string"});
+    let note = object(
+        json!({"kind":{"type":"string","enum":["note"]},"libraryId":string,"documentId":string,"pageId":{"type":["string","null"]}}),
+    );
+    let task = object(
+        json!({"kind":{"type":"string","enum":["task"]},"libraryId":string,"sourceId":string}),
+    );
+    let reading = object(json!({"kind":{"type":"string","enum":["reading"]},"itemKey":string}));
+    let attachment = object(
+        json!({"kind":{"type":"string","enum":["attachment"]},"libraryId":string,"documentId":string,"sourceItemId":string,"chunkId":string,"pageNumber":{"type":["integer","null"]}}),
+    );
+    let version = object(
+        json!({"kind":{"type":"string","enum":["document","taskFacts","readingState","attachmentInput"]},"fingerprint":string}),
+    );
+    (json!({"anyOf":[note,task,reading,attachment]}), version)
 }
 
 /// Deliberately not Deserialize: a later Agent dispatcher must retain this
@@ -446,6 +469,17 @@ pub(crate) fn search_note_hits(
     query: &str,
     limit: usize,
 ) -> Result<Vec<search_index::SearchHit>, String> {
+    note_hits(root, c, libraries, query, limit, true)
+}
+
+fn note_hits(
+    root: &Path,
+    c: &Connection,
+    libraries: &[String],
+    query: &str,
+    limit: usize,
+    attachments: bool,
+) -> Result<Vec<search_index::SearchHit>, String> {
     if libraries.is_empty() {
         return Ok(Vec::new());
     }
@@ -456,10 +490,10 @@ pub(crate) fn search_note_hits(
         None,
         None,
         true,
-        true,
-        true,
-        true,
-        true,
+        attachments,
+        attachments,
+        attachments,
+        attachments,
         "all",
     )
 }
@@ -573,20 +607,24 @@ impl EvidenceReader {
                 EvidenceKind::Note => {
                     retrieval = "tantivy_lexical";
                     let whole: Vec<_> = libraries.iter().filter(|l| self.scope.library_ids.contains(l)).cloned().collect();
-                    let hits = search_note_hits(&self.root,c,&whole,query,limit)?;
-                    reached = hits.len()==limit;
+                    let attachments = !self.scope.attachment_library_ids.is_empty() || self.scope.sources.iter().any(|source| matches!(source,EvidenceLocator::Attachment{..}));
+                    let hits = note_hits(&self.root,c,&whole,query,limit,attachments)?;
+                    let mut eligible = 0;
                     for hit in hits {
                         let locator = if !hit.source_item_id.is_empty() {
-                            EvidenceLocator::Attachment { library_id:hit.space_id,document_id:hit.document_id,
-                                source_item_id:hit.source_item_id,chunk_id:hit.item_id,page_number:hit.page_number }
+                            let locator = EvidenceLocator::Attachment { library_id:hit.space_id,document_id:hit.document_id,
+                                source_item_id:hit.source_item_id,chunk_id:hit.item_id,page_number:hit.page_number };
+                            if !self.scope.permits_source(&locator) { continue; }
+                            locator
                         } else {
                             let page_id = if hit.provider==PROVIDER_CRAFT {
                                 c.query_row("SELECT COALESCE(NULLIF(page_id,''),document_id) FROM content_items WHERE id=?1 AND space_id=?2 AND document_id=?3",
                                     params![hit.item_id,hit.space_id,hit.document_id],|r| r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?
                             } else { None };
-                            if hit.provider==PROVIDER_CRAFT && page_id.is_none() { unavailable+=1; continue; }
+                            if hit.provider==PROVIDER_CRAFT && page_id.is_none() { eligible+=1; unavailable+=1; continue; }
                             EvidenceLocator::Note { library_id:hit.space_id,document_id:hit.document_id,page_id }
                         };
+                        eligible+=1;
                         match self.snapshot(c,libraries,&locator) {
                             Ok(value) => snapshots.push(value),
                             Err(_) => unavailable += 1,
@@ -599,6 +637,7 @@ impl EvidenceReader {
                             _ => (),
                         }
                     }
+                    reached = eligible >= limit || snapshots.len() > limit;
                     snapshots.truncate(limit);
                 }
                 EvidenceKind::Task => {

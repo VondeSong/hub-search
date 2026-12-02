@@ -63,6 +63,60 @@ it("does not resume unrelated work or run a model to list changes",async()=>{
  expect(host.textContent).toContain("请选择本次要分析的资料");
  expect(invoke.mock.calls.map(([,v])=>v.args.action)).not.toContain("respond");
 });
+it("starts from a question in the remembered scope and keeps that Work's grant for follow-ups",async()=>{
+ localStorage.setItem("hub.insights.search-scope.v1",JSON.stringify({libraries:[{id:"notes",name:"笔记"}],readings:[{id:"reading-1",name:"预约公告"}]}));
+ await mount({question:"下周末的预约有变化吗？"});
+ expect(invoke).not.toHaveBeenCalled();
+ await click("提问");
+ expect(workConfig).toMatchObject({notes:[],searchScope:{libraryIds:["notes"],readingItemKeys:["reading-1"]}});
+ localStorage.setItem("hub.insights.search-scope.v1",JSON.stringify({libraries:[{id:"other",name:"其他库"}],readings:[]}));
+ await type("再看看周六的安排");await click("发送");
+ expect(workConfig.id).toBe("work");expect(workConfig.searchScope).toBeUndefined();
+});
+it("ignores an unreadable scope preference",async()=>{
+ localStorage.setItem("hub.insights.search-scope.v1",'{"libraries":"all","readings":[]}');
+ await mount({question:"这周有什么变化？"});await click("提问");
+ expect(host.textContent).toContain("请选择本次要分析的资料");
+ expect(invoke.mock.calls.some(([,v])=>v?.args?.action==="insightDiscoveryPrepare")).toBe(false);
+});
+it("lets the user correct a rejected scope but preserves an unanswered request for an exact retry",async()=>{
+ await mount({question:"周末在哪里见？",materials:[material]});
+ invoke.mockRejectedValueOnce("INSIGHT_PREPARE_REJECTED: 所选资料已停用");
+ await click("提问");
+ const key="hub.insights.discovery.prepare.v1";
+ expect(localStorage.getItem(key)).toBeNull();
+ expect(host.textContent).toContain("所选资料已停用");
+ invoke.mockRejectedValueOnce("连接中断");
+ await click("提问");
+ const pending=JSON.parse(localStorage.getItem(key)!);
+ expect(pending.question).toBe("周末在哪里见？");
+ await click("核对上次准备并继续");
+ const attempts=invoke.mock.calls.map(([,v])=>v.args).filter(a=>a.action==="insightDiscoveryPrepare");
+ expect(attempts[1]).toEqual(attempts[2]);
+ expect(localStorage.getItem(key)).toBeNull();
+});
+it("opens a newer investigation without starting another run or erasing another window's pending request",async()=>{
+ const key="hub.insights.discovery.prepare.v1";
+ localStorage.setItem(key,JSON.stringify({operationId:"older",action:"insightDiscoveryPrepare"}));
+ await mount();
+ localStorage.setItem(key,JSON.stringify({operationId:"other-window"}));
+ invoke.mockResolvedValueOnce({prepareState:"superseded",workId:"work"});
+ await click("核对上次准备并继续");
+ expect(JSON.parse(localStorage.getItem(key)!)).toEqual({operationId:"other-window"});
+ expect(invoke.mock.calls.some(([,v])=>v.args.action==="insightDiscoveryRead"&&v.args.id==="work")).toBe(true);
+ expect(invoke.mock.calls.some(([,v])=>v.args.action==="respond")).toBe(false);
+});
+it("hides a committed preparation when its source grant has changed",async()=>{
+ const key="hub.insights.discovery.prepare.v1";
+ localStorage.setItem(key,JSON.stringify({operationId:"reopened",action:"insightDiscoveryPrepare"}));
+ await mount();
+ invoke.mockResolvedValueOnce({prepareState:"committedUnavailable",workId:"work"});
+ await click("核对上次准备并继续");
+ expect(localStorage.getItem(key)).toBeNull();
+ expect(localStorage.getItem("hub.insights.discovery.last.v1")).toBe("work");
+ expect(host.textContent).toContain("资料权限已改变");
+ expect(invoke.mock.calls.some(([,v])=>v.args.action==="respond")).toBe(false);
+});
 it("compares a matched real locator in the original Work, exposes quotes, and updates once",async()=>{
  const oldText="## 发现\n原计划在公园野餐。\n## 适用条件\n天气晴朗时适用。";
  items=[{...saved,snapshot:{...saved.snapshot!,text:oldText}}];

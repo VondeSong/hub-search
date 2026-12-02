@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 
 mod analysis;
 mod discovery;
+pub(super) use discovery::is_scoped_discovery_turn;
 mod history;
 #[cfg(all(test, windows))]
 mod live;
