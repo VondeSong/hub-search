@@ -18,9 +18,13 @@ pub(crate) fn list_flashcard_deck_folders(
 }
 
 #[tauri::command]
-pub(crate) fn create_flashcard_deck(app: AppHandle, name: String) -> Result<String, String> {
+pub(crate) fn create_flashcard_deck(
+    app: AppHandle,
+    name: String,
+    folder_id: Option<String>,
+) -> Result<String, String> {
     let (mut connection, _writer) = open_write_database(&database_path(&app)?)?;
-    flashcard_decks::create_flashcard_deck(&mut connection, name)
+    flashcard_decks::create_flashcard_deck(&mut connection, &name, folder_id.as_deref())
 }
 
 #[tauri::command]

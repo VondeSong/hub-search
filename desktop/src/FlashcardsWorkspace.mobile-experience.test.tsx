@@ -75,6 +75,172 @@ it("does not misreport a committed grant as a failed write when later statistics
   expect(notices).toHaveBeenCalledWith(expect.stringContaining("临时额度已保存，但复习或统计刷新失败"),"error",8000);
 });
 
+it.each(["cancel", "empty", "failed", "changed page", "back before popstate", "success"] as const)(
+  "preserves a paused round until the chosen deck is ready (%s)", async outcome => {
+    const nextCard = {...card, id:"second-card", deckId:"second-deck", question:"Second question", repetitions:1};
+    available = [{...card, repetitions:1}, nextCard];
+    const original = invokeMock.getMockImplementation()!;
+    let release: (() => void) | undefined;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "list_flashcard_decks") return [
+        ...(await original(command, args)),
+        {id:"second-deck", name:"Second deck", cardCount:1, dueCount:1, newCount:0, updatedAt:1},
+      ];
+      if (command === "get_flashcards_by_ids" && args?.cardIds?.includes("second-card")) {
+        if (outcome === "empty") return [{...nextCard, status:"suspended"}];
+        if (outcome === "failed") throw new Error("card read failed");
+        if (outcome === "changed page" || outcome === "back before popstate") await new Promise<void>(resolve => { release = resolve; });
+      }
+      return original(command, args);
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(outcome !== "cancel");
+    try {
+      await render();
+      await act(async () => find("牌库").click());
+      await act(async () => find("开始复习 Mobile deck").click());
+      await act(async () => host.querySelector<HTMLElement>("#android-study article")!.click());
+      await act(async () => find("退出复习").click());
+      await vi.waitFor(() => expect(find("继续复习")).toBeDefined());
+      await act(async () => find("牌库").click());
+      if (outcome === "back before popstate") {
+        await act(async () => host.querySelector<HTMLButtonElement>('[data-deck-drop-before="second-deck"]')!.click());
+        await act(async () => find("开始复习 1 张").click());
+      } else await act(async () => find("开始复习 Second deck").click());
+      expect(confirm).toHaveBeenCalledTimes(1);
+      if (outcome === "changed page") {
+        await act(async () => find("今日").click());
+        await act(async () => release!());
+      }
+      if (outcome === "back before popstate") {
+        const goBack = vi.spyOn(history, "back").mockImplementation(() => {});
+        try {
+          await act(async () => find("返回牌库").click());
+          expect(goBack).toHaveBeenCalledOnce();
+          await act(async () => release!());
+          expect(host.querySelector("#android-study")).toBeNull();
+          await act(async () => { window.dispatchEvent(new PopStateEvent("popstate", {state:{hubFlashcards:true}})); });
+        } finally { goBack.mockRestore(); }
+      }
+      if (outcome === "success") {
+        expect(host.querySelector("#android-study article")?.textContent).toContain(nextCard.question);
+        expect(host.querySelector(".flashcards-answer")).toBeNull();
+      } else {
+        if (outcome !== "changed page") await act(async () => find("今日").click());
+        await act(async () => find("继续复习").click());
+        expect(host.querySelector("#android-study article")?.textContent).toContain(card.question);
+        expect(host.querySelector("#android-study .flashcards-answer")).toBeTruthy();
+      }
+      expect(invokeMock.mock.calls.some(([op]) => op === "review_flashcard")).toBe(false);
+    } finally { confirm.mockRestore(); }
+  }
+);
+
+it("browses folder and subdeck rows, exposes their menus and restores expansion after a search", async () => {
+  const original = invokeMock.getMockImplementation()!;
+  const deck = {cardCount:1, dueCount:0, newCount:0, updatedAt:1};
+  invokeMock.mockImplementation((command, args) => {
+    if (command === "list_flashcard_deck_folders") return [{id:"folder", name:"课程", sortOrder:0, updatedAt:1}];
+    if (command === "list_flashcard_decks") return [
+      {...deck, id:"parent", folderId:"folder", name:"物理"},
+      {...deck, id:"child", parentDeckId:"parent", name:"力学"},
+      {...deck, id:"loose", folderId:"missing", name:"散卡"},
+    ];
+    return original(command, args);
+  });
+  await render();
+  await act(async () => find("牌库").click());
+  const tree = host.querySelector<HTMLElement>('[aria-label="牌组与文件夹"]')!;
+  const row = (id:string) => tree.querySelector<HTMLButtonElement>(`[data-deck-drop-before="${id}"]`);
+  const search = host.querySelector<HTMLInputElement>('[aria-label="搜索牌组名称"]')!;
+  const filter = async (value:string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, value);
+    search.dispatchEvent(new Event("input", {bubbles:true}));
+  });
+  expect(row("loose")).toBeTruthy();
+  const folder = find("课程");
+  if (folder.getAttribute("aria-expanded") === "false") await act(async () => folder.click());
+  await act(async () => find("展开 物理的子牌组").click());
+  expect(row("child")).toBeTruthy();
+  await act(async () => find("力学的更多操作").click());
+  expect(host.querySelector('[role="menu"]')?.textContent).toContain("新建子牌组");
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape"})); });
+  await act(async () => find("课程的更多操作").click());
+  expect(host.querySelector('[role="menu"]')?.textContent).toContain("新建牌组到此文件夹");
+  const back = vi.spyOn(history, "back");
+  try {
+    await act(async () => { window.dispatchEvent(new Event("hub:native-back", {cancelable:true})); });
+    expect(host.querySelector('[role="menu"]')).toBeNull();
+    expect(back).not.toHaveBeenCalled();
+  } finally { back.mockRestore(); }
+  await act(async () => folder.click());
+  for (const query of ["课程", "物理", "力学"]) {
+    await filter(query);
+    expect(row("parent")).toBeTruthy(); expect(row("child")).toBeTruthy(); expect(row("loose")).toBeNull();
+  }
+  await filter("");
+  expect(row("parent")).toBeNull();
+  await act(async () => folder.click());
+  await act(async () => row("child")!.click());
+  expect(host.querySelector(".flashcards-mobile-topbar")?.textContent).toContain("力学");
+});
+
+it("returns from detail review to the same deck, then to the library on native back", async () => {
+  available = [{...card, repetitions:1}];
+  await render();
+  await act(async () => find("牌库").click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-deck-drop-before="mobile-deck"]')!.click());
+  await act(async () => find("开始复习 1 张").click());
+  expect(host.querySelector("#android-study article")?.textContent).toContain(card.question);
+  await act(async () => find("退出复习").click());
+  await vi.waitFor(() => expect(host.querySelector(".flashcards-mobile-topbar")?.textContent).toContain("Mobile deck"));
+  expect(history.state.hubFlashcardsSub).toBe("deck");
+  await act(async () => { window.dispatchEvent(new Event("hub:native-back", {cancelable:true})); });
+  await vi.waitFor(() => expect(host.querySelector('[aria-label="牌组与文件夹"]')).toBeTruthy());
+  expect(history.state.hubFlashcardsSub).toBeUndefined();
+});
+
+it("protects the stored round during recovery and can retry a failed read", async () => {
+  available = [{...card, repetitions:1}];
+  const key = "hub.flashcards.review-session.v1";
+  const stored = JSON.stringify({version:1, savedAt:1, total:1, label:"Paused", deckId:card.deckId,
+    queue:available, response:{answerVisible:true, selectedChoice:null, typedResponse:"", orderingResponse:[]}});
+  localStorage.setItem(key, stored);
+  let fail!: (reason: Error) => void;
+  const original = invokeMock.getMockImplementation()!;
+  invokeMock.mockImplementation((command, args) => command === "get_flashcards_by_ids"
+    ? new Promise((_, reject) => { fail = reject; }) : original(command, args));
+  await render();
+  expect(find("开始复习 Mobile deck").disabled).toBe(true);
+  expect(localStorage.getItem(key)).toBe(stored);
+  await act(async () => fail(new Error("read failed")));
+  expect(find("开始复习 Mobile deck").disabled).toBe(true);
+  invokeMock.mockImplementation(original);
+  await act(async () => find("重新读取上次复习进度").click());
+  await act(async () => find("继续复习").click());
+  expect(host.querySelector("#android-study .flashcards-answer")).toBeTruthy();
+});
+
+it("creates a deck in the selected folder in one native operation", async () => {
+  const original = invokeMock.getMockImplementation()!;
+  invokeMock.mockImplementation((command, args) => {
+    if (command === "list_flashcard_deck_folders") return [{id:"folder", name:"课程", sortOrder:0, updatedAt:1}];
+    if (command === "create_flashcard_deck") return Promise.resolve("created");
+    return original(command, args);
+  });
+  await render();
+  await act(async () => find("牌库").click());
+  await act(async () => find("课程的更多操作").click());
+  await act(async () => find("新建牌组到此文件夹").click());
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="牌组名称"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "第一课");
+    input.dispatchEvent(new Event("input", {bubbles:true}));
+  });
+  await act(async () => find("创建牌组").click());
+  expect(invokeMock).toHaveBeenCalledWith("create_flashcard_deck", {name:"第一课", folderId:"folder"});
+  expect(invokeMock.mock.calls.some(([op]) => op === "move_flashcard_deck")).toBe(false);
+});
+
 it("does not offer another deck's waiting new cards when the selected deck is empty",async()=>{
   available=[];stats.newDueCards=8;
   await render();await act(async()=>find("牌库").click());await settle();

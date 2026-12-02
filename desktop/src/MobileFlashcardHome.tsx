@@ -17,8 +17,8 @@ export function MobileFlashcardIntro({ active, inboxCount, dueCount, deckCount, 
   </header>;
 }
 
-export function MobileFlashcardDecks({ title, decks, onOpen, onStart, today = false, continuing = false, currentDeckId }: {
-  title: string; decks: FlashcardDeckSummary[]; today?: boolean; continuing?: boolean;
+export function MobileFlashcardDecks({ title, decks, onOpen, onStart, today = false, startDisabled = false, continuing = false, currentDeckId }: {
+  title: string; decks: FlashcardDeckSummary[]; today?: boolean; startDisabled?: boolean; continuing?: boolean;
   onOpen: (deck: FlashcardDeckSummary) => void; onStart?: (deck: FlashcardDeckSummary) => void; currentDeckId?: string | null;
 }) {
   return <section className="mobile-flashcard-section">
@@ -28,7 +28,7 @@ export function MobileFlashcardDecks({ title, decks, onOpen, onStart, today = fa
         <span className="mobile-flashcard-tile"><Layers3 size={18} aria-hidden="true" /></span>
         <span><strong>{deck.name}</strong><small>{!today && `${deck.cardCount} 张 · `}{deck.dueCount} 张待复习{today && continuing ? " · 继续当前一轮" : ""}</small></span>
         <ChevronRight size={17} aria-hidden="true" />
-      </button>{onStart && (today || deck.dueCount > 0) && <button className="study-deck-start" aria-label={`开始复习 ${deck.name}`} onClick={() => onStart(deck)}>{currentDeckId === deck.id ? "继续" : "开始"}</button>}</div>)}
+      </button>{onStart && (today || deck.dueCount > 0) && <button className="study-deck-start" disabled={startDisabled} aria-label={`${currentDeckId === deck.id ? "继续" : "开始"}复习 ${deck.name}`} onClick={() => onStart(deck)}>{currentDeckId === deck.id ? "继续" : "开始"}</button>}</div>)}
       {!decks.length && <p className="mobile-flashcard-empty">{today ? "暂无到期牌组，可以到牌库浏览。" : "暂无牌组。"}</p>}
     </div>{today && <p className="mobile-flashcard-inbox-note">牌组数量包含等待安排的新卡，今日计划另受每日新卡额度限制。</p>}
   </section>;

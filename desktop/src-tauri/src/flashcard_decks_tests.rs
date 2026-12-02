@@ -20,6 +20,16 @@ fn page(c: &Connection, q: &Query) -> Value {
 }
 
 #[test]
+fn creating_in_a_folder_is_atomic_and_allows_retry_after_a_missing_destination() {
+    let mut c = database();
+    assert!(create_flashcard_deck(&mut c, "Lesson", Some("missing")).is_err());
+    let folder = create_flashcard_deck_folder(&c, "Course".into()).unwrap();
+    let id = create_flashcard_deck(&mut c, "Lesson", Some(&folder.id)).unwrap();
+    assert_eq!(placement(&c, &id).unwrap(), (String::new(), folder.id));
+    assert!(create_flashcard_deck(&mut c, "Lesson", None).is_err());
+}
+
+#[test]
 fn legacy_schema_upgrade_is_transactional_repeatable_and_preserves_every_root() {
     let c = Connection::open_in_memory().unwrap();
     c.execute_batch("CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL); INSERT INTO metadata VALUES('schema_version','68');

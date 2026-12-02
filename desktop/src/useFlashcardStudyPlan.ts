@@ -6,6 +6,8 @@ const empty=():FlashcardReviewPlan=>({sessionIds:[],sessionCount:0,eligibleCount
 type Options={
   deckId:string|null;scopeName:string;includeSubdecks:boolean;sessionLimit:number;enabled:boolean;
   quota:number;refreshToken:unknown;decksToken:unknown;
+  mobilePage?:string;
+  onEmpty?:()=>void;
   onStart:(cards:Flashcard[],scopeName:string)=>void;
   onStartWithScope?:(cards:Flashcard[],scopeName:string,scope:{deckId:string|null;includeSubdecks:boolean})=>void;
   onError:(message:string)=>void;
@@ -14,7 +16,7 @@ type Options={
 /** Owns plan metadata and admission of a review round. Full IDs/bodies are
  * requested only after Start; stale scope replies cannot start another scope. */
 export function useFlashcardStudyPlan(options:Options){
-  const scopeKey=JSON.stringify([options.deckId,options.scopeName,options.includeSubdecks,options.sessionLimit,options.enabled,options.quota]);
+  const scopeKey=JSON.stringify([options.deckId,options.scopeName,options.includeSubdecks,options.sessionLimit,options.enabled,options.quota,options.mobilePage]);
   const latest=useRef(options);latest.current=options;
   const owner=useRef({key:scopeKey,generation:0,planGeneration:0,mounted:true,starting:false});
   if(owner.current.key!==scopeKey){owner.current.key=scopeKey;owner.current.generation++;owner.current.planGeneration++;}
@@ -42,12 +44,17 @@ export function useFlashcardStudyPlan(options:Options){
       const cards=await loadFlashcardsByIds(planned.sessionIds);
       if(!current())return false;
       const activeCards=cards.filter(card=>card.status!=="suspended");
+      if (!activeCards.length && config.onEmpty) {
+        config.onEmpty();
+        return false;
+      }
       if(config.onStartWithScope) config.onStartWithScope(activeCards,config.scopeName,{deckId:config.deckId,includeSubdecks:config.includeSubdecks});
       else config.onStart(activeCards,config.scopeName);
       return true;
     }catch(reason){if(current())latest.current.onError(String(reason));return false;}
     finally{owner.current.starting=false;if(owner.current.mounted)setStarting(false);}
   },[]);
+  const cancelStart = useCallback(() => { owner.current.generation++; }, []);
   const ready=loadedPlan?.scopeKey===scopeKey;
-  return {plan:ready?loadedPlan.plan:empty(),ready,starting,start};
+  return {plan:ready?loadedPlan.plan:empty(),ready,starting,start,cancelStart};
 }

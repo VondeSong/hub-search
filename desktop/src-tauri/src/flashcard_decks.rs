@@ -312,14 +312,8 @@ pub(crate) fn list_flashcard_deck_folders(
 
 pub(crate) fn create_flashcard_deck(
     connection: &mut Connection,
-    name: String,
-) -> Result<String, String> {
-    create_flashcard_deck_in_connection(connection, &name)
-}
-
-pub(crate) fn create_flashcard_deck_in_connection(
-    connection: &mut Connection,
     name: &str,
+    folder_id: Option<&str>,
 ) -> Result<String, String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 80 {
@@ -339,11 +333,33 @@ pub(crate) fn create_flashcard_deck_in_connection(
         return Err("已存在同名牌组".to_string());
     }
     let id = ensure_flashcard_deck(&transaction, name)?;
+    if let Some(folder) = folder_id.filter(|id| !id.is_empty()) {
+        let placed = transaction
+            .execute(
+                "UPDATE flashcard_decks SET folder_id=?1, sort_order=(
+                    SELECT COALESCE(MAX(sort_order),-1)+1 FROM flashcard_decks
+                    WHERE folder_id=?1 AND parent_deck_id=''
+                 ) WHERE id=?2 AND EXISTS(SELECT 1 FROM flashcard_deck_folders WHERE id=?1)",
+                params![folder, id],
+            )
+            .map_err(|error| format!("无法将新牌组保存到文件夹：{error}"))?;
+        if placed == 0 {
+            return Err("目标文件夹不存在".into());
+        }
+    }
     mark_flashcard_sync_dirty(&transaction)?;
     transaction
         .commit()
         .map_err(|error| format!("无法保存新牌组：{error}"))?;
     Ok(id)
+}
+
+#[cfg(test)]
+pub(crate) fn create_flashcard_deck_in_connection(
+    connection: &mut Connection,
+    name: &str,
+) -> Result<String, String> {
+    create_flashcard_deck(connection, name, None)
 }
 
 pub(crate) fn create_flashcard_deck_folder(
