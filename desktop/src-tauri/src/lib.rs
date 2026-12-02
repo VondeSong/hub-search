@@ -18066,8 +18066,11 @@ async fn local_search(
             libraries:selected_space_ids.into_iter().filter(|id|!hidden.contains(id)).collect(),global:global_modules,
             folders:folder_ids.or_else(||folder_id.filter(|id|!id.is_empty()).map(|id|vec![id])),documents:document_ids,pages:page_ids,updated_after,
         };
-        if include_reading.unwrap_or(false)||include_flashcards.unwrap_or(false){
-            results.extend(module_search::search(&connection,&query,limit,&scope,include_reading.unwrap_or(false),include_flashcards.unwrap_or(false),field_scope)?);
+        if include_reading.unwrap_or(false) || include_flashcards.unwrap_or(false) {
+            let cutoff = results.get(limit - 1).and_then(|hit| hit.score);
+            if let Some(scope_field) = module_search::competitive_scope(field_scope, cutoff) {
+                results.extend(module_search::search(&connection,&query,limit,&scope,include_reading.unwrap_or(false),include_flashcards.unwrap_or(false),scope_field)?);
+            }
         }
         Ok(module_search::finish(results,limit))
     })

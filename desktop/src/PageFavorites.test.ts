@@ -21,7 +21,10 @@ describe("page favorites", () => {
     const restored=normalizePageFavorites(JSON.parse(JSON.stringify(saved)));
     expect(restored).toEqual(saved);
     expect(togglePageFavorite(restored,child)).toHaveLength(1);
-    expect(pageFavoriteKey({...child,favoriteKind:undefined})).toBe(pageFavoriteKey(hit));
+    const searchHit = {...child, favoriteKind: undefined, blockId: "matched-paragraph"};
+    expect(pageFavoriteKey(searchHit)).toBe(pageFavoriteKey(child));
+    expect(asPageFavorite(searchHit)).toMatchObject({pageId: "child", blockId: "child"});
+    expect(pageFavoriteKey(searchHit)).not.toBe(pageFavoriteKey(hit));
   });
   it("keeps page and snippet favorites independent through save, reload and removal", () => {
     const page = togglePageFavorite([], hit);

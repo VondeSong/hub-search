@@ -1,5 +1,6 @@
 //! Live projections keep module edits, sync receipts and deletion in the same database snapshot.
 use crate::*;
+mod candidates;
 
 pub(super) struct Scope {
     pub libraries: Vec<String>,
@@ -19,6 +20,32 @@ fn exists(c: &Connection, table: &str) -> Result<bool, String> {
     .map_err(|e| e.to_string())
 }
 
+const BODY_SCORE: u32 = 4;
+const EXACT_TITLE_SCORE: u32 = 32;
+
+// Lexical results already fill the page. Keep ties for the shared date/id sort.
+pub(super) fn competitive_scope(field: &str, cutoff: Option<f32>) -> Option<&str> {
+    match cutoff {
+        Some(score) if score > EXACT_TITLE_SCORE as f32 => None,
+        Some(score) if score > BODY_SCORE as f32 && field == "all" => Some("title"),
+        _ => Some(field),
+    }
+}
+
+fn title_score(title: &str, query_lower: &str) -> u32 {
+    if query_lower.is_empty() {
+        return BODY_SCORE;
+    }
+    let title_lower = title.to_lowercase();
+    if title_lower == query_lower {
+        EXACT_TITLE_SCORE
+    } else if title_lower.contains(query_lower) {
+        16
+    } else {
+        BODY_SCORE
+    }
+}
+
 fn result(
     kind: &str,
     id: String,
@@ -28,14 +55,8 @@ fn result(
     updated: i64,
     query: &str,
 ) -> IndexedSearchResult {
-    let title_match = !query.is_empty() && title.to_lowercase().contains(&query.to_lowercase());
-    let score = if title.to_lowercase() == query.to_lowercase() && !query.is_empty() {
-        32.0
-    } else if title_match {
-        16.0
-    } else {
-        4.0
-    };
+    let score = title_score(&title, &query.to_lowercase());
+    let title_match = score >= 16;
     let name = if kind == "reading" {
         "阅读"
     } else {
@@ -66,7 +87,7 @@ fn result(
         source_type: kind.into(),
         source_title: Some(name.into()),
         page_number: None,
-        score: Some(score),
+        score: Some(score as f32),
         provider: "hub".into(),
         library_id: format!("@hub:{kind}"),
         library_name: name.into(),
@@ -188,6 +209,7 @@ pub(super) fn search(
     }
     if reading && exists(c, "collection_x_items")? {
         let copies = crate::x_bookmarks::search_saved_copies(c)?;
+        let candidate = candidates::reading_predicate(c, &query_lower)?;
         // Ideographs cannot change under lowercase; avoid a Rust callback/allocation per JSON atom.
         let contains = if query_lower
             .chars()
@@ -209,7 +231,7 @@ pub(super) fn search(
             AND (?5 IS NULL OR n.id IN (SELECT value FROM json_each(?5)))
             AND (?6 IS NULL OR r.object_id IN (SELECT value FROM json_each(?6)) OR n.id IN (SELECT value FROM json_each(?6)))))
           AND (?7 IS NULL OR t.collected_at/1000>=?7)
-          AND (?1='' OR EXISTS(SELECT 1 FROM json_tree(t.post_json) atom WHERE atom.type='text' AND {contains}))
+          AND (?1='' OR {candidate}EXISTS(SELECT 1 FROM json_tree(t.post_json) atom WHERE atom.type='text' AND {contains}))
           ORDER BY t.collected_at DESC,t.item_key");
         let mut s = c.prepare(&sql).map_err(|e| e.to_string())?;
         // Filter exact rendered fields before the result limit, so metadata-only matches never hide a later hit.
@@ -405,6 +427,16 @@ mod tests {
                 .len(),
             1
         );
+    }
+    #[test]
+    fn module_cutoff_keeps_ties_and_preserves_the_requested_scope() {
+        assert_eq!(competitive_scope("all", None), Some("all"));
+        assert_eq!(competitive_scope("all", Some(4.0)), Some("all"));
+        assert_eq!(competitive_scope("all", Some(4.01)), Some("title"));
+        assert_eq!(competitive_scope("all", Some(32.0)), Some("title"));
+        assert_eq!(competitive_scope("all", Some(32.01)), None);
+        assert_eq!(competitive_scope("tag", Some(12.0)), Some("tag"));
+        assert_eq!(competitive_scope("title_heading", Some(12.0)), Some("title_heading"));
     }
     #[test]
     fn body_versions_invalidate_previews_without_changing_entity_identity() {

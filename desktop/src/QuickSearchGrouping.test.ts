@@ -1,6 +1,23 @@
 import { expect, it } from "vitest";
 import { normalizeQuickSearchResults } from "./SearchResultTestData";
+import { normalizeResults } from "./SearchResultNormalization";
 import { groupQuickSearchResults, prepareQuickSearchResults, resultPassage, searchResultSummary } from "./QuickSearchGrouping";
+
+it("keeps a title-only Craft subpage ahead of passages from sibling pages under the same document", () => {
+  const query = "充电与电能转换单元";
+  const common = { provider: "craft", spaceId: "space", documentId: "parent", contentType: "craft_subpage", matchTerms: [query] };
+  const raw = normalizeResults([
+    { ...common, id: "exact", entityKey: "page:space:parent:child", blockId: "child", title: query, documentTitle: query, matchField: "title,heading" },
+    { ...common, id: "passage", entityKey: "page:space:parent:sibling", blockId: "p1", title: "相关资料", documentTitle: "相关资料", snippet: query + "的接线图", matchField: "body",
+      subMatches: [{ id: "other", blockId: "p2", contentType: "craft_subpage", snippet: query + "的参考链接", matchField: "body" }] },
+    { ...common, id: "same-name", entityKey: "page:space:parent:third", blockId: "third", title: query, documentTitle: query, matchField: "title" },
+  ]);
+  const results = prepareQuickSearchResults(raw, query);
+  expect(results.map(hit => hit.id)).toEqual(["exact", "same-name", "passage", "other"]);
+  expect(groupQuickSearchResults(results).map(group => group.entries.map(({ result }) => result.blockId)))
+    .toEqual([["child"], ["third"], ["p1", "p2"]]);
+  expect(searchResultSummary(results, query)).toBe("3 项内容 · 2 段正文匹配");
+});
 
 it("collects interleaved and nested matches without losing block targets or combining libraries", () => {
   const raw = normalizeQuickSearchResults([
@@ -16,6 +33,19 @@ it("collects interleaved and nested matches without losing block targets or comb
   expect(results[1].blockId).toBe("block-a2");
   expect(groupQuickSearchResults(results)).toHaveLength(3);
   expect(searchResultSummary(results, "match")).toBe("3 项内容 · 4 段正文匹配");
+});
+
+it("ranks literal displayed titles ahead of partial titles while preserving ties and keyboard order", () => {
+  const common = { provider: "dida365", spaceId: "tasks", title: "正文标题", matchField: "title", contentType: "dida_task" };
+  const raw = normalizeResults([
+    { ...common, id: "partial", documentTitle: "dsds" },
+    { ...common, id: "first-exact", documentTitle: "DSDSD" },
+    { ...common, id: "second-exact", documentTitle: "dsdsd" },
+    { ...common, id: "last", documentTitle: "dsd" },
+  ]);
+  const prepared = prepareQuickSearchResults(raw, "  dsdsd ");
+  expect(prepared.map(result => result.id)).toEqual(["first-exact", "second-exact", "partial", "last"]);
+  expect(groupQuickSearchResults(prepared)[0].entries[0].index).toBe(0);
 });
 
 it("removes inherited page metadata from body results but retains the page evidence", () => {

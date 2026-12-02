@@ -3,6 +3,7 @@ import { act, StrictMode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useSearchResultData } from "./useSearchResultData";
+import { normalizeResults } from "./SearchResultNormalization";
 import type { SearchResult } from "./SearchTypes";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
@@ -72,6 +73,34 @@ function deferredRead() {
   const promise = new Promise<SearchResult[]>((ok, fail) => { resolve = ok; reject = fail; });
   return { promise, resolve, reject };
 }
+
+it.each([true, false])("shows early library hits and preserves an explicit choice on completion (%s)", async chose => {
+  const full = deferredRead(), early = deferredRead();
+  const rows = normalizeResults(["a", "b", "c"].map(id => ({
+    id, spaceId: "library", documentId: id, title: id, snippet: "hit", matchField: "body", matchTerms: ["hit"],
+  })));
+  invoke.mockReturnValueOnce(full.promise).mockReturnValueOnce(early.promise);
+  await render({ query: "hit" }, 280);
+  await advance(180);
+  expect(invoke.mock.calls[1][1]).toMatchObject({query:"hit",includeReading:false,includeFlashcards:false});
+  await act(async () => early.resolve([rows[0], rows[1]]));
+  expect(current.selected?.id).toBe("a");
+  if (chose) await act(async () => current.choose(1));
+  await act(async () => full.resolve([rows[2], rows[0], rows[1]]));
+  expect(current.selected?.id).toBe(chose ? "b" : "c");
+});
+
+it("drops late previews after completion and after changing the query", async () => {
+  const full = deferredRead(), early = deferredRead();
+  invoke.mockReturnValueOnce(full.promise).mockReturnValueOnce(early.promise).mockResolvedValueOnce([result("latest")]);
+  await render({query:"earlier"},280);
+  await advance(180);
+  await act(async () => full.resolve([result("complete")]));
+  expect(current.selected?.id).toBe("complete");
+  await render({query:"later"},280);
+  await act(async () => early.resolve([result("obsolete")]));
+  expect(current.selected?.id).toBe("latest");
+});
 
 async function compose(previous: string, next: string, elapsed: number) {
   await render({ query: previous, isComposing: true }, 20);

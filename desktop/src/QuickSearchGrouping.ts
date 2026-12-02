@@ -1,7 +1,8 @@
 import type { SearchResult } from "./SearchTypes";
-import { queryTerms } from "./SearchResultPresentation";
+import { queryTerms, resultDisplayTitle } from "./SearchResultPresentation";
 import { cleanSearchSnippet } from "./ResultExcerpt";
 import { containsSearchTerm } from "./SearchMatch";
+import { pageFavoriteKey } from "./PageFavorites";
 
 export const DEFAULT_VISIBLE_PASSAGES = 2;
 
@@ -48,7 +49,7 @@ export function searchResultSummary(results: SearchResult[], query: string): str
 export function groupQuickSearchResults(results: SearchResult[]) {
   const groups = new Map<string, { key: string; entries: { result: SearchResult; index: number }[] }>();
   results.forEach((result, index) => {
-    const key = JSON.stringify([result.provider, result.libraryId, result.spaceId, result.documentId || result.id]);
+    const key = pageFavoriteKey(result);
     let group = groups.get(key);
     if (!group) {
       group = { key, entries: [] };
@@ -59,10 +60,13 @@ export function groupQuickSearchResults(results: SearchResult[]) {
   return [...groups.values()];
 }
 
-// Rank pages by their first hit; retain hit order within each page. Navigation
-// consumes this same flattened order so Enter opens the visually selected hit.
+// Visible exact titles lead. Keep native rank within each tier, and share
+// the flattened order with keyboard navigation.
 export function prepareQuickSearchResults(results: SearchResult[], query = ""): SearchResult[] {
-  return groupQuickSearchResults(results).flatMap(({ entries }) => {
+  const exactTitle = query.trim().toLowerCase();
+  const exact: SearchResult[] = [];
+  const other: SearchResult[] = [];
+  for (const { entries } of groupQuickSearchResults(results)) {
     const seen = new Set<string>();
     const matches: SearchResult[] = [];
     for (const { result } of entries) {
@@ -110,7 +114,8 @@ export function prepareQuickSearchResults(results: SearchResult[], query = ""): 
       if (!merged) passages.push(hit);
     }
     const chosen = passages.length ? passages : matches.slice(0, 1);
-    return chosen.map((hit, index) => index === 0 ? { ...hit, pageMatchFields, pageMatchTerms } : hit);
-
-  });
+    const page = exactTitle && resultDisplayTitle(chosen[0]).trim().toLowerCase() === exactTitle ? exact : other;
+    page.push({ ...chosen[0], pageMatchFields, pageMatchTerms }, ...chosen.slice(1));
+  }
+  return exact.concat(other);
 }

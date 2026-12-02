@@ -60,7 +60,7 @@ type UseLocalSearchOptions = SearchRequestOptions & {
   syncing: boolean;
   isComposing: boolean;
   normalizeResults: (value: unknown) => SearchResult[];
-  publishResults: (next: SearchResult[], keepSelection: boolean) => void;
+  publishResults: (next: SearchResult[], keepSelection: boolean, visibleQuery?: string) => void;
   setError: Dispatch<SetStateAction<string>>;
 };
 
@@ -74,6 +74,7 @@ export function useLocalSearch(options: UseLocalSearchOptions) {
   const completedGeneration = useRef<string | null>(null);
   const queryBeforeComposition = useRef<string | null>(null);
   const reads = useRef<{ active: number; queued: (() => void) | null }>({ active: 0, queued: null });
+  const libraryPreviewPending = useRef(false);
   const {
     ready, hasSpaces, syncing, isComposing, normalizeResults,
     publishResults, setError,
@@ -88,14 +89,40 @@ export function useLocalSearch(options: UseLocalSearchOptions) {
     pending.active++;
     setSearching(true);
     setError("");
+    let finished = false;
+    let showedPreview = false;
+    // A slow mixed-source request can show library hits while reading/flashcards
+    // are still being searched. A fast or already displayed query needs no extra read.
+    const mayPreview = command === "local_search" && hasSpaces && typeof args.query === "string" && args.query.length >= 2
+      && (args.includeCraftPages || args.includeDidaTasks) && (args.includeReading || args.includeFlashcards)
+      && publishedKey.current !== requestKey;
+    const previewTimer = mayPreview ? window.setTimeout(async () => {
+      if (!requestGate.current.isCurrent(sequence) || pending.active !== 1 || libraryPreviewPending.current) return;
+      libraryPreviewPending.current = true;
+      try {
+        const value = await invoke<unknown>("local_search", { ...args, includeReading: false, includeFlashcards: false });
+        if (finished || !requestGate.current.isCurrent(sequence)) return;
+        const preview = normalizeResults(value);
+        if (preview.length) {
+          showedPreview = true;
+          publishedKey.current = null;
+          setSettledKey("");
+          publishResults(preview, false);
+        }
+      } catch {
+        // The complete request below owns the final result and error state.
+      } finally {
+        libraryPreviewPending.current = false;
+      }
+    }, 180) : undefined;
     try {
       const result = await invoke<unknown>(command, args);
       if (!requestGate.current.isCurrent(sequence)) return;
       const next = normalizeResults(result);
-      const keepSelection = publishedKey.current === requestKey;
+      const keepSelection = publishedKey.current === requestKey || showedPreview;
       publishedKey.current = requestKey;
       completedGeneration.current = generation;
-      publishResults(next, keepSelection);
+      publishResults(next, keepSelection, showedPreview ? query : undefined);
       setSettledKey(requestKey);
     } catch (reason) {
       if (requestGate.current.isCurrent(sequence)) {
@@ -103,6 +130,8 @@ export function useLocalSearch(options: UseLocalSearchOptions) {
         setError(String(reason));
       }
     } finally {
+      finished = true;
+      window.clearTimeout(previewTimer);
       if (requestGate.current.isCurrent(sequence)) setSearching(false);
       pending.active--;
       if (pending.queued && pending.active < 2) {
@@ -111,7 +140,7 @@ export function useLocalSearch(options: UseLocalSearchOptions) {
         next();
       }
     }
-  }, [generation, normalizeResults, publishResults, requestKey, setError]);
+  }, [generation, hasSpaces, normalizeResults, publishResults, query, requestKey, setError]);
 
   const loadRecent = useCallback(async () => {
     if (!ready || !canSearch) return;

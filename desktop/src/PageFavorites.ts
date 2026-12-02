@@ -28,7 +28,7 @@ export function favoriteDate(timestamp?: number): string {
 // Use the same document boundary as search's page groups. Hit/block IDs must
 // never affect whether the containing page is already saved.
 export function pageFavoriteKey(result: SearchResult): string {
-  if (result.favoriteKind === "page" && result.provider === "craft" && result.pageId && result.pageId !== result.documentId) {
+  if (result.provider === "craft" && result.pageId && result.pageId !== result.documentId) {
     return JSON.stringify([result.provider, result.libraryId, result.spaceId, result.documentId, result.pageId]);
   }
   return JSON.stringify([result.provider, result.libraryId, result.spaceId, result.documentId || result.id]);
@@ -37,7 +37,7 @@ export function pageFavoriteKey(result: SearchResult): string {
 export function asPageFavorite(result: SearchResult): SearchResult {
   if(result.provider==="hub")return result;
   const key = pageFavoriteKey(result);
-  const subpage = result.favoriteKind === "page" && result.provider === "craft" && result.pageId && result.pageId !== result.documentId;
+  const subpage = result.provider === "craft" && result.pageId && result.pageId !== result.documentId;
   return {
     ...result,
     favoriteKind: "page",
