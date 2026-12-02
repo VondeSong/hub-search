@@ -21,6 +21,7 @@ export type DraftTurn = {
   skill?: CloudSkillPayload;
   material?: MaterialSnapshot;
   sourceMaterials?: MaterialSnapshot[];
+  recall?: { count: number; elapsedMs: number };
   selection?: import("./CloudAgentPreferences").ModelSelection;
   contextMode?: AgentContextMode;
   delivery?: OutboxDelivery;

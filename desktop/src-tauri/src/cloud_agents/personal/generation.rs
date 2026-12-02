@@ -1,10 +1,7 @@
 use super::{http_error, Profile, ReplySpeed, Result};
 use reqwest::{Client, Response};
 use serde_json::{json, Value};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::{collections::BTreeMap, time::Duration};
 use tokio::time::Instant;
 
 const MAX_JSON: usize = 8 * 1024 * 1024;
@@ -83,11 +80,21 @@ impl Api {
     }
 }
 
+#[derive(Clone, Copy)]
+enum MessagePhase {
+    Commentary,
+    Final,
+}
+
 #[derive(Default)]
 pub(super) struct Output {
     summary: BTreeMap<(u64, u64), String>,
+    updates: BTreeMap<(u64, u64), String>,
     answer: BTreeMap<(u64, u64), String>,
-    commentary: BTreeSet<u64>,
+    unclassified: BTreeMap<(u64, u64), String>,
+    phases: BTreeMap<u64, MessagePhase>,
+    item_indices: BTreeMap<String, u64>,
+    requests: Vec<Value>,
     stopped: bool,
     complete: bool,
 }
@@ -104,20 +111,22 @@ impl Output {
             .iter()
             .map(|(key, text)| (key, (kind, text)))
             .chain(
-                self.answer
+                self.updates
                     .iter()
-                    .filter(|((i, _), _)| self.commentary.contains(i))
                     .map(|(key, text)| (key, ("update", text))),
             )
             .filter(|(_, (_, text))| !text.trim().is_empty())
             .collect();
-        json!({"entries":entries.values().map(|(kind,text)|json!({"kind":kind,"text":text})).collect::<Vec<_>>()})
+        let mut progress = json!({"entries":entries.values().map(|(kind,text)|json!({"kind":kind,"text":text})).collect::<Vec<_>>()});
+        if !self.requests.is_empty() {
+            progress["requests"] = json!(self.requests);
+        }
+        progress
     }
     pub(super) fn answer(&self) -> String {
         self.answer
-            .iter()
-            .filter(|((i, _), _)| !self.commentary.contains(i))
-            .map(|(_, s)| s.as_str())
+            .values()
+            .map(String::as_str)
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -145,9 +154,44 @@ impl Output {
         Ok(reasoning.is_some() || content.is_some())
     }
 
-    fn response_item(&mut self, index: u64, item: &Value) {
-        if item["type"] == "message" && item["phase"] == "commentary" {
-            self.commentary.insert(index);
+    fn message_parts(&mut self, index: u64) -> &mut BTreeMap<(u64, u64), String> {
+        match self.phases.get(&index) {
+            Some(MessagePhase::Commentary) => &mut self.updates,
+            Some(MessagePhase::Final) => &mut self.answer,
+            None => &mut self.unclassified,
+        }
+    }
+
+    fn response_item(&mut self, index: u64, item: &Value, done: bool) {
+        let index = if let Some(id) = item["id"].as_str() {
+            *self.item_indices.entry(id.to_owned()).or_insert(index)
+        } else {
+            index
+        };
+        if item["type"] == "message" {
+            let phase = match item["phase"].as_str() {
+                Some("commentary") => Some(MessagePhase::Commentary),
+                Some("final_answer") => Some(MessagePhase::Final),
+                _ => self
+                    .phases
+                    .get(&index)
+                    .copied()
+                    .or(done.then_some(MessagePhase::Final)),
+            };
+            if let Some(phase) = phase {
+                self.phases.insert(index, phase);
+                let parts = match phase {
+                    MessagePhase::Commentary => &mut self.updates,
+                    MessagePhase::Final => &mut self.answer,
+                };
+                self.unclassified.retain(|key, text| {
+                    if key.0 != index {
+                        return true;
+                    }
+                    parts.insert(*key, std::mem::take(text));
+                    false
+                });
+            }
         }
         let parts = match item["type"].as_str() {
             Some("reasoning") => item["summary"].as_array(),
@@ -158,13 +202,17 @@ impl Output {
             let key = (index, part_index as u64);
             match (item["type"].as_str(), part["type"].as_str()) {
                 (Some("reasoning"), Some("summary_text")) => {
-                    if let Some(text) = part["text"].as_str() {
+                    if let Some(text) = part["text"].as_str().filter(|s| !s.is_empty()) {
                         self.summary.insert(key, text.into());
                     }
                 }
                 (Some("message"), Some("output_text" | "refusal")) => {
                     if let Some(text) = part["text"].as_str().or_else(|| part["refusal"].as_str()) {
-                        self.answer.insert(key, text.into());
+                        if !text.is_empty()
+                            || matches!(self.phases.get(&index), Some(MessagePhase::Final))
+                        {
+                            self.message_parts(index).insert(key, text.into());
+                        }
                     }
                 }
                 _ => {}
@@ -177,10 +225,25 @@ impl Output {
         if response["status"] == "completed" {
             // Only the provider's terminal assistant messages are eligible for history.
             self.answer.clear();
-            self.commentary.clear();
+            self.unclassified.clear();
         }
         for (i, item) in items.iter().enumerate() {
-            self.response_item(i as u64, item);
+            let mut index = i as u64;
+            if item["id"]
+                .as_str()
+                .is_some_and(|id| !self.item_indices.contains_key(id))
+                && self.item_indices.values().any(|seen| *seen == index)
+            {
+                // A sparse terminal snapshot can introduce a new item in a streamed item's slot.
+                index = self
+                    .item_indices
+                    .values()
+                    .max()
+                    .copied()
+                    .unwrap_or(index)
+                    .saturating_add(1);
+            }
+            self.response_item(index, item, true);
         }
         if response["status"] != "completed" {
             return Err(INCOMPLETE.into());
@@ -212,30 +275,40 @@ impl Output {
             return self.chat_choice(api, choice, &choice["delta"]);
         }
         let kind = e["type"].as_str().ok_or(FORMAT)?;
+        if let (Some(id), Some(index)) = (e["item_id"].as_str(), e["output_index"].as_u64()) {
+            self.item_indices.entry(id.to_owned()).or_insert(index);
+        }
         match kind {
             "response.completed" | "response.incomplete" | "response.failed" => {
                 self.response(&e["response"])?
             }
             "error" => return Err("模型服务中断了本轮回复。".into()),
-            "response.output_item.added" | "response.output_item.done" => {
-                self.response_item(e["output_index"].as_u64().ok_or(FORMAT)?, &e["item"])
-            }
-            "response.reasoning_summary_part.done" if e["part"]["type"] == "summary_text" => {
-                self.summary.insert(
-                    (
-                        e["output_index"].as_u64().ok_or(FORMAT)?,
-                        e["summary_index"].as_u64().ok_or(FORMAT)?,
-                    ),
-                    e["part"]["text"].as_str().ok_or(FORMAT)?.to_owned(),
-                );
-            }
-            "response.reasoning_summary_text.delta"
+            "response.output_item.added" | "response.output_item.done" => self.response_item(
+                e["output_index"].as_u64().ok_or(FORMAT)?,
+                &e["item"],
+                kind.ends_with(".done"),
+            ),
+            "response.content_part.added"
+            | "response.content_part.done"
+            | "response.reasoning_summary_part.added"
+            | "response.reasoning_summary_part.done"
+            | "response.reasoning_summary_text.delta"
             | "response.reasoning_summary_text.done"
             | "response.output_text.delta"
             | "response.output_text.done"
             | "response.refusal.delta"
             | "response.refusal.done" => {
-                let summary = kind.starts_with("response.reasoning_summary_text.");
+                let summary = kind.starts_with("response.reasoning_summary_");
+                let is_part = kind.contains("_part.");
+                let part = &e["part"];
+                if is_part
+                    && !matches!(
+                        (summary, part["type"].as_str()),
+                        (true, Some("summary_text")) | (false, Some("output_text" | "refusal"))
+                    )
+                {
+                    return Ok(false);
+                }
                 let key = (
                     e["output_index"].as_u64().ok_or(FORMAT)?,
                     e[if summary {
@@ -246,24 +319,28 @@ impl Output {
                     .as_u64()
                     .ok_or(FORMAT)?,
                 );
-                let text = if summary {
+                let commentary = matches!(self.phases.get(&key.0), Some(MessagePhase::Commentary));
+                let parts = if summary {
                     &mut self.summary
                 } else {
-                    &mut self.answer
-                }
-                .entry(key)
-                .or_default();
+                    self.message_parts(key.0)
+                };
                 if kind.ends_with(".delta") {
-                    text.push_str(e["delta"].as_str().ok_or(FORMAT)?);
+                    parts
+                        .entry(key)
+                        .or_default()
+                        .push_str(e["delta"].as_str().ok_or(FORMAT)?);
                 } else {
-                    *text = e[if kind == "response.refusal.done" {
-                        "refusal"
-                    } else {
-                        "text"
-                    }]
-                    .as_str()
-                    .ok_or(FORMAT)?
-                    .to_owned();
+                    let fields = if is_part { part } else { &e };
+                    let text = fields["text"]
+                        .as_str()
+                        .or_else(|| fields["refusal"].as_str())
+                        .ok_or(FORMAT)?;
+                    if kind.ends_with(".added") {
+                        parts.entry(key).or_insert_with(|| text.into());
+                    } else if !text.is_empty() || !summary && !commentary {
+                        parts.insert(key, text.into());
+                    }
                 }
             }
             _ => return Ok(false),
@@ -358,20 +435,33 @@ pub(super) async fn generate(
     messages: Vec<Value>,
     output: &mut Output,
     active: impl Fn() -> Result<bool> + Send,
-    publish: impl FnMut(&Output) -> Result<()> + Send,
+    mut publish: impl FnMut(&Output) -> Result<()> + Send,
 ) -> Result<()> {
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(240))
         .build()?;
-    let (api, response) = request(api, active, |api| {
-        client
-            .post(api.url())
-            .bearer_auth(&profile.key)
-            .json(&api.body(&profile, &messages))
-            .send()
-    })
+    let (api, response) = request(
+        api,
+        active,
+        |api| {
+            client
+                .post(api.url())
+                .bearer_auth(&profile.key)
+                .json(&api.body(&profile, &messages))
+                .send()
+        },
+        |outcome, elapsed| {
+            let mut record = match outcome {
+                Ok(status) => json!({"status":status}),
+                Err(failure) => json!({"failure":failure}),
+            };
+            record["elapsedMs"] = json!(elapsed.as_millis() as u64);
+            output.requests.push(record);
+            publish(output)
+        },
+    )
     .await?;
     read_response(response, api, output, publish).await
 }
@@ -380,6 +470,7 @@ async fn request<F>(
     mut api: Api,
     active: impl Fn() -> Result<bool>,
     mut send: impl FnMut(Api) -> F,
+    mut receipt: impl FnMut(std::result::Result<u16, &'static str>, Duration) -> Result<()>,
 ) -> Result<(Api, Response)>
 where
     F: std::future::Future<Output = reqwest::Result<Response>>,
@@ -388,10 +479,21 @@ where
         if !active()? {
             return Err("这次请求已结束。".into());
         }
-        let response = send(api)
-            .await
-            .map_err(|_| "模型 API 连接失败或超时，请检查网络。")?;
+        let started = Instant::now();
+        let response = match send(api).await {
+            Ok(response) => response,
+            Err(error) => {
+                let (kind, message) = if error.is_timeout() {
+                    ("timeout", "模型 API 连接超时，请检查网络。")
+                } else {
+                    ("connection", "无法连接模型 API，请检查网络。")
+                };
+                receipt(Err(kind), started.elapsed())?;
+                return Err(message.into());
+            }
+        };
         let status = response.status().as_u16();
+        receipt(Ok(status), started.elapsed())?;
         if response.status().is_success() {
             return Ok((api, response));
         }

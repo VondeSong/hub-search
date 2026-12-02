@@ -276,6 +276,13 @@ fn http_error(status: u16) -> String {
     };
     format!("模型 API 返回 HTTP {status}，{why}。")
 }
+fn initial_progress(started_at: i64, recall: &Value) -> Value {
+    let mut progress = json!({"startedAt":started_at});
+    if let (Some(count), Some(elapsed)) = (recall["count"].as_u64(), recall["elapsedMs"].as_u64()) {
+        progress["recall"] = json!({"count":count,"elapsedMs":elapsed});
+    }
+    progress
+}
 fn checkpoint(db: &Connection, turn: &str, attempt: &str, output: &Output, api: Api) -> Result<()> {
     let count = db.execute(
         "UPDATE turns SET progress=json_patch(progress,?3),answer=?4 WHERE id=?1 AND owner=?2 AND status='running'",
@@ -369,7 +376,9 @@ fn claim_retry(
     attempt: &str,
 ) -> Result<Option<(String, Option<ReplySpeed>, Vec<Value>)>> {
     let changed = db.execute(
-        "UPDATE turns SET owner=?4,status='running',error='',answer='',progress=json_object('startedAt',?5)
+        "UPDATE turns SET owner=?4,status='running',error='',answer='',
+         progress=json_patch(json_object('startedAt',?5),json_object('sourceRecallCount',
+             coalesce(json_extract(progress,'$.recall.count'),json_extract(progress,'$.sourceRecallCount'))))
          WHERE id=?2 AND thread=?1 AND owner=?3 AND status IN ('failed','stopped')
            AND NOT EXISTS(SELECT 1 FROM turns newer WHERE newer.thread=?1 AND newer.seq>turns.seq)
            AND EXISTS(SELECT 1 FROM threads WHERE id=?1 AND archived=0)",
@@ -580,7 +589,8 @@ fn dispatch(app: &AppHandle, a: Value) -> Result<Value> {
             let t = now();
             tx.execute("INSERT INTO threads(id,title,updated) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET updated=excluded.updated",params![thread,if title.is_empty(){"附件对话"}else{&title},t])?;
             let attempt = format!("{}:{:032x}", owner(), rand::random::<u128>());
-            tx.execute("INSERT INTO turns(id,thread,created,model,payload,status,owner,progress) VALUES(?1,?2,?3,?4,?5,'running',?6,json_object('startedAt',?3))",params![turn,thread,t,profile.model,raw,attempt])?;
+            let progress = initial_progress(t, &a["recall"]);
+            tx.execute("INSERT INTO turns(id,thread,created,model,payload,status,owner,progress) VALUES(?1,?2,?3,?4,?5,'running',?6,?7)",params![turn,thread,t,profile.model,raw,attempt,progress.to_string()])?;
             tx.commit()?;
             tauri::async_runtime::spawn(worker(
                 path,

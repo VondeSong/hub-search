@@ -1,6 +1,6 @@
 use super::super::{
-    checkpoint, claim_retry, finish_attempt, messages, open, owner, read, stop_attempt,
-    user_message,
+    checkpoint, claim_retry, finish_attempt, initial_progress, messages, open, owner, read,
+    stop_attempt, user_message,
 };
 use super::*;
 use std::path::Path;
@@ -82,6 +82,7 @@ async fn fallback_requires_an_explicit_summary_rejection_and_a_current_attempt()
         (503, false, 1),
     ] {
         let count = Cell::new(0);
+        let mut statuses = Vec::new();
         let result=request(Api::Responses, || Ok(!cancel || count.get()==0),|api|{
             count.set(count.get()+1);
             let response=if api==Api::Responses {
@@ -89,10 +90,47 @@ async fn fallback_requires_an_explicit_summary_rejection_and_a_current_attempt()
                     json!({"error":{"param":"reasoning.summary","code":"unsupported_parameter"}}).to_string())).unwrap().into()
             } else { response("application/json","{}") };
             ready(Ok(response))
-        }).await;
+        }, |status, _| { statuses.push(status); Ok(()) }).await;
         assert_eq!(count.get(), expected);
+        assert_eq!(
+            statuses,
+            if expected == 2 {
+                vec![Ok(code), Ok(200)]
+            } else {
+                vec![Ok(code)]
+            }
+        );
         assert_eq!(result.is_ok(), expected == 2);
     }
+}
+
+#[tokio::test]
+async fn transport_failure_after_summary_fallback_keeps_both_receipts() {
+    let mut outcomes = Vec::new();
+    let result = request(
+        Api::Responses,
+        || Ok(true),
+        |api| {
+            std::future::ready(if api == Api::Responses {
+                Ok(tauri::http::Response::builder()
+                    .status(400)
+                    .body(reqwest::Body::from(
+                        r#"{"error":{"param":"reasoning.summary","code":"unsupported_parameter"}}"#,
+                    ))
+                    .unwrap()
+                    .into())
+            } else {
+                Err(Client::new().get(":/").build().unwrap_err())
+            })
+        },
+        |outcome, _| {
+            outcomes.push(outcome);
+            Ok(())
+        },
+    )
+    .await;
+    assert_eq!(outcomes, vec![Ok(400), Err("connection")]);
+    assert!(result.err().unwrap().to_string().contains("无法连接"));
 }
 
 #[tokio::test]
@@ -239,6 +277,71 @@ async fn responses_merge_deltas_and_final_items_only_once_in_provider_order() {
     assert_eq!(incomplete.answer(), "");
 }
 
+#[test]
+fn terminal_answer_preserves_streamed_public_items_and_sparse_summary_parts() {
+    let mut out = Output::default();
+    let events = [
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"r1","summary":[]}}),
+        json!({"type":"response.reasoning_summary_part.added","output_index":0,"summary_index":0,"part":{"type":"summary_text","text":"第一段"}}),
+        json!({"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":1,"delta":"第二段"}),
+        json!({"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"r1","summary":[{"type":"summary_text","text":""}]}}),
+        json!({"type":"response.output_item.added","output_index":1,"item":{"type":"message","id":"u","role":"assistant","phase":"commentary","content":[]}}),
+        json!({"type":"response.content_part.done","output_index":1,"content_index":0,"part":{"type":"output_text","text":"公开进展"}}),
+        json!({"type":"response.output_item.added","output_index":2,"item":{"type":"reasoning","id":"r2","summary":[]}}),
+        json!({"type":"response.output_item.added","output_index":3,"item":{"type":"message","id":"a","role":"assistant","phase":"final_answer","content":[]}}),
+        json!({"type":"response.output_text.delta","output_index":3,"content_index":0,"delta":"未确认"}),
+        json!({"type":"response.completed","response":{"status":"completed","output":[
+            {"type":"reasoning","id":"r2","summary":[{"type":"summary_text","text":"第三段"}]},
+            {"type":"message","id":"a","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"最终回答"}]}
+        ]}}),
+    ];
+    for event in events {
+        out.event(Api::Responses, &event.to_string()).unwrap();
+    }
+    assert_eq!(
+        out.progress(Api::Responses)["entries"],
+        json!([
+            part("summary", "第一段"),
+            part("summary", "第二段"),
+            part("update", "公开进展"),
+            part("summary", "第三段")
+        ])
+    );
+    assert_eq!(out.answer(), "最终回答");
+}
+
+#[test]
+fn delayed_phase_and_a_new_terminal_id_preserve_both_public_items() {
+    let mut out = Output::default();
+    for event in [
+        json!({"type":"response.reasoning_summary_text.delta","item_id":"old","output_index":0,"summary_index":0,"delta":"早期摘要"}),
+        json!({"type":"response.output_item.added","output_index":1,"item":{"id":"later","type":"message","role":"assistant"}}),
+        json!({"type":"response.output_text.delta","item_id":"later","output_index":1,"content_index":0,"delta":"公开进度"}),
+    ] {
+        out.event(Api::Responses, &event.to_string()).unwrap();
+        assert_eq!(out.answer(), "");
+    }
+    out.event(Api::Responses, &json!({"type":"response.output_item.done","output_index":1,
+        "item":{"id":"later","type":"message","role":"assistant","phase":"commentary","content":[]}}).to_string()).unwrap();
+    assert_eq!(
+        out.progress(Api::Responses)["entries"][1],
+        part("update", "公开进度")
+    );
+    out.response(&json!({"status":"completed","output":[
+        {"id":"new","type":"reasoning","summary":[{"type":"summary_text","text":"新摘要"}]},
+        {"id":"final","type":"message","role":"assistant","content":[{"type":"output_text","text":"回答"}]}
+    ]})).unwrap();
+    assert_eq!(
+        out.progress(Api::Responses)["entries"],
+        json!([
+            part("summary", "早期摘要"),
+            part("update", "公开进度"),
+            part("summary", "新摘要")
+        ])
+    );
+    assert_eq!(out.answer(), "回答");
+}
+
 #[tokio::test]
 async fn handles_json_legacy_refusal_and_explicit_or_truncated_stream_failures() {
     for api in [Api::DeepSeek, Api::Chat] {
@@ -287,8 +390,12 @@ fn stopped_and_failed_attempts_retain_only_their_own_process() {
     let db = open(Path::new(":memory:")).unwrap();
     db.execute("INSERT INTO threads VALUES('t','标题',1,0)", [])
         .unwrap();
-    db.execute("INSERT INTO turns(id,thread,created,model,payload,status,owner,progress) VALUES('one','t',1,'m','{\"text\":\"问题\"}','running','a','{\"startedAt\":1}')",[]).unwrap();
+    let recall = json!({"count":0,"elapsedMs":7});
+    let progress = initial_progress(1, &recall);
+    assert!(initial_progress(1, &Value::Null).get("recall").is_none());
+    db.execute("INSERT INTO turns(id,thread,created,model,payload,status,owner,progress) VALUES('one','t',1,'m','{\"text\":\"问题\"}','running','a',?1)",[progress.to_string()]).unwrap();
     let mut first = Output::default();
+    first.requests.push(json!({"status":200,"elapsedMs":23}));
     first
         .event(
             Api::DeepSeek,
@@ -302,6 +409,11 @@ fn stopped_and_failed_attempts_retain_only_their_own_process() {
     checkpoint(&db, "one", "a", &first, Api::DeepSeek).unwrap();
     stop_attempt(&db, "t", "one", "a").unwrap();
     assert_eq!(current(&db)["answer"], "");
+    assert_eq!(current(&db)["progress"]["recall"], recall);
+    assert_eq!(
+        current(&db)["progress"]["requests"],
+        json!([{"status":200,"elapsedMs":23}])
+    );
     assert_eq!(
         current(&db)["progress"]["entries"][0],
         part("thinking", "旧过程")
@@ -310,6 +422,9 @@ fn stopped_and_failed_attempts_retain_only_their_own_process() {
     assert!(checkpoint(&db, "one", "a", &first, Api::DeepSeek).is_err());
     finish_attempt(&db, "one", "a", &first, Api::DeepSeek, Ok(())).unwrap();
     assert!(current(&db)["progress"]["entries"].is_null());
+    assert!(current(&db)["progress"].get("recall").is_none());
+    assert_eq!(current(&db)["progress"]["sourceRecallCount"], 0);
+    assert!(current(&db)["progress"].get("requests").is_none());
     let mut second = Output::default();
     second
         .event(

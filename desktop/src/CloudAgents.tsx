@@ -22,6 +22,7 @@ import { Archive,
   Paperclip,
   Plus,
   Search,
+  Send,
   Settings2,
   Sparkles,
   Square,
@@ -73,7 +74,13 @@ export type CloudContinuationPayload = { threadId: string; title: string; text: 
 export type CloudEmbedRequest = { token: number; mode: "thread" | "new" | "settings" | "list"; threadId?: string };
 type Attachment = { id: string; name: string; seconds?: number | null };
 type ModelStep = { kind: "update" | "summary" | "thinking"; text: string };
-type Progress = { startedAt?: number; finishedAt?: number; entries?: ModelStep[]; summary?: string[]; updates?: string[] };
+type Progress = {
+  startedAt?: number; finishedAt?: number;
+  recall?: DraftTurn["recall"];
+  sourceRecallCount?: number;
+  requests?: Array<{ elapsedMs: number } & ({ status: number } | { failure: "timeout" | "connection" })>;
+  entries?: ModelStep[]; summary?: string[]; updates?: string[];
+};
 type Turn = { id: string; attempt?: string; seq: number; created?: number; text: string; answer: string; error?: string; status: "queued" | "running" | "stopping" | "completed" | "failed" | "stopped"; attachments: Attachment[]; material?: MaterialSnapshot; progress?: Progress; selection?: ModelSelection | null };
 type Thread = Summary & { turns: Turn[]; before: number | null; skill?: { name: string; version: string; paths: string[] } | null; selection?: ModelSelection | null };
 type CacheState = {cached?:boolean;cachedAt?:number;cacheWarning?:string;accessDenied?:boolean;error?:string};
@@ -158,37 +165,74 @@ function AttachmentPreview({ file, local, onAttachToLocal, call }: { call: typeo
   </div>;
 }
 
+function elapsedLabel(ms: number) {
+  return ms < 1000 ? `${ms} 毫秒` : `${Number((ms / 1000).toFixed(1))} 秒`;
+}
+
+function ProcessReceipt({ title, icon, elapsedMs, children, onInspect }: {
+  title: string; icon: ReactNode; elapsedMs?: number; children: ReactNode; onInspect: () => void;
+}) {
+  return <li><details className="bw-activity-receipt" onToggle={event => { if (event.currentTarget.open) onInspect(); }}>
+    <summary>{icon}<span>{title}</span>{elapsedMs !== undefined && <time>{elapsedLabel(elapsedMs)}</time>}<ChevronRight size={14} aria-hidden="true"/></summary>
+    <p>{children}</p>
+  </details></li>;
+}
+
 function InlineRunProgress({
   turn,
   waitingToStop,
   expanded,
   onToggle,
   onInspect,
+  markdown,
 }: {
   turn: Turn;
   waitingToStop: boolean;
   expanded: boolean;
   onToggle: () => void;
   onInspect: () => void;
+  markdown: (text: string) => ReactNode;
 }) {
   const { progress } = turn;
   const parsedMaterial = parseMaterialBundle(turn.material);
   const state = waitingToStop ? statusText.stopping : statusText[turn.status];
-  const durationSec = progress?.startedAt && progress.finishedAt
-    ? Math.max(1, Math.round((progress.finishedAt - progress.startedAt) / 1000))
+  const duration = progress?.startedAt != null && progress.finishedAt != null
+    ? elapsedLabel(Math.max(0, progress.finishedAt - progress.startedAt))
     : undefined;
-  const steps: (ModelStep | { kind: "local"; text: string })[] = [];
-  if (parsedMaterial?.items.length) {
-    const kb = formatMaterialKb(parsedMaterial.totalBytes);
-    const names = parsedMaterial.items.slice(0, 2).map(item => `《${item.title.slice(0, 14)}》`).join("、");
-    steps.push({
-      kind: "local",
-      text: parsedMaterial.mode === "auto-rag"
-        ? `本机自动检索命中 ${parsedMaterial.items.length} 份资料 (${kb} KB)：${names}`
-        : `附带手动指定 ${parsedMaterial.items.length} 份资料 (${kb} KB)：${names}`,
-    });
+  const steps: ReactNode[] = [];
+  const recall = progress?.recall;
+  const materialNames = parsedMaterial?.items.map(item => `《${item.title}》`).join("、");
+  if (recall || parsedMaterial?.items.length) {
+    const count = recall?.count ?? parsedMaterial?.items.length ?? 0;
+    const title = recall ? "检索本机资料" : parsedMaterial?.mode === "auto-rag" ? "已附带召回资料" : "附带指定材料";
+    steps.push(<ProcessReceipt key="material" title={title}
+      icon={recall ? <Search size={14} aria-hidden="true"/> : <Paperclip size={14} aria-hidden="true"/>}
+      elapsedMs={recall?.elapsedMs} onInspect={onInspect}>
+      {count === 0 ? "已检索当前范围，未找到相关资料。" : <>{recall ? "召回" : "随本轮附带"} {count} 篇{parsedMaterial && `（${formatMaterialKb(parsedMaterial.totalBytes)} KB）`}{materialNames && ` · ${materialNames}`}</>}
+    </ProcessReceipt>);
   }
-  steps.push(...modelSteps(progress));
+  for (const [index, request] of (progress?.requests ?? []).entries()) {
+    steps.push(<ProcessReceipt key={`request-${index}`} title="请求模型" icon={<Send size={14} aria-hidden="true"/>}
+      elapsedMs={request.elapsedMs} onInspect={onInspect}>
+      {turn.selection?.model && `${modelLabel(turn.selection.model)} · `}
+      {"status" in request ? `HTTP ${request.status} · 从发出请求到收到服务商响应头` :
+        request.failure === "timeout" ? "等待响应超时" : "连接失败，未收到响应头"}
+    </ProcessReceipt>);
+  }
+  for (const [index, step] of modelSteps(progress).entries()) {
+    steps.push(<li key={`model-${index}`} className={`bw-process-entry is-${step.kind}`}>
+      {stepLabel(step.kind) && <small className="bw-cot-source">{stepLabel(step.kind)}</small>}
+      <div className="bw-process-markdown">{markdown(step.text)}</div>
+    </li>);
+  }
+  const stepCount = steps.length;
+  const [replayCount, setReplayCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (replayCount === null) return;
+    if (!expanded || replayCount >= stepCount) { setReplayCount(null); return; }
+    const timer = window.setTimeout(() => setReplayCount(replayCount + 1), 900);
+    return () => window.clearTimeout(timer);
+  }, [expanded, replayCount, stepCount]);
   if (!steps.length) {
     return active(turn) ? <p className="bw-cot-state" role="status">
       <LoaderCircle size={13} className="cloud-agents-spinner" aria-hidden="true"/>{state}
@@ -199,31 +243,26 @@ function InlineRunProgress({
     <button
       type="button"
       className="bw-cot-header"
-      aria-label={`工作过程 · ${steps.length} 步${durationSec ? ` · ${durationSec} 秒` : ""}`}
+      aria-label={`工作过程 · ${stepCount} 步${duration ? ` · ${duration}` : ""}`}
       aria-expanded={expanded}
       onClick={onToggle}
     >
       <span className="bw-cot-header-main">
         <i className="bw-activity-dot" data-status={turn.status} aria-hidden="true"/>
         <strong>工作过程</strong>
-        <span>{durationSec ? `· ${durationSec} 秒` : `· ${steps.length} 步`}</span>
+        <span>{duration ? `· ${duration}` : `· ${stepCount} 步`}</span>
         {isRunning && <span role="status">{state}</span>}
-        {durationSec && <small>{steps.length} 步</small>}
+        {duration && <small>{stepCount} 步</small>}
       </span>
       {expanded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
     </button>
     {expanded && <div className="bw-cot-steps">
       <ol className="bw-cot-list" aria-label="模型进度">
-        {steps.map((step, index) => <li key={index} className={`is-${step.kind}`}>
-          {step.kind === "local" ? <details className="bw-activity-receipt" onToggle={event => { if (event.currentTarget.open) onInspect(); }}>
-            <summary><FileText size={14}/>{parsedMaterial?.mode === "auto-rag" ? "检索本机资料" : "附带指定材料"}<ChevronRight size={14}/></summary>
-            <p>{step.text}</p>
-          </details> : <span className="bw-cot-text">
-            {step.kind !== "update" && <strong className="bw-cot-tag">{stepLabel(step.kind)}</strong>}
-            {step.text}
-          </span>}
-        </li>)}
+        {replayCount === null ? steps : steps.slice(0, replayCount)}
       </ol>
+      {!isRunning && stepCount > 1 && <button type="button" className="bw-process-replay" onClick={() => {
+        setReplayCount(replayCount === null ? 1 : null);
+      }}>{replayCount === null ? "回放过程" : "显示全部步骤"}</button>}
     </div>}
   </div>;
 }
@@ -811,6 +850,7 @@ export default function CloudAgents({
         : undefined;
       if (!mounted.current || selectedRef.current !== originThread || bindingRef.current !== originBinding) return;
       let resolvedMaterial: MaterialSnapshot | undefined = pending?.material;
+      let recall: DraftTurn["recall"];
       if (!pending) {
         if (!mobile) {
           resolvedMaterial = material ? stripMaterialKey(material) : undefined;
@@ -856,6 +896,9 @@ export default function CloudAgents({
               return;
             }
             resolvedMaterial = recalled?.bundle ? stripMaterialKey(recalled.bundle) : undefined;
+            if (connection?.provider && Array.isArray(recalled?.items) && Number.isSafeInteger(recalled.elapsedMs) && recalled.elapsedMs >= 0) {
+              recall = { count: recalled.items.length, elapsedMs: recalled.elapsedMs };
+            }
           } catch (recallError) {
             if (mounted.current && selectedRef.current === originThread && bindingRef.current === originBinding) {
               setNotice(`本机资料检索失败（${errorText(recallError)}）。草稿已保留，可重试或切至「${directMode}」直接发送。`);
@@ -878,6 +921,7 @@ export default function CloudAgents({
         attachments: sendAttachments,
         skill,
         material: resolvedMaterial,
+        ...(recall && { recall }),
         selection: connection?.model ? { model: connection.model, speed: connection.speed ?? "standard" } : undefined,
         ...(mobile && sendMode === "manual" && sendMaterials.length > 0 && { sourceMaterials: sendMaterials }),
         ...(mobile && { contextMode: sendMode }),
@@ -922,13 +966,14 @@ export default function CloudAgents({
         setModelSelection(draft.selection);
       }
       follow.current = true;
-      if (mobile && draft.contextMode === "auto-rag" && draft.text.trim() && !draft.material) {
+      if (mobile && !connection?.provider && draft.contextMode === "auto-rag" && draft.text.trim() && !draft.material) {
         try { localStorage.setItem("hub-cloud-zero-recall:" + originBinding + ":" + draft.turn, "1"); } catch { /* Storage can be unavailable. */ }
       }
       sendingTurn = draft.turn;
       setDelivery({ turn: draft.turn, phase: "sending" });
       const receipt = await call<{ id?: string; delivery?: "accepted" | "rejected" | "unknown"; error?: string }>("send", {
         thread: draft.thread, turn: draft.turn, ...(connection?.provider && { requireSelection: true }),
+        ...(connection?.provider && draft.recall && { recall: draft.recall }),
         message: { text: draft.text, attachments: draft.attachments, ...(draft.skill && { skill: draft.skill }), ...(draft.material && { material: stripMaterialKey(draft.material) }), ...(draft.selection && { selection: draft.selection }) },
       });
       if (receipt?.delivery === "rejected") {
@@ -966,7 +1011,9 @@ export default function CloudAgents({
     if (!selected || updating || turn.id !== last?.id) return;
     setUpdating(true); setNotice("");
     try { await call("retry", {thread: selected, turn: turn.id, attempt: turn.attempt}); }
-    catch (error) { setNotice(errorText(error)); }
+    catch (error) {
+      if (mounted.current && selectedRef.current === selected && bindingRef.current === binding) setNotice(errorText(error));
+    }
     finally { setUpdating(false); refresh(n => n + 1); }
   }
 
@@ -1225,9 +1272,12 @@ export default function CloudAgents({
   const pickerThreadOwner = selected;
   const pickerBindingOwner = binding;
 
-  const renderTurnContextStrip = (turnMaterial?: MaterialSnapshot, modeHint?: AgentContextMode) => {
+  const renderTurnContextStrip = (turnMaterial?: MaterialSnapshot, modeHint?: AgentContextMode, zeroRecall = false) => {
     const parsed = parseMaterialBundle(turnMaterial);
     if (!parsed) {
+      if (zeroRecall) {
+        return <div className="bw-turn-context-strip"><span className="bw-turn-context-pill is-badge"><Search size={11} aria-hidden="true"/>本机自动召回 0 篇</span></div>;
+      }
       if (modeHint === "cloud-only") {
         return <div className="bw-turn-context-strip"><span className="bw-turn-context-pill is-badge"><Globe size={11}/>{"仅问模型"}</span></div>;
       }
@@ -1473,15 +1523,16 @@ export default function CloudAgents({
             const key = processKey(turn);
             const stoppingTurn = waitingToStop !== undefined && waitingToStop === turn.attempt && Boolean(active(turn));
             const parsedTurnMaterials = mobile ? parseMaterialBundle(turn.material) : null;
-            let zeroRecall = false;
-            if (mobile && !turn.material && turn.status === "completed") {
-              try { zeroRecall = localStorage.getItem("hub-cloud-zero-recall:" + binding + ":" + turn.id) === "1"; } catch { /* Older turns may have no local metadata. */ }
+            const zeroRecall = (turn.progress?.recall?.count ?? turn.progress?.sourceRecallCount) === 0;
+            let legacyNoMaterial = false;
+            if (mobile && !zeroRecall && !turn.material && turn.status === "completed") {
+              try { legacyNoMaterial = localStorage.getItem("hub-cloud-zero-recall:" + binding + ":" + turn.id) === "1"; } catch { /* Older turns may have no local metadata. */ }
             }
             const turnModelLabel = providerLabel(connection?.provider) + " · " + modelLabel(turn.selection?.model || model);
             return <article key={turn.id} className="cloud-agents-turn">
               <div className="cloud-agents-user-message">
                 {(!mobile && desktopEmbedded) && turn.created && <div className="cloud-agents-metadata"><span>你</span><time dateTime={new Date(turn.created).toISOString()}>{stamp(turn.created)}</time></div>}
-                {mobile && renderTurnContextStrip(turn.material)}
+                {mobile && renderTurnContextStrip(turn.material, undefined, zeroRecall)}
                 <div className={`cloud-agents-user${mobile ? " bw-chat-bubble-user" : ""}`}>
                   {turn.text && <div>{turn.text}</div>}
                   {!mobile && turn.material && materialButton(turn.material)}
@@ -1492,7 +1543,7 @@ export default function CloudAgents({
                 {mobile && <div className="bw-answer-head">
                   <span className="bw-answer-brand"><span className="bw-answer-mark"><Sparkles size={12}/></span><span>{turnModelLabel}</span></span>
                   <span className="bw-answer-meta">
-                    {parsedTurnMaterials ? (parsedTurnMaterials.mode === "auto-rag" ? `自动召回 ${parsedTurnMaterials.items.length} 篇` : `手动指定 ${parsedTurnMaterials.items.length} 篇`) : zeroRecall ? "自动召回 0 篇" : "个人 API"}
+                    {parsedTurnMaterials ? (parsedTurnMaterials.mode === "auto-rag" ? `自动召回 ${parsedTurnMaterials.items.length} 篇` : `手动指定 ${parsedTurnMaterials.items.length} 篇`) : zeroRecall ? "自动召回 0 篇" : legacyNoMaterial ? "未附本机资料" : "个人 API"}
                   </span>
                 </div>}
                 {mobile ? <InlineRunProgress
@@ -1502,8 +1553,9 @@ export default function CloudAgents({
                   expanded={cotExpanded[key] ?? Boolean(active(turn) && !turn.answer)}
                   onToggle={() => setCotExpanded(prev => ({ ...prev, [key]: !(prev[key] ?? (active(turn) && !turn.answer)) }))}
                   onInspect={() => setCotExpanded(prev => ({ ...prev, [key]: true }))}
+                  markdown={markdown}
                 /> : (desktopEmbedded && (active(turn) || modelSteps(turn.progress).length > 0)) && <RunProgress key={key} turn={turn} waitingToStop={stoppingTurn}/>}
-                {turn.answer ? markdown(turn.answer) : !mobile && !desktopEmbedded && active(turn) && <p className="cloud-agents-answer-state" role="status">{stoppingTurn ? statusText.stopping : statusText[turn.status]}</p>}
+                {turn.answer ? (mobile ? <div className="bw-answer-markdown">{markdown(turn.answer)}</div> : markdown(turn.answer)) : !mobile && !desktopEmbedded && active(turn) && <p className="cloud-agents-answer-state" role="status">{stoppingTurn ? statusText.stopping : statusText[turn.status]}</p>}
                 {mobile && parsedTurnMaterials && turn.answer && <div className="bw-citation-row">
                   {parsedTurnMaterials.items.map((item, idx) => <button type="button" key={`${item.title}-${idx}`} className="bw-citation-pill" onClick={() => setPreview(item)}>
                     <b>[{idx + 1}]</b> {item.source} · {item.title.length > 14 ? `${item.title.slice(0, 14)}…` : item.title}
@@ -1520,7 +1572,7 @@ export default function CloudAgents({
           {displayedPending && <article className="cloud-agents-turn is-pending">
             <div className="cloud-agents-user-message">
               {!mobile && <div className="cloud-agents-metadata"><span>你</span>{displayedPending.created && <time dateTime={new Date(displayedPending.created).toISOString()}>{stamp(displayedPending.created)}</time>}</div>}
-              {mobile && renderTurnContextStrip(displayedPending.material, displayedPending.contextMode)}
+              {mobile && renderTurnContextStrip(displayedPending.material, displayedPending.contextMode, displayedPending.recall?.count === 0)}
               {(!mobile || Boolean(displayedPending.text.trim()) || displayedPending.attachments.length > 0) && <div className={`cloud-agents-user${mobile ? " bw-chat-bubble-user" : ""}`}>
                 {displayedPending.text && <div>{displayedPending.text}</div>}
                 {!mobile && displayedPending.material && materialButton(displayedPending.material)}

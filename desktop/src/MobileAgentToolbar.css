@@ -44,7 +44,6 @@
   transform: translateY(-50%);
 }
 .bw-agent-selectors svg { flex: none; width: 13px; height: 13px; }
-.bw-agent-selectors > button:first-child > svg:first-child { color: var(--mobile-accent, #2563eb); }
 .bw-agent-selectors > button > span, .bw-agent-model-name > * {
   min-width: 0;
   overflow: hidden;

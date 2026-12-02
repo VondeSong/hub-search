@@ -99,7 +99,7 @@ it("opens personal settings without probing the gateway and sends only on explic
   let saved = false;
   const requests: string[] = [];
   invoke.mockImplementation(async (_cmd, { action }) => {
-    if (action.op === "recallMaterials") return { items: [], bundle: null };
+    if (action.op === "recallMaterials") return { items: [], bundle: null, elapsedMs: 5 };
     expect(action.op).toBe("personal");
     const request = action.request;
     requests.push(request.op);
@@ -121,7 +121,13 @@ it("opens personal settings without probing the gateway and sends only on explic
     }
     expect(request.binding).toBe(profile.binding);
     if (request.op === "list") return { threads: [], threadManagement: true, account: { state: "ready" } };
-    if (request.op === "send") { expect(request.message.text).toBe("个人会话"); expect(request.message.selection).toEqual({ model: profile.model, speed: "fast" }); return { delivery: "accepted", id: request.turn }; }
+    if (request.op === "send") {
+      expect(request.message.text).toBe("个人会话");
+      expect(request.message.selection).toEqual({ model: profile.model, speed: "fast" });
+      expect(request.recall).toEqual({ count: 0, elapsedMs: 5 });
+      expect(request.message).not.toHaveProperty("recall");
+      return { delivery: "accepted", id: request.turn };
+    }
     return { thread: null };
   });
   await act(async () => root.render(<MobilePersonalAgents />));
@@ -411,7 +417,7 @@ it("opens actual material receipts during a run and remembers a manual collapse"
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
   const process = node.querySelector<HTMLButtonElement>(".bw-cot-header")!;
   expect(process.getAttribute("aria-expanded")).toBe("true");
-  await click("检索本机资料");
+  await click("已附带召回资料");
   expect(node.querySelector("details.bw-activity-receipt[open] p")?.textContent).toContain("架构说明");
   await act(async () => process.click());
   expect(process.getAttribute("aria-expanded")).toBe("false");
@@ -496,6 +502,50 @@ it("reads personal API process snapshots separately from the answer across updat
   expect(process().textContent).toContain("重新核对");
   expect(process().textContent).not.toContain("最终答案");
   expect(node.textContent).toContain("最终答案");
+});
+
+it("renders a zero-hit search, each model receipt and all public Markdown above the answer", async () => {
+  runtimeCapabilities.mobile = true;
+  const handler = invoke.getMockImplementation()!;
+  invoke.mockImplementation((cmd, args) => args.action.op === "read" ? Promise.resolve({ thread: {
+    ...entries[0], before: null, turns: [{
+      id: "research", seq: 1, text: "调研一下拿破仑", status: "completed", attachments: [],
+      answer: "# 拿破仑简明调研\n\n| 时间 | 事件 |\n|---|---|\n| 1769 | 出生 |",
+      progress: {
+        startedAt: 500, finishedAt: 40500, recall: { count: 0, elapsedMs: 0 },
+        requests: [{ status: 400, elapsedMs: 24 }, { status: 200, elapsedMs: 1370 }],
+        entries: [
+          { kind: "summary", text: "**Considering reliable sources**\n\n第一段\n\n- 一项依据" },
+          { kind: "update", text: "已核对两项" },
+          { kind: "summary", text: "**核对结论**\n\n末段" },
+        ],
+      },
+    }],
+  } }) : handler(cmd, args));
+  await render();
+  await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
+  await click("工作过程 · 6 步 · 40 秒");
+  const card = node.querySelector<HTMLElement>(".bw-answer-card")!;
+  const timeline = card.querySelector<HTMLOListElement>(".bw-cot-list")!;
+  expect(card.querySelector(".bw-answer-meta")?.textContent).toContain("自动召回 0 篇");
+  expect(node.querySelector(".bw-turn-context-strip")?.textContent).toBe("本机自动召回 0 篇");
+  expect(timeline.children).toHaveLength(6);
+  expect([...timeline.querySelectorAll("summary time")].map(time => time.textContent)).toEqual(["0 毫秒", "24 毫秒", "1.4 秒"]);
+  expect(timeline.textContent).toContain("HTTP 400");
+  expect(timeline.textContent).toContain("HTTP 200");
+  expect([...timeline.querySelectorAll(".bw-process-markdown strong")].map(el => el.textContent)).toEqual(["Considering reliable sources", "核对结论"]);
+  expect(timeline.querySelector(".bw-process-markdown li")?.textContent).toBe("一项依据");
+  expect(timeline.textContent).not.toContain("**");
+  expect(card.querySelector(".bw-answer-markdown h1")?.textContent).toBe("拿破仑简明调研");
+  expect(card.querySelector(".bw-answer-markdown .cloud-markdown-table table")).toBeTruthy();
+  const sends = () => invoke.mock.calls.filter(([, args]) => args?.action?.op === "send").length;
+  const beforeReplay = sends();
+  await click("回放过程");
+  expect(timeline.children).toHaveLength(1);
+  expect(card.querySelector(".bw-answer-markdown h1")).toBeTruthy();
+  await click("显示全部步骤");
+  expect(timeline.children).toHaveLength(6);
+  expect(sends()).toBe(beforeReplay);
 });
 
 it("shows inline collapsible process, single model trigger, and secondary materials/results views on mobile", async () => {

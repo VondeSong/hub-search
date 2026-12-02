@@ -704,28 +704,63 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .main-content-
 .app-shell .personal-model-form .personal-model-key input {
   width: 100%; padding: 0 8px; border: 1px solid var(--model-line); background: var(--model-fill); border-radius: 8px;
 }
-.app-shell .cloud-agents.is-mobile .cloud-agents-messages { padding: 0 14px 14px; }
-.app-shell .cloud-agents.is-mobile .cloud-agents-turn { gap: 14px; margin-bottom: 14px; }
-.app-shell .cloud-agents.is-mobile .cloud-agents-user-message { max-width: 88%; }
+.app-shell .cloud-agents.is-mobile .cloud-agents-messages { padding: 12px 14px 16px; }
+.app-shell .cloud-agents.is-mobile .cloud-agents-turn { grid-template-columns: minmax(0, 1fr); gap: 14px; margin-bottom: 14px; }
+.app-shell .cloud-agents.is-mobile .cloud-agents-turn:last-child { margin-bottom: 0; }
+.app-shell .cloud-agents.is-mobile .cloud-agents-user-message {
+  display: flex; flex-direction: column; align-items: flex-end; width: 100%; max-width: 100%;
+}
+.cloud-agents.is-mobile .bw-turn-context-strip { max-width: 92%; margin-bottom: 5px; }
+.cloud-agents.is-mobile .bw-turn-context-pill {
+  max-width: 100%; padding-inline: 8px; font-size: 10.5px; overflow-wrap: anywhere;
+}
+.cloud-agents.is-mobile span.bw-turn-context-pill {
+  min-height: 0; padding-block: 2px; line-height: 14px;
+}
 .app-shell .cloud-agents.is-mobile .cloud-agents-chat .cloud-agents-user.bw-chat-bubble-user {
-  max-width: 100%; padding: 10px 13px; font-size: 13.5px; line-height: 1.52; box-shadow: 0 2px 6px rgb(37 99 235 / .18);
+  max-width: 88%; padding: 10px 13px; font-size: 13.5px; line-height: 1.52; box-shadow: 0 2px 6px rgb(37 99 235 / .18);
 }
 .app-shell .cloud-agents.is-mobile .cloud-agents-chat .bw-answer-card {
   padding: 13px 14px; border-radius: 15px; font-size: 13.5px; line-height: 1.64;
+  color: var(--mobile-ink); box-shadow: var(--bw-shadow-card);
 }
 .app-shell .cloud-agents.is-mobile .bw-answer-head { gap: 6px; margin-bottom: 4px; }
 .bw-answer-brand { min-width: 0; }
 .bw-answer-brand > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bw-answer-mark, .bw-answer-meta { flex: none; }
-.app-shell .cloud-agents.is-mobile .bw-answer-meta { font: 10.5px ui-monospace, monospace; }
-.app-shell .cloud-agents.is-mobile .bw-answer-card > :is(.bw-answer-head,.bw-cot-card) + :is(p,ol,ul,pre,h2,h3) { margin-top: 8px; }
+.app-shell .cloud-agents.is-mobile .bw-answer-meta { color: var(--bw-muted); font: 10.5px ui-monospace, monospace; }
+.cloud-agents.is-mobile .bw-answer-markdown { margin-top: 8px; }
+.cloud-agents.is-mobile :is(.bw-answer-markdown, .bw-process-markdown) {
+  min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+}
+.cloud-agents.is-mobile :is(.bw-answer-markdown, .bw-process-markdown) :is(p, ol, ul, pre, blockquote) {
+  margin-block: 0 8px;
+}
+.cloud-agents.is-mobile :is(.bw-answer-markdown, .bw-process-markdown) :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 12px 4px; font-size: 1em; font-weight: 700; line-height: 1.5;
+}
+.cloud-agents.is-mobile .bw-answer-markdown h1 { font-size: 1.13em; }
+.cloud-agents.is-mobile :is(.bw-answer-markdown, .bw-process-markdown) > :first-child { margin-top: 0; }
+.cloud-agents.is-mobile :is(.bw-answer-markdown, .bw-process-markdown) > :last-child { margin-bottom: 0; }
+.cloud-agents.is-mobile :is(.bw-answer-markdown, .bw-process-markdown) blockquote {
+  margin-inline: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--mobile-separator); color: var(--mobile-secondary);
+}
+.cloud-agents.is-mobile :is(.bw-answer-markdown, .bw-process-markdown) .cloud-markdown-table { margin-block: 8px; }
+.cloud-agents.is-mobile :is(.bw-answer-markdown, .bw-process-markdown) .cloud-markdown-table :is(th, td) {
+  min-width: 7ch; padding: 6px; border-color: var(--mobile-separator);
+}
+.cloud-agents.is-mobile :is(.bw-answer-markdown, .bw-process-markdown) .cloud-markdown-table :is(th, td):first-child { padding-inline-start: 0; }
 .app-shell .cloud-agents.is-mobile .bw-cot-card { margin: 4px 0; border: 0; background: transparent; overflow: visible; }
 .app-shell .cloud-agents.is-mobile .bw-cot-header {
   min-height: 44px; padding: 4px 0; border: 0; border-radius: 8px; background: transparent;
   font-size: 12.5px; font-weight: 500; line-height: 18px; font-variant-numeric: tabular-nums;
 }
 .bw-cot-header-main > strong { color: var(--mobile-ink); }
-.bw-cot-header-main > small { margin-inline-start: auto; font-size: 10.5px; }
+.cloud-agents.is-mobile .bw-cot-header-main > small { margin-inline-start: auto; color: var(--bw-muted); font-size: 10.5px; white-space: nowrap; }
+.cloud-agents.is-mobile .bw-cot-header > svg, .cloud-agents.is-mobile .bw-activity-receipt summary svg {
+  flex: none; color: var(--bw-muted);
+}
+.cloud-agents.is-mobile .bw-activity-receipt time { color: var(--bw-muted); font-size: 10.5px; }
 .bw-activity-dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: var(--mobile-accent); }
 .bw-activity-dot[data-status="completed"] { background: #1ea574; }
 .bw-activity-dot[data-status="failed"] { background: #d65348; }
@@ -736,6 +771,16 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .main-content-
   font-size: 12.5px; line-height: 1.6;
 }
 .app-shell .cloud-agents.is-mobile .bw-cot-list > li + li { margin-top: 0; }
+.cloud-agents.is-mobile .bw-process-entry { display: block; min-width: 0; color: var(--mobile-ink); }
+.cloud-agents.is-mobile .bw-cot-source { display: block; margin-bottom: 2px; color: var(--mobile-secondary); font-size: 10.5px; font-weight: 500; }
+.cloud-agents.is-mobile .bw-process-markdown li { display: list-item; }
+.cloud-agents.is-mobile .bw-process-replay {
+  margin: 4px 0 0 12px; padding: 4px 0; min-height: 26px; border: 0; background: transparent;
+  color: var(--mobile-accent); font-size: 11.5px;
+}
+@media (pointer: coarse) {
+  .cloud-agents.is-mobile .bw-process-replay { min-height: 44px; }
+}
 .bw-activity-receipt summary {
   display: flex; align-items: center; gap: 6px; min-height: 44px; list-style: none; cursor: pointer; font-size: 12px;
 }
