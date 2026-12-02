@@ -211,9 +211,12 @@ fn build(raw: &str, pages: &[String], allowed: &BTreeSet<String>) -> Result<Prev
         r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|\[\[|\]\(|\^\w{5,})"
     ))
     .unwrap();
+    // HTML parsers normalize line endings before checking an inline style's CSP hash.
+    let css = include_str!("craft_share.css").replace("\r\n", "\n");
+    let style_hash = STANDARD.encode(Sha256::digest(css.as_bytes()));
     let mut out = Preview {
-        html: String::from(
-            r#"<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:"><title>分享文档</title>"#,
+        html: format!(
+            r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'sha256-{style_hash}'"><title>分享文档</title><style>{css}</style></head><body><main>"#,
         ),
         attachments: BTreeSet::new(),
         omitted: BTreeSet::new(),
@@ -380,6 +383,7 @@ fn build(raw: &str, pages: &[String], allowed: &BTreeSet<String>) -> Result<Prev
     if !allowed.is_subset(&out.attachments) {
         return Err("附件选择已过期".into());
     }
+    out.html.push_str("</main></body></html>");
     out.digest = format!("{:x}", Sha256::digest(out.html.as_bytes()));
     Ok(out)
 }
