@@ -177,7 +177,12 @@ fn mixed_pages(input: &str) -> String {
             && lines.peek().is_some_and(|next| {
                 unwrap_element(next.trim(), "pageTitle").is_some() || next.trim() == "<content>"
             });
-        if opening && (depth > 0 || !protected.iter().any(|r| r.contains(&pos))) {
+        if opening
+            && (depth > 0
+                || !protected
+                    .iter()
+                    .any(|r| r.contains(&(pos + line.len() - line.trim_start().len()))))
+        {
             if depth == 0 {
                 start = pos;
             }
@@ -187,7 +192,7 @@ fn mixed_pages(input: &str) -> String {
             if depth == 0 {
                 result.push_str(&input[cursor..start]);
                 let end = pos + line.trim_end_matches(['\n', '\r']).len();
-                result.push_str(&render(input[start..end].trim_start_matches(' '), false));
+                result.push_str(&render(input[start..end].trim_start(), false));
                 cursor = end;
             }
         }
@@ -249,7 +254,7 @@ fn render(input: &str, document: bool) -> String {
     let Some(root) = lines.next() else {
         return input.into();
     };
-    if !page(root) {
+    if !page(root.trim_end()) {
         return mixed_pages(input);
     }
     let title = lines
@@ -480,6 +485,19 @@ mod fidelity_tests {
         );
     }
 
+    #[test]
+    fn page_opener_trailing_spaces_and_code_indentation_are_preserved_correctly() {
+        let page = "<page>  \n<pageTitle>Title</pageTitle>\n<content>\n  Body\n</content>\n</page>";
+        assert_eq!(clean_document_markdown(page), "Body");
+        let mixed = format!("Intro\n\n{page}");
+        assert_eq!(clean_document_markdown(&mixed), "Intro\n\nTitle\n\nBody");
+        let code = page
+            .lines()
+            .map(|line| format!("    {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(clean_document_markdown(&code), code);
+    }
     #[test]
     fn mixed_pages_only_unwrap_confirmed_craft_markup() {
         let input = "Plain <em>body</em>\n\n<page id=\"abc\" textStyle=\"card\">\n<pageTitle>Nested</pageTitle>\n<content>\n  before <callout>**x**</callout> after <caption>y</caption> and `<caption>z</caption>`\n</content>\n</page>\nend.";
