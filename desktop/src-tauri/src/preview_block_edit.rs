@@ -242,9 +242,16 @@ pub(crate) async fn load_preview_blocks(
     if !base.utf8 {
         return Err("仅支持 UTF-8 笔记".into());
     }
-    let (_, body) = files::split(&base.before)?;
+    let (frontmatter, body) = files::split(&base.before)?;
+    let vault = std::path::Path::new(&base.vault);
+    let craft_reading_copy = frontmatter.lines().any(|line| line == "source: Craft")
+        && frontmatter
+            .lines()
+            .any(|line| line.starts_with("craft_space: "))
+        && vault.join(".hub-export").join("manifest.json").is_file();
     Ok(
-        serde_json::json!({"version":base.hash,"identity":base.file_identity,"layoutVersion":layout_version.unwrap_or(1),"rows":blocks(body, layout_version),"cacheUpdated":cache_updated,"indexWarning":warning,"indexFlushed":refresh_cache == Some(true) && warning.is_none()}),
+        serde_json::json!({"version":base.hash,"identity":base.file_identity,"layoutVersion":layout_version.unwrap_or(1),"rows":blocks(body, layout_version),"cacheUpdated":cache_updated,"indexWarning":warning,"indexFlushed":refresh_cache == Some(true) && warning.is_none(),
+            "writeTarget":{"vault":vault.file_name().and_then(|name| name.to_str()).unwrap_or(&base.vault),"path":base.relative_path,"craftReadingCopy":craft_reading_copy}}),
     )
 }
 

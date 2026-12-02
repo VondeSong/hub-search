@@ -24,6 +24,7 @@ export type Row = {
 };
 type IndexReceipt = { version?: string; cacheUpdated?: boolean; indexFlushed?: boolean; indexWarning?: string };
 export type Draft = IndexReceipt & {
+  writeTarget?: { vault: string; path: string; craftReadingCopy: boolean };
   identity: string;
   version: string;
   layoutVersion?: number;

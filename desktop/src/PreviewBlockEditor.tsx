@@ -758,8 +758,12 @@ export default function PreviewBlockEditor({
       }}
     >
       <fieldset disabled={pending}>
-        <legend>
-          {provider === "craft" ? "编辑 Craft 原文" : "编辑 Obsidian 原件"}
+        <legend className="preview-edit-destination">
+          {provider === "craft" ? "写入 Craft 原文" : draft?.writeTarget?.craftReadingCopy
+            ? "写入本地 Craft 阅读副本" : "写入 Obsidian 笔记"}
+          {provider === "obsidian" && draft?.writeTarget && <small>
+            {draft.writeTarget.vault} / {draft.writeTarget.path}
+          </small>}
         </legend>
         <div className="preview-edit-toolbar" role="group" aria-label="文档操作">
         <button onClick={onClose}>返回阅读</button>

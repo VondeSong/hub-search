@@ -7,10 +7,17 @@
 .preview-block-editor legend {
   margin-bottom: .6rem;
   font-weight: 600;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .preview-block-editor button {
   font: inherit;
   color: inherit;
+}
+.preview-edit-destination small {
+  margin-inline-start: .6em;
+  font-weight: normal;
+  color: var(--hub-text-secondary);
 }
 .preview-block-editor:focus { outline: none; }
 html:not([data-runtime-platform="android"]) .preview-block-editor :is(button, summary, input, select, textarea, [contenteditable], [tabindex="0"]):focus-visible {
@@ -119,7 +126,7 @@ html:not([data-runtime-platform="android"]) .preview-block-editor :is(button, su
 .preview-edit-tools summary::-webkit-details-marker { display: none; }
 .preview-edit-tools > div { position: absolute; inset-inline-end: 0; z-index: 3; padding: 4px; border: 1px solid var(--hub-border); border-radius: 6px; background: var(--hub-bg, Canvas); box-shadow: 0 3px 12px #0002; }
 .preview-edit-tools button { display: block; white-space: nowrap; width: 100%; text-align: start; }
-.preview-edit-sr, .preview-block-editor legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.preview-edit-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .preview-edit-run {
   cursor: text;
   white-space: pre-wrap;

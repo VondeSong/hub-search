@@ -53,6 +53,21 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it.each([
+  [true, "写入本地 Craft 阅读副本"],
+  [false, "写入 Obsidian 笔记"],
+] as const)("identifies the local save destination (%s)", async (craftReadingCopy, label) => {
+  vi.mocked(invoke).mockResolvedValue({ ...draft, writeTarget: { vault: "我的库", path: "资料/笔记.md", craftReadingCopy } });
+  const view = await render("obsidian");
+  try {
+    const destination = view.container.querySelector("legend");
+    expect(destination?.textContent).toContain(label);
+    expect(destination?.textContent).toContain("我的库 / 资料/笔记.md");
+  } finally {
+    await view.close();
+  }
+});
+
 it("preserves native selection copy and restores row menus on the next animation frame", async () => {
   const rows = ["- Alpha", "- Bravo"].map((text, id) => ({ id, group: 0, text }));
   vi.mocked(invoke).mockResolvedValue({ ...draft, layoutVersion: 3, rows });
