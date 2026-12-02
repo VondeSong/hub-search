@@ -8,6 +8,8 @@ const MAX_JSON: usize = 8 * 1024 * 1024;
 const MAX_STREAM: usize = 64 * 1024 * 1024;
 const FORMAT: &str = "模型返回了无效的回复格式。";
 const INCOMPLETE: &str = "模型回复未完整结束。";
+const STREAM_ENDED: &str = "模型响应流已结束，但未收到完成回执。";
+const STREAM_TIMEOUT: &str = "等待模型响应数据超时。";
 const TOO_LARGE: &str = "模型回复超出大小限制。";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,7 +61,7 @@ impl Api {
                     }
                 }
             }
-            json!({"model":profile.model,"input":input,"reasoning":{"summary":"auto"},"stream":true,"store":false})
+            json!({"model":profile.model,"input":input,"reasoning":{"summary":"detailed"},"stream":true,"store":false})
         } else {
             json!({"model":profile.model,"messages":messages,"stream":self == Self::DeepSeek})
         };
@@ -91,6 +93,8 @@ pub(super) struct Output {
     summary: BTreeMap<(u64, u64), String>,
     updates: BTreeMap<(u64, u64), String>,
     answer: BTreeMap<(u64, u64), String>,
+    confirmed_answer: BTreeMap<(u64, u64), String>,
+    answer_started_at: Option<i64>,
     unclassified: BTreeMap<(u64, u64), String>,
     phases: BTreeMap<u64, MessagePhase>,
     item_indices: BTreeMap<String, u64>,
@@ -118,6 +122,9 @@ impl Output {
             .filter(|(_, (_, text))| !text.trim().is_empty())
             .collect();
         let mut progress = json!({"entries":entries.values().map(|(kind,text)|json!({"kind":kind,"text":text})).collect::<Vec<_>>()});
+        if let Some(started) = self.answer_started_at {
+            progress["answerStartedAt"] = json!(started);
+        }
         if !self.requests.is_empty() {
             progress["requests"] = json!(self.requests);
         }
@@ -129,6 +136,12 @@ impl Output {
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    fn observe_answer_start(&mut self) {
+        if self.answer_started_at.is_none() && self.answer.values().any(|s| !s.trim().is_empty()) {
+            self.answer_started_at = Some(super::now());
+        }
     }
 
     fn chat_choice(&mut self, api: Api, choice: &Value, message: &Value) -> Result<bool> {
@@ -198,6 +211,15 @@ impl Output {
             Some("message") if item["role"] == "assistant" => item["content"].as_array(),
             _ => None,
         };
+        let final_message = done
+            && item["role"] == "assistant"
+            && item["status"]
+                .as_str()
+                .is_none_or(|status| status == "completed")
+            && matches!(self.phases.get(&index), Some(MessagePhase::Final));
+        if final_message && parts.is_some_and(|p| !p.is_empty()) {
+            self.confirmed_answer.retain(|(i, _), _| *i != index);
+        }
         for (part_index, part) in parts.into_iter().flatten().enumerate() {
             let key = (index, part_index as u64);
             match (item["type"].as_str(), part["type"].as_str()) {
@@ -208,10 +230,11 @@ impl Output {
                 }
                 (Some("message"), Some("output_text" | "refusal")) => {
                     if let Some(text) = part["text"].as_str().or_else(|| part["refusal"].as_str()) {
-                        if !text.is_empty()
-                            || matches!(self.phases.get(&index), Some(MessagePhase::Final))
-                        {
+                        if !text.is_empty() {
                             self.message_parts(index).insert(key, text.into());
+                        }
+                        if final_message {
+                            self.confirmed_answer.insert(key, text.into());
                         }
                     }
                 }
@@ -220,14 +243,16 @@ impl Output {
         }
     }
 
-    fn response(&mut self, response: &Value) -> Result<()> {
-        let items = response["output"].as_array().ok_or(FORMAT)?;
-        if response["status"] == "completed" {
-            // Only the provider's terminal assistant messages are eligible for history.
-            self.answer.clear();
-            self.unclassified.clear();
+    fn response(&mut self, response: &Value, terminal_status: Option<&str>) -> Result<()> {
+        if !response["output"].is_null() && !response["output"].is_array() {
+            return Err(FORMAT.into());
         }
-        for (i, item) in items.iter().enumerate() {
+        for (i, item) in response["output"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
             let mut index = i as u64;
             if item["id"]
                 .as_str()
@@ -245,20 +270,45 @@ impl Output {
             }
             self.response_item(index, item, true);
         }
-        if response["status"] != "completed" {
-            return Err(INCOMPLETE.into());
+        let status = response["status"].as_str().or(terminal_status);
+        if terminal_status.is_some() && status != terminal_status {
+            return Err(FORMAT.into());
         }
+        match status {
+            Some("completed") => {}
+            Some("incomplete") => {
+                return Err(match response["incomplete_details"]["reason"].as_str() {
+                    Some("max_output_tokens") => "已达到模型输出长度限制。",
+                    Some("content_filter") => "服务商的内容过滤中止了回复。",
+                    _ => "服务商标记本轮回复未完成。",
+                }
+                .into())
+            }
+            Some("failed") => return Err("服务商报告本轮生成失败。".into()),
+            _ => return Err(FORMAT.into()),
+        }
+        // A completed envelope can omit items already delivered in output_item.done.
+        // Only confirmed final-answer items can be promoted to successful history.
+        if !self.confirmed_answer.values().any(|s| !s.trim().is_empty()) {
+            return Err(if self.answer.values().any(|s| !s.trim().is_empty()) {
+                "服务商的完成回执缺少最终正文。"
+            } else {
+                "模型没有返回文字回复。"
+            }
+            .into());
+        }
+        self.answer = std::mem::take(&mut self.confirmed_answer);
         self.complete = true;
         Ok(())
     }
 
-    fn event(&mut self, api: Api, data: &str) -> Result<bool> {
+    fn event(&mut self, api: Api, event_name: &str, data: &str) -> Result<bool> {
         if self.complete {
             return Ok(false);
         }
         if data == "[DONE]" {
             if !self.stopped {
-                return Err(INCOMPLETE.into());
+                return Err(STREAM_ENDED.into());
             }
             self.complete = true;
             return Ok(false);
@@ -274,13 +324,16 @@ impl Output {
             };
             return self.chat_choice(api, choice, &choice["delta"]);
         }
-        let kind = e["type"].as_str().ok_or(FORMAT)?;
+        let kind = e["type"]
+            .as_str()
+            .or_else(|| (!event_name.is_empty()).then_some(event_name))
+            .ok_or(FORMAT)?;
         if let (Some(id), Some(index)) = (e["item_id"].as_str(), e["output_index"].as_u64()) {
             self.item_indices.entry(id.to_owned()).or_insert(index);
         }
         match kind {
             "response.completed" | "response.incomplete" | "response.failed" => {
-                self.response(&e["response"])?
+                self.response(&e["response"], kind.strip_prefix("response."))?
             }
             "error" => return Err("模型服务中断了本轮回复。".into()),
             "response.output_item.added" | "response.output_item.done" => self.response_item(
@@ -319,7 +372,6 @@ impl Output {
                     .as_u64()
                     .ok_or(FORMAT)?,
                 );
-                let commentary = matches!(self.phases.get(&key.0), Some(MessagePhase::Commentary));
                 let parts = if summary {
                     &mut self.summary
                 } else {
@@ -338,7 +390,7 @@ impl Output {
                         .ok_or(FORMAT)?;
                     if kind.ends_with(".added") {
                         parts.entry(key).or_insert_with(|| text.into());
-                    } else if !text.is_empty() || !summary && !commentary {
+                    } else if !text.is_empty() {
                         parts.insert(key, text.into());
                     }
                 }
@@ -352,10 +404,15 @@ impl Output {
 #[derive(Default)]
 struct Events {
     line: Vec<u8>,
+    name: String,
     data: String,
 }
 impl Events {
-    fn feed(&mut self, chunk: &[u8], mut event: impl FnMut(&str) -> Result<bool>) -> Result<bool> {
+    fn feed(
+        &mut self,
+        chunk: &[u8],
+        mut event: impl FnMut(&str, &str) -> Result<bool>,
+    ) -> Result<bool> {
         let mut changed = false;
         for bytes in chunk.split_inclusive(|b| *b == b'\n') {
             if self.line.len() + self.data.len() + bytes.len() > MAX_JSON {
@@ -368,9 +425,14 @@ impl Events {
             let line = std::str::from_utf8(&self.line)
                 .map_err(|_| FORMAT)?
                 .trim_end_matches(['\n', '\r']);
-            if line.is_empty() && !self.data.is_empty() {
-                changed |= event(self.data.trim_end_matches('\n'))?;
+            if line.is_empty() {
+                if !self.data.is_empty() {
+                    changed |= event(&self.name, self.data.trim_end_matches('\n'))?;
+                }
                 self.data.clear();
+                self.name.clear();
+            } else if let Some(name) = line.strip_prefix("event:") {
+                self.name = name.trim().to_owned();
             } else if let Some(data) = line.strip_prefix("data:") {
                 self.data.push_str(data.strip_prefix(' ').unwrap_or(data));
                 self.data.push('\n');
@@ -383,13 +445,21 @@ impl Events {
 
 async fn bounded_json(mut response: Response, limit: usize) -> Result<Value> {
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| INCOMPLETE)? {
+    while let Some(chunk) = response.chunk().await.map_err(body_error)? {
         if bytes.len() + chunk.len() > limit {
             return Err(TOO_LARGE.into());
         }
         bytes.extend_from_slice(&chunk);
     }
     Ok(serde_json::from_slice(&bytes).map_err(|_| FORMAT)?)
+}
+
+fn body_error(error: reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        STREAM_TIMEOUT
+    } else {
+        "模型响应数据传输中断。"
+    }
 }
 
 fn summary_rejected(error: &Value) -> bool {
@@ -440,16 +510,20 @@ pub(super) async fn generate(
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(240))
+        .read_timeout(Duration::from_secs(240))
         .build()?;
     let (api, response) = request(
         api,
         active,
-        |api| {
+        |api, auto_summary| {
+            let mut body = api.body(&profile, &messages);
+            if auto_summary {
+                body["reasoning"]["summary"] = json!("auto");
+            }
             client
                 .post(api.url())
                 .bearer_auth(&profile.key)
-                .json(&api.body(&profile, &messages))
+                .json(&body)
                 .send()
         },
         |outcome, elapsed| {
@@ -469,18 +543,19 @@ pub(super) async fn generate(
 async fn request<F>(
     mut api: Api,
     active: impl Fn() -> Result<bool>,
-    mut send: impl FnMut(Api) -> F,
+    mut send: impl FnMut(Api, bool) -> F,
     mut receipt: impl FnMut(std::result::Result<u16, &'static str>, Duration) -> Result<()>,
 ) -> Result<(Api, Response)>
 where
     F: std::future::Future<Output = reqwest::Result<Response>>,
 {
+    let mut auto_summary = false;
     loop {
         if !active()? {
             return Err("这次请求已结束。".into());
         }
         let started = Instant::now();
-        let response = match send(api).await {
+        let response = match send(api, auto_summary).await {
             Ok(response) => response,
             Err(error) => {
                 let (kind, message) = if error.is_timeout() {
@@ -497,15 +572,26 @@ where
         if response.status().is_success() {
             return Ok((api, response));
         }
-        // Only an explicit rejection before generation permits the original chat request.
-        if api == Api::Responses
-            && matches!(status, 400 | 403 | 422)
-            && bounded_json(response, 32 * 1024)
-                .await
-                .is_ok_and(|e| summary_rejected(&e))
-        {
-            api = Api::Chat;
-            continue;
+        if api == Api::Responses && matches!(status, 400 | 403 | 422) {
+            if let Ok(body) = bounded_json(response, 32 * 1024).await {
+                if summary_rejected(&body) {
+                    // Retry the model's preferred summary format only for a rejected value.
+                    // A rejection of summaries themselves retains the original chat fallback.
+                    if !auto_summary
+                        && status != 403
+                        && (body["error"]["code"] == "unsupported_value"
+                            || body["error"]["message"]
+                                .as_str()
+                                .is_some_and(|m| m.to_ascii_lowercase().contains("detailed")))
+                    {
+                        auto_summary = true;
+                    } else {
+                        api = Api::Chat;
+                        auto_summary = false;
+                    }
+                    continue;
+                }
+            }
         }
         return Err(http_error(status).into());
     }
@@ -536,24 +622,46 @@ async fn read_response(
                     next_write = Instant::now() + Duration::from_millis(200);
                 }
                 chunk = response.chunk() => {
-                    let chunk = chunk.map_err(|_| INCOMPLETE)?.ok_or(INCOMPLETE)?;
-                    received += chunk.len();
+                    let chunk = chunk.map_err(body_error)?;
+                    let eof = chunk.is_none();
+                    // Some servers close immediately after a complete final data line.
+                    let bytes = chunk.as_deref().unwrap_or(b"\n\n");
+                    received += bytes.len();
                     if received > MAX_STREAM { return Err(TOO_LARGE.into()); }
-                    dirty |= events.feed(&chunk, |data| output.event(api,data))?;
+                    let result = events.feed(bytes, |name, data| {
+                        let result = output.event(api, name, data);
+                        output.observe_answer_start();
+                        result
+                    });
+                    dirty |= result?;
+                    if eof && !output.complete {
+                        if api != Api::Responses && output.stopped {
+                            output.complete = true;
+                        } else {
+                            return Err(STREAM_ENDED.into());
+                        }
+                    }
                 }
             }
         }
     } else {
         let body = bounded_json(response, MAX_JSON).await?;
-        if api == Api::Responses {
-            output.response(&body)?;
+        let result = if api == Api::Responses {
+            output.response(&body, None)
         } else {
             let choice = &body["choices"][0];
-            output.chat_choice(api, choice, &choice["message"])?;
-            if !output.stopped {
-                return Err(INCOMPLETE.into());
-            }
-        }
+            output
+                .chat_choice(api, choice, &choice["message"])
+                .and_then(|_| {
+                    if output.stopped {
+                        Ok(())
+                    } else {
+                        Err(INCOMPLETE.into())
+                    }
+                })
+        };
+        output.observe_answer_start();
+        result?;
     }
     if output.answer().trim().is_empty() {
         return Err("模型没有返回文字回复。".into());

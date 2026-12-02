@@ -174,7 +174,7 @@ fn open(path: &Path) -> Result<Connection> {
         }
         tx.commit()?;
     }
-    db.execute("UPDATE turns SET status='failed',answer='',error='应用已重启，上一次请求的结果未知。' WHERE status='running' AND substr(owner,1,32)<>?1",[owner()])?;
+    db.execute("UPDATE turns SET status='failed',error='应用已重启，上一次请求的结果未知。' WHERE status='running' AND substr(owner,1,32)<>?1",[owner()])?;
     Ok(db)
 }
 fn summary(db: &Connection, thread: &str) -> Result<Value> {
@@ -302,10 +302,11 @@ fn finish_attempt(
     api: Api,
     result: Result<()>,
 ) -> Result<()> {
-    let (status, answer, error) = match result {
-        Ok(()) => ("completed", output.answer(), String::new()),
-        Err(error) => ("failed", String::new(), error.to_string()),
+    let (status, error) = match result {
+        Ok(()) => ("completed", String::new()),
+        Err(error) => ("failed", error.to_string()),
     };
+    let answer = output.answer();
     let progress = output.progress(api).to_string();
     let changed = db.execute(
         "UPDATE turns SET status=?3,answer=?4,error=?5,progress=json_set(json_patch(progress,?6),'$.finishedAt',?7)
@@ -314,8 +315,8 @@ fn finish_attempt(
     )?;
     if changed == 0 {
         // A stop can arrive between a network chunk and its throttled checkpoint.
-        db.execute("UPDATE turns SET progress=json_patch(progress,?3) WHERE id=?1 AND owner=?2 AND status='stopped'",
-            params![turn,attempt,progress])?;
+        db.execute("UPDATE turns SET progress=json_patch(progress,?3),answer=?4 WHERE id=?1 AND owner=?2 AND status='stopped'",
+            params![turn,attempt,progress,answer])?;
     }
     Ok(())
 }
@@ -362,7 +363,7 @@ async fn worker(
 }
 
 fn stop_attempt(db: &Connection, thread: &str, turn: &str, attempt: &str) -> Result<()> {
-    let changed=db.execute("UPDATE turns SET status='stopped',answer='',progress=json_set(progress,'$.finishedAt',?4) WHERE thread=?1 AND id=?2 AND owner=?3 AND status='running'",params![thread,turn,attempt,now()])?;
+    let changed=db.execute("UPDATE turns SET status='stopped',progress=json_set(progress,'$.finishedAt',?4) WHERE thread=?1 AND id=?2 AND owner=?3 AND status='running'",params![thread,turn,attempt,now()])?;
     if changed == 0 {
         return Err("这次请求的状态已变化，请重新查看。".into());
     }

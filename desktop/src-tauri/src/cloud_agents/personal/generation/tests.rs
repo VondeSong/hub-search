@@ -38,7 +38,7 @@ fn request_contract_keeps_chat_profiles_and_multimodal_context() {
     let body = Api::select("openai", &profile.model)
         .unwrap()
         .body(&profile, &context);
-    assert_eq!(body["reasoning"], json!({"summary":"auto"}));
+    assert_eq!(body["reasoning"], json!({"summary":"detailed"}));
     assert_eq!(body["input"][0]["content"], "上一轮正文");
     assert_eq!(
         body["input"][1]["content"],
@@ -83,7 +83,7 @@ async fn fallback_requires_an_explicit_summary_rejection_and_a_current_attempt()
     ] {
         let count = Cell::new(0);
         let mut statuses = Vec::new();
-        let result=request(Api::Responses, || Ok(!cancel || count.get()==0),|api|{
+        let result=request(Api::Responses, || Ok(!cancel || count.get()==0),|api, _|{
             count.set(count.get()+1);
             let response=if api==Api::Responses {
                 tauri::http::Response::builder().status(code).body(reqwest::Body::from(
@@ -110,7 +110,7 @@ async fn transport_failure_after_summary_fallback_keeps_both_receipts() {
     let result = request(
         Api::Responses,
         || Ok(true),
-        |api| {
+        |api, _| {
             std::future::ready(if api == Api::Responses {
                 Ok(tauri::http::Response::builder()
                     .status(400)
@@ -131,6 +131,88 @@ async fn transport_failure_after_summary_fallback_keeps_both_receipts() {
     .await;
     assert_eq!(outcomes, vec![Ok(400), Err("connection")]);
     assert!(result.err().unwrap().to_string().contains("无法连接"));
+}
+
+#[tokio::test]
+async fn unsupported_detailed_mode_retries_responses_with_auto_summary() {
+    let mut modes = Vec::new();
+    let (api, _) = request(
+        Api::Responses,
+        || Ok(true),
+        |api, auto| {
+            assert!(api == Api::Responses);
+            modes.push(auto);
+            std::future::ready(Ok(if auto {
+                response("application/json", "{}")
+            } else {
+                tauri::http::Response::builder()
+                    .status(400)
+                    .body(reqwest::Body::from(
+                        r#"{"error":{"param":"reasoning.summary","code":"unsupported_value"}}"#,
+                    ))
+                    .unwrap()
+                    .into()
+            }))
+        },
+        |_, _| Ok(()),
+    )
+    .await
+    .unwrap();
+    assert!(api == Api::Responses);
+    assert_eq!(modes, [false, true]);
+}
+
+#[tokio::test]
+async fn sparse_completed_envelope_accepts_only_confirmed_assistant_items() {
+    let message =
+        json!({"id":"a","role":"assistant","phase":"final_answer","type":"message","content":[]});
+    let start = frame(json!({"type":"response.output_item.added","output_index":0,"item":message}));
+    let text = frame(
+        json!({"type":"response.output_text.delta","item_id":"a","output_index":0,"content_index":0,"delta":"已展示的片段"}),
+    );
+    let done = frame(
+        json!({"type":"response.output_item.done","output_index":0,"item":{
+        "id":"a","role":"assistant","type":"message","phase":"final_answer","status":"completed",
+        "content":[{"type":"output_text","text":"已确认的回答"}]}}),
+    );
+    // A named SSE event can arrive without a redundant JSON type or a trailing blank line.
+    let terminal = "event: response.completed\ndata: {\"response\":{\"status\":\"completed\"}}";
+    for (ending, expected, error) in [
+        (format!("{done}{terminal}"), "已确认的回答", None),
+        (
+            terminal.to_owned(),
+            "已展示的片段",
+            Some("服务商的完成回执缺少最终正文。"),
+        ),
+        (done, "已确认的回答", Some(STREAM_ENDED)),
+        (String::new(), "已展示的片段", Some(STREAM_ENDED)),
+        (
+            frame(
+                json!({"type":"response.incomplete","response":{"status":"incomplete",
+            "incomplete_details":{"reason":"max_output_tokens"},"output":[{"id":"a","type":"message",
+            "role":"assistant","status":"incomplete","content":[{"type":"output_text","text":""}]}]}}),
+            ),
+            "已展示的片段",
+            Some("已达到模型输出长度限制。"),
+        ),
+        (
+            frame(json!({"type":"response.failed","response":{"status":"failed"}})),
+            "已展示的片段",
+            Some("服务商报告本轮生成失败。"),
+        ),
+    ] {
+        let mut out = Output::default();
+        let result = read_response(
+            response("text/event-stream", format!("{start}{text}{ending}")),
+            Api::Responses,
+            &mut out,
+            |_| Ok(()),
+        )
+        .await;
+        assert_eq!(result.err().map(|e| e.to_string()).as_deref(), error);
+        assert_eq!(out.answer(), expected);
+        assert!(out.progress(Api::Responses)["answerStartedAt"].is_number());
+    }
 }
 
 #[tokio::test]
@@ -225,7 +307,9 @@ async fn responses_merge_deltas_and_final_items_only_once_in_provider_order() {
     let mut frames = Events::default();
     for event in events {
         for byte in frame(event).as_bytes().chunks(1) {
-            frames.feed(byte, |s| out.event(Api::Responses, s)).unwrap();
+            frames
+                .feed(byte, |name, s| out.event(Api::Responses, name, s))
+                .unwrap();
         }
     }
     assert!(out.complete);
@@ -247,22 +331,22 @@ async fn responses_merge_deltas_and_final_items_only_once_in_provider_order() {
     .await
     .unwrap();
     assert_eq!(
-        json_out.progress(Api::Responses),
-        out.progress(Api::Responses)
+        json_out.progress(Api::Responses)["entries"],
+        out.progress(Api::Responses)["entries"]
     );
     assert_eq!(json_out.answer(), out.answer());
     let mut interrupted = Output::default();
     let failed =
         json!({"type":"response.failed","response":{"status":"failed","output":[summary]}});
     assert!(interrupted
-        .event(Api::Responses, &failed.to_string())
+        .event(Api::Responses, "", &failed.to_string())
         .is_err());
     assert_eq!(
         interrupted.progress(Api::Responses)["entries"][0],
         part("summary", "摘要")
     );
     let mut incomplete = Output::default();
-    incomplete.event(Api::Responses,&json!({"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"未确认正文"}).to_string()).unwrap();
+    incomplete.event(Api::Responses,"",&json!({"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"未确认正文"}).to_string()).unwrap();
     let terminal = frame(
         json!({"type":"response.completed","response":{"status":"completed","output":[summary]}}),
     );
@@ -296,7 +380,7 @@ fn terminal_answer_preserves_streamed_public_items_and_sparse_summary_parts() {
         ]}}),
     ];
     for event in events {
-        out.event(Api::Responses, &event.to_string()).unwrap();
+        out.event(Api::Responses, "", &event.to_string()).unwrap();
     }
     assert_eq!(
         out.progress(Api::Responses)["entries"],
@@ -318,10 +402,10 @@ fn delayed_phase_and_a_new_terminal_id_preserve_both_public_items() {
         json!({"type":"response.output_item.added","output_index":1,"item":{"id":"later","type":"message","role":"assistant"}}),
         json!({"type":"response.output_text.delta","item_id":"later","output_index":1,"content_index":0,"delta":"公开进度"}),
     ] {
-        out.event(Api::Responses, &event.to_string()).unwrap();
+        out.event(Api::Responses, "", &event.to_string()).unwrap();
         assert_eq!(out.answer(), "");
     }
-    out.event(Api::Responses, &json!({"type":"response.output_item.done","output_index":1,
+    out.event(Api::Responses, "", &json!({"type":"response.output_item.done","output_index":1,
         "item":{"id":"later","type":"message","role":"assistant","phase":"commentary","content":[]}}).to_string()).unwrap();
     assert_eq!(
         out.progress(Api::Responses)["entries"][1],
@@ -330,7 +414,7 @@ fn delayed_phase_and_a_new_terminal_id_preserve_both_public_items() {
     out.response(&json!({"status":"completed","output":[
         {"id":"new","type":"reasoning","summary":[{"type":"summary_text","text":"新摘要"}]},
         {"id":"final","type":"message","role":"assistant","content":[{"type":"output_text","text":"回答"}]}
-    ]})).unwrap();
+    ]}), None).unwrap();
     assert_eq!(
         out.progress(Api::Responses)["entries"],
         json!([
@@ -399,6 +483,7 @@ fn stopped_and_failed_attempts_retain_only_their_own_process() {
     first
         .event(
             Api::DeepSeek,
+            "",
             &chat(
                 json!({"content":"草稿","reasoning_content":"旧过程"}),
                 Value::Null,
@@ -408,7 +493,7 @@ fn stopped_and_failed_attempts_retain_only_their_own_process() {
         .unwrap();
     checkpoint(&db, "one", "a", &first, Api::DeepSeek).unwrap();
     stop_attempt(&db, "t", "one", "a").unwrap();
-    assert_eq!(current(&db)["answer"], "");
+    assert_eq!(current(&db)["answer"], "草稿");
     assert_eq!(current(&db)["progress"]["recall"], recall);
     assert_eq!(
         current(&db)["progress"]["requests"],
@@ -429,7 +514,12 @@ fn stopped_and_failed_attempts_retain_only_their_own_process() {
     second
         .event(
             Api::DeepSeek,
-            &chat(json!({"reasoning_content":"新过程"}), Value::Null).to_string(),
+            "",
+            &chat(
+                json!({"reasoning_content":"新过程","content":"重试收到的正文片段"}),
+                Value::Null,
+            )
+            .to_string(),
         )
         .unwrap();
     finish_attempt(
@@ -443,6 +533,7 @@ fn stopped_and_failed_attempts_retain_only_their_own_process() {
     .unwrap();
     let turn = current(&db);
     assert_eq!(turn["status"], "failed");
+    assert_eq!(turn["answer"], "重试收到的正文片段");
     assert_eq!(
         turn["progress"]["entries"],
         json!([part("thinking", "新过程")])
@@ -479,7 +570,7 @@ fn upgrades_answer_only_history_and_recovers_an_interrupted_stream() {
     let db = open(&path).unwrap();
     let turn = &read(&db, "t", i64::MAX).unwrap()["turns"][1];
     assert_eq!(turn["status"], "failed");
-    assert_eq!(turn["answer"], "");
+    assert_eq!(turn["answer"], "答复片段");
     assert_eq!(
         turn["progress"]["entries"],
         json!([part("summary", "已收到摘要")])
