@@ -72,38 +72,6 @@ it("does not offer a positional manual proposal that can erase a reordered Obsid
     .toEqual({ commits: 0, texts: ["Beta", "Alpha"] });
 });
 
-it("exposes a Craft conflict for adjudication when the block changes after the write receipt", async () => {
-  vi.useFakeTimers();
-  const sync = await import("./PreviewEditSync");
-  const page = (text: string): Draft => ({
-    identity: "page", version: text, base: [{ id: "native", markdown: text }],
-    rows: [{ id: 0, text, group: 0 }],
-  });
-  const base = page("Alpha");
-  let remote = base;
-  let commits = 0;
-  vi.mocked(invoke).mockImplementation(async name => {
-    if (name === "load_craft_preview_blocks") return remote;
-    commits++;
-    remote = page("Remote revised");
-  });
-  sync.queueEdit(craft, { ...base, rows: [{ ...base.rows[0], text: "Local revised" }] });
-  sync.syncNow(craft);
-  await vi.advanceTimersByTimeAsync(4000);
-  expect(sync.pendingDraft(craft)?.rows[0].text).toBe("Local revised");
-  expect({ commits, phase: sync.getSyncSnapshot(craft).phase, adjudicable: sync.getSyncSnapshot(craft).hasCraftConflicts })
-    .toEqual({ commits: 1, phase: "conflict", adjudicable: true });
-  const pending = sync.pendingDraft(craft)!;
-  expect(pending.conflicts?.native).toEqual({base:"Alpha", local:"Local revised", remote:"Remote revised"});
-  vi.mocked(invoke).mockImplementation(async name => {
-    if (name === "load_craft_preview_blocks") return remote;
-    commits++;
-    remote = page("Chosen");
-  });
-  sync.queueEdit(craft, {...pending, conflicts:{}, rows:[{...pending.rows[0], text:"Chosen"}]});
-  await vi.advanceTimersByTimeAsync(4000);
-  expect([commits, remote.version, sync.getSyncSnapshot(craft).phase]).toEqual([2, "Chosen", "synced"]);
-});
 it.each([true, false])("verifies an uncertain write before retrying (with original rows %s)", async hasBaseline => {
   vi.useFakeTimers();
   const sync = await import("./PreviewEditSync");
@@ -131,18 +99,24 @@ it("emits a version once per change and recognizes an external revert", async ()
   expect(sync.observeVersion(craft, "saved")).toBe(true);
 });
 
-it("recovers the three versions of a confirmed Craft write across a restart", async () => {
+it("leaves an acknowledged Craft receipt dormant across a restart and reconnect", async () => {
   vi.useFakeTimers();
   const sync = await import("./PreviewEditSync");
   const page = (text:string): Draft => ({identity:"page", version:text, base:[{id:"native",markdown:text}], rows:[{id:0,text,group:0}]});
   const original = page("Baseline");
   const local = {...original, rows:page("Local").rows};
-  localStorage.setItem("hub.preview-outbox." + sync.editKey(craft), JSON.stringify({
-    target:craft, revision:1, draft:local, confirmed:page("Local"), confirmedIntent:local, confirmedRevision:1, confirmedTextIds:["native"]
-  }));
-  vi.mocked(invoke).mockResolvedValue(page("External"));
+  const key = "hub.preview-outbox." + sync.editKey(craft);
+  const saved = JSON.stringify({
+    target: craft, revision: 1, draft: local, confirmed: page("Local"),
+    confirmedIntent: local, confirmedRevision: 1, confirmedTextIds: ["native"],
+  });
+  localStorage.setItem(key, saved);
   sync.startPreviewSync();
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(sync.pendingDraft(craft)?.conflicts?.native).toEqual({base:"Baseline", local:"Local", remote:"External"});
-  expect(vi.mocked(invoke).mock.calls.map(([name])=>name)).toEqual(["load_craft_preview_blocks"]);
+  window.dispatchEvent(new Event("online"));
+  sync.checkpointPreviewEdits();
+  await vi.advanceTimersByTimeAsync(15000);
+  expect(sync.pendingDraft(craft)).toBeUndefined();
+  expect(sync.getSyncSnapshot(craft).phase).toBe("idle");
+  expect(localStorage.getItem(key)).toBe(saved);
+  expect(invoke).not.toHaveBeenCalled();
 });

@@ -4,13 +4,12 @@ import { writeClipboardText } from "./usePreviewController";
 import "./PreviewTitle.css";
 
 /** Keep the title selectable; copying is a separate action from opening a title link. */
-export function PreviewTitle({ text, children, className, agentSource, actions, onEditTitle }: {
+export function PreviewTitle({ text, children, className, agentSource, actions }: {
   text: string;
   agentSource?: object;
   children?: ReactNode;
   className?: string;
   actions?: ReactNode;
-  onEditTitle?: () => void;
 }) {
   const [state, setState] = useState<"idle" | "copying" | "copied" | "error">("idle");
   const generation = useRef(0);
@@ -35,12 +34,7 @@ export function PreviewTitle({ text, children, className, agentSource, actions, 
   const label = state === "copied" ? "已复制标题" : state === "error" ? "重试复制标题" : "复制标题";
   return <div className="preview-title" data-copy-state={state}>
     <div className="preview-title-row">
-      <h1 className={className} data-selectable="true" draggable={!!agentSource} onDragStart={event=>{if(agentSource){event.dataTransfer.effectAllowed="copy";event.dataTransfer.setData("application/x-hub-agent-source",JSON.stringify(agentSource));}}}>{onEditTitle
-        ? <button type="button" className="preview-inline-title" aria-label={`编辑文档标题：${text}`}
-            onClick={event => { if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.detail === 0 || !window.getSelection()?.toString())) onEditTitle(); }}>
-            {children ?? text}
-          </button>
-        : children ?? text}</h1>
+      <h1 className={className} data-selectable="true" draggable={!!agentSource} onDragStart={event=>{if(agentSource){event.dataTransfer.effectAllowed="copy";event.dataTransfer.setData("application/x-hub-agent-source",JSON.stringify(agentSource));}}}>{children ?? text}</h1>
       <button type="button" className="preview-title-copy" title={label} aria-label={label}
         disabled={!text.trim() || state === "copying"} onClick={() => void copy()}>
         {state === "copied" ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}

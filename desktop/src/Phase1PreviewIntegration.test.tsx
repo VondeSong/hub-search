@@ -436,30 +436,63 @@ describe("Phase 1 preview & split integration", () => {
 });
 
 
-it("keeps an indexed Craft page editor mounted while a sibling hit reloads the same page", async () => {
-  await import("./PreviewBlockEditor");
-  vi.mocked(invoke).mockResolvedValue({ identity: "doc-1", version: "one", rows: [] });
-  const host = document.createElement("div");
-  document.body.appendChild(host);
+it.each([{}, { favoritesLayout: true }, { libraryLayout: true }])("opens the selected Craft source from a read-only preview %j", async layout => {
+  const host = document.body.appendChild(document.createElement("div"));
   containers.push(host);
   const root = createRoot(host);
   const selected = baseResult({ contentType: "markdown_section", blockId: "paragraph" });
-  const render = (loading: boolean) => act(async () => root.render(<PreviewPane {...basePreviewProps({
-    selected: { ...selected, id: loading ? "next-chunk" : "first-chunk" },
-    previewLoading: loading, renderedPreviewMarkdown: loading ? null : <p>正文</p>,
-  })}/>));
+  const openSelectedResult = vi.fn();
   try {
-    await render(false);
-    const button = host.querySelector<HTMLButtonElement>('button[aria-label="编辑正文块"]');
-    expect(button).toBeDefined();
-    await act(async () => button!.click());
-    const editor = host.querySelector(".preview-block-editor");
-    expect(editor).not.toBeNull();
-    await render(true);
-    expect(host.querySelector(".preview-block-editor")).toBe(editor);
-    await render(false);
-    expect(host.querySelector(".preview-block-editor")).toBe(editor);
+    await act(async () => root.render(<PreviewPane {...basePreviewProps({
+      ...layout, selected, openSelectedResult,
+      renderedPreviewMarkdown: <div className="preview-document-craft"><p>正文</p></div>,
+    })}/>));
+    await act(async () => {
+      host.querySelector<HTMLElement>(".preview-title-row h1")!.click();
+      host.querySelector<HTMLElement>(".preview-document-craft p")!.click();
+    });
+    expect(host.querySelector('.preview-block-editor, .preview-edit-status, .preview-inline-title, [aria-label="编辑正文块"]')).toBeNull();
+    expect(openSelectedResult).not.toHaveBeenCalled();
+    await act(async () => host.querySelector<HTMLButtonElement>('.library-paper-edit[aria-label="在 Craft 中打开"]')!.click());
+    expect(openSelectedResult).toHaveBeenCalledWith({ ...selected, pageId: selected.documentId }, "preview");
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+it("retries Craft reading refresh with an old draft and ignores a response after the preview closes", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const selected = baseResult();
+  const key = JSON.stringify(["craft", selected.libraryId, selected.documentId, selected.documentId]);
+  localStorage.setItem("hub.preview-edit." + key, "old draft");
+  let finish!: () => void;
+  const read = vi.fn().mockRejectedValueOnce(new Error("offline")).mockImplementation(() =>
+    new Promise(resolve => { finish = () => resolve({ version: "changed", rows: [] }); }));
+  vi.mocked(invoke).mockImplementation(async command => command === "load_craft_preview_blocks" ? read() : undefined);
+  const refreshed = vi.fn();
+  window.addEventListener("hub:preview-blocks-committed", refreshed);
+  const host = document.body.appendChild(document.createElement("div"));
+  containers.push(host);
+  const root = createRoot(host);
+  let mounted = true;
+  try {
+    await act(async () => root.render(<PreviewPane {...basePreviewProps({ selected })}/>));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenCalledWith("load_craft_preview_blocks", expect.objectContaining({refreshCache:true, layoutVersion:3}));
+    await act(async () => root.unmount());
+    mounted = false;
+    await act(async () => { finish(); await vi.advanceTimersByTimeAsync(120000); });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(refreshed).not.toHaveBeenCalled();
+  } finally {
+    if (mounted) await act(async () => root.unmount());
+    window.removeEventListener("hub:preview-blocks-committed", refreshed);
+    vi.restoreAllMocks();
+    vi.useRealTimers();
   }
 });

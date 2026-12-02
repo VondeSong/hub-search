@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { editableTarget, PreviewEditableBody } from "./PreviewEditableBody";
+import { previewSourceTarget, PreviewEditableBody } from "./PreviewEditableBody";
 import { AgentCitationPreview, type CitationLocation } from "./AgentCitationPreview";
 import { PreviewFrame, PreviewHeading, PreviewTitle, PreviewToolbar } from "./PreviewFrame";
 import { canOpenResultSource } from "./ResultOpening";
@@ -229,7 +229,7 @@ export const PreviewPane = memo(function PreviewPane({
   const indexedSection = selected?.provider === "craft" && selected.contentType === "markdown_section" && selected.sourceType === "craft_page";
   const sharedTasks = useUnifiedTasks({ enabled: possibleTask && indexedSection });
   const taskPreview = possibleTask && (!indexedSection || !!findTaskForResult(sharedTasks.dashboard.tasks, selected));
-  const editTarget = selected && runtimeCapabilities.desktop && !taskPreview && !ocrImagePreview && !pdfPreview ? editableTarget(selected) : undefined;
+  const previewTarget = selected && runtimeCapabilities.desktop && !taskPreview && !ocrImagePreview && !pdfPreview ? previewSourceTarget(selected) : undefined;
   const themedDocument = runtimeCapabilities.platform !== "android" && !isPdfContent(selected?.contentType) && !pdfPreview && !ocrImagePreview && !taskPreview && !!renderedPreviewMarkdown;
   const canOpenSource = canOpenResultSource(selected, spaces, runtimeCapabilities.platform);
   const supportsFavorites = Boolean(selected && selected.provider !== "hub");
@@ -239,17 +239,16 @@ export const PreviewPane = memo(function PreviewPane({
     : "";
   const showMoreMenu = Boolean(favoritesLayout || journalDate || moreMenuItems || (runtimeCapabilities.platform !== "android" && onTogglePreviewFocus));
   const [editHost, setEditHost] = useState<HTMLSpanElement | null>(null);
-  const titleEditor = useRef<(() => void) | null>(null);
   const [sourceTitle, setSourceTitle] = useState<{pageId: string; text: string}>();
   const showSourceTitle = useCallback((pageId: string, text: string) => {
     setSourceTitle(old => old?.pageId === pageId && old.text === text ? old : {pageId, text});
   }, []);
-  const pageTitleEditable = editTarget?.provider === "craft" &&
-    (editTarget.pageId === editTarget.documentId || selected?.contentType === "craft_subpage");
-  const displayTitle = pageTitleEditable && sourceTitle?.pageId === editTarget.pageId
+  const hasSourceTitle = previewTarget?.provider === "craft" &&
+    (previewTarget.pageId === previewTarget.documentId || selected?.contentType === "craft_subpage");
+  const displayTitle = hasSourceTitle && sourceTitle?.pageId === previewTarget.pageId
     ? sourceTitle.text : selected ? resultDisplayTitle(selected) : "";
   const titleContent = (actions?: ReactNode) => selected && <>
-    <PreviewTitle agentSource={{result:selected}} key={selected.id} text={displayTitle} onEditTitle={pageTitleEditable ? () => titleEditor.current?.() : undefined} className={taskPreview ? "preview-dida-heading" : undefined} actions={actions ?? (editTarget && !libraryPaper ? <span ref={setEditHost} /> : undefined)}>
+    <PreviewTitle agentSource={{result:selected}} key={selected.id} text={displayTitle} className={taskPreview ? "preview-dida-heading" : undefined} actions={actions ?? (previewTarget && !libraryPaper ? <span ref={setEditHost} /> : undefined)}>
       {taskPreview && <SharedTaskPreviewStatus result={selected} fallbackStatus={didaStatus}/>}
       {selected.provider === "dida365" && /\[[^\]]+\]\([^)]+\)/.test(didaTitle)
         ? <Suspense fallback={<HighlightedText text={resultDisplayTitle(selected)} terms={selectedMatchTerms} navigable />}>
@@ -418,8 +417,8 @@ export const PreviewPane = memo(function PreviewPane({
                 <span>{selected.libraryName || selected.spaceName || providerName(selected.provider)}</span>
                 {libraryUpdated && <span>更新于 {libraryUpdated}</span>}
               </div>}
-              {libraryPaper ? !editTarget && libraryHeader() : contentBefore}
-              {editTarget ? <PreviewEditableBody key={JSON.stringify(editTarget)} target={editTarget} result={selected} previewTitle={displayTitle} titleEditor={titleEditor} onSourceTitle={showSourceTitle} renderHeader={libraryPaper ? libraryHeader : action => editHost && createPortal(action, editHost)} onOpenOriginal={result => openSelectedResult(result, "preview")}>
+              {libraryPaper ? !previewTarget && libraryHeader() : contentBefore}
+              {previewTarget ? <PreviewEditableBody key={JSON.stringify(previewTarget)} target={previewTarget} result={selected} previewTitle={displayTitle} onSourceTitle={showSourceTitle} renderHeader={libraryPaper ? libraryHeader : action => editHost && createPortal(action, editHost)} onOpenOriginal={result => openSelectedResult(result, "preview")}>
                 {previewLoading ? <div className="preview-loading"><LoaderCircle className="spin" />正在加载预览…</div> : renderedPreviewMarkdown}
               </PreviewEditableBody> : isPdfContent(selected.contentType) ? <PdfPreviewPanel key={selected.sourceItemId ?? selected.id} selected={selected} query={pdfQuery} page={pdfPreviewPage ?? pdfPreview?.pageNumber ?? selected.pageNumber ?? 1} preview={pdfPreview} loading={previewLoading} error={previewMarkdown} terms={selectedMatchTerms} onPageChange={setPdfPreviewPage}/> : previewLoading ? (
                 <div className="preview-loading"><LoaderCircle className="spin" />正在加载预览…</div>

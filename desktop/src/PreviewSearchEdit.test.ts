@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { editableTarget } from "./PreviewEditableBody";
+import { editableTarget, previewSourceTarget } from "./PreviewEditableBody";
 import { normalizeResults } from "./SearchResultNormalization";
 import { prepareQuickSearchResults } from "./QuickSearchGrouping";
 import { editKey, pendingDraft, pendingMessage, startPreviewSync } from "./PreviewEditSync";
@@ -14,14 +14,16 @@ it("keeps the owning page for indexed chunks and expanded submatches", () => {
     entityKey: "page:lib:doc:child", blockId: "paragraph", contentType: "craft_subpage",
     subMatches: [{ id: "chunk2", blockId: "paragraph2", contentType: "craft_subpage" }],
   }]);
-  const targets = prepareQuickSearchResults([hit]).map(editableTarget);
+  const results = prepareQuickSearchResults([hit]);
+  expect(results.map(editableTarget)).toEqual([undefined, undefined]);
+  const targets = results.map(previewSourceTarget);
   expect(targets).toHaveLength(2);
   for (const target of targets) expect(target?.pageId).toBe("child");
-  expect(editableTarget({ ...hit, entityKey: "document:lib:doc", pageId: undefined, contentType: "markdown_section" })?.pageId).toBe("doc");
-  expect(editableTarget({ ...hit, pageId: undefined, entityKey: "chunk" })).toBeUndefined();
-  expect(editableTarget({ ...hit, sourceType: "media_attachment" })).toBeUndefined();
-  expect(editableTarget({ ...hit, sourceItemId: "attachment" })).toBeUndefined();
-  expect(editableTarget({ ...hit, contentType: "pdf_attachment" })).toBeUndefined();
+  expect(previewSourceTarget({ ...hit, entityKey: "document:lib:doc", pageId: undefined, contentType: "markdown_section" })?.pageId).toBe("doc");
+  expect(previewSourceTarget({ ...hit, pageId: undefined, entityKey: "chunk" })).toBeUndefined();
+  expect(previewSourceTarget({ ...hit, sourceType: "media_attachment" })).toBeUndefined();
+  expect(previewSourceTarget({ ...hit, sourceItemId: "attachment" })).toBeUndefined();
+  expect(previewSourceTarget({ ...hit, contentType: "pdf_attachment" })).toBeUndefined();
 });
 
 it("restores a paused conflict and keeps its draft without retrying on startup", async () => {

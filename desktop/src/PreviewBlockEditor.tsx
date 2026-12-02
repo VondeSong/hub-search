@@ -27,7 +27,6 @@ import {
   getSyncSnapshot,
   syncNow,
   retryPreviewIndex,
-  refreshPausedCraft,
   reviewNoteRecovery,
   noteNeedsReview,
   applyNoteRecovery,
@@ -157,20 +156,7 @@ type BlockSelection = { index: number; start: number; end: number; direction?: H
 type PasteHistory = { target: string; identity: string; before: BlockSelection; after: BlockSelection };
 type HistoryEntry = { rows: Row[]; paste?: PasteHistory };
 
-export default function PreviewBlockEditor({
-  libraryId,
-  documentId,
-  pageId,
-  provider,
-  onOpenOriginal,
-  focusStatus = false,
-  initialRead,
-  initialBlockId,
-  initialTextOffset,
-  previewTitle,
-  readingBody,
-  onClose,
-}: {
+type EditorProps = {
   libraryId: string;
   documentId: string;
   pageId: string;
@@ -183,7 +169,27 @@ export default function PreviewBlockEditor({
   readingBody?: React.ReactNode;
   onOpenOriginal: () => void | Promise<void>;
   onClose: () => void;
-}) {
+};
+
+export default function PreviewBlockEditor(props: EditorProps) {
+  if (props.provider === "craft") return <>{props.readingBody}</>;
+  return <ObsidianBlockEditor {...props} />;
+}
+
+function ObsidianBlockEditor({
+  libraryId,
+  documentId,
+  pageId,
+  provider,
+  onOpenOriginal,
+  focusStatus = false,
+  initialRead,
+  initialBlockId,
+  initialTextOffset,
+  previewTitle,
+  readingBody,
+  onClose,
+}: EditorProps) {
   const key =
     "hub.preview-edit." +
     JSON.stringify([provider, libraryId, documentId, pageId]);
@@ -334,7 +340,6 @@ export default function PreviewBlockEditor({
       clearTimeout(timer);
       if (reading) return;
       reading = true;
-      if (!document.hidden && !composing.current) refreshPausedCraft(t);
       try {
         if (
           !pendingDraft(t) &&

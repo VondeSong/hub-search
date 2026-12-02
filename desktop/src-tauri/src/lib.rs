@@ -34897,7 +34897,6 @@ pub fn run() {
                 dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync,
             > = Box::new(tauri::generate_handler![
                 preview_block_edit::craft::load_craft_preview_blocks,
-                preview_block_edit::craft::commit_craft_preview_blocks,
                 preview_block_edit::load_preview_blocks,
                 preview_block_edit::commit_preview_blocks,
                 shared_memory::shared_memory,

@@ -154,57 +154,6 @@ it("rebinds the inserted native ID and preserves typing or deletion during the p
     ),
   ).toThrow();
 });
-it("never replays an insert without its native receipt, including after restart", async () => {
-  vi.useFakeTimers();
-  let sync = await import("./PreviewEditSync");
-  vi.mocked(invoke).mockImplementation(async (name) => {
-    if (name === "commit_craft_preview_blocks") throw Error("transport reset");
-    return initial;
-  });
-  const local = { ...initial, rows: [...initial.rows, newRow] };
-  sync.queueEdit(target, local);
-  sync.syncNow(target);
-  await vi.advanceTimersByTimeAsync(50);
-  vi.clearAllTimers();
-  vi.resetModules();
-  sync = await import("./PreviewEditSync");
-  sync.startPreviewSync();
-  await vi.advanceTimersByTimeAsync(800);
-  expect(sync.getSyncSnapshot(target).phase).toBe("conflict");
-  expect(
-    vi
-      .mocked(invoke)
-      .mock.calls.filter(([n]) => n === "commit_craft_preview_blocks"),
-  ).toHaveLength(1);
-  expect(sync.pendingDraft(target)?.rows[4].text).toBe("new");
-});
-it("allows correction of native eligibility rejection without retrying the stale step", async () => {
-  vi.useFakeTimers();
-  const sync = await import("./PreviewEditSync");
-  let writes = 0;
-  vi.mocked(invoke).mockImplementation(async (name, args) => {
-    if (name === "commit_craft_preview_blocks") {
-      writes++;
-      if (writes === 1) throw Error("无法应用跨结构修改：无效文字");
-      expect(args).toMatchObject({
-        structureChange: { value: { text: "valid" } },
-      });
-      throw Error("transport reset");
-    }
-    return initial;
-  });
-  sync.queueEdit(target, { ...initial, rows: [...initial.rows, newRow] });
-  sync.syncNow(target);
-  await vi.advanceTimersByTimeAsync(20);
-  expect(sync.getSyncSnapshot(target).phase).toBe("blocked");
-  sync.queueEdit(target, {
-    ...initial,
-    rows: [...initial.rows, { ...newRow, text: "valid" }],
-  });
-  sync.syncNow(target);
-  await vi.advanceTimersByTimeAsync(20);
-  expect(writes).toBe(2);
-});
 it("keeps Markdown empty rows local until typed and rebinds subsequent rows by their written positions", async () => {
   vi.useFakeTimers();
   const sync = await import("./PreviewEditSync"),
