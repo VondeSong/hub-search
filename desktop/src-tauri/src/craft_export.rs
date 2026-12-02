@@ -15,7 +15,7 @@ use std::{
 use tauri::{AppHandle, Emitter};
 use url::Url;
 
-const MANIFEST_VERSION: u32 = 7;
+const MANIFEST_VERSION: u32 = 8;
 const MARKDOWN_PATH_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b' ')
     .add(b'"')
@@ -514,17 +514,18 @@ fn rewrite_attachment_urls(
     attachment_paths: &HashMap<String, PathBuf>,
 ) -> String {
     let mut result = markdown.to_string();
-    for attachment in document_attachments {
-        let (Some(remote_url), Some(target)) = (
-            attachment.remote_url.as_deref(),
-            attachment_paths.get(&attachment.id),
-        ) else {
-            continue;
-        };
-        result = result.replace(
-            remote_url,
-            &markdown_link_destination(document_path, target),
-        );
+    for link in inline_links(markdown).into_iter().rev() {
+        let url = &markdown[link.destination.clone()];
+        if let Some(target) = document_attachments.iter().find_map(|a| {
+            (a.remote_url.as_deref() == Some(url))
+                .then(|| attachment_paths.get(&a.id))
+                .flatten()
+        }) {
+            result.replace_range(
+                link.destination,
+                &markdown_link_destination(document_path, target),
+            );
+        }
     }
     result
 }
@@ -539,24 +540,17 @@ fn rewrite_local_attachment_references(
         .iter()
         .map(|attachment| (*attachment, attachment_paths.get(&attachment.id)))
         .collect::<Vec<_>>();
-    let mut used = HashSet::new();
-    let mut result = String::with_capacity(markdown.len());
-    let mut cursor = 0;
-    while let Some(relative_start) = markdown[cursor..].find("(attachments/") {
-        let start = cursor + relative_start;
-        let path_start = start + 1;
-        let Some(relative_end) = markdown[path_start..].find(')') else {
-            break;
-        };
-        let end = path_start + relative_end;
-        let original = &markdown[path_start..end];
+    let mut result = markdown.to_string();
+    for link in inline_links(markdown).into_iter().rev() {
+        let original = &markdown[link.destination.clone()];
+        if !original.starts_with("attachments/") {
+            continue;
+        }
         let original_extension = Path::new(original)
             .extension()
             .and_then(|value| value.to_str())
             .unwrap_or_default();
-        let image_reference = markdown[..start].rfind('[').is_some_and(|label_open| {
-            label_open > 0 && markdown.as_bytes()[label_open - 1] == b'!'
-        });
+        let image_reference = link.image;
         let decoded = percent_encoding::percent_decode_str(original).decode_utf8_lossy();
         let filename = Path::new(decoded.as_ref())
             .file_name()
@@ -565,9 +559,6 @@ fn rewrite_local_attachment_references(
         let matches = candidates
             .iter()
             .filter(|(attachment, path)| {
-                if used.contains(&attachment.id) {
-                    return false;
-                }
                 let target_extension = path
                     .and_then(|path| path.extension())
                     .and_then(|value| value.to_str())
@@ -595,24 +586,17 @@ fn rewrite_local_attachment_references(
                         || original_extension.eq_ignore_ascii_case(&target_extension))
             })
             .collect::<Vec<_>>();
-        let candidate = (matches.len() == 1).then(|| matches[0]);
-        result.push_str(&markdown[cursor..path_start]);
-        if let Some((attachment, target)) = candidate {
-            used.insert(attachment.id.clone());
+        if let [(attachment, target)] = matches.as_slice() {
             if let Some(target) = target {
-                result.push_str(&markdown_link_destination(document_path, target));
+                result.replace_range(
+                    link.destination,
+                    &markdown_link_destination(document_path, target),
+                );
             } else if let Some(remote_url) = &attachment.remote_url {
-                result.push_str(remote_url);
-            } else {
-                result.push_str(original);
+                result.replace_range(link.destination, remote_url);
             }
-        } else {
-            result.push_str(original);
         }
-        result.push(')');
-        cursor = end + 1;
     }
-    result.push_str(&markdown[cursor..]);
     result
 }
 
@@ -643,7 +627,7 @@ fn mark_unavailable_attachments(
     for end in positions.iter().rev() {
         body.insert_str(
             *end,
-            " <small>（附件未保存本地原件，离线不可用；原地址保留）</small>",
+            " （附件未保存本地原件，离线不可用；原地址保留）",
         );
     }
     if !missing.is_empty() && positions.is_empty() {
@@ -652,163 +636,35 @@ fn mark_unavailable_attachments(
     body
 }
 
-fn clean_document_markdown(markdown: &str) -> String {
-    // Craft's structured document starts with root metadata before its content.
-    // Only this prefix is eligible; nested pages and block excerpts retain titles.
-    let mut lines = markdown.splitn(3, '\n');
-    let root = lines.next().unwrap_or_default().trim_end();
-    let title = lines.next().unwrap_or_default().trim();
-    let remainder = lines.next().unwrap_or_default();
-    let is_root = root == "<page>"
-        || root
-            .strip_prefix("<page id=\"")
-            .and_then(|id| id.strip_suffix("\">"))
-            .is_some_and(|id| {
-                !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            });
-    let is_title = title
-        .strip_prefix("<pageTitle>")
-        .and_then(|text| text.strip_suffix("</pageTitle>"))
-        .is_some_and(|text| !text.contains(['<', '>']));
-    if is_root
-        && is_title
-        && remainder
-            .lines()
-            .next()
-            .is_some_and(|line| line.trim() == "<content>")
-    {
-        return clean_craft_markdown(remainder);
-    }
-    clean_craft_markdown(markdown)
-}
-
-fn clean_craft_markdown(markdown: &str) -> String {
-    let markdown = markdown
-        .replace("\\r\\n", "\n")
-        .replace("\\n", "\n")
-        .replace("\\t", "\t");
-    let mut cleaned = String::with_capacity(markdown.len());
-    let mut previous_blank = false;
-    let mut content_indents = Vec::new();
-    for raw_line in markdown.lines() {
-        if raw_line.trim_start().starts_with("Next page: blocks get ") {
-            continue;
-        }
-        if raw_line.trim() == "<content>" {
-            content_indents.push(raw_line.len() - raw_line.trim_start().len() + 2);
-        }
-        if raw_line.trim() == "</content>" {
-            content_indents.pop();
-        }
-        let mut line = String::with_capacity(raw_line.len());
-        let mut inside_tag = false;
-        for character in raw_line.chars() {
-            if character == '<' {
-                inside_tag = true;
-                continue;
-            }
-            if inside_tag {
-                if character == '>' {
-                    inside_tag = false;
-                }
-                continue;
-            }
-            line.push(character);
-        }
-        let line = if raw_line.trim_start().starts_with('<') {
-            line.trim().to_string()
-        } else {
-            let indent = content_indents.last().copied().unwrap_or(0);
-            let spaces = line.len() - line.trim_start_matches(' ').len();
-            line[spaces.min(indent)..].trim_end().to_string()
-        };
-        if line.is_empty() {
-            if previous_blank {
-                continue;
-            }
-            previous_blank = true;
-            cleaned.push('\n');
-        } else {
-            previous_blank = false;
-            cleaned.push_str(&line);
-            cleaned.push('\n');
-        }
-    }
-    normalize_markdown_tables(cleaned.trim())
-}
-
-fn markdown_table_row(line: &str) -> bool {
-    let line = line.trim();
-    line.starts_with('|') && line.ends_with('|') && line.matches('|').count() >= 2
-}
-
-fn markdown_table_separator(line: &str) -> bool {
-    markdown_table_row(line)
-        && line.trim_matches('|').split('|').all(|cell| {
-            let cell = cell.trim().trim_matches(':');
-            cell.len() >= 3 && cell.bytes().all(|byte| byte == b'-')
-        })
-}
-
-fn normalize_markdown_tables(markdown: &str) -> String {
-    let lines = markdown
-        .lines()
-        .map(|line| {
-            let trimmed = line.trim();
-            if trimmed.starts_with("- |") && trimmed.ends_with('|') {
-                trimmed[2..].to_string()
-            } else {
-                line.to_string()
-            }
-        })
-        .collect::<Vec<_>>();
-    let mut compact = Vec::with_capacity(lines.len());
-    for (index, line) in lines.iter().enumerate() {
-        if line.trim().is_empty() {
-            let previous_is_table = compact
-                .last()
-                .is_some_and(|line: &String| markdown_table_row(line));
-            let next_is_table = lines[index + 1..]
-                .iter()
-                .find(|line| !line.trim().is_empty())
-                .is_some_and(|line| markdown_table_row(line));
-            if previous_is_table && next_is_table {
-                continue;
-            }
-        }
-        compact.push(line.clone());
-    }
-    let mut result = Vec::with_capacity(compact.len());
-    let mut index = 0;
-    while index < compact.len() {
-        if markdown_table_row(&compact[index]) {
-            let start = index;
-            while index < compact.len() && markdown_table_row(&compact[index]) {
-                index += 1;
-            }
-            let rows = &compact[start..index];
-            result.push(rows[0].clone());
-            if rows.len() >= 2 && !markdown_table_separator(&rows[1]) {
-                let columns = rows[0].trim().matches('|').count().saturating_sub(1).max(1);
-                result.push(format!("| {} |", vec!["---"; columns].join(" | ")));
-            }
-            result.extend(rows.iter().skip(1).cloned());
-        } else {
-            result.push(compact[index].clone());
-            index += 1;
-        }
-    }
-    result.join("\n").trim().to_string()
-}
+#[path = "craft_export_markdown.rs"]
+mod craft_export_markdown;
+use craft_export_markdown::{clean_craft_markdown, clean_document_markdown, inline_links};
 
 fn collect_block_references(markdown: &str, targets: &mut HashSet<String>) {
-    for suffix in markdown.split("#^").skip(1) {
-        let id: String = suffix
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-            .collect();
-        if !id.is_empty() {
-            targets.insert(id.to_ascii_lowercase());
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+    let mut in_code = false;
+    for event in Parser::new(markdown) {
+        let text = match event {
+            Event::Start(Tag::CodeBlock(_)) => {
+                in_code = true;
+                continue;
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                in_code = false;
+                continue;
+            }
+            Event::Text(text) if !in_code => text,
+            Event::Start(Tag::Link { dest_url, .. }) => dest_url,
+            _ => continue,
+        };
+        for suffix in text.split("#^").skip(1) {
+            let id: String = suffix
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect();
+            if !id.is_empty() {
+                targets.insert(id.to_ascii_lowercase());
+            }
         }
     }
 }
@@ -840,7 +696,27 @@ fn anchor_blocks(
     blocks: &[(String, String)],
     referenced: &HashSet<String>,
 ) -> String {
+    if referenced.is_empty() {
+        return markdown.to_owned();
+    }
     let mut offsets: HashMap<String, usize> = HashMap::new();
+    // Place markers after complete Markdown blocks. An excerpt can match text
+    // inside a fence, table cell, or inline code span.
+    let block_ends: Vec<usize> =
+        pulldown_cmark::Parser::new_ext(markdown, pulldown_cmark::Options::ENABLE_TABLES)
+            .into_offset_iter()
+            .filter_map(|(event, range)| match event {
+                pulldown_cmark::Event::Start(
+                    pulldown_cmark::Tag::Paragraph
+                    | pulldown_cmark::Tag::Heading { .. }
+                    | pulldown_cmark::Tag::CodeBlock(_)
+                    | pulldown_cmark::Tag::Table(_)
+                    | pulldown_cmark::Tag::Item
+                    | pulldown_cmark::Tag::HtmlBlock,
+                ) => Some(range.end),
+                _ => None,
+            })
+            .collect();
     let mut anchors = Vec::new();
     for (id, text) in blocks {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
@@ -860,7 +736,11 @@ fn anchor_blocks(
         }
         let id = id.to_ascii_lowercase();
         if referenced.contains(&id) {
-            anchors.push((end.unwrap_or(markdown.len()), format!("\n\n^{id}\n")));
+            let boundary = end
+                .and_then(|end| block_ends.iter().copied().filter(|&n| n >= end).min())
+                .unwrap_or(markdown.len());
+            let offset = markdown[..boundary].trim_end_matches(['\r', '\n']).len();
+            anchors.push((offset, format!("\n\n^{id}\n")));
         }
     }
     let mut result = markdown.to_string();
@@ -877,16 +757,12 @@ fn rewrite_craft_links(
     document_paths: &HashMap<String, PathBuf>,
     aliases: &HashMap<String, String>,
 ) -> String {
-    let mut result = String::with_capacity(markdown.len());
-    let mut cursor = 0;
-    while let Some(relative_open) = markdown[cursor..].find("](") {
-        let open = cursor + relative_open;
-        let url_start = open + 2;
-        let Some(relative_close) = markdown[url_start..].find(')') else {
-            break;
-        };
-        let close = url_start + relative_close;
-        let url_text = &markdown[url_start..close];
+    let mut result = markdown.to_string();
+    for parsed in inline_links(markdown).into_iter().rev() {
+        if parsed.image {
+            continue;
+        }
+        let url_text = &markdown[parsed.destination.clone()];
         let target = Url::parse(url_text)
             .ok()
             .filter(|url| {
@@ -930,16 +806,18 @@ fn rewrite_craft_links(
                 .unwrap_or((value, None));
             document_paths.get(id).map(|path| (path, anchor))
         });
-        let label_open = markdown[cursor..open]
-            .rfind('[')
-            .map(|index| cursor + index);
-        if let (Some((target, anchor)), Some(label_open)) = (resolved, label_open) {
-            if label_open > 0 && markdown.as_bytes()[label_open - 1] == b'!' {
-                result.push_str(&markdown[cursor..=close]);
-                cursor = close + 1;
+        if let Some((target, anchor)) = resolved {
+            let label = &markdown[parsed.label];
+            let suffix = &markdown[parsed.destination.end..parsed.range.end];
+            if !matches!(suffix, ")" | ">)") || label.contains(['|', '[', ']', '`']) {
+                let mut dest = markdown_link_destination(document_path, target);
+                if let Some(anchor) = anchor {
+                    dest.push_str("#^");
+                    dest.push_str(anchor);
+                }
+                result.replace_range(parsed.destination, &dest);
                 continue;
             }
-            let label = &markdown[label_open + 1..open];
             let mut link = relative_link(document_path, target);
             if link.ends_with(".md") {
                 link.truncate(link.len() - 3);
@@ -948,20 +826,16 @@ fn rewrite_craft_links(
                 link.push_str("#^");
                 link.push_str(anchor);
             }
-            result.push_str(&markdown[cursor..label_open]);
-            result.push_str("[[");
-            result.push_str(&link);
-            if !label.is_empty() {
-                result.push('|');
-                result.push_str(label);
-            }
-            result.push_str("]]");
-        } else {
-            result.push_str(&markdown[cursor..=close]);
+            // Obsidian table cells require an escaped alias separator.
+            let separator = if parsed.table { "\\|" } else { "|" };
+            let alias = if label.is_empty() {
+                String::new()
+            } else {
+                format!("{separator}{label}")
+            };
+            result.replace_range(parsed.range, &format!("[[{link}{alias}]]"));
         }
-        cursor = close + 1;
     }
-    result.push_str(&markdown[cursor..]);
     result
 }
 
@@ -1436,7 +1310,7 @@ pub async fn export_craft_vault(
     let mut referenced_blocks = HashSet::new();
     for document in &documents {
         let rewritten = rewrite_craft_links(
-            &document.markdown,
+            &clean_document_markdown(&document.markdown),
             &document_paths[&document.id],
             &document_paths,
             &raw_document_ids,
@@ -1487,7 +1361,10 @@ pub async fn export_craft_vault(
         let body = rewrite_craft_links(&body, relative, &document_paths, &raw_document_ids);
         let body =
             mark_unavailable_attachments(&body, document_attachments, &available_attachment_paths);
-        if body.contains("](craftdocs://") || body.contains("](https://docs.craft.do/") {
+        if inline_links(&body).iter().any(|link| {
+            let url = &body[link.destination.clone()];
+            url.starts_with("craftdocs://") || url.starts_with("https://docs.craft.do/")
+        }) {
             summary.issues.push(crate::craft_backup::BackupIssue {
                 object_id: document.id.clone(),
                 category: "vault_link".into(),
@@ -1761,6 +1638,7 @@ mod tests {
             vault.join("attachments/image.bin"),
         )
         .unwrap();
+        manifest.version = MANIFEST_VERSION - 1;
         manifest.attachments.get_mut("asset").unwrap().path = "attachments/image.bin".into();
         let note = vault.join("Note.md");
         fs::write(
@@ -1786,7 +1664,27 @@ mod tests {
             load_manifest(&vault).unwrap().attachments["asset"].path,
             "attachments/image.png"
         );
+        let mut old = load_manifest(&vault).unwrap();
+        old.version = MANIFEST_VERSION - 1;
+        fs::write(
+            vault.join(".hub-export/manifest.json"),
+            serde_json::to_vec(&old).unwrap(),
+        )
+        .unwrap();
+        let upgraded = export();
+        assert_eq!(
+            (upgraded.exported_documents, upgraded.skipped_documents),
+            (1, 0)
+        );
+        assert_eq!(load_manifest(&vault).unwrap().version, MANIFEST_VERSION);
         fs::write(&note, "my local note").unwrap();
+        let mut previous = load_manifest(&vault).unwrap();
+        previous.version = MANIFEST_VERSION - 1;
+        fs::write(
+            vault.join(".hub-export/manifest.json"),
+            serde_json::to_vec(&previous).unwrap(),
+        )
+        .unwrap();
         let conflict = export();
         assert_eq!(conflict.conflicts, 1);
         assert_eq!(fs::read_to_string(&note).unwrap(), "my local note");
@@ -1902,10 +1800,45 @@ mod tests {
     }
 
     #[test]
+    fn literal_link_examples_survive_every_rewrite() {
+        let original = "https://r.craft.do/p.png";
+        let attachment = ExportAttachment {
+            id: "img".into(),
+            document_id: "doc".into(),
+            title: "p.png".into(),
+            mime_type: "image/png".into(),
+            blob_hash: None,
+            remote_url: Some(original.into()),
+            link_kind: "image".into(),
+        };
+        let paths = HashMap::from([("img".into(), PathBuf::from("attachments/file.png"))]);
+        let body = format!("Plain {original} and `![img]({original})`.\n\n~~~md\n[example](craftdocs://open?blockId=doc)\n![img](attachments/p.png)\n~~~\n\n![img]({original})");
+        let doc = Path::new("Note.md");
+        let body2 = rewrite_attachment_urls(&body, doc, &[&attachment], &paths);
+        let body2 = rewrite_local_attachment_references(&body2, doc, &[&attachment], &paths);
+        let body2 = rewrite_craft_links(
+            &body2,
+            doc,
+            &HashMap::from([("doc".into(), doc.to_owned())]),
+            &HashMap::new(),
+        );
+        assert_eq!(
+            body2,
+            format!(
+                "{}![img](attachments/file.png)",
+                body.strip_suffix(&format!("![img]({original})")).unwrap()
+            )
+        );
+    }
+
+    #[test]
     fn document_title_removal_preserves_body_headings_and_nested_pages() {
         let body = "<content>\n标题\n# 标题\n<page id=\"nested\">\n<pageTitle>嵌套页</pageTitle>\n<content>\n子页正文\n</content>\n</page>\n</content>\n</page>";
         let source = format!("<page id=\"a\">\r\n  <pageTitle>标题</pageTitle>\r\n  {body}");
-        assert_eq!(clean_document_markdown(&source), clean_craft_markdown(body));
+        assert_eq!(
+            clean_document_markdown(&source),
+            "标题\n# 标题\n嵌套页\n子页正文"
+        );
         for plain in [
             "标题\n# 标题",
             "<pageTitle>独立片段</pageTitle>",
@@ -1919,17 +1852,21 @@ mod tests {
     fn escaped_table_newlines_become_real_markdown_rows() {
         let source = "| 名称 | 数量 |\\n| --- | --- |\\n| 图片 | 2 |";
         assert_eq!(
-            clean_craft_markdown(source),
+            clean_craft_markdown(&format!("<page>\n<content>\n{source}\n</content>\n</page>")),
             "| 名称 | 数量 |\n| --- | --- |\n| 图片 | 2 |"
         );
     }
 
     #[test]
-    fn craft_table_spacing_and_list_prefixes_are_normalized() {
+    fn plain_table_spacing_and_list_prefixes_are_preserved() {
         let source = "- | 名称 | 数量 |\n\n| 图片 | 2 |";
+        assert_eq!(clean_craft_markdown(source), source);
+        let wrapped = format!("<page>\n<content>\n{source}\n</content>\n</page>");
         assert_eq!(
-            clean_craft_markdown(source),
-            "| 名称 | 数量 |\n| --- | --- |\n| 图片 | 2 |"
+            clean_document_markdown(&wrapped),
+            source
+                .trim_start_matches("- ")
+                .replace("\n\n", "\n| --- | --- |\n")
         );
     }
 
