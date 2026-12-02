@@ -17,6 +17,15 @@ pub(super) struct SearchScope {
 }
 
 impl SearchScope {
+    fn permits_change(&self, locator: &EvidenceLocator) -> bool {
+        match locator {
+            EvidenceLocator::Note { library_id, .. } | EvidenceLocator::Task { library_id, .. } => {
+                self.library_ids.contains(library_id)
+            }
+            EvidenceLocator::Reading { item_key } => self.reading_item_keys.contains(item_key),
+            EvidenceLocator::Attachment { .. } => false,
+        }
+    }
     fn parse(raw: Option<&Value>) -> Result<Option<Self>, String> {
         let Some(raw) = raw.filter(|v| !v.is_null()) else {
             return Ok(None);
@@ -125,16 +134,35 @@ fn read_on(root: &Path, c: &Connection, id: &str) -> Result<Value, String> {
     let sources = sources.into_iter().map(|s|
         json!({"title":s["title"],"path":s["sourcePath"],"locator":s["locator"],"version":s["version"]})
     ).collect::<Vec<_>>();
-    let delivery: Option<String> = c.query_row("SELECT id FROM agent_records WHERE work_id=?1 AND kind='delivery' AND rowid>?2 ORDER BY rowid DESC LIMIT 1",params![id,row],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
+    let delivery: Option<(String, Option<String>)> = c.query_row("SELECT id,json_extract(body_json,'$.report.discoveryOutcome') FROM agent_records WHERE work_id=?1 AND kind='delivery' AND rowid>?2 ORDER BY rowid DESC LIMIT 1",params![id,row],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|e|e.to_string())?;
+    let discovery_outcome = delivery
+        .as_ref()
+        .and_then(|(_, outcome)| outcome.as_deref());
     let results = delivery
-        .map(|record| candidates_on(root, c, &work, &record))
+        .as_ref()
+        .map(|(record, _)| candidates_on(root, c, &work, record))
         .transpose()?;
     Ok(
-        json!({"workId":id,"workRevision":work.revision,"config":config,"sources":sources,"results":results}),
+        json!({"workId":id,"workRevision":work.revision,"config":config,"sources":sources,"results":results,"discoveryOutcome":discovery_outcome}),
     )
 }
 
 pub(super) fn ui(root: &Path, args: &Value) -> Result<Value, String> {
+    if args["action"] == "insightChanges" {
+        let scope =
+            SearchScope::parse(args.get("searchScope"))?.ok_or("请先选择允许自动查找的资料")?;
+        let reader = EvidenceReader::new(
+            root,
+            EvidenceScope::new(scope.library_ids, scope.reading_item_keys)?,
+        );
+        let mut request = json!({});
+        for key in ["checkpoint", "limit"] {
+            if let Some(value) = args.get(key) {
+                request[key] = value.clone();
+            }
+        }
+        return reader.changes(&request);
+    }
     let permit = crate::library_runtime::cached_read_permit(root)?;
     let result = store::write(root, |c| {
         if args["action"] == "insightDiscoveryPreview" {
@@ -361,12 +389,48 @@ pub(super) fn ui(root: &Path, args: &Value) -> Result<Value, String> {
         if previous_text.chars().count() > 6000 {
             return Err(rejected("原判断超过本轮核对容量，请回原事项处理"));
         }
-        let direction = if search_scope.is_some() {
+        let mut clues = Vec::new();
+        if let Some(raw) = args.get("changeClues") {
+            let scope = search_scope
+                .as_ref()
+                .ok_or_else(|| rejected("变化线索需要明确的资料范围"))?;
+            let items = raw
+                .as_array()
+                .filter(|a| !a.is_empty() && a.len() <= 8)
+                .ok_or_else(|| rejected("每批只接受一到八条变化"))?;
+            for item in items {
+                let locator: EvidenceLocator = serde_json::from_value(item["locator"].clone())
+                    .map_err(|_| rejected("变化线索的身份无效"))?;
+                if !scope.permits_change(&locator) {
+                    return Err(rejected("变化线索超出这次资料范围"));
+                }
+                if !matches!(item["kind"].as_str(), Some("added" | "changed" | "missing")) {
+                    return Err(rejected("变化类型无效"));
+                }
+                clues.push(json!({"kind":item["kind"],"locator":locator}));
+            }
+        }
+        let direction = if !clues.is_empty() {
+            "从这批变化出发，主动查找它和用户正在做的事有何具体联系。先读发生变化的资料，再按需要寻找有效安排、相关记录、后续变更或反例。核对是否同一地点或对象、日期是否重合、安排是否仍然有效。变化本身只是线索。读不到关键资料就交代未查完；依据充分但没有值得提醒的联系，可以安静结束。"
+        } else if search_scope.is_some() {
             "从问题和随附的线索出发，自己决定搜索词、来源类型与下一步。可通过本次授权的工具搜索笔记、任务以及明确授权的阅读条目，只按需要读取命中对象的原文。优先核对对象、日期、较新记录与反例。搜不到不能断言不存在，无法读取或用量耗尽要说明未查完。"
         } else {
             "请读取本次明确选择的资料正文，寻找当前事情可以采用的旧经验，或记录之间有实际依据的变化。"
         };
-        let instruction=format!("本次问题：{question}\n{direction}不能只因词相同就判相关。区分当前需求、旧经验、实际观察、计划、自述和未知。发现应说明为什么这次有关、适用条件与限制；未知的反例不要编造。没有有用联系可以不产生发现。\n{}\n请用正式取证工具读取原文，交付带精确引用的结构化 findings（可以为空），每条 finding.text 使用这些 Markdown 小标题组织：## 发现、## 为什么现在有关、## 适用条件、## 限制与未知；后续核对另写 ## 核对说明。每节写有原文支持的自然文字；未明确的条件写未明确，不推测补全。图片未读取的标记及访问地址不作为图片内容证据。不要固定发现条数。先回答实际问题，普通说明仍可保留。不要改写来源、任务状态或已保存发现，不启用后台观察。",if previous_text.is_empty(){String::new()}else{format!("以下是已保留的旧判断，仅供比较，不作为新的独立事实：\n{previous_text}\n请明确比较新旧依据，说明支持、削弱、反例或无关及理由；旧判断仍适用时明确说明维持。")});
+        let delivery = if search_scope.is_some() {
+            "用简短自然的中文说明发现及它对用户的影响。引用实际读过的原文，根据依据选择 found、noFinding 或 incomplete。"
+        } else {
+            "交付带精确引用的 findings。每条按 ## 发现、## 为什么现在有关、## 适用条件、## 限制与未知 组织；后续核对另写 ## 核对说明。"
+        };
+        let mut instruction = format!("本次问题：{question}\n{direction}\n{delivery}");
+        if !clues.is_empty() {
+            instruction.push_str(&format!("\n宿主观察到变化的资料身份：{}", json!(clues)));
+        }
+        if !previous_text.is_empty() {
+            instruction.push_str(&format!(
+                "\n请比较以下旧判断与这次实际查到的依据，说明是否仍然适用：\n{previous_text}"
+            ));
+        }
         if instruction.chars().count() > 4000 {
             return Err(rejected(
                 "本次问题与原判断超过单轮容量，请收窄问题或回原分析核对",
@@ -383,6 +447,9 @@ pub(super) fn ui(root: &Path, args: &Value) -> Result<Value, String> {
         if let Some(scope) = search_scope {
             config["searchScope"] = json!(scope);
             config["seedNotes"] = json!(current.grant.notes);
+            if !clues.is_empty() {
+                config["changeClues"] = json!(clues);
+            }
         }
         store::insert(c, &w.id, None, "insightDiscovery", &config)?;
         read_on(root, c, &w.id).map_err(|e| {
@@ -554,23 +621,24 @@ mod tests {
         let work = store::claim(&f.root, id, run).unwrap();
         assert!(is_scoped_discovery_turn(&f.root, &work).unwrap());
         let mut turns = 0;
-        runner::investigate(&f.root,&work,run,&Control::default(),|_,schema|{
+        runner::investigate(&f.root,&work,run,&Control::default(),|prompt,schema|{
             turns+=1;
             if turns==1 {
-                assert!(schema["properties"]["requests"]["items"]["anyOf"].as_array().unwrap().iter().all(|s|matches!(s["properties"]["operation"]["enum"][0].as_str(),Some("search"|"read"))));
+                assert!(!prompt.contains("completion 示例"));
+                assert!(!prompt.contains("goalState"));
+                assert!(schema["properties"]["report"]["anyOf"][0]["properties"].get("completion").is_none());
+                assert!(schema["properties"]["requests"]["items"]["anyOf"].as_array().unwrap().iter().all(|s|matches!(s["properties"]["operation"]["enum"][0].as_str(),Some("search"|"read"|"links"|"changes"))));
                 return Ok(json!({"rationale":"尝试归档","requests":[{"operation":"prepareArchive","instruction":"归档","libraryId":"notes","baseActionId":""}],"report":null}));
             }
-            Ok(json!({"rationale":"","requests":[],"report":{"status":"insufficientEvidence","summary":"资料不足","findings":[],"nextSteps":[],"questions":[],"limitations":["活动日期未知"],"waitCondition":""}}))
+            Ok(json!({"rationale":"","requests":[],"report":{"outcome":"incomplete","summary":"现有资料没有给出活动日期。","findings":[]}}))
         }).unwrap();
         assert_eq!(turns, 2);
         assert!(store::records(&f.root, id, "toolCall", 10)
             .unwrap()
             .is_empty());
-        assert_eq!(
-            ui(&f.root, &json!({"action":"insightDiscoveryRead","id":id})).unwrap()["results"]
-                ["candidates"],
-            json!([])
-        );
+        let view = ui(&f.root, &json!({"action":"insightDiscoveryRead","id":id})).unwrap();
+        assert_eq!(view["results"]["candidates"], json!([]));
+        assert_eq!(view["discoveryOutcome"], "incomplete");
         store::write(&f.root, |c| {
             store::conversation::message_on(
                 &f.root,
@@ -581,6 +649,138 @@ mod tests {
         })
         .unwrap();
         assert!(!is_scoped_discovery_turn(&f.root, &work_on(&f.c(), id).unwrap()).unwrap());
+    }
+
+    #[test]
+    fn discovery_found_is_saved_with_the_original_quote_and_unchanged_finding_pointer() {
+        let f = Fixture::new();
+        let source_text = "画画课改到**周六上午**。";
+        f.note("notes", "class", source_text);
+        let note = super::super::tests::note("class");
+        let prepared = ui(&f.root, &json!({"action":"insightDiscoveryPrepare","question":"画画课改到哪天？","searchScope":{"libraryIds":["notes"]},"operationId":"class-time"})).unwrap();
+        let id = prepared["workId"].as_str().unwrap();
+        let run = "found-with-source";
+        let work = store::claim(&f.root, id, run).unwrap();
+        let mut turns = 0;
+        runner::investigate(&f.root, &work, run, &Control::default(), |prompt, _| {
+            turns += 1;
+            if turns == 1 {
+                return Ok(json!({"rationale":"读课程通知","requests":[{"operation":"read","locator":note,"startChar":0,"maxChars":200,"expectedVersion":null}],"report":null}));
+            }
+            assert!(prompt.contains("e1:q1"));
+            Ok(json!({"rationale":"","requests":[],"report":{"outcome":"found","summary":"画画课改到周六上午了。","findings":[{"text":"画画课改到周六上午。","quoteIds":["e1:q1"]}]}}))
+        }).unwrap();
+        assert_eq!(turns, 2);
+        let view = ui(&f.root, &json!({"action":"insightDiscoveryRead","id":id})).unwrap();
+        assert_eq!(view["discoveryOutcome"], "found");
+        let candidate = &view["results"]["candidates"][0];
+        assert_eq!(candidate["eligibility"], "verifiedSources");
+        assert_eq!(candidate["sourceCitations"][0]["quote"], source_text);
+        let origin = &view["results"]["origin"];
+        let saved = super::super::ui(&f.root, &json!({"action":"insightImport","id":id,"deliveryRecordId":origin["deliveryRecordId"],"deliveryHash":origin["deliveryHash"],"findingPointer":candidate["findingPointer"],"confirmDependencies":true,"operationId":"save-time"})).unwrap();
+        assert_eq!(saved["committed"], true);
+    }
+
+    #[test]
+    fn discovery_accepts_no_finding_after_a_real_empty_search() {
+        let f = Fixture::new();
+        f.note("notes", "shopping", "周日买苹果。");
+        f.index();
+        let prepared = ui(&f.root, &json!({"action":"insightDiscoveryPrepare","question":"本周的画画课有变动吗？","searchScope":{"libraryIds":["notes"]},"operationId":"no-changes"})).unwrap();
+        let id = prepared["workId"].as_str().unwrap();
+        let run = "checked-no-finding";
+        let work = store::claim(&f.root, id, run).unwrap();
+        let mut turns = 0;
+        runner::investigate(&f.root, &work, run, &Control::default(), |_, _| {
+            turns += 1;
+            if turns == 1 {
+                return Ok(json!({"rationale":"查找课程通知","requests":[{"operation":"search","sourceKind":"note","query":"画画课"}],"report":null}));
+            }
+            Ok(json!({"rationale":"","requests":[],"report":{"outcome":"noFinding","summary":"本次在笔记里没有找到与画画课相关的更新。","findings":[]}}))
+        }).unwrap();
+        let view = ui(&f.root, &json!({"action":"insightDiscoveryRead","id":id})).unwrap();
+        assert_eq!(turns, 2);
+        assert_eq!(view["discoveryOutcome"], "noFinding");
+        assert_eq!(view["results"]["candidates"], json!([]));
+    }
+
+    #[test]
+    fn discovery_follows_only_the_closure_clue_and_checks_a_separate_reservation() {
+        let closure = "东馆周六闭馆。";
+        for reservation in ["东馆周六预约仍然有效。", "东馆周六预约已经取消。"]
+        {
+            let f = Fixture::new();
+            f.note("notes", "notice", "东馆照常开门。");
+            f.reading("reservation", reservation);
+            f.reading("outside", "不在范围的旧东馆预约。");
+            let reader = EvidenceReader::new(
+                &f.root,
+                EvidenceScope::new(vec!["notes".into()], vec!["reservation".into()]).unwrap(),
+            );
+            let baseline = reader.changes(&json!({})).unwrap();
+            f.note("notes", "notice", closure);
+            let changed = reader
+                .changes(&json!({"checkpoint":baseline["checkpoint"]}))
+                .unwrap();
+            assert_eq!(changed["changes"].as_array().unwrap().len(), 1);
+            let prepared = ui(&f.root, &json!({"action":"insightDiscoveryPrepare","question":"这些变化，和我正在做的事情有什么值得知道的联系？","operationId":"venue-change","searchScope":{"libraryIds":["notes"],"readingItemKeys":["reservation"]},"changeClues":changed["changes"]})).unwrap();
+            assert_eq!(prepared["sources"], json!([]));
+            let clues = &prepared["config"]["changeClues"];
+            assert_eq!(
+                clues,
+                &json!([{"kind":"changed","locator":super::super::tests::note("notice")}])
+            );
+            let id = prepared["workId"].as_str().unwrap();
+            let run = "changed-venue";
+            let work = store::claim(&f.root, id, run).unwrap();
+            let mut turns = 0;
+            runner::investigate_budget(&f.root, &work, run, &Control::default(), Budget::mode("deep").unwrap(), |prompt, _| {
+                turns += 1;
+                let material: Value = serde_json::from_str(prompt.split_once("宿主材料(JSON):\n").unwrap().1).unwrap();
+                let catalog = material["quoteCatalog"].as_array().unwrap();
+                assert!(!prompt.contains("不在范围的旧东馆预约"));
+                if turns == 1 {
+                    assert!(catalog.is_empty());
+                    assert!(!prompt.contains(closure) && !prompt.contains(reservation));
+                    let request = material["conversation"]["currentRequest"].as_str().unwrap();
+                    let (_, raw) = request.split_once("宿主观察到变化的资料身份：").unwrap();
+                    let observed: Value = serde_json::from_str(raw).unwrap();
+                    return Ok(json!({"rationale":"先读变动的通知","requests":[{"operation":"read","locator":observed[0]["locator"]}],"report":null}));
+                }
+                let notice = catalog.iter().find(|q| q["text"] == closure).unwrap();
+                if turns == 2 {
+                    return Ok(json!({"rationale":"核对已有预约","requests":[{"operation":"search","sourceKind":"reading","query":"东馆"}],"report":null}));
+                }
+                let booking = catalog.iter().find(|q| q["text"].as_str().is_some_and(|text|text.contains(reservation)));
+                if let Some(booking) = booking {
+                    let report = if booking["text"].as_str().unwrap().contains("已经取消") {
+                        json!({"outcome":"noFinding","summary":"预约已经取消，闭馆没有影响现有安排。","findings":[]})
+                    } else {
+                        json!({"outcome":"found","summary":"周六的预约赶上闭馆。","findings":[{"text":"东馆周六闭馆，你的周六预约仍然有效。","quoteIds":[notice["quoteId"],booking["quoteId"]]}]})
+                    };
+                    return Ok(json!({"rationale":"","requests":[],"report":report}));
+                }
+                let hit = &material["observations"].as_array().unwrap().last().unwrap()["search"]["candidates"][0];
+                Ok(json!({"rationale":"读预约原文","requests":[{"operation":"read","locator":hit["locator"],"expectedVersion":hit["version"]}],"report":null}))
+            }).unwrap();
+            let view = ui(&f.root, &json!({"action":"insightDiscoveryRead","id":id})).unwrap();
+            let found = reservation.contains("仍然有效");
+            assert_eq!(
+                view["discoveryOutcome"],
+                if found { "found" } else { "noFinding" }
+            );
+            if found {
+                assert_eq!(
+                    view["results"]["candidates"][0]["sourceCitations"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    2
+                );
+            } else {
+                assert_eq!(view["results"]["candidates"], json!([]));
+            }
+        }
     }
 
     #[test]

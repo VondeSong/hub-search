@@ -1,8 +1,11 @@
-import {useEffect, useRef, useState} from "react";
+import {useContext, useEffect, useRef, useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {AgentLibraryScope, type AgentLibrary} from "./AgentLibraryScope";
 import type {CollectionPage} from "./CollectionPage";
 import {userProfileStorage} from "./UserProfileStorage";
+import {autoDiscoveryEnabled, discoveryNotice, discoveryNoticeWork, progressChanged, scopeChanged, setAutoDiscoveryEnabled} from "./InsightChangeMonitor";
+import {runtimeCapabilities} from "./RuntimePlatform";
+import {AgentPanelContext} from "./StandaloneAgentLauncher";
 
 export type InsightSearchScope = {libraryIds: string[]; readingItemKeys?: string[]};
 type Selection = {libraries: AgentLibrary[]; readings: AgentLibrary[]};
@@ -32,12 +35,24 @@ export function InsightSearchScopePicker({value, onChange, disabled}: {
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [enabled, setEnabled] = useState(autoDiscoveryEnabled);
+  const [notice, setNotice] = useState(() => discoveryNotice(selectedSearchScope(value)));
+  const openWork = useContext(AgentPanelContext);
   const request = useRef(0);
+  useEffect(() => {
+    const update = () => {setEnabled(autoDiscoveryEnabled()); setNotice(discoveryNotice(selectedSearchScope(value)));};
+    update();
+    window.addEventListener(progressChanged, update);
+    window.addEventListener(scopeChanged, update);
+    return () => {window.removeEventListener(progressChanged, update); window.removeEventListener(scopeChanged, update);};
+  }, [value]);
   useEffect(() => () => { ++request.current; }, []);
   function change(next: Selection) {
     if (disabled) return;
     try {
       userProfileStorage.setItem(preference, JSON.stringify(next));
+      if (!selectedSearchScope(next)) setAutoDiscoveryEnabled(false);
+      else window.dispatchEvent(new Event(scopeChanged));
       onChange(next);
       setError("");
     } catch { setError("未能记住资料范围，请重试。"); }
@@ -71,6 +86,14 @@ export function InsightSearchScopePicker({value, onChange, disabled}: {
         {matches.map(item => <button type="button" key={item.id} disabled={disabled || value.readings.some(row => row.id === item.id)}
           onClick={() => change({...value, readings: [...value.readings, item]})}>{item.name}</button>)}
       </details>
+      {runtimeCapabilities.desktop && <label><input type="checkbox" checked={enabled} disabled={disabled || !count}
+        onChange={event => {try {setAutoDiscoveryEnabled(event.target.checked);} catch {setError("未能保存自动发现设置。");}}}/>
+        资料变化时自动查找并保存有依据的发现</label>}
+      {notice && <details><summary>查看最近一次自动核对</summary><p>{notice}</p>
+        {openWork && discoveryNoticeWork(selectedSearchScope(value)) && <button type="button" onClick={() => {
+          const id = discoveryNoticeWork(selectedSearchScope(value));
+          if (id) openWork({workId: id});
+        }}>打开原调查</button>}</details>}
       {error && <p role="alert">{error}</p>}
     </>}
   </details>;

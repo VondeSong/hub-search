@@ -46,6 +46,7 @@ pub(super) fn ui(root: &Path, args: &Value) -> Result<Value, String> {
         args["action"].as_str(),
         Some(
             "insightDiscoveryPrepare"
+                | "insightChanges"
                 | "insightDiscoveryRead"
                 | "insightDiscoverySource"
                 | "insightDiscoveryPreview"

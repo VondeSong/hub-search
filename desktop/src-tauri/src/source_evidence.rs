@@ -10,6 +10,7 @@ mod change_hints;
 mod craft_text;
 mod links;
 pub(crate) mod local_text;
+pub(crate) mod search;
 mod task_hints;
 
 #[cfg(test)]
@@ -17,6 +18,18 @@ pub(crate) mod tests;
 
 pub(crate) const MAX_RESULTS: usize = 50;
 const MAX_READ_CHARS: usize = 20_000;
+pub(crate) fn default_read_chars() -> usize {
+    6000
+}
+
+pub(crate) fn read_schema() -> Value {
+    let (locator, version) = identity_schemas();
+    json!({"type":"object","required":["locator"],"additionalProperties":false,"properties":{
+        "locator":locator,"startChar":{"type":"integer","minimum":0},
+        "maxChars":{"type":"integer","minimum":1,"maximum":MAX_READ_CHARS},
+        "expectedVersion":{"anyOf":[version,{"type":"null"}]}
+    }})
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(
@@ -593,8 +606,20 @@ impl EvidenceReader {
         query: &str,
         limit: usize,
     ) -> Result<EvidenceSearch, String> {
+        self.search_filtered(kind, query, limit, &search::SearchRequest::default())
+    }
+
+    fn search_filtered(
+        &self,
+        kind: EvidenceKind,
+        query: &str,
+        limit: usize,
+        filter: &search::SearchRequest,
+    ) -> Result<EvidenceSearch, String> {
         let query = query.trim();
-        if query.is_empty() || query.chars().count() > 200 {
+        if (query.is_empty() && !(matches!(kind, EvidenceKind::Task) && filter.has_task_filter()))
+            || query.chars().count() > 200
+        {
             return Err("取证查询需要 1–200 个字符".into());
         }
         let limit = limit.clamp(1, MAX_RESULTS);
@@ -606,7 +631,7 @@ impl EvidenceReader {
             match kind {
                 EvidenceKind::Note => {
                     retrieval = "tantivy_lexical";
-                    let whole: Vec<_> = libraries.iter().filter(|l| self.scope.library_ids.contains(l)).cloned().collect();
+                    let whole: Vec<_> = libraries.iter().filter(|l| self.scope.library_ids.contains(l) && filter.includes_library(l)).cloned().collect();
                     let attachments = !self.scope.attachment_library_ids.is_empty() || self.scope.sources.iter().any(|source| matches!(source,EvidenceLocator::Attachment{..}));
                     let hits = note_hits(&self.root,c,&whole,query,limit,attachments)?;
                     let mut eligible = 0;
@@ -631,6 +656,9 @@ impl EvidenceReader {
                         }
                     }
                     for locator in &self.scope.notes {
+                        if let EvidenceLocator::Note{library_id,..}=locator {
+                            if !filter.includes_library(library_id) {continue;}
+                        }
                         match self.snapshot(c,libraries,locator) {
                             Ok(value) if value.body.to_lowercase().contains(&query.to_lowercase()) || value.title.to_lowercase().contains(&query.to_lowercase()) => snapshots.push(value),
                             Err(_) => unavailable += 1,
@@ -642,9 +670,9 @@ impl EvidenceReader {
                 }
                 EvidenceKind::Task => {
                     retrieval = "task_facts_lexical";
-                    snapshots = self.task_snapshots(c,libraries)?.into_iter().filter(|s| {
-                        s.body.to_lowercase().contains(&query.to_lowercase())
-                    }).collect();
+                    let query = query.to_lowercase();
+                    snapshots = self.task_snapshots(c,libraries)?.into_iter()
+                        .filter_map(|s| filter.match_task(s,&query)).collect();
                     reached = snapshots.len()>limit;
                     snapshots.truncate(limit);
                 }
@@ -657,7 +685,7 @@ impl EvidenceReader {
             }
             let mut seen = HashSet::new();
             let candidates = snapshots.into_iter().filter(|s| seen.insert(serde_json::to_string(&s.locator).unwrap_or_default())).map(|s| EvidenceCandidate {
-                match_start_char:s.body.find(query).map(|byte|s.body[..byte].chars().count()),
+                match_start_char:if query.is_empty() || matches!(s.locator,EvidenceLocator::Task{..}) && (filter.library_id.is_some() || filter.has_task_filter()) {None} else {s.body.find(query).map(|byte|s.body[..byte].chars().count())},
                 locator:s.locator,version:s.version,title:s.title,
                 snippet:make_search_snippet(&s.body,&[query.to_string()]).chars().take(600).collect(),
             }).collect();
@@ -885,17 +913,25 @@ impl EvidenceReader {
             EvidenceLocator::Task {
                 library_id,
                 source_id,
-            } => self
-                .task_snapshots(c, libraries)?
-                .into_iter()
-                .find(|s| {
-                    s.facts["sources"].as_array().is_some_and(|sources| {
-                        sources
-                            .iter()
-                            .any(|r| r["libraryId"] == *library_id && r["sourceId"] == *source_id)
+            } => {
+                self.task_snapshots(c, libraries)?
+                    .into_iter()
+                    .find_map(|mut snapshot| {
+                        if &snapshot.locator == locator {
+                            return Some(snapshot);
+                        }
+                        let fact = snapshot.facts["sourceFacts"].as_array()?.iter().find(|r| {
+                            r["libraryId"] == *library_id && r["sourceId"] == *source_id
+                        })?;
+                        // Reading a linked copy keeps the exact identity returned by a
+                        // library-filtered search and the shared, version-bound body.
+                        snapshot.locator = locator.clone();
+                        snapshot.title = fact["title"].as_str()?.into();
+                        snapshot.path = format!("{library_id}/{}", fact["documentId"].as_str()?);
+                        Some(snapshot)
                     })
-                })
-                .ok_or_else(|| "任务已不存在或不在本次授权范围".into()),
+                    .ok_or_else(|| "任务已不存在或不在本次授权范围".into())
+            }
             EvidenceLocator::Reading { item_key } => {
                 x_bookmarks::evidence_entries(c, &[item_key.clone()], "", 1)?
                     .into_iter()

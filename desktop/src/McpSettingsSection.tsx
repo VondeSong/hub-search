@@ -56,6 +56,7 @@ export const TAG_GOVERNANCE_PROMPT = `请通过 Hub MCP 对我指定的标签进
 6. 本任务只分析和提交待审核建议：不要调用 hub_resolve_tag_governance_proposal、hub_withdraw_tag_governance_proposal、hub_reopen_tag_governance_proposal 或 hub_apply_tag_taxonomy_repair。不要修改或声称已经修改 Craft、Obsidian、滴答或其他来源标签。`;
 
 export function McpSettingsSection() {
+  const [profile, setProfile] = useState("core");
   const [status, setStatus] = useState<HubMcpLauncherStatus | null>(null);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
@@ -109,10 +110,11 @@ export function McpSettingsSection() {
     }
   };
 
+  const registrationCommand = status?.registrationCommand ? `${status.registrationCommand} --mcp-profile ${profile}` : "";
   const copyRegistrationCommand = async () => {
-    if (!status?.registrationCommand) return;
+    if (!registrationCommand) return;
     try {
-      await navigator.clipboard.writeText(status.registrationCommand);
+      await navigator.clipboard.writeText(registrationCommand);
       setMessage("Codex 注册命令已复制。首次配置时运行一次即可。");
       setError("");
     } catch (reason) {
@@ -148,13 +150,17 @@ export function McpSettingsSection() {
       <div className="mcp-register-card">
         <strong>Codex 连接管理</strong>
         <small>只需执行一次。新增或更新 MCP 后，请新建 Codex 任务或重启本地 Codex 客户端。</small>
-        <code>{status?.registrationCommand || "正在生成命令…"}</code>
+        <label>这条连接需要哪些工具 <select value={profile} onChange={event => setProfile(event.target.value)}>
+          <option value="core">查资料与发现联系</option><option value="tags">整理标签</option>
+          <option value="flashcards">制作闪卡</option><option value="all">全部工具</option>
+        </select></label>
+        <code>{registrationCommand || "正在生成命令…"}</code>
         <button className="maintenance-button" disabled={!status?.registrationCommand} onClick={() => void copyRegistrationCommand()}><Copy size={14} />复制注册命令</button>
       </div>
 
       <div className="mcp-client-actions">
         <button className="maintenance-button" onClick={() => void copyClientCommand("codex mcp get hub")}>复制查看配置命令</button>
-        <button className="maintenance-button" onClick={() => status?.registrationCommand && void copyClientCommand(`codex mcp remove hub\n${status.registrationCommand}`)} disabled={!status?.registrationCommand}>复制重配命令</button>
+        <button className="maintenance-button" onClick={() => registrationCommand && void copyClientCommand(`codex mcp remove hub\n${registrationCommand}`)} disabled={!registrationCommand}>复制重配命令</button>
         <button className="maintenance-button" onClick={() => void copyClientCommand("codex mcp remove hub")}>复制移除连接命令</button>
       </div>
 

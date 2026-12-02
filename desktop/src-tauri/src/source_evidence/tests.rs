@@ -566,6 +566,26 @@ fn task_sources_are_filtered_before_binding_and_evidence_reads_never_capture_his
     assert!(!limited_json.contains("2030"));
     assert_eq!(excerpt.facts["sources"].as_array().unwrap().len(), 1);
     let all = f.reader(&["craft", "dida"], &[]);
+    let selected: search::SearchRequest=serde_json::from_value(json!({"libraryId":"dida","taskStatus":"completed","dueThrough":"2030-01-01","query":"SECRET BODY"})).unwrap();
+    let filtered = selected.run(&all, 1).unwrap();
+    let candidate = &filtered.candidates[0];
+    assert_eq!(
+        candidate.locator,
+        EvidenceLocator::Task {
+            library_id: "dida".into(),
+            source_id: "task".into()
+        }
+    );
+    assert!(!candidate.snippet.contains("检查单位"));
+    let copy = all
+        .read(&candidate.locator, 0, 100, Some(&candidate.version))
+        .unwrap();
+    assert_eq!(copy.locator, candidate.locator);
+    let cross_copy: search::SearchRequest = serde_json::from_value(
+        json!({"query":"检查单位","libraryId":"dida","dueThrough":"2030-01-01"}),
+    )
+    .unwrap();
+    assert!(cross_copy.run(&all, 1).unwrap().checked_empty());
     let found = all.search(EvidenceKind::Task, "检查单位", 10).unwrap();
     assert_eq!(found.candidates.len(), 1);
     let excerpt = all

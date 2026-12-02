@@ -4635,7 +4635,7 @@ pub(super) fn hub_mcp_capability_summary() -> Value {
 
         match name {
             "hub_list_libraries" | "hub_search_notes" | "hub_read_note" | "hub_search"
-            | "hub_read" => content += 1,
+            | "hub_read" | "hub_links" | "hub_changes" => content += 1,
             "hub_tag_catalog"
             | "hub_tag_profile"
             | "hub_tag_compare"
@@ -5306,11 +5306,11 @@ mod tests {
     fn capability_summary_is_derived_from_the_tool_catalog() {
         let summary = hub_mcp_capability_summary();
         assert_eq!(summary["schemaVersion"], json!("hub.mcp-capabilities.v1"));
-        assert_eq!(summary["toolCount"], json!(50));
-        assert_eq!(summary["readOnlyToolCount"], json!(37));
+        assert_eq!(summary["toolCount"], json!(52));
+        assert_eq!(summary["readOnlyToolCount"], json!(39));
         assert_eq!(summary["writeToolCount"], json!(13));
         assert_eq!(summary["destructiveToolCount"], json!(2));
-        assert_eq!(summary["groups"]["content"], json!(5));
+        assert_eq!(summary["groups"]["content"], json!(7));
         assert_eq!(summary["groups"]["tagEvidence"], json!(7));
         assert_eq!(summary["groups"]["tagWorkflow"], json!(19));
         assert_eq!(summary["groups"]["flashcardMedia"], json!(8));

@@ -12,8 +12,18 @@ fn evidence_tools_keep_one_native_budgeted_dispatch_each() {
     )
     .unwrap();
     let specs = tools(Some(&environment)).unwrap();
+    let spec = input::tool_schema(&specs, "hub_search").unwrap();
+    assert_eq!(
+        spec["inputSchema"],
+        crate::source_evidence::search::schema()
+    );
     let mut steps = 0;
     for (name, args) in [
+        ("hub_search", json!({"query":"买菜"})),
+        (
+            "hub_search",
+            json!({"dueThrough":"2026-12-02","taskStatus":"open","limit":1}),
+        ),
         (
             "hub_search",
             json!({"sourceKind":"task","query":"买菜","limit":2}),

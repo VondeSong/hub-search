@@ -144,6 +144,12 @@ pub(super) fn wire_tools(specs: &Value, skills: &Value) -> Value {
         }
     }
     for spec in wire.as_array_mut().unwrap() {
+        if spec["name"] == "hub_finish"
+            && spec["inputSchema"]["properties"].get("outcome").is_some()
+        {
+            // Discovery has a short handoff; show its full schema on the first call.
+            continue;
+        }
         if matches!(
             spec["name"].as_str(),
             Some(

@@ -14,7 +14,7 @@ it('separates only explicitly supplied conditions and keeps legacy prose and cod
 });
 it('renders the original and new result together and never invents missing conditions',async()=>{
  Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
- try{await act(async()=>root.render(<InsightFindingText text="新增观察。" previous="原判断。"/>));expect(host.querySelectorAll('.idd-compare-grid>section')).toHaveLength(2);expect(host.textContent).toContain('原判断。');expect(host.textContent).toContain('新增观察。');expect(host.querySelectorAll('dt')).toHaveLength(3);expect(host.textContent).toContain('未单列');}
+ try{await act(async()=>root.render(<InsightFindingText text="新增观察。" previous="原判断。"/>));expect(host.querySelectorAll('.idd-compare-grid>section')).toHaveLength(2);expect(host.textContent).toContain('原判断。');expect(host.textContent).toContain('新增观察。');expect(host.querySelectorAll('dt')).toHaveLength(0);}
  finally{await act(async()=>root.unmount());host.remove();}
 });
 it('reads inline history on demand, switches versions, and hides inaccessible history',async()=>{

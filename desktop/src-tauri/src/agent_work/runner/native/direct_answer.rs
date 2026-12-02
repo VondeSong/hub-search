@@ -30,6 +30,8 @@ pub(super) fn requires_structured_delivery(tool: &Tool) -> bool {
         tool,
         Tool::Search { .. }
             | Tool::Read { .. }
+            | Tool::Links { .. }
+            | Tool::Changes { .. }
             | Tool::LoadSkill { .. }
             | Tool::ReadSkillReference { .. }
             | Tool::TraceResult { .. }
@@ -273,11 +275,9 @@ mod tests {
             }));
         }
         assert!(!requires_structured_delivery(&Tool::GoalState {}));
-        assert!(!requires_structured_delivery(&Tool::Search {
-            source_kind: "note".into(),
-            query: "example".into(),
-            limit: 3
-        }));
+        let search =
+            serde_json::from_value(json!({"operation":"search","query":"example"})).unwrap();
+        assert!(!requires_structured_delivery(&search));
         assert!(requires_structured_delivery(&Tool::Capability {
             name: "unknown".into(),
             arguments: json!({})

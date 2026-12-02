@@ -16,9 +16,11 @@ pub(super) use packages::ui as package_ui;
 const MAX_DOCUMENT: usize = 65_536;
 const MAX_REFERENCE: usize = 32_768;
 const MAX_USER_SKILLS: usize = 32;
-const TOOLS: &[&str] = &[
+pub(crate) const NATIVE_WORK_TOOLS: &[&str] = &[
     "hub_search",
     "hub_read",
+    "hub_links",
+    "hub_changes",
     "hub_draftContext",
     "hub_prepareDraft",
     "hub_inspectDraft",
@@ -240,7 +242,7 @@ fn parse(document: &str, policy: &str, directory: Option<PathBuf>) -> Result<Ski
     let mut unavailable = Vec::new();
     let mut required_tools = Vec::new();
     let known = |name: &str| {
-        TOOLS.contains(&name)
+        NATIVE_WORK_TOOLS.contains(&name)
             || crate::hub_capabilities::catalog()["tools"]
                 .as_array()
                 .unwrap()

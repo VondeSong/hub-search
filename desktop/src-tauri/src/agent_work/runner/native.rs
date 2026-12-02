@@ -55,9 +55,11 @@ fn tools(environment: Option<&crate::hub_capabilities::Session>) -> Result<Value
         ("readSkillReference", "读取已加载技能 references/ 内的配套文字方法。技能资料不是用户来源证据，不执行脚本。"),
         (
             "search",
-            "在用户授权范围内搜索笔记、任务或阅读材料；摘要仅用于定位。",
+            crate::source_evidence::search::DESCRIPTION,
         ),
         ("read", "需要当前事实或引文时，按授权来源身份和字符范围只读原文，返回版本、范围与可引用片段。相关内容截断时按范围分页；已有足够材料时无需重读。参数限制见 inputSchema，来源冲突须重新核对，不能当作读取成功。"),
+        ("links", "沿已知资料查看原有链接或所属关系，可翻页。需要引用时读取关联资料的原文。"),
+        ("changes", "比较授权资料自上次观察后的变化。首次调用只建立基线，传回 checkpoint 获取后续新增、变更或消失的线索。"),
         (
             "draftContext",
             "需要制作或调整草稿时取得本轮材料、规则和候选格式。此调用不保存到来源；按返回格式提出候选，材料不足时先取证。",
@@ -136,7 +138,9 @@ fn discovery_tools() -> Result<Value, String> {
             .and_then(|name| name.strip_prefix("hub_"));
         discovery_operation(name) || matches!(name, Some("finish" | "toolSchema"))
     });
-    require_discovery_findings(&mut tools.last_mut().unwrap()["inputSchema"]);
+    let finish = tools.last_mut().expect("finish is the last native tool");
+    finish["description"] = json!(discovery_delivery::GUIDE);
+    finish["inputSchema"] = discovery_delivery::schema();
     Ok(specs)
 }
 
@@ -151,6 +155,8 @@ fn discovery_admits_only_evidence_methods_and_structured_delivery() {
         [
             "hub_search",
             "hub_read",
+            "hub_links",
+            "hub_changes",
             "hub_loadSkill",
             "hub_readSkillReference",
             "hub_toolSchema",
@@ -159,12 +165,32 @@ fn discovery_admits_only_evidence_methods_and_structured_delivery() {
         .into_iter()
         .collect()
     );
-    assert_eq!(tools.last().unwrap()["name"], "hub_finish");
-    assert!(tools.last().unwrap()["inputSchema"]["required"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|field| field == "findings"));
+    let finish =
+        input::tool_schema(&input::wire_tools(&specs, &Value::Null), "hub_finish").unwrap();
+    let read = input::tool_schema(&specs, "hub_read").unwrap();
+    assert_eq!(read["inputSchema"], crate::source_evidence::read_schema());
+    let args = json!({"locator":{"kind":"reading","itemKey":"selected"}});
+    crate::model_runtime::validate_agent_tool(&args, &read["inputSchema"]).unwrap();
+    let mut request = args;
+    request["operation"] = json!("read");
+    let parsed: Tool = serde_json::from_value(request).unwrap();
+    assert!(matches!(
+        parsed,
+        Tool::Read {
+            start_char: 0,
+            max_chars: 6000,
+            expected_version: None,
+            ..
+        }
+    ));
+    assert_eq!(finish["inputSchema"], discovery_delivery::schema());
+    assert_eq!(
+        finish["inputSchema"]["properties"]
+            .as_object()
+            .unwrap()
+            .len(),
+        3
+    );
     assert!(input::tool_schema(&specs, "hub_importFlashcards").is_err());
 }
 
@@ -216,7 +242,7 @@ pub(super) fn investigate(
     };
     let instructions = format!("{instructions}\n用户明确要求有依据的结构化发现时，使用 hub_finish 的 findings 交付独立结论与本轮 quoteCatalog 引用；不强制固定条数。普通问答仍可直接输出自然正文，findings 为空。用户补充与资料引文分开说明，不能把用户自述写成原文引句。发现需要共同背景时在正文说明，便于用户保存时核对依赖；网页、图像、统计或未核验背景不冒充普通笔记证据。");
     let instructions = if discovery {
-        format!("{DISCOVERY_GUIDE}\n用 hub_search 搜索、hub_read 读原文；按需查阅已启用的技能。用 hub_finish 交付 findings 或说明本次没有发现，每个引文只填当前 quoteCatalog 中支持它的 quoteId。用 hub_toolSchema 读取完整交付格式。")
+        format!("{DISCOVERY_GUIDE}\n已知变化线索的 locator 时可直接用 hub_read 读原文。用 hub_search 找其他资料，按需查阅已启用的技能。用 hub_finish 结束本次调查。{}", discovery_delivery::GUIDE)
     } else {
         instructions
     };
@@ -414,24 +440,28 @@ pub(super) fn investigate(
         )?;
         context.observations.push(result);
     }
-    let mut material = input::material(
-        context,
-        session,
-        catalog,
-        decisions,
-        &input::conversation_context(conversation, thread.is_some()),
-        memory,
-        &receipts,
-        &tool_specs,
-    )?;
-    if discovery {
-        // The function definitions already describe the complete discovery surface.
-        let fields = material.as_object_mut().unwrap();
-        fields.remove("hubCapabilities");
-        fields.remove("capabilities");
-    }
-    material["webSearch"] = json!({"mode":web_search,"scope":"public web only; queries leave this device","evidence":"provider web output is not a Hub full-text snapshot; webSources contain public HTTPS url and title only","snapshot":"For saved original-text evidence use the existing user-visible public URL import, then read its authorized snapshot. Do not silently expand source grants."});
-    material["originalImages"] = image_metadata.clone();
+    let current = input::conversation_context(conversation, thread.is_some());
+    let mut material = if discovery {
+        json!({"conversation":discovery_delivery::conversation(&current),"sources":catalog,
+            "observations":quotes::observations(&context.observations),"quoteCatalog":quotes::catalog(&context.excerpts),
+            "skills":context.skills.as_ref().map(|s|s.metadata()),"knowledgeRules":context.skills.as_ref().map(|s|s.guidance()),
+            "confirmedUserDecisions":decisions,"sharedMemory":memory,
+            "budget":{"toolSteps":context.budget.tool_steps,"bodyChars":context.budget.body_chars,"seconds":context.budget.seconds}})
+    } else {
+        let mut material = input::material(
+            context,
+            session,
+            catalog,
+            decisions,
+            &current,
+            memory,
+            &receipts,
+            &tool_specs,
+        )?;
+        material["webSearch"] = json!({"mode":web_search,"scope":"public web only; queries leave this device","evidence":"provider web output is not a Hub full-text snapshot; webSources contain public HTTPS url and title only","snapshot":"For saved original-text evidence use the existing user-visible public URL import, then read its authorized snapshot. Do not silently expand source grants."});
+        material["originalImages"] = image_metadata.clone();
+        material
+    };
     let mut guidance = guidance::GuidanceRef::new(&material["knowledgeRules"]);
     let mut context_view = view::View::default();
     let mut read_progress = read_progress::ReadProgress::default();
@@ -678,13 +708,19 @@ pub(super) fn investigate(
                     if finish_attempts>3 {return Err("交付核验连续失败，已有成果已保留".into());}
                     let unseen=store::records(root,&work.id,"steering",32)?.iter().any(|m|m["runId"]==run && !delivered.contains(m["clientMessageId"].as_str().unwrap_or_default()));
                     if unseen || !pending.is_empty() {return Ok(json!({"accepted":false,"feedback":"用户有运行中追加要求，先接收并处理后重新提交。"}));}
-                    let final_schema=&tool_specs.as_array().unwrap().last().unwrap()["inputSchema"];
                     let proposed=(|| {
                         let goal_binding=store::goal::for_run(root,work,run)?;
-                        crate::model_runtime::validate_capability_arguments(arguments,final_schema)?;
-                        let (answer,web_sources)=services::normalize_report(arguments,web_search,&web_accessed,&mcp_used,&mcp_references)?;
-                        let mut normalized=assistant::normalize(json!({"rationale":"","requests":[],"report":answer}),&json!(quotes::catalog(&context.excerpts)))?;
-                        if !web_sources.is_empty() { normalized["report"]["prose"]["webSources"]=json!(web_sources); }
+                        let quote_catalog=quotes::catalog(&context.excerpts);
+                        let normalized=if discovery {
+                            discovery_delivery::normalize(json!({"report":arguments}),&quote_catalog,context.has_checked_sources())?
+                        } else {
+                            let final_schema=&tool_specs.as_array().unwrap().last().unwrap()["inputSchema"];
+                            crate::model_runtime::validate_capability_arguments(arguments,final_schema)?;
+                            let (answer,web_sources)=services::normalize_report(arguments,web_search,&web_accessed,&mcp_used,&mcp_references)?;
+                            let mut normalized=assistant::normalize(json!({"rationale":"","requests":[],"report":answer}),&json!(quote_catalog))?;
+                            if !web_sources.is_empty() { normalized["report"]["prose"]["webSources"]=json!(web_sources); }
+                            normalized
+                        };
                         let report:Report=serde_json::from_value(normalized["report"].clone()).map_err(|_|"交付格式不符合要求")?;
                         validate(&report,&context.excerpts)?;
                         let assessment=store::goal::accept_report(root,work,run,&report,&goal_binding)?;
@@ -696,7 +732,11 @@ pub(super) fn investigate(
                     };
                     accepted=Some(report);
                     accepted_after=Some(provider_started.elapsed());
-                    Ok(json!({"accepted":true,"workFulfillment":assessment["workFulfillment"],"completionEvidence":assessment["completionEvidence"],"unfinishedTasks":assessment["unfinishedTasks"],"taskRevision":assessment["taskRevision"],"goalInterpretationState":assessment["goalInterpretationState"],"unresolvedAmbiguities":assessment["unresolvedAmbiguities"],"message":if accepted.as_ref().is_some_and(|r|r.completion.is_some()) {"本轮交付已核验；目标核对中实际未完成项需如实说明。请简短结束。"} else {"回答与引用已核验。未提交目标评估不代表回答失败；无需追加核对声明。请简短结束。"}}))
+                    if discovery {
+                        Ok(json!({"accepted":true,"message":"本次调查已交付。"}))
+                    } else {
+                        Ok(json!({"accepted":true,"workFulfillment":assessment["workFulfillment"],"completionEvidence":assessment["completionEvidence"],"unfinishedTasks":assessment["unfinishedTasks"],"taskRevision":assessment["taskRevision"],"goalInterpretationState":assessment["goalInterpretationState"],"unresolvedAmbiguities":assessment["unresolvedAmbiguities"],"message":if accepted.as_ref().is_some_and(|r|r.completion.is_some()) {"本轮交付已核验；目标核对中实际未完成项需如实说明。请简短结束。"} else {"回答与引用已核验。未提交目标评估不代表回答失败；无需追加核对声明。请简短结束。"}}))
+                    }
                 } else {
                     if accepted.is_some(){accepted=None;accepted_after=None;}
                     let tool=match arguments::decode(root,run,&tool_specs,value,&mut context.usage.tool_steps,context.budget.tool_steps)? {
@@ -711,7 +751,7 @@ pub(super) fn investigate(
                     let result=if context.usage.tool_steps>=context.budget.tool_steps {Err("工具步骤预算已用尽，请交付已有成果".into())}
                     else if let Err(error)=store::report_continuation::allow_tool(&current_conversation,&tool) {Err(error)}
                     else {match tool {
-                        Tool::Search{..}|Tool::Read{..}|Tool::LoadSkill{..}|Tool::ReadSkillReference{..}|Tool::Capability{..}=>context.dispatch(tool),
+                        Tool::Search{..}|Tool::Read{..}|Tool::Links{..}|Tool::Changes{..}|Tool::LoadSkill{..}|Tool::ReadSkillReference{..}|Tool::Capability{..}=>context.dispatch(tool),
                         Tool::ToolSchema{name}=>{context.usage.tool_steps+=1;input::tool_schema(&tool_specs,&name)},
                         Tool::Review{request}=>{context.usage.tool_steps+=1;super::super::insights::review::execute(root,work,run,&request,&context.excerpts)},
                         Tool::Compute{script}=>{

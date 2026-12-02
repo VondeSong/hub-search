@@ -1,6 +1,7 @@
 //! Cheap invalidation hints, never citations or proof that a source is current.
 //! Point queries deliberately exclude markdown, post_json, task bodies and blobs.
 use super::*;
+mod changes;
 
 impl EvidenceReader {
     pub(crate) fn scheduled_library_inventory(

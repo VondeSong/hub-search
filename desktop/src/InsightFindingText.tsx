@@ -24,8 +24,9 @@ export function FindingMarkdown({text}:{text:string}){
 export function InsightFindingText({text,previous}:{text:string;previous?:string}){
  const parts=findingSections(text);
  const body=<FindingMarkdown text={parts.body}/>;
+ const details=[["为什么现在有关",parts.why],["适用条件",parts.conditions],["限制与未知",parts.limits]].filter(([,value])=>value);
  return <>{previous?<div className="idd-compare-grid" aria-label="新旧判断对照"><section><p className="idd-kicker">原判断 · 保留历史</p><FindingMarkdown text={previous}/></section><section><p className="idd-kicker">本次发现与调整</p>{body}</section></div>:body}
-  <dl className="idd-conditions">{[["为什么现在有关",parts.why],["适用条件",parts.conditions],["限制与未知",parts.limits]].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value?<FindingMarkdown text={value}/>:"此条结果未单列，请结合正文与依据核对。"}</dd></div>)}</dl>
+  {details.length>0&&<dl className="idd-conditions">{details.map(([label,value])=><div key={label}><dt>{label}</dt><dd><FindingMarkdown text={value}/></dd></div>)}</dl>}
   {parts.comparison&&<section><h4>核对说明</h4><FindingMarkdown text={parts.comparison}/></section>}
  </>;
 }

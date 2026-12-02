@@ -4,6 +4,7 @@ pub(in crate::agent_work) const ANSWER_CHARS: usize = 32_000;
 pub(super) const TOOL_ENVELOPE: &str = "每轮必须同时包含 rationale、requests、report 三个字段，不能省略。仅调用工具时 requests 非空，也必须明确写 report:null；交付报告时 requests:[]，report 为报告对象。不能在同一轮执行工具并交付报告，其它字段严格遵循 schema。";
 use crate::source_evidence::EvidenceVersion;
 use std::collections::HashSet;
+mod discovery_delivery;
 mod failure_progress;
 mod measurement;
 mod native;
@@ -42,6 +43,8 @@ pub(super) struct NextStep {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Report {
     pub(super) status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    discovery_outcome: Option<discovery_delivery::Outcome>,
     summary: String,
     pub(super) findings: Vec<Finding>,
     next_steps: Vec<NextStep>,
@@ -69,14 +72,29 @@ struct Prose {
     deny_unknown_fields
 )]
 pub(super) enum Tool {
-    Search {
-        source_kind: String,
-        query: String,
-        limit: usize,
+    Search(crate::source_evidence::search::SearchRequest),
+    Links {
+        locator: EvidenceLocator,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        direction: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cursor: Option<String>,
+    },
+    Changes {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        library_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        checkpoint: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
     },
     Read {
         locator: EvidenceLocator,
+        #[serde(default)]
         start_char: usize,
+        #[serde(default = "crate::source_evidence::default_read_chars")]
         max_chars: usize,
         expected_version: Option<EvidenceVersion>,
     },
@@ -186,13 +204,23 @@ fn object(properties: Value) -> Value {
 pub(super) fn schema() -> Value {
     let string = json!({"type":"string"});
     let strings = json!({"type":"array","items":string});
-    let (locator, version) = crate::source_evidence::identity_schemas();
-    let search = object(
-        json!({"operation":{"type":"string","enum":["search"]},"sourceKind":{"type":"string","enum":["note","task","reading"]},"query":string,"limit":{"type":"integer"}}),
-    );
-    let read = object(
-        json!({"operation":{"type":"string","enum":["read"]},"locator":locator,"startChar":{"type":"integer"},"maxChars":{"type":"integer"},"expectedVersion":{"anyOf":[version,{"type":"null"}]}}),
-    );
+    let mut search = crate::source_evidence::search::schema();
+    search["properties"]["operation"] = json!({"type":"string","enum":["search"]});
+    search["required"] = json!(["operation"]);
+    let mut read = crate::source_evidence::read_schema();
+    read["properties"]["operation"] = json!({"type":"string","enum":["read"]});
+    read["required"] = json!(["operation", "locator"]);
+    let evidence_method = |spec: Value, operation: &str| {
+        let mut input = spec["inputSchema"].clone();
+        input["properties"]["operation"] = json!({"type":"string","enum":[operation]});
+        input["required"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("operation"));
+        input
+    };
+    let links = evidence_method(EvidenceReader::links_tool(), "links");
+    let changes = evidence_method(EvidenceReader::changes_tool(), "changes");
     let citation = object(json!({"quoteId":string}));
     let citations = json!({"type":"array","items":citation});
     let finding = object(json!({"text":string,"citations":citations}));
@@ -202,7 +230,7 @@ pub(super) fn schema() -> Value {
         "completion":store::goal::completion::schema(),"findings":{"type":"array","items":finding},"nextSteps":{"type":"array","items":next},"questions":strings,"limitations":strings,"waitCondition":string}),
     );
     object(
-        json!({"rationale":string,"requests":{"type":"array","items":{"anyOf":[search,read]}},"report":{"anyOf":[report,{"type":"null"}]}}),
+        json!({"rationale":string,"requests":{"type":"array","items":{"anyOf":[search,read,links,changes]}},"report":{"anyOf":[report,{"type":"null"}]}}),
     )
 }
 
@@ -221,6 +249,8 @@ pub(super) struct Usage {
     local_scan_documents: usize,
     #[serde(skip_serializing_if = "is_zero")]
     local_scan_bytes: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    checked_empty_lookups: usize,
     summaries: usize,
     tool_steps: usize,
     elapsed_ms: u128,
@@ -242,6 +272,10 @@ struct Context {
     skill_request: String,
 }
 impl Context {
+    fn has_checked_sources(&self) -> bool {
+        !self.excerpts.is_empty() || self.usage.checked_empty_lookups > 0
+    }
+
     fn named_sources(&mut self, root: &Path, run: &str, goal: &str) -> Result<(), String> {
         let mut seen = HashSet::new();
         for title in goal
@@ -518,24 +552,62 @@ impl Context {
                 .as_mut()
                 .ok_or("当前入口没有技能运行层")?
                 .read_reference(&name, &path),
-            Tool::Search {
-                source_kind,
-                query,
-                limit,
-            } => {
+            Tool::Links { .. } | Tool::Changes { .. } => {
+                let remaining = self.budget.summaries.saturating_sub(self.usage.summaries);
+                if remaining == 0 {
+                    return Err("检索摘要预算已用尽".into());
+                }
+                let mut args = json!(tool);
+                let operation = args.as_object_mut().unwrap().remove("operation").unwrap();
+                let limit = args["limit"].as_u64().unwrap_or(12);
+                if !(1..=50).contains(&limit) {
+                    return Err("每页取 1 到 50 条".into());
+                }
+                args["limit"] = json!(remaining.min(limit as usize));
+                if operation == "changes" {
+                    let page = self.reader.changes(&args)?;
+                    self.usage.summaries += page["changes"].as_array().map_or(0, Vec::len);
+                    if page["baseline"] == false
+                        && page["remaining"] == 0
+                        && page["changes"].as_array().is_some_and(Vec::is_empty)
+                    {
+                        self.usage.checked_empty_lookups += 1;
+                    }
+                    return Ok(page);
+                }
+                let page = self.reader.links(&args)?;
+                let relations = page["relations"].as_array().ok_or("关系清单无效")?;
+                self.usage.summaries += relations.len();
+                if relations.is_empty()
+                    && page["coverage"]["available"] == true
+                    && page["coverage"]["finished"] == true
+                    && args["cursor"].is_null()
+                {
+                    self.usage.checked_empty_lookups += 1;
+                }
+                for item in std::iter::once(&page["anchor"]).chain(relations.iter()) {
+                    let locator: EvidenceLocator = serde_json::from_value(item["locator"].clone())
+                        .map_err(|_| "关系定位无效")?;
+                    let version: EvidenceVersion = serde_json::from_value(item["version"].clone())
+                        .map_err(|_| "关系版本无效")?;
+                    if !self
+                        .candidates
+                        .contains(&(locator.clone(), version.clone()))
+                    {
+                        self.candidates.push((locator, version));
+                    }
+                }
+                Ok(page)
+            }
+            Tool::Search(request) => {
                 let available = self.budget.summaries.saturating_sub(self.usage.summaries);
                 if available == 0 {
                     return Err("检索摘要预算已用尽".into());
                 }
-                let kind = match source_kind.as_str() {
-                    "note" => EvidenceKind::Note,
-                    "task" => EvidenceKind::Task,
-                    "reading" => EvidenceKind::Reading,
-                    _ => return Err("未知取证来源".into()),
-                };
-                let found = self
-                    .reader
-                    .search(kind, &query, limit.clamp(1, available))?;
+                let found = request.run(&self.reader, available)?;
+                if found.checked_empty() {
+                    self.usage.checked_empty_lookups += 1;
+                }
                 self.usage.summaries += found.candidates.len();
                 for candidate in &found.candidates {
                     let key = (candidate.locator.clone(), candidate.version.clone());
@@ -724,15 +796,8 @@ const DISCOVERY_GUIDE: &str = "你是 Axis 的洞察调查员。围绕本轮问�
 fn discovery_operation(operation: Option<&str>) -> bool {
     matches!(
         operation,
-        Some("search" | "read" | "loadSkill" | "readSkillReference")
+        Some("search" | "read" | "links" | "changes" | "loadSkill" | "readSkillReference")
     )
-}
-
-fn require_discovery_findings(report: &mut Value) {
-    let required = report["required"].as_array_mut().unwrap();
-    if !required.iter().any(|field| field == "findings") {
-        required.push(json!("findings"));
-    }
 }
 
 fn investigate_loop(
@@ -776,7 +841,7 @@ fn investigate_loop(
             .retain(|entry| {
                 discovery_operation(entry["properties"]["operation"]["enum"][0].as_str())
             });
-        require_discovery_findings(&mut schema["properties"]["report"]["anyOf"][0]);
+        schema["properties"]["report"]["anyOf"][0] = discovery_delivery::schema();
     }
     let result = (|| {
         control.check()?;
@@ -1047,13 +1112,17 @@ fn investigate_loop(
             let prompt = format!("{prompt}\n");
             // Keep JSON host material last; tests and diagnostic readers consume
             // this same boundary. The guide is part of the production request.
-            let guide = "JSON 工具合同：根对象必须同时含 rationale、requests、report。选择取证时 report=null；选择交付时 requests=[]，report 必须含 status、summary、findings、nextSteps、questions、limitations、waitCondition，空清单用 []，不用 null。每个 citations 元素只填 quoteId，选择 quoteCatalog 中支持该发现的编号；宿主拥有引用原文，不返回 quote 或 evidenceId 字段，不拼接编号。原文已按连续片段列入 quoteCatalog，observations 中的 excerpt 只保留范围和版本元信息。仅核对资料而资料缺失时，用 insufficientEvidence 并逐项说明未知；needsDecision 必须存在确需用户作选择的问题，waiting 必须是真实外部阻塞，不能把可自行请求的读取当作等待条件。工具请求中的每个字段（包括 read.expectedVersion，可填 null）均须按 schema 提供。finalCall=true 时只交付 report。结构示例（仅演示字段，回答内容必须依据 work.goal 和实际证据）：{\"rationale\":\"说明本轮意图\",\"requests\":[],\"report\":{\"status\":\"insufficientEvidence\",\"summary\":\"逐项说明现有证据能够和不能确定的内容\",\"findings\":[],\"nextSteps\":[],\"questions\":[],\"limitations\":[\"说明实际查阅范围\"],\"waitCondition\":\"\"}}\n";
-            let prompt = if discovery && session.is_some() {
-                let material = json!({"conversation":conversation,"sources":catalog,"observations":model_observations,
+            let guide = "JSON 工具合同：根对象必须同时含 rationale、requests、report。选择取证时 report=null；选择交付时 requests=[]，report 必须含 status、summary、findings、nextSteps、questions、limitations、waitCondition，空清单用 []，不用 null。每个 citations 元素只填 quoteId，选择 quoteCatalog 中支持该发现的编号；宿主拥有引用原文，不返回 quote 或 evidenceId 字段，不拼接编号。原文已按连续片段列入 quoteCatalog，observations 中的 excerpt 只保留范围和版本元信息。仅核对资料而资料缺失时，用 insufficientEvidence 并逐项说明未知；needsDecision 必须存在确需用户作选择的问题，waiting 必须是真实外部阻塞，不能把可自行请求的读取当作等待条件。已有来源 locator 时可以直接 read 首段。按候选或前一页续读时，传回相应的 expectedVersion。finalCall=true 时只交付 report。结构示例（仅演示字段，回答内容必须依据 work.goal 和实际证据）：{\"rationale\":\"说明本轮意图\",\"requests\":[],\"report\":{\"status\":\"insufficientEvidence\",\"summary\":\"逐项说明现有证据能够和不能确定的内容\",\"findings\":[],\"nextSteps\":[],\"questions\":[],\"limitations\":[\"说明实际查阅范围\"],\"waitCondition\":\"\"}}\n";
+            let prompt = if discovery {
+                let material = json!({"conversation":discovery_delivery::conversation(&conversation),"sources":catalog,"observations":model_observations,
                     "quoteCatalog":quote_catalog,"skills":context.skills.as_ref().map(|s|s.metadata()),
                     "knowledgeRules":context.skills.as_ref().map(|s|s.guidance()),"sharedMemory":shared_memory,
                     "callsRemaining":budget.model_calls.saturating_sub(normal_calls)+1,"finalCall":final_call});
-                format!("{}\n{TOOL_ENVELOPE} 取证时用 requests，report 为空；交付时用 report，requests 为空。使用 report.markdown 作答，findings 列出有证据的新发现，每条引文只填本轮 quoteId。\n宿主材料(JSON):\n{material}", DISCOVERY_GUIDE)
+                format!(
+                    "{}\n{TOOL_ENVELOPE}\n{}\n宿主材料(JSON):\n{material}",
+                    DISCOVERY_GUIDE,
+                    discovery_delivery::GUIDE
+                )
             } else if let Some(session) = session {
                 let material = json!({"conversation":conversation,"goal":work.goal,"successCriteria":work.success_criteria,
                     "sources":catalog,"confirmedUserDecisions":decisions,"sharedMemory":shared_memory,
@@ -1068,16 +1137,21 @@ fn investigate_loop(
             } else {
                 format!("本轮首先回答 conversation.currentRequest；结合 messages 理解前文指代。普通追问不能冒充 confirmedUserDecisions，历史回答不能替代当前原文依据。用户补充要求可以改变回答形式；除非确实需要，不强制增加下一步或待决定问题。\n{guide}{prompt}")
             };
-            let mut example_report = if session.is_some() {
-                json!({"status":"insufficientEvidence","markdown":"根据实际材料回答，并用 [1] 对应 citations 的第一项；证据不足时说明未知。","citations":[],"questions":[],"limitations":[],"waitCondition":""})
+            let prompt = if discovery {
+                prompt
             } else {
-                json!({"status":"insufficientEvidence","summary":"根据实际材料回答；证据不足时说明未知。","findings":[],"nextSteps":[],"questions":[],"limitations":[],"waitCondition":""})
+                let mut example_report = if session.is_some() {
+                    json!({"status":"insufficientEvidence","markdown":"根据实际材料回答，并用 [1] 对应 citations 的第一项；证据不足时说明未知。","citations":[],"questions":[],"limitations":[],"waitCondition":""})
+                } else {
+                    json!({"status":"insufficientEvidence","summary":"根据实际材料回答；证据不足时说明未知。","findings":[],"nextSteps":[],"questions":[],"limitations":[],"waitCondition":""})
+                };
+                example_report["completion"] =
+                    store::goal::completion::example(&conversation["goalState"]);
+                let output_example =
+                    json!({"rationale":"本轮公开工作意图","requests":[],"report":example_report});
+                let prompt = format!("{}\n以下是完整 JSON 输出结构示例，仅演示字段和层级，不是本轮结论。completion 示例只含第一项，实际须覆盖全部有效要求并按事实填写类型、状态、说明和凭证。正文、citations、status 等是 report 的字段，与 completion 并列，不能放进 completion。校验反馈含 additionalProperties 时，对象只保留 allowed fields 中的字段；说明写入 explanation 或正文，不添加字段。只输出一个根对象，不追加第二段 JSON 或额外字段。\n完整输出示例(JSON):\n{output_example}\n{prompt}", store::goal::completion::GUIDE);
+                prompt
             };
-            example_report["completion"] =
-                store::goal::completion::example(&conversation["goalState"]);
-            let output_example =
-                json!({"rationale":"本轮公开工作意图","requests":[],"report":example_report});
-            let prompt = format!("{}\n以下是完整 JSON 输出结构示例，仅演示字段和层级，不是本轮结论。completion 示例只含第一项，实际须覆盖全部有效要求并按事实填写类型、状态、说明和凭证。正文、citations、status 等是 report 的字段，与 completion 并列，不能放进 completion。校验反馈含 additionalProperties 时，对象只保留 allowed fields 中的字段；说明写入 explanation 或正文，不添加字段。只输出一个根对象，不追加第二段 JSON 或额外字段。\n完整输出示例(JSON):\n{output_example}\n{prompt}", store::goal::completion::GUIDE);
             let bytes = prompt.len() + turn_schema.to_string().len() + 256;
             let single_limit = if session.is_some() { 196_608 } else { 65_536 };
             store::record(
@@ -1187,23 +1261,32 @@ fn investigate_loop(
             if response.to_string().len() > crate::model_runtime::MAX_OUTPUT_BYTES {
                 return Err("模型回复超出调查容量".into());
             }
-            let response = if discovery
-                && response["report"].is_object()
-                && !response["report"]["findings"].is_array()
-            {
-                Err("调查交付须列出 findings；没有值得报告的发现时使用空数组".into())
+            let response = if discovery {
+                discovery_delivery::normalize(
+                    response,
+                    &quote_catalog,
+                    context.has_checked_sources(),
+                )
             } else if session.is_some() {
                 assistant::normalize(response, &json!(quote_catalog))
+                    .and_then(|response| quotes::resolve(response, &quote_catalog))
             } else {
-                Ok(response)
+                quotes::resolve(response, &quote_catalog)
             };
             let decoded: Result<Turn, String> = response
-                .and_then(|response| quotes::resolve(response, &quote_catalog))
                 .and_then(|response| {
                     serde_json::from_value::<Turn>(response)
                         .map_err(|_| "调查模型回复不符合工具合同".to_string())
                 })
                 .and_then(|result| {
+                    if !discovery
+                        && result
+                            .report
+                            .as_ref()
+                            .is_some_and(|r| r.discovery_outcome.is_some())
+                    {
+                        return Err("当前交付不属于洞察调查".into());
+                    }
                     if discovery
                         && result
                             .requests
@@ -1356,6 +1439,8 @@ fn investigate_loop(
                     Err(error) => Err(error),
                     Ok(()) => match tool {
                         Tool::Search { .. }
+                        | Tool::Links { .. }
+                        | Tool::Changes { .. }
                         | Tool::Read { .. }
                         | Tool::LoadSkill { .. }
                         | Tool::Capability { .. }

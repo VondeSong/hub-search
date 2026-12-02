@@ -13,6 +13,8 @@ use std::{
 };
 
 mod evidence_access;
+mod profile;
+use profile::Profile;
 
 #[cfg(test)]
 thread_local! { static TEST_CATALOG_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
@@ -114,6 +116,10 @@ pub(crate) fn mcp_catalog() -> Value {
         .as_array_mut()
         .unwrap()
         .extend(evidence_access::tools());
+    tools["tools"]
+        .as_array_mut()
+        .unwrap()
+        .extend([EvidenceReader::links_tool(), EvidenceReader::changes_tool()]);
     tools
 }
 
@@ -123,6 +129,7 @@ pub(crate) fn instructions() -> &'static str {
 
 pub(crate) struct Session {
     root: PathBuf,
+    profile: Profile,
     scope: Option<EvidenceScope>,
     skills: Catalog,
     rules: Rules,
@@ -177,15 +184,30 @@ impl Session {
                 session.external = Some(Box::new(work));
                 Ok(session)
             }
-            Err(std::env::VarError::NotPresent) => Self::new(root, None),
+            Err(std::env::VarError::NotPresent) => {
+                let profile = Profile::parse(std::env::args().skip(1))?;
+                Self::ordinary_mcp(root, profile)
+            }
             Err(_) => Err("外部事项能力身份格式无效".into()),
         }
+    }
+    fn ordinary_mcp(root: &Path, profile: Profile) -> Result<Self, String> {
+        let mut session = Self::new(root, None)?;
+        session.profile = profile;
+        let names = session.mcp_tools()["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+            .collect();
+        session.skills.restrict_tools(names);
+        Ok(session)
     }
     pub(crate) fn mcp_instructions(&self) -> String {
         self.external
             .as_ref()
             .map(|w| w.instructions())
-            .unwrap_or_else(|| instructions().into())
+            .unwrap_or_else(|| self.profile.instructions().into())
     }
     pub(crate) fn mcp_tools(&self) -> Value {
         let mut tools = self
@@ -237,6 +259,7 @@ impl Session {
         rules.verify()?;
         let mut session = Self {
             root: root.into(),
+            profile: Profile::All,
             scope,
             skills: Catalog::discover(root)?,
             rules,
@@ -251,17 +274,9 @@ impl Session {
             .collect::<std::collections::HashSet<_>>();
         if session.scope.is_some() {
             names.extend(
-                [
-                    "hub_search",
-                    "hub_read",
-                    "hub_draftContext",
-                    "hub_prepareDraft",
-                    "hub_inspectDraft",
-                    "hub_importFlashcards",
-                    "hub_prepareArchive",
-                    "hub_finish",
-                ]
-                .map(str::to_string),
+                crate::agent_work::skills::NATIVE_WORK_TOOLS
+                    .iter()
+                    .map(|name| (*name).to_owned()),
             );
         }
         session.skills.restrict_tools(names);
@@ -359,7 +374,12 @@ impl Session {
         if self.scope.is_some() {
             catalog()
         } else {
-            mcp_catalog()
+            let mut catalog = mcp_catalog();
+            catalog["tools"].as_array_mut().unwrap().retain(|tool| {
+                self.profile
+                    .includes(tool["name"].as_str().unwrap_or_default())
+            });
+            catalog
         }
     }
     pub(crate) fn available_tools(&self) -> Result<Vec<Value>, String> {
@@ -409,6 +429,19 @@ impl Session {
         self.skills.verify()?;
         self.rules.verify()?;
         self.verify_materials(&self.material_reads)
+    }
+
+    fn verify_for_call(&mut self) -> Result<(), String> {
+        let Err(error) = self.verify() else {
+            return Ok(());
+        };
+        if self.profile != Profile::Core || self.scope.is_some() || self.external.is_some() {
+            return Err(error);
+        }
+        let mut refreshed = Self::ordinary_mcp(&self.root, self.profile)?;
+        refreshed.control = self.control.clone();
+        *self = refreshed;
+        Err(format!("上次使用的依据未能通过核对：{error}。已刷新当前只读连接，请重新调用工具，重读相关原文和规则后再下结论。"))
     }
 
     pub(crate) fn controlled(mut self, control: crate::model_runtime::Control) -> Self {
@@ -525,9 +558,17 @@ impl Session {
         if let Some(work) = &mut self.external {
             return work.call(name, arguments);
         }
+        if !self.profile.includes(name) {
+            return Err("当前连接未启用这项工具".into());
+        }
         // Work implements these names in its own budgeted, citation-recording runner.
         // A raw capability request must never bypass that path.
-        if self.scope.is_some() && matches!(name, "hub_search" | "hub_read") {
+        if self.scope.is_some()
+            && matches!(
+                name,
+                "hub_search" | "hub_read" | "hub_links" | "hub_changes"
+            )
+        {
             return Err("当前事项通过内置同名取证工具核对授权、预算与引文".into());
         }
         if name == "hub_refresh_context" {
@@ -538,14 +579,14 @@ impl Session {
                 arguments,
                 &json!({"type":"object","properties":{},"additionalProperties":false}),
             )?;
-            *self = Self::new(&self.root, None)?;
+            *self = Self::ordinary_mcp(&self.root, self.profile)?;
             let mut refreshed = json!({"contextChanged":true,"instruction":"旧规则和技能读取依赖已清空。重新读取相关库的 AGENTS.md 和原文，再评估后续操作。"});
             if crate::agent_work::skills::mcp_sharing_enabled(&self.root).unwrap_or(false) {
                 refreshed["skills"] = self.metadata();
             }
             return Ok(refreshed);
         }
-        self.verify()?;
+        self.verify_for_call()?;
         if self.scope.is_some() && arguments.to_string().len() > 131_072 {
             return Err("工具参数超过容量".into());
         }
@@ -571,7 +612,7 @@ impl Session {
         match name {
             "hub_search" => {
                 let page = evidence_access::search(&self.analysis_reader()?, &args)?;
-                self.verify()?;
+                self.verify_for_call()?;
                 return Ok(page);
             }
             "hub_read" => {
@@ -579,8 +620,18 @@ impl Session {
                 if matches!(locator, EvidenceLocator::Note { .. }) {
                     value["libraryInstructions"] = self.note_rules(&locator)?;
                 }
-                self.verify()?;
+                self.verify_for_call()?;
                 return Ok(value);
+            }
+            "hub_links" | "hub_changes" => {
+                let reader = self.analysis_reader()?;
+                let page = if name == "hub_links" {
+                    reader.links(&args)?
+                } else {
+                    reader.changes(&args)?
+                };
+                self.verify_for_call()?;
+                return Ok(page);
             }
             "hub_resolve_link" => {
                 return self
@@ -606,7 +657,7 @@ impl Session {
                     key,
                     json!({"arguments":dependency,"snapshot":value["snapshot"]}),
                 );
-                self.verify()?;
+                self.verify_for_call()?;
                 return Ok(value);
             }
 
@@ -641,7 +692,7 @@ impl Session {
                     key,
                     json!({"arguments":dependency,"snapshot":value["snapshot"]}),
                 );
-                self.verify()?;
+                self.verify_for_call()?;
                 return Ok(value);
             }
             "hub_list_skills" => return Ok(self.metadata()),
@@ -747,7 +798,7 @@ impl Session {
             &self.root,
             &json!({"name":name,"arguments":args}),
         ))?;
-        self.verify()?;
+        self.verify_for_call()?;
         Ok(result)
     }
 }

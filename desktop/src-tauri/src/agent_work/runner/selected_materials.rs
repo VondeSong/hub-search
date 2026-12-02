@@ -131,30 +131,34 @@ pub(super) fn prepare(
     context: &mut Context,
     review_selected: bool,
 ) -> Result<(), String> {
-    let mut selected = if work.grant.manifest.is_none() {
-        let mut items = work.grant.notes.clone();
-        items.extend(work.grant.sources.clone());
-        items.extend(
-            work.grant
-                .reading_item_keys
-                .iter()
-                .map(|key| EvidenceLocator::Reading {
-                    item_key: key.clone(),
-                }),
-        );
-        if !review_selected {
-            // Recover attachments that older runs authorized but never read.
-            let previous = store::records(root, &work.id, "evidence", 64)?;
-            items.retain(|locator| {
-                !previous
-                    .iter()
-                    .any(|record| record["excerpt"]["locator"] == json!(locator))
-            });
-        }
-        items
-    } else {
-        Vec::new()
-    };
+    let mut selected =
+        if work.grant.manifest.is_none() {
+            let mut items = work.grant.notes.clone();
+            items.extend(work.grant.sources.clone());
+            // A discovery may search these reading items. They are not attachments
+            // to preload: the model chooses which actual sources it needs.
+            if !work.grant.reading_item_keys.is_empty()
+                && !super::super::insights::is_scoped_discovery_turn(root, work)?
+            {
+                items.extend(work.grant.reading_item_keys.iter().map(|key| {
+                    EvidenceLocator::Reading {
+                        item_key: key.clone(),
+                    }
+                }));
+            }
+            if !review_selected {
+                // Recover attachments that older runs authorized but never read.
+                let previous = store::records(root, &work.id, "evidence", 64)?;
+                items.retain(|locator| {
+                    !previous
+                        .iter()
+                        .any(|record| record["excerpt"]["locator"] == json!(locator))
+                });
+            }
+            items
+        } else {
+            Vec::new()
+        };
     for message in store::records(root, &work.id, "userMessage", 32)? {
         if message["revision"].as_i64() == Some(work.revision) {
             let additions: Vec<EvidenceLocator> =

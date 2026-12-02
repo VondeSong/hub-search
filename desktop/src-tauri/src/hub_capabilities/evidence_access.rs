@@ -1,110 +1,36 @@
 use super::*;
-use crate::source_evidence::{identity_schemas, EvidenceVersion, MAX_RESULTS};
+use crate::source_evidence::{
+    default_read_chars, read_schema, search, EvidenceVersion, MAX_RESULTS,
+};
 
 pub(super) fn tools() -> [Value; 2] {
-    let (locator, version) = identity_schemas();
     let spec = |name: &str, description: &str, properties: Value, required: Value| {
         json!({"name":name,"description":description,
             "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
             "annotations":{"title":name,"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}})
     };
+    let search_schema = search::schema();
+    let read_schema = read_schema();
     [
         spec(
             "hub_search",
-            "在当前授权的本地资料中按词搜索笔记、任务及阅读收藏。默认跨类型，按类型交替展示；coverage 说明实际查了什么。摘要只用于定位。用 nextCursor 续页，每类最多提供 50 条候选；到达上限后可缩小查询。把候选 locator、version 交给 hub_read 核对原文。",
-            json!({"query":{"type":"string","minLength":1,"maxLength":200},"sourceKind":{"type":"string","enum":["all","note","task","reading"]},"limit":{"type":"integer","minimum":1,"maximum":50},"cursor":{"type":"string","minLength":1,"maxLength":96}}),
-            json!(["query"]),
+            search::DESCRIPTION,
+            search_schema["properties"].clone(),
+            search_schema["required"].clone(),
         ),
         spec(
             "hub_read",
             "按当前授权和 locator 读取原文、状态或已提取的附件片段。返回来源路径、版本与字符区间。核对搜索候选时传 expectedVersion，续读可直接使用 next；来源变化需重新检索。原文来自本地缓存。",
-            json!({"locator":locator,"startChar":{"type":"integer","minimum":0},"maxChars":{"type":"integer","minimum":1,"maximum":20000},"expectedVersion":{"anyOf":[version,{"type":"null"}]}}),
-            json!(["locator"]),
+            read_schema["properties"].clone(),
+            read_schema["required"].clone(),
         ),
     ]
 }
 
 pub(super) fn search(reader: &EvidenceReader, args: &Value) -> Result<Value, String> {
-    let query = args["query"].as_str().ok_or("缺少查询")?.trim();
-    if query.is_empty() || query.chars().count() > 200 {
-        return Err("取证查询需要 1–200 个字符".into());
-    }
-    let kind = args["sourceKind"].as_str().unwrap_or("all");
-    let limit = args["limit"]
-        .as_u64()
-        .unwrap_or(15)
-        .clamp(1, MAX_RESULTS as u64) as usize;
-    let scope = reader.catalog()?;
-    let nonempty = |key: &str| scope[key].as_array().is_some_and(|items| !items.is_empty());
-    let scoped_task = scope["exactSources"]
-        .as_array()
-        .is_some_and(|items| items.iter().any(|item| item["kind"] == "task"));
-    let mut coverage = serde_json::Map::new();
-    let mut batches = Vec::new();
-    for (name, source, granted) in [
-        (
-            "note",
-            EvidenceKind::Note,
-            nonempty("wholeLibraryIds") || nonempty("exactNotes"),
-        ),
-        (
-            "task",
-            EvidenceKind::Task,
-            nonempty("wholeLibraryIds") || scoped_task,
-        ),
-        (
-            "reading",
-            EvidenceKind::Reading,
-            nonempty("readingItemKeys"),
-        ),
-    ] {
-        if kind != "all" && kind != name {
-            continue;
-        }
-        if !granted {
-            coverage.insert(name.into(), json!({"status":"outsideGrantedScope"}));
-            continue;
-        }
-        match reader.search(source, query, MAX_RESULTS) {
-            Ok(found) => {
-                coverage.insert(name.into(), json!({"status":"searched","retrieval":found.retrieval,"candidateCount":found.candidates.len(),"limitReached":found.limit_reached,"unavailableCandidates":found.unavailable_candidates}));
-                batches.push(found.candidates);
-            }
-            Err(error) => {
-                coverage.insert(name.into(), json!({"status":"unavailable","reason":error}));
-            }
-        }
-    }
-    if reader.catalog()? != scope {
-        return Err("检索期间可访问来源已改变，请重新检索".into());
-    }
-    let mut ordered = Vec::new();
-    for index in 0..batches.iter().map(Vec::len).max().unwrap_or(0) {
-        ordered.extend(batches.iter().filter_map(|batch| batch.get(index)));
-    }
-    let fingerprint = format!(
-        "{:x}",
-        Sha256::digest(
-            serde_json::to_vec(&(&scope, kind, query, &coverage, &ordered))
-                .map_err(|e| e.to_string())?
-        )
-    );
-    let offset = if let Some(cursor) = args["cursor"].as_str() {
-        let (offset, original) = cursor.split_once('.').ok_or("检索续页位置无效")?;
-        let offset: usize = offset.parse().map_err(|_| "检索续页位置无效")?;
-        if original != fingerprint || offset == 0 || offset >= ordered.len() {
-            return Err("检索范围、查询或候选已改变，请从第一页重新检索".into());
-        }
-        offset
-    } else {
-        0
-    };
-    let end = (offset + limit).min(ordered.len());
-    let next = (end < ordered.len()).then(|| format!("{end}.{fingerprint}"));
-    Ok(
-        json!({"candidates":ordered[offset..end],"nextCursor":next,"coverage":coverage,"exhaustive":false,"bodyRead":false,
-        "candidateWindowPerKind":MAX_RESULTS,"unavailableLibraries":scope["unavailableLibraries"],"sourceFreshness":scope["sourceFreshness"]}),
-    )
+    let request: search::SearchRequest =
+        serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+    serde_json::to_value(request.run(reader, MAX_RESULTS)?).map_err(|e| e.to_string())
 }
 
 pub(super) fn read(
@@ -117,7 +43,9 @@ pub(super) fn read(
         serde_json::from_value(args["expectedVersion"].clone()).map_err(|_| "证据版本无效")?;
     let start =
         usize::try_from(args["startChar"].as_u64().unwrap_or(0)).map_err(|_| "读取起点无效")?;
-    let max_chars = args["maxChars"].as_u64().unwrap_or(4000) as usize;
+    let max_chars = args["maxChars"]
+        .as_u64()
+        .map_or_else(default_read_chars, |v| v as usize);
     if start > 0 && version.is_none() {
         return Err("按位置读取原文时请提供候选或前一页的 expectedVersion".into());
     }
@@ -209,6 +137,63 @@ mod tests {
                 ""
             )
             .is_err());
+    }
+
+    #[test]
+    fn task_filters_apply_before_paging_and_use_the_source_due_date() {
+        let f = Fixture::new();
+        f.c().execute_batch("INSERT INTO documents(space_id,id,title,path,markdown,indexed_at,content_hash,provider)
+            VALUES('craft','week','本周家务','Root','清单',1,'hash','craft');
+            INSERT INTO craft_task_blocks(space_id,document_id,block_id,title,completed,schedule_date,deadline_date,source_hash) VALUES
+            ('craft','week','a','带孩子还书',0,'','2026-12-02','hash'),
+            ('craft','week','b','给奶奶买菜',0,'','2026-12-02','hash'),
+            ('craft','week','c','已换好床单',1,'','2026-12-02','hash'),
+            ('craft','week','d','计划周三洗窗帘',0,'2026-12-02','','hash'),
+            ('craft','week','e','周四给花浇水',0,'','2026-12-03','hash');").unwrap();
+        let reader = EvidenceReader::new(
+            &f.root,
+            EvidenceScope::new(vec!["craft".into()], vec![]).unwrap(),
+        );
+        let mut args = json!({"taskStatus":"open","dueFrom":"2026-12-02","dueThrough":"2026-12-02","libraryId":"craft","limit":1});
+        let first = search(&reader, &args).unwrap();
+        assert_eq!(first["coverage"]["note"]["status"], "notApplicableToFilter");
+        assert_eq!(first["coverage"]["task"]["candidateCount"], 2);
+        assert_eq!(first["bodyRead"], false);
+        args["cursor"] = first["nextCursor"].clone();
+        let second = search(&reader, &args).unwrap();
+        let mut ids = vec![
+            first["candidates"][0]["locator"]["sourceId"]
+                .as_str()
+                .unwrap(),
+            second["candidates"][0]["locator"]["sourceId"]
+                .as_str()
+                .unwrap(),
+        ];
+        ids.sort();
+        assert_eq!(ids, vec!["a", "b"]);
+        assert!(second["nextCursor"].is_null());
+        args["taskStatus"] = json!("completed");
+        assert!(search(&reader, &args).is_err());
+        args.as_object_mut().unwrap().remove("cursor");
+        let completed = search(&reader, &args).unwrap();
+        assert_eq!(completed["candidates"][0]["title"], "已换好床单");
+        assert!(completed["candidates"][0]["snippet"]
+            .as_str()
+            .unwrap()
+            .contains("2026-12-02"));
+        assert_eq!(
+            search(&reader, &json!({"libraryId":"private","taskStatus":"open"})).unwrap()
+                ["coverage"]["task"]["status"],
+            "outsideGrantedScope"
+        );
+        for invalid in [
+            json!({}),
+            json!({"query":"x","sourceKind":"note","taskStatus":"open"}),
+            json!({"dueThrough":"2026-02-30"}),
+            json!({"dueFrom":"2026-12-03","dueThrough":"2026-12-02"}),
+        ] {
+            assert!(search(&reader, &invalid).is_err());
+        }
     }
 
     #[test]

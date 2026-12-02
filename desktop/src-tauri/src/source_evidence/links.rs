@@ -2,6 +2,7 @@
 use super::*;
 use url::Url;
 
+mod relations;
 #[cfg(test)]
 mod tests;
 

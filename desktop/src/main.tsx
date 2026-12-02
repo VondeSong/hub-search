@@ -67,6 +67,8 @@ function renderApplication() {
 }
 
 let lifecycleReady = false;
+let stopInsightMonitor: (() => void) | undefined;
+if (import.meta.hot) import.meta.hot.dispose(() => stopInsightMonitor?.());
 async function start() {
   root.render(<p role="status" style={{ padding: 24 }}>正在打开个人数据…</p>);
   try {
@@ -85,6 +87,12 @@ async function start() {
     }
     await initializeUserProfileStorage();
     if (!quickAssistant && runtimeCapabilities.desktop) startPreviewSync();
+    if (!quickAssistant && runtimeCapabilities.desktop && "__TAURI_INTERNALS__" in window && !stopInsightMonitor) {
+      const [{startInsightChangeMonitor}, {readInsightSelection, selectedSearchScope}] = await Promise.all([
+        import("./InsightChangeMonitor"), import("./InsightSearchScope"),
+      ]);
+      stopInsightMonitor = startInsightChangeMonitor(() => selectedSearchScope(readInsightSelection()));
+    }
     renderApplication();
   } catch (error) {
     root.render(<div role="alert" style={{ padding: 24 }}><p>个人数据未能打开，已保留原有数据。</p><p>{String(error)}</p><button type="button" onClick={() => void start()}>重试打开</button></div>);
