@@ -143,6 +143,7 @@ struct ExportManifest {
     documents: HashMap<String, ManifestDocument>,
     attachments: HashMap<String, ManifestAttachment>,
     generated_at: Option<i64>,
+    generation: String,
     retained_files: std::collections::BTreeSet<String>,
 }
 
@@ -155,6 +156,7 @@ impl Default for ExportManifest {
             documents: HashMap::new(),
             attachments: HashMap::new(),
             generated_at: None,
+            generation: String::new(),
             retained_files: Default::default(),
         }
     }
@@ -625,10 +627,7 @@ fn mark_unavailable_attachments(
     positions.dedup();
     let mut body = markdown.to_string();
     for end in positions.iter().rev() {
-        body.insert_str(
-            *end,
-            " （附件未保存本地原件，离线不可用；原地址保留）",
-        );
+        body.insert_str(*end, " （附件未保存本地原件，离线不可用；原地址保留）");
     }
     if !missing.is_empty() && positions.is_empty() {
         body.push_str("\n\n> [!warning] 附件有缺项\n> 本页关联的部分原件未通过保存校验，离线不可用；请查看阅读导出报告。\n");
@@ -681,8 +680,10 @@ fn collect_vault_block_references(
             && !entry.file_name().to_string_lossy().starts_with('.')
             && entry.file_name() != "assets"
         {
+            crate::craft_backup::reject_links(&entry.path())?;
             collect_vault_block_references(&entry.path(), targets)?;
         } else if kind.is_file() && entry.path().extension().is_some_and(|e| e == "md") {
+            crate::craft_backup::reject_links(&entry.path())?;
             let text = fs::read_to_string(entry.path())
                 .map_err(|e| format!("无法检查本地段落链接：{e}"))?;
             collect_block_references(&text, targets);
@@ -869,38 +870,116 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-fn write_text_with_conflict_protection(
-    target: &Path,
-    content: &str,
-    previous: Option<&ManifestDocument>,
-) -> Result<(PathBuf, String, bool), String> {
-    let mut actual_target = target.to_path_buf();
-    let mut conflict = false;
-    if target.is_file() {
-        let current_hash = sha256_file(target)?;
-        if previous.is_none_or(|entry| entry.exported_hash != current_hash) {
-            conflict = true;
-            let stem = target
-                .file_stem()
-                .map(|value| value.to_string_lossy().to_string())
-                .unwrap_or_else(|| "Craft 更新".to_string());
-            actual_target.set_file_name(format!("{stem} - Craft 更新.md"));
-            let mut suffix = 2;
-            while actual_target.exists() {
-                actual_target.set_file_name(format!("{stem} - Craft 更新 {suffix}.md"));
-                suffix += 1;
+// One receipt per source object. The staged file and the receipt live on the
+// destination volume. Publishing consumes the staged name. A failed no-clobber
+// move leaves that name in place, so a matching foreign file is never adopted.
+#[derive(Serialize, Deserialize)]
+struct PublishReceipt<T> {
+    staged: Option<String>,
+    next: T,
+    previous: Option<T>,
+}
+
+struct ExportJournal {
+    directory: PathBuf,
+}
+
+impl ExportJournal {
+    fn receipt(&self, kind: &str, id: &str) -> PathBuf {
+        self.directory
+            .join(format!("{kind}-{:x}.json", Sha256::digest(id.as_bytes())))
+    }
+
+    fn recover<T: Serialize + serde::de::DeserializeOwned>(
+        &self,
+        receipt: &Path,
+    ) -> Result<Option<T>, String> {
+        crate::craft_backup::reject_links(receipt)?;
+        let bytes = match fs::read(receipt) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
+        let record: PublishReceipt<T> =
+            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let Some(staged) = record.staged else {
+            return Ok(Some(record.next));
+        };
+        if Path::new(&staged).file_name().and_then(|n| n.to_str()) != Some(&staged)
+            || !staged.starts_with("stage-")
+        {
+            return Err("导出暂存记录路径无效".into());
+        }
+        let stage = self.directory.join(staged);
+        crate::craft_backup::reject_links(&stage)?;
+        if stage.try_exists().map_err(|e| e.to_string())? {
+            // Disarm the failed publication before reclaiming its stage.
+            if let Some(prior) = &record.previous {
+                write_json_file(
+                    receipt,
+                    &PublishReceipt {
+                        staged: None,
+                        next: prior,
+                        previous: None,
+                    },
+                )?;
+            } else {
+                fs::remove_file(receipt).map_err(|e| e.to_string())?;
             }
+            fs::remove_file(stage).map_err(|e| e.to_string())?;
+            Ok(record.previous)
+        } else {
+            Ok(Some(record.next))
         }
     }
-    if let Some(parent) = actual_target.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("无法创建导出页面目录 {}：{error}", parent.display()))?;
+
+    fn publish<T: Serialize>(
+        &self,
+        receipt: &Path,
+        target: &Path,
+        expected: Option<&str>,
+        next: &T,
+        previous: Option<&T>,
+        fill: impl FnOnce(&mut fs::File) -> Result<(), String>,
+    ) -> Result<(), String> {
+        crate::craft_backup::reject_links(receipt)?;
+        crate::craft_backup::reject_links(target)?;
+        fs::create_dir_all(target.parent().ok_or("导出位置缺少父目录")?)
+            .map_err(|e| e.to_string())?;
+        fs::create_dir_all(&self.directory).map_err(|e| e.to_string())?;
+        let mut stage = tempfile::Builder::new()
+            .prefix("stage-")
+            .tempfile_in(&self.directory)
+            .map_err(|e| e.to_string())?;
+        fill(stage.as_file_mut())?;
+        stage.as_file().sync_all().map_err(|e| e.to_string())?;
+        let staged = stage
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        write_json_file(
+            receipt,
+            &PublishReceipt {
+                staged: Some(staged),
+                next,
+                previous,
+            },
+        )?;
+        stage.disable_cleanup(true);
+        crate::craft_backup::reject_links(target)?;
+        if let Some(hash) = expected {
+            if sha256_file(target)? != hash {
+                return Err("导出期间目标文件已修改，请重试".into());
+            }
+            stage.persist(target)
+        } else {
+            stage.persist_noclobber(target)
+        }
+        .map_err(|e| e.to_string())?;
+        Ok(())
     }
-    crate::craft_backup::reject_links(&actual_target)?;
-    crate::data_portability::atomic_write(&actual_target, content.as_bytes())
-        .map_err(|error| format!("无法写入导出页面 {}：{error}", actual_target.display()))?;
-    let hash = format!("{:x}", Sha256::digest(content.as_bytes()));
-    Ok((actual_target, hash, conflict))
 }
 
 fn load_manifest(root: &Path) -> Result<ExportManifest, String> {
@@ -976,12 +1055,11 @@ fn merge_json_object_file(path: &Path, defaults: Value) -> Result<(), String> {
     write_json_file(path, &current)
 }
 
-async fn export_attachment(
+fn stage_attachment(
     blob_store: &BlobStore,
     attachment: &ExportAttachment,
-    target: &Path,
-) -> Result<String, String> {
-    crate::craft_backup::reject_links(target)?;
+    file: &mut fs::File,
+) -> Result<(), String> {
     let hash = attachment
         .blob_hash
         .as_ref()
@@ -991,17 +1069,15 @@ async fn export_attachment(
     if fs::metadata(&source).map_err(|e| e.to_string())?.len() == 0 {
         return Err("附件原件为 0 字节，未导出空占位文件".into());
     }
-    if sha256_file(&source)? != *hash {
+    let mut source_file = fs::File::open(source).map_err(|e| e.to_string())?;
+    std::io::copy(&mut source_file, file).map_err(|e| e.to_string())?;
+    file.rewind().map_err(|e| e.to_string())?;
+    let mut digest = Sha256::new();
+    std::io::copy(file, &mut digest).map_err(|e| e.to_string())?;
+    if format!("{:x}", digest.finalize()) != *hash {
         return Err("附件原件校验失败".into());
     }
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    fs::copy(source, target).map_err(|e| e.to_string())?;
-    if sha256_file(target)? != *hash {
-        return Err("导出的附件校验失败".into());
-    }
-    Ok(hash.clone())
+    Ok(())
 }
 
 fn emit_progress(app: Option<&AppHandle>, progress: CraftVaultExportProgress) {
@@ -1055,12 +1131,46 @@ pub async fn export_craft_vault(
         },
     );
 
-    let previous_manifest = load_manifest(&destination)?;
+    let lock_path = destination.join(".hub-export/export.lock");
+    crate::craft_backup::reject_links(&lock_path)?;
+    fs::create_dir_all(lock_path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)
+        .map_err(|e| e.to_string())?;
+    lock.try_lock()
+        .map_err(|e| format!("无法独占导出目录：{e}"))?;
+    let mut previous_manifest = load_manifest(&destination)?;
     let manifest_needs_rewrite = previous_manifest.version != MANIFEST_VERSION;
     if !previous_manifest.source_library_id.is_empty()
         && previous_manifest.source_library_id != options.library_id
     {
         return Err("该目录已经是另一个 Craft 资料库的导出库，请选择其他目录".to_string());
+    }
+    let journal_key = serde_json::to_vec(&(&options.library_id, &previous_manifest.generation))
+        .map_err(|e| e.to_string())?;
+    let journal = ExportJournal {
+        directory: destination
+            .join(".hub-export")
+            .join(format!("pending-{:x}", Sha256::digest(journal_key))),
+    };
+    crate::craft_backup::reject_links(&journal.directory)?;
+    if journal.directory.try_exists().map_err(|e| e.to_string())? {
+        for doc in &documents {
+            if let Some(entry) = journal.recover(&journal.receipt("doc", &doc.id))? {
+                previous_manifest.documents.insert(doc.id.clone(), entry);
+            }
+        }
+        for attachment in &attachments {
+            if let Some(entry) = journal.recover(&journal.receipt("asset", &attachment.id))? {
+                previous_manifest
+                    .attachments
+                    .insert(attachment.id.clone(), entry);
+            }
+        }
     }
     for entry in previous_manifest
         .documents
@@ -1079,6 +1189,7 @@ pub async fn export_craft_vault(
     let mut document_paths = allocate_document_paths(&documents, options.export_daily_notes);
     // Allocate final paths before rendering links, including locally edited
     // pages. A rename or conflict must not leave links pointing at old paths.
+    let mut reserved_paths = HashSet::new();
     let mut planned_conflicts = 0;
     for document in &documents {
         let previous = previous_manifest.documents.get(&document.id);
@@ -1091,19 +1202,24 @@ pub async fn export_craft_vault(
         } else if let Some(relative) = document_paths.get_mut(&document.id) {
             let target = destination.join(&*relative);
             crate::craft_backup::reject_links(&target)?;
-            if target.exists() {
+            if target.exists()
+                || reserved_paths.contains(&path_for_markdown(relative).to_lowercase())
+            {
                 planned_conflicts += 1;
                 let stem = relative.file_stem().unwrap().to_string_lossy().into_owned();
                 let mut suffix = 1;
                 loop {
                     relative.set_file_name(format!("{stem} - Craft 更新 {suffix}.md"));
-                    if !destination.join(&*relative).exists() {
+                    if !destination.join(&*relative).exists()
+                        && !reserved_paths.contains(&path_for_markdown(relative).to_lowercase())
+                    {
                         break;
                     }
                     suffix += 1;
                 }
             }
         }
+        reserved_paths.insert(path_for_markdown(&document_paths[&document.id]).to_lowercase());
     }
     for attachment in &mut attachments {
         if let Some(hash) = &attachment.blob_hash {
@@ -1148,6 +1264,7 @@ pub async fn export_craft_vault(
         source_library_name: library_name.clone(),
         documents: HashMap::new(),
         attachments: HashMap::new(),
+        generation: crate::random_url_safe(20),
         generated_at: Some(chrono::Utc::now().timestamp()),
         retained_files: previous_manifest.retained_files.clone(),
     };
@@ -1197,11 +1314,7 @@ pub async fn export_craft_vault(
             .clone()
             .or_else(|| attachment.remote_url.clone())
             .unwrap_or_default();
-        let previous = if manifest_needs_rewrite {
-            None
-        } else {
-            previous_manifest.attachments.get(&attachment.id)
-        };
+        let previous = previous_manifest.attachments.get(&attachment.id);
         let previous_relative = previous.map(|entry| PathBuf::from(&entry.path));
         let previous_target = previous_relative
             .as_ref()
@@ -1247,10 +1360,8 @@ pub async fn export_craft_vault(
             }
         }
         let mut target = destination.join(&actual_relative);
-        if target.is_file()
-            && managed_previous_target.as_ref() != Some(&target)
-            && !sha256_file(&target).is_ok_and(|hash| hash == source_hash)
-        {
+        crate::craft_backup::reject_links(&target)?;
+        if target.exists() && managed_previous_target.as_ref() != Some(&target) {
             summary.conflicts += 1;
             let stem = actual_relative
                 .file_stem()
@@ -1282,20 +1393,30 @@ pub async fn export_craft_vault(
                 current: attachment.title.clone(),
             },
         );
-        match export_attachment(blob_store, attachment, &target).await {
-            Ok(exported_hash) => {
-                manifest.attachments.insert(
-                    attachment.id.clone(),
-                    ManifestAttachment {
-                        path: path_for_markdown(&actual_relative),
-                        source_hash,
-                        exported_hash,
-                    },
-                );
+        let entry = ManifestAttachment {
+            path: path_for_markdown(&actual_relative),
+            source_hash,
+            exported_hash: attachment.blob_hash.clone().unwrap_or_default(),
+        };
+        let expected = previous
+            .filter(|_| managed_previous_target.as_ref() == Some(&target))
+            .map(|e| e.exported_hash.as_str());
+        let result = journal.publish(
+            &journal.receipt("asset", &attachment.id),
+            &target,
+            expected,
+            &entry,
+            previous,
+            |file| stage_attachment(blob_store, attachment, file),
+        );
+        match result {
+            Ok(()) => {
+                manifest.attachments.insert(attachment.id.clone(), entry);
                 available_attachment_paths.insert(attachment.id.clone(), actual_relative.clone());
                 summary.exported_attachments += 1;
             }
             Err(message) => {
+                journal.recover::<ManifestAttachment>(&journal.receipt("asset", &attachment.id))?;
                 manifest.attachments.remove(&attachment.id);
                 summary.failed_attachments += 1;
                 summary.issues.push(crate::craft_backup::BackupIssue {
@@ -1393,35 +1514,31 @@ pub async fn export_craft_vault(
             summary.skipped_documents += 1;
             continue;
         }
-        let standard_target = destination.join(relative);
-        crate::craft_backup::reject_links(&standard_target)?;
-        let target = previous_target
-            .filter(|path| {
-                path.is_file()
-                    && previous.is_some_and(|entry| {
-                        sha256_file(path).is_ok_and(|hash| hash == entry.exported_hash)
-                    })
-            })
-            .unwrap_or(standard_target);
-        let (actual_target, exported_hash, conflict) =
-            write_text_with_conflict_protection(&target, &content, previous)?;
-        if conflict {
-            summary.conflicts += 1;
-        }
-        let actual_relative = actual_target
-            .strip_prefix(&destination)
-            .unwrap_or(&actual_target);
-        manifest.documents.insert(
-            document.id.clone(),
-            ManifestDocument {
-                path: path_for_markdown(actual_relative),
-                content_hash: document.content_hash.clone(),
-                rendered_hash,
-                exported_hash,
-                modified_at: document.modified_at,
-                raw_document_id: document.raw_document_id.clone(),
-            },
-        );
+        let target = destination.join(relative);
+        let expected = previous
+            .filter(|_| previous_target.as_ref() == Some(&target) && target.is_file())
+            .map(|e| e.exported_hash.as_str());
+        let entry = ManifestDocument {
+            path: path_for_markdown(relative),
+            content_hash: document.content_hash.clone(),
+            exported_hash: rendered_hash.clone(),
+            rendered_hash,
+            modified_at: document.modified_at,
+            raw_document_id: document.raw_document_id.clone(),
+        };
+        journal
+            .publish(
+                &journal.receipt("doc", &document.id),
+                &target,
+                expected,
+                &entry,
+                previous,
+                |file| {
+                    std::io::Write::write_all(file, content.as_bytes()).map_err(|e| e.to_string())
+                },
+            )
+            .map_err(|e| format!("无法写入导出页面 {}：{e}", target.display()))?;
+        manifest.documents.insert(document.id.clone(), entry);
         summary.exported_documents += 1;
     }
 
@@ -1484,6 +1601,18 @@ pub async fn export_craft_vault(
         &destination.join(".hub-export").join("manifest.json"),
         &manifest,
     )?;
+    // The new manifest generation supersedes these private transaction files.
+    // Remove only receipts for known inputs, leaving unrelated files alone.
+    for receipt in documents
+        .iter()
+        .map(|d| journal.receipt("doc", &d.id))
+        .chain(attachments.iter().map(|a| journal.receipt("asset", &a.id)))
+    {
+        if crate::craft_backup::reject_links(&receipt).is_ok() {
+            let _ = fs::remove_file(receipt);
+        }
+    }
+    let _ = fs::remove_dir(&journal.directory);
     for (id, entry) in &manifest.documents {
         let mut issues =
             crate::craft_export_audit::audit_page(&destination, id, Path::new(&entry.path))?;
@@ -1712,6 +1841,164 @@ mod tests {
             assert_eq!(fs::read_to_string(&note).unwrap(), "my local note");
         }
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_no_clobber_publication_cannot_claim_identical_foreign_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("note.md");
+        let journal = ExportJournal {
+            directory: temp.path().join("journal"),
+        };
+        let receipt = journal.receipt("doc", "id");
+        let bytes = b"same content";
+        let entry = ManifestDocument {
+            path: "note.md".into(),
+            exported_hash: format!("{:x}", Sha256::digest(bytes)),
+            ..Default::default()
+        };
+        let result = journal.publish(&receipt, &target, None, &entry, None, |stage| {
+            // The target becomes occupied after the new path was allocated.
+            fs::write(&target, bytes).unwrap();
+            std::io::Write::write_all(stage, bytes).map_err(|e| e.to_string())
+        });
+        assert!(result.is_err());
+        assert!(journal
+            .recover::<ManifestDocument>(&receipt)
+            .unwrap()
+            .is_none());
+        assert_eq!(fs::read(target).unwrap(), bytes);
+        assert_eq!(fs::read_dir(&journal.directory).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn interrupted_export_reuses_only_published_objects_before_rendering_links() {
+        use base64::Engine;
+        let temp = tempfile::tempdir().unwrap();
+        let store = BlobStore::open(&temp.path().join("objects")).unwrap();
+        let png = base64::engine::general_purpose::STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1sAAAAASUVORK5CYII=").unwrap();
+        let attachment = ExportAttachment {
+            id: "asset".into(),
+            document_id: "second".into(),
+            title: "image".into(),
+            mime_type: "image/png".into(),
+            blob_hash: Some(store.put(&png).unwrap().hash),
+            remote_url: Some("https://r.craft.do/image".into()),
+            link_kind: "image".into(),
+        };
+        let first = ExportDocument {
+            id: "first".into(),
+            title: "First".into(),
+            markdown: "Original body".into(),
+            folder_path: String::new(),
+            content_hash: "first".into(),
+            modified_at: None,
+            raw_document_id: None,
+            block_markdown: Vec::new(),
+        };
+        let second = ExportDocument { id: "second".into(), title: "Second".into(), folder_path: "Folder".into(),
+            markdown: "[First](https://docs.craft.do/editor/d/space/first) ![image](https://r.craft.do/image)".into(), ..first.clone() };
+        let export = |vault: &Path, first: &ExportDocument| {
+            let options = serde_json::from_value(
+                serde_json::json!({"destination":vault, "libraryId":"space"}),
+            )
+            .unwrap();
+            tauri::async_runtime::block_on(export_craft_vault(
+                None,
+                "Space".into(),
+                vec![first.clone(), second.clone()],
+                vec![attachment.clone()],
+                &store,
+                options,
+            ))
+        };
+        let reference = temp.path().join("reference");
+        export(&reference, &first).unwrap();
+        let original = fs::read(reference.join("First.md")).unwrap();
+        let asset_path = load_manifest(&reference).unwrap().attachments["asset"]
+            .path
+            .clone();
+        for case in ["clean", "foreign", "edited"] {
+            let vault = temp.path().join(case);
+            fs::create_dir(&vault).unwrap();
+            if case == "foreign" {
+                fs::write(vault.join("First.md"), &original).unwrap();
+                let asset = vault.join(&asset_path);
+                fs::create_dir_all(asset.parent().unwrap()).unwrap();
+                fs::write(asset, &png).unwrap();
+            }
+            // The second page's parent cannot be created. Keep its attachment
+            // in a root folder so both types of published object are retried.
+            fs::write(vault.join("Folder"), "block").unwrap();
+            let err = export(&vault, &first).unwrap_err();
+            assert!(err.contains("Second.md"), "{err}");
+            assert!(vault.join("First.md").is_file());
+            assert!(!vault.join(".hub-export/manifest.json").exists());
+            fs::remove_file(vault.join("Folder")).unwrap();
+            if case == "edited" {
+                fs::write(vault.join("First.md"), "Edited locally").unwrap();
+            }
+            let retry = export(&vault, &first).unwrap();
+            assert_eq!(retry.conflicts, usize::from(case == "edited"));
+            assert_eq!(retry.skipped_documents, usize::from(case != "edited"));
+            assert_eq!(retry.skipped_attachments, 1);
+            let manifest = load_manifest(&vault).unwrap();
+            let page = &manifest.documents["first"].path;
+            assert_eq!(page == "First.md", case == "clean");
+            assert_eq!(
+                manifest.attachments["asset"].path == asset_path,
+                case != "foreign"
+            );
+            let notes = fs::read_dir(&vault)
+                .unwrap()
+                .flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
+                .count();
+            assert_eq!(notes, if case == "clean" { 1 } else { 2 });
+            let body = fs::read_to_string(vault.join("Folder/Second.md")).unwrap();
+            assert!(
+                body.contains(&format!("[[../{}|First]]", page.trim_end_matches(".md"))),
+                "{body}"
+            );
+            assert!(
+                body.contains(&markdown_link_destination(
+                    Path::new("Folder/Second.md"),
+                    Path::new(&manifest.attachments["asset"].path)
+                )),
+                "{body}"
+            );
+            if case == "foreign" {
+                assert_eq!(fs::read(vault.join(page)).unwrap(), original);
+                assert_eq!(fs::read(vault.join(&asset_path)).unwrap(), png);
+            }
+            let repeated = export(&vault, &first).unwrap();
+            assert_eq!(
+                (
+                    repeated.skipped_documents,
+                    repeated.skipped_attachments,
+                    repeated.conflicts
+                ),
+                (2, 1, 0)
+            );
+            let changed = ExportDocument {
+                markdown: "Updated body".into(),
+                content_hash: "updated".into(),
+                ..first.clone()
+            };
+            export(&vault, &changed).unwrap();
+            assert!(fs::read_to_string(vault.join(page))
+                .unwrap()
+                .contains("Updated body"));
+            if case == "foreign" {
+                assert_eq!(fs::read(vault.join("First.md")).unwrap(), original);
+            }
+            if case == "edited" {
+                assert_eq!(
+                    fs::read_to_string(vault.join("First.md")).unwrap(),
+                    "Edited locally"
+                );
+            }
+        }
     }
 
     #[test]
