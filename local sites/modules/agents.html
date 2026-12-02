@@ -705,7 +705,10 @@
         { id: 'img2', name: 'unnamed.jpg', type: 'sketch' }
       ], [], isWorkspace);
       const [uploadError, setUploadError] = useCaseState('「李志 - 和你在一起2013版[Live].flac」超出 10 MB 限制（34.2 MB），未添加', '', isWorkspace);
-      const [inputText, setInputText] = useCaseState('', '', isWorkspace);
+      const demoInput = useState('');
+      const workspaceInput = useState('');
+      const [inputText, setInputText] = isWorkspace ? workspaceInput : demoInput;
+      const [incomingQuestion, setIncomingQuestion] = useState('');
 
       // 思维链与工具组展开状态
       const [timelineOpenMap, setTimelineOpenMap] = useState({ c3_m2: true, m2: true, c2_m2: true });
@@ -1193,6 +1196,20 @@
             switchDemoCase(data.value);
           }
           if (data.focus) composerRef.current?.focus();
+        } else if (data.type === 'hub-assistant-mount') {
+          closeAllPopovers();
+          if (Array.isArray(data.papers)) {
+            setWorkspacePapers(data.papers);
+            setWorkspaceDocs(data.papers.map(paper => paper.id));
+            setWorkspaceLibs([...new Set(data.papers.map(paper => paper.library))]);
+          }
+          switchDemoCase('workspace');
+          if (typeof data.draft === 'string' && data.draft.trim()) {
+            const [draft, setDraft] = workspaceInput;
+            if (!draft.trim()) setDraft(data.draft);
+            setIncomingQuestion(draft.trim() && draft !== data.draft ? data.draft : '');
+          }
+          if (data.focus) setTimeout(() => composerRef.current?.focus(), 60);
         } else if (data.type === 'hub-assistant-ask') {
           closeAllPopovers();
           switchDemoCase('workspace');
@@ -2520,6 +2537,15 @@
 
                     {/* 第 2 层：输入区 */}
                     <div className="px-3.5 pt-2.5 pb-1">
+                      {isWorkspace && incomingQuestion && <div className="text-[12px] mb-2" role="group" aria-label="带入的问题">
+                        <p className="text-secondary">带入的问题：{incomingQuestion}</p>
+                        <button type="button" className="mr-3 underline" onClick={() => {
+                          setInputText(draft => draft ? draft + '\n\n' + incomingQuestion : incomingQuestion);
+                          setIncomingQuestion('');
+                          composerRef.current?.focus();
+                        }}>追加到草稿</button>
+                        <button type="button" className="underline" onClick={() => setIncomingQuestion('')}>保留原草稿</button>
+                      </div>}
                       <textarea
                         ref={composerRef}
                         aria-label="向助手提问"

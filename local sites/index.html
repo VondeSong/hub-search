@@ -273,6 +273,7 @@
   <div id="toast-container" class="fixed bottom-9 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
 
   <script src="version-updates.js"></script>
+  <script src="insight-questions-bridge.js"></script>
   <script>
     // =========================================================================
     // DATA LAYER: LIBRARIES, SPACE NODES (FOR HIERARCHY / JUMP BAR / DUAL PAPER)
@@ -1232,7 +1233,9 @@
       });
     }
 
+    let customAssistantPapers = null;
     function getQuickAssistantContext() {
+      if (Array.isArray(customAssistantPapers)) return customAssistantPapers;
       const toPaper = (doc, library) => ({ id: doc.id, title: doc.title, snippet: doc.snippet || '', library: getLib(library).short });
       if (state.view === 'space') {
         if (state.spaceSurface === 'dual') {
@@ -1286,6 +1289,7 @@
     }
 
     function openQuickAssistant(request = { type: 'focus' }) {
+      customAssistantPapers = Array.isArray(request?.papers) ? request.papers : null;
       if (!state.quickAssistantOpen) lastAssistantTrigger = document.activeElement;
       quickAssistantRequest = request;
       state.quickAssistantOpen = true;
@@ -1570,6 +1574,7 @@
                 <button class="pill-btn text-[11.5px]" data-paper-ask-qa="1" title="在右侧快捷助手中围绕本篇提问">
                   <i data-lucide="sparkles" class="w-3 h-3" style="color:var(--accent)"></i> 问助手
                 </button>
+                <button type="button" class="pill-btn text-[11.5px]" data-insight-source="${escapeHtml(node.id)}" title="带上这份资料向洞察提问">问洞察</button>
               ` : `
                 <button class="icon-btn" data-close-paper="${paneIndex}" title="收起这张纸">
                   <i data-lucide="x" class="w-3.5 h-3.5"></i>
@@ -3292,6 +3297,7 @@
     // =========================================================================
 
     function renderMain() {
+      if (state.view !== 'insights') axisInsightQuestions.cancelPending();
       searchReaderObserver.disconnect();
       destroyCharts();
       syncHashFromView();

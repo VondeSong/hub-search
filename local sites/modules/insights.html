@@ -8,7 +8,9 @@
   <!-- Tailwind CSS 3.4.17 CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Lucide Icons 0.460.0 CDN -->
-  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="../vendor/lucide.min.js"></script>
+  <link rel="stylesheet" href="insight-questions.css">
+  <script src="insight-questions.js" defer></script>
 
   <!-- Google Fonts: Inter, Noto Sans SC, JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -294,11 +296,10 @@
       <button id="btn-toggle-sidebar" onclick="toggleSidebar()" class="p-1.5 hover:bg-black/5 rounded-md text-[var(--ink-secondary)] transition-colors" title="展开/收起侧边栏">
         <i data-lucide="panel-left" class="w-4 h-4"></i>
       </button>
-      <div class="flex items-center gap-1.5 font-semibold text-sm text-[var(--ink)] tracking-tight">
+      <button id="open-insight-questions" type="button" aria-label="返回洞察提问" class="flex items-center gap-1.5 font-semibold text-sm text-[var(--ink)] tracking-tight">
         <div class="w-2 h-2 rounded-full bg-blue-600"></div>
-        <span>洞察</span>
-        <span class="text-xs text-[var(--ink-muted)] font-normal font-mono-tech ml-0.5">v4.0</span>
-      </div>
+        <span>洞察提问</span>
+      </button>
     </div>
 
     <!-- Center: Mac-Groove Segmented Control for Processing Status -->
@@ -334,9 +335,9 @@
       </div>
 
       <!-- Action Buttons -->
-      <button onclick="openDiscoverModal()" class="px-2.5 py-1 bg-neutral-900 hover:bg-black text-white text-xs font-medium rounded-md shadow-sm transition-all flex items-center gap-1">
+      <button onclick="document.getElementById('open-insight-questions').click()" class="px-2.5 py-1 bg-neutral-900 hover:bg-black text-white text-xs font-medium rounded-md shadow-sm transition-all flex items-center gap-1">
         <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-        <span>开始发现</span>
+        <span>新提问</span>
       </button>
 
       <button onclick="openImportModal()" class="hidden md:flex items-center gap-1 px-2.5 py-1 hover:bg-black/5 text-[var(--ink-secondary)] text-xs font-medium rounded-md border border-[var(--hair-strong)] transition-all">
@@ -472,6 +473,7 @@
 
         <div class="h-px bg-[var(--hair)] mx-1"></div>
 
+        <button type="button" onclick="openDiscoverModal()" class="sb-item w-full px-2 py-1.5 text-xs text-left">从所选笔记开始发现</button>
         <!-- Section 3: Workspace Modules -->
         <div class="space-y-0.5">
           <div class="px-2 py-1 text-[10px] font-semibold text-[var(--ink-muted)] tracking-wider uppercase">工作区模块</div>
@@ -520,6 +522,7 @@
     <main class="flex-1 flex overflow-hidden relative p-2 sm:p-3 gap-0">
 
       <!-- ==================== PRIMARY VIEW: BROWSE & DETAIL (STREAM OR TABLE) ==================== -->
+      <section id="module-ASK" class="hidden" aria-label="洞察提问"></section>
       <div id="module-INSIGHTS" class="flex-1 flex w-full h-full overflow-hidden relative gap-0">
 
         <!-- PAPER A: BROWSE / LIST CONTAINER -->
@@ -650,10 +653,10 @@
           <div id="banner-readonly-history" class="hidden px-4 py-2 bg-amber-50 border-b border-amber-200 text-amber-800 text-xs flex items-center justify-between">
             <div class="flex items-center gap-2">
               <i data-lucide="info" class="w-4 h-4 text-amber-600 shrink-0"></i>
-              <span>正在查看历史版本 <strong font-mono-tech>v1</strong> · 反馈与修订仅对当前版本 <strong font-mono-tech>v2</strong> 开放</span>
+              <span>正在查看历史版本 <strong id="history-version"></strong> · 反馈与修订仅对当前版本开放</span>
             </div>
-            <button onclick="switchRevision('v2')" class="px-2 py-0.5 bg-amber-200 hover:bg-amber-300 rounded text-[11px] font-medium transition-colors">
-              切换至当前 v2
+            <button onclick="switchRevision(null)" class="px-2 py-0.5 bg-amber-200 hover:bg-amber-300 rounded text-[11px] font-medium transition-colors">
+              切换至当前版本
             </button>
           </div>
 
@@ -806,6 +809,7 @@
               <div class="flex items-center gap-1.5 font-semibold text-xs text-[var(--ink)]">
                 <i data-lucide="file-search" class="w-4 h-4 text-blue-600"></i>
                 <span>原文引文核对</span>
+                <button id="ask-about-quote" type="button" class="px-2 py-1 rounded border border-[var(--hair-strong)]">用这份资料核对判断</button>
               </div>
               <button onclick="closeDrawers()" class="p-1 hover:bg-black/5 rounded"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
             </div>
@@ -1352,15 +1356,109 @@
     let activeModule = 'INSIGHTS'; // INSIGHTS, CHECKING, REVIEW, TOPICS, AUDIT
     let activeDrawer = null; // QUOTE, INSPECTOR, ASSISTANT, or null
     let selectedItemIds = new Set();
-    let currentViewRevision = 'v2'; // v2 or v1 for detail view
+    let currentViewRevision = null;
+    let questionView;
+    const reviewKey = 'axis.prototype.insights.review.v1.';
+    const revisionHistory = new Map([
+      ['INS-01', [{ rev: 'v1', title: '旧版图纸比对记录', body: '初步盘点完成，尚待现场复核。', quote: '这版示例没有单独保存引文。' }]],
+    ]);
     let searchKeyword = '';
     let isConflictSimulationActive = false;
 
     // INITIALIZATION
+    function applyQuestionReview(item, record) {
+      const change = AxisInsightQuestions.revisionFor(item);
+      if (!change || record?.evidence !== item.diffUpdated) return false;
+      if (record.action === 'MAINTAIN') {
+        if (item.evidenceState !== 'NEED_REVIEW') return false;
+        item.evidenceState = 'VERIFIED';
+      } else if (record.action === 'UPGRADE' && item.quote !== item.diffUpdated) {
+        const { revision: rev, title, body, quote } = item;
+        revisionHistory.set(item.id, [{ rev, title, body, quote }, ...(revisionHistory.get(item.id) || [])]);
+        Object.assign(item, { title: change.title, body: change.body, quote: item.diffUpdated,
+          revision: 'v' + (Number(rev.slice(1)) + 1), evidenceState: 'VERIFIED', hasHistory: true });
+      } else return false;
+      if (typeof record.date === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(record.date)) item.updatedAt = record.date;
+      return true;
+    }
+
+    function restoreQuestionReview(item) {
+      if (!AxisInsightQuestions.revisionFor(item)) return;
+      try { applyQuestionReview(item, JSON.parse(localStorage.getItem(reviewKey + item.id))); }
+      catch { /* 存储禁用或旧记录无效时保留原始示例。 */ }
+    }
+
+    function saveQuestionReview(item, action) {
+      if (!AxisInsightQuestions.revisionFor(item)) return '当前资料不足以更新这条判断。';
+      restoreQuestionReview(item);
+      const now = new Date();
+      const date = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0,16).replace('T', ' ');
+      const record = { action, date, evidence: item.diffUpdated };
+      if (!applyQuestionReview(item, record)) return '当前已是 ' + item.revision + '，本次没有新增版本。';
+      let message = action === 'MAINTAIN' ? '已维持原判断。' : '已更新同一条发现至 ' + item.revision + '，保留了修订前的判断。';
+      try { localStorage.setItem(reviewKey + item.id, JSON.stringify(record)); }
+      catch { message += '（浏览器无法保存，当前页有效）'; }
+      currentViewRevision = null;
+      renderAll();
+      questionView.refresh();
+      return message;
+    }
+
+    function setupQuestions() {
+      const readable = () => insights.filter(item => item.evidenceState !== 'RESTRICTED');
+      readable().forEach(restoreQuestionReview);
+      const embedded = window.parent !== window;
+      const parentOrigin = location.protocol === 'file:' ? '*' : location.origin;
+      const open = payload => {
+        closeDrawers();
+        switchModule('ASK');
+        questionView.receive(payload);
+      };
+      questionView = AxisInsightQuestions.mount(document.getElementById('module-ASK'), {
+        getItems: readable,
+        applyUpdate: (id, action) => saveQuestionReview(readable().find(item => item.id === id), action),
+        openFinding: id => {
+          if (!readable().some(item => item.id === id)) return;
+          searchKeyword = document.getElementById('global-search').value = '';
+          switchModule('INSIGHTS');
+          setFilterStatus('ALL');
+          setPerspective('ALL');
+          selectInsight(id);
+          if (layoutView === 'TABLE') openSheetInTableMode();
+        },
+        askAssistant: !embedded ? null : ({ source, question, item }) => {
+          const finding = item && readable().find(row => row.id === item.id);
+          const paper = source ? { ...source, library: source.library || '资料', snippet: source.excerpt } :
+            finding ? { id: finding.id, title: finding.title, library: '洞察', snippet: finding.body,
+              excerpt: [finding.body, finding.diffOriginal, finding.diffUpdated].filter(Boolean).join('\n\n') } : null;
+          window.parent.postMessage({ type: 'hub-insights-ask-assistant', paper, draft: question }, parentOrigin);
+        },
+      });
+      document.getElementById('open-insight-questions').onclick = () => open({});
+      document.getElementById('ask-about-quote').onclick = () => {
+        const item = readable().find(row => row.id === selectedId);
+        if (item && !currentViewRevision) open({
+          source: { id: item.id, title: item.sourceNote, excerpt: item.diffUpdated || item.quote },
+          question: '这份资料改变了之前的判断吗？',
+        });
+      };
+      window.addEventListener('message', event => {
+        if (embedded && event.source === window.parent && event.origin === location.origin &&
+            event.data?.type === 'axis-insight-question') open(event.data);
+      });
+      window.addEventListener('storage', event => {
+        const item = readable().find(row => reviewKey + row.id === event.key);
+        if (item) { restoreQuestionReview(item); renderAll(); questionView.refresh(); }
+      });
+      switchModule('ASK');
+      if (embedded) window.parent.postMessage({ type: 'axis-insight-questions-ready' }, parentOrigin);
+    }
+
     window.addEventListener('DOMContentLoaded', () => {
       lucide.createIcons();
       setupSplitResizer();
       setupKeyboardShortcuts();
+      setupQuestions();
       renderAll();
       logAudit('系统启动', 'Hub 洞察工作区 v4 初始化完成');
     });
@@ -1520,7 +1618,8 @@
     // SELECT AN INSIGHT
     function selectInsight(id) {
       selectedId = id;
-      currentViewRevision = 'v2'; // Reset to head on select
+      currentViewRevision = null;
+      if (insights.find(item => item.id === id)?.evidenceState === 'RESTRICTED') closeDrawers();
       renderAll();
     }
 
@@ -1531,7 +1630,10 @@
 
       document.getElementById('detail-work-id').innerText = item.workId;
       document.getElementById('detail-date').innerText = item.updatedAt;
-      document.getElementById('detail-title').innerText = item.title;
+      const versions = item.evidenceState === 'RESTRICTED' ? [] : revisionHistory.get(item.id) || [];
+      const historical = versions.find(entry => entry.rev === currentViewRevision);
+      document.getElementById('ask-about-quote').hidden = Boolean(historical) || !AxisInsightQuestions.revisionFor(item);
+      document.getElementById('detail-title').innerText = historical?.title || item.title;
 
       // Inline Metadata Subtraction Strip
       const statusTxt = item.status === 'PENDING' ? '待关注' : (item.status === 'LATER' ? `稍后 · ${item.laterDate || ''}` : '已处理');
@@ -1542,7 +1644,16 @@
       const persTxt = item.perspective === 'WORK' ? '知识与工作' : (item.perspective === 'LIFE' ? '生活与进展' : '决定与变化');
       document.getElementById('txt-inline-pers').innerText = persTxt;
 
-      document.getElementById('txt-inline-rev').innerText = `${currentViewRevision} ${currentViewRevision === 'v2' ? '(当前)' : '(历史只读)'}`;
+      document.getElementById('txt-inline-rev').textContent = historical ? historical.rev + ' (历史只读)' : item.revision + ' (当前)';
+      document.getElementById('btn-inline-rev').disabled = !versions.length;
+      const revisionButtons = [{ rev: item.revision }, ...versions].map((entry, index) => {
+        const button = document.createElement('button');
+        button.className = 'w-full text-left px-2.5 py-1.5 hover:bg-black/5 rounded';
+        button.textContent = entry.rev + (index ? ' (历史只读)' : ' (当前)');
+        button.onclick = () => switchRevision(index ? entry.rev : null);
+        return button;
+      });
+      document.getElementById('popover-revision').replaceChildren(...revisionButtons);
 
       // Star & Follow
       const starIco = document.getElementById('ico-inline-star');
@@ -1566,7 +1677,8 @@
       // Readonly Warning Banner
       const readonlyBanner = document.getElementById('banner-readonly-history');
       const feedbackSection = document.getElementById('section-feedback');
-      if (currentViewRevision === 'v1' && item.hasHistory) {
+      document.getElementById('history-version').textContent = historical?.rev || '';
+      if (historical) {
         readonlyBanner.classList.remove('hidden');
         feedbackSection.classList.add('opacity-40', 'pointer-events-none');
       } else {
@@ -1584,18 +1696,18 @@
         quoteBox.innerText = '【受限引文】';
       } else {
         securityBanner.classList.add('hidden');
-        // Render normal body or v1 history body
-        if (currentViewRevision === 'v1' && item.hasHistory) {
-          proseBody.innerHTML = `<p class="text-gray-500 font-mono-tech">[v1 历史草稿] 旧版图纸比对记录：初步盘点完成，尚待现场复核。</p>`;
-        } else {
-          proseBody.innerHTML = `<p>${item.body.replace(/\n\n/g, '</p><p>')}</p>`;
-        }
-        quoteBox.innerText = `"${item.quote}"`;
+        const version = historical || item;
+        proseBody.replaceChildren(...version.body.split('\n\n').map(text => {
+          const paragraph = document.createElement('p');
+          paragraph.textContent = text;
+          return paragraph;
+        }));
+        quoteBox.innerText = `"${version.quote}"`;
       }
 
       // Codex Review Strip (Orthogonal NEED_REVIEW)
       const reviewStrip = document.getElementById('codex-review-strip');
-      if (item.evidenceState === 'NEED_REVIEW' && currentViewRevision === 'v2') {
+      if (item.evidenceState === 'NEED_REVIEW' && !historical) {
         reviewStrip.classList.remove('hidden');
       } else {
         reviewStrip.classList.add('hidden');
@@ -1614,6 +1726,11 @@
       const item = insights.find(i => i.id === selectedId);
       if (!item) return;
 
+      if (currentViewRevision || item.evidenceState === 'RESTRICTED') return;
+      if (AxisInsightQuestions.revisionFor(item)) {
+        showToast(saveQuestionReview(item, branch), 'info');
+        return;
+      }
       if (branch === 'MAINTAIN') {
         item.evidenceState = 'VERIFIED';
         showToast('已完成校验：维持原判断并增加本次核对记录', 'ok');
@@ -1634,13 +1751,15 @@
     // SWITCH VIEW REVISION (v2 vs v1)
     function switchRevision(rev) {
       currentViewRevision = rev;
+      closeDrawers();
       closePopovers();
       renderAll();
-      showToast(`已切换至版本 ${rev}`, 'info');
+      showToast(rev ? `已切换至版本 ${rev}` : '已返回当前版本', 'info');
     }
 
     // DRAWERS CONTROL (3 Mutually Exclusive)
     function toggleDrawer(drawerName) {
+      if (currentViewRevision || insights.find(item => item.id === selectedId)?.evidenceState === 'RESTRICTED') return;
       if (activeDrawer === drawerName) {
         activeDrawer = null;
       } else {
@@ -1785,6 +1904,7 @@
 
     // SIDEBAR SCOPE & PERSPECTIVE SWITCHING
     function setFilterStatus(status) {
+      if (activeModule !== 'INSIGHTS') switchModule('INSIGHTS');
       currentFilterStatus = status;
       ['ALL', 'PENDING', 'LATER', 'DONE'].forEach(s => {
         const btn = document.getElementById(`seg-${s}`);
@@ -1796,6 +1916,7 @@
     }
 
     function setScope(scope) {
+      if (activeModule !== 'INSIGHTS') switchModule('INSIGHTS');
       currentScope = scope;
       ['ALL', 'NEED_REVIEW', 'STARRED'].forEach(s => {
         const btn = document.getElementById(`sb-scope-${s}`);
@@ -1808,6 +1929,7 @@
     }
 
     function setPerspective(pers) {
+      if (activeModule !== 'INSIGHTS') switchModule('INSIGHTS');
       currentPerspective = pers;
       ['ALL', 'WORK', 'LIFE', 'DECISION'].forEach(p => {
         const btn = document.getElementById(`sb-pers-${p}`);
@@ -1821,7 +1943,7 @@
     // MODULE SWITCHING (FULL WIDTH OVERLAYS)
     function switchModule(modName) {
       activeModule = modName;
-      ['INSIGHTS', 'CHECKING', 'REVIEW', 'TOPICS', 'AUDIT'].forEach(m => {
+      ['ASK', 'INSIGHTS', 'CHECKING', 'REVIEW', 'TOPICS', 'AUDIT'].forEach(m => {
         const el = document.getElementById(`module-${m}`);
         const sbBtn = document.getElementById(`sb-mod-${m}`);
         if (m === modName) {
@@ -1925,6 +2047,7 @@
 
     function setupKeyboardShortcuts() {
       window.addEventListener('keydown', (e) => {
+        if (activeModule === 'ASK') return;
         if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
           if (e.key === 'Escape') document.activeElement.blur();
           return;
@@ -1957,6 +2080,7 @@
 
     // SEARCH & LOAD MORE
     function handleSearch(val) {
+      if (activeModule !== 'INSIGHTS') switchModule('INSIGHTS');
       searchKeyword = val;
       renderStreamAndTable();
     }
