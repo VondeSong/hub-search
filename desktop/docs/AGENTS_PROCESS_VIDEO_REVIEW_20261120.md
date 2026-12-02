@@ -28,6 +28,10 @@ Hub 的搜索批次收起时露出首条查询及其余数量。展开后，单�
 
 Android 的「工作过程」整行可点，高度按原型设为 44 CSS px。运行中已有过程、正文尚未到达时，默认展开。用户可以单独打开检索或指定材料回执，查看实际资料标题、份数及大小。模型进度和模型提供的公开摘要在同一列表阅读。手动收起或打开回执后的展开选择保留到该轮完成。没有手动选择时，跟随最新内容的读者会在正文出现后看到过程收起。已向上滚至离底部至少 36 CSS px 的读者保留展开状态和阅读位置。若在正文到达前滚回底部，则恢复跟随。Android 移动会话记录提供整轮起止时间，手机原型的逐步回放使用示例数据的单步时标。[客户端回归](../src/CloudAgents.test.tsx) · [设备验收记录](ANDROID_REVIEW_ASSISTANT_ACCEPTANCE_20261201.md#android-agent-layout)
 
+**Android 个人 API 的过程来源。** DeepSeek 的 `reasoning_content` 在时间线显示为「模型思考内容」。OpenAI 的推理模型通过 Responses API 请求 `reasoning.summary: auto`，把服务商返回的摘要显示为「模型公开摘要」，把标有 `commentary` 的消息显示为公开进展。流式片段合并到对应条目；回答正文在下方单独更新。沿用 Chat Completions 的旧 OpenAI 型号仍可正常对话。提供方未输出过程时，沿用上面的无记录展示。[DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/) · [OpenAI 推理摘要](https://developers.openai.com/api/docs/guides/reasoning) · [OpenAI 消息阶段](https://developers.openai.com/api/docs/guides/deployment-checklist)
+
+本机会按当前请求保存已收到的过程，重开会话后可展开阅读。手动停止和生成失败也保留本次过程。重试开始时重置该轮过程和起始时间；原请求的迟到片段不会写入新请求。后续对话的助手历史、结果页和保存到速记的内容取自已完成的回答正文。升级前只保存了正文的轮次继续按原记录展示。[原生请求与存储](../src-tauri/src/cloud_agents/personal.rs) · [服务商协议回归](../src-tauri/src/cloud_agents/personal/generation/tests.rs)
+
 ![Axis 本地原型在 390 × 844 视口下展开历史过程，底部显示只读状态与新建入口](process-video-20261120/12-mobile-history.png)
 
 **UI-A90 浏览器实测。** 在 390 × 844 视口打开历史轮次、展开单项回执并读到该轮的具体资料。回放期间原答复保持可见，阅读位置稳定。刷新后可恢复原展开选择，回放须手动启动。在新的个人 API 演示会话发送问题，也能看到当前动作切换到完成答复。

@@ -1,5 +1,4 @@
 use super::id;
-use reqwest::Client;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -13,6 +12,8 @@ use std::{
 use tauri::AppHandle;
 
 mod catalog;
+mod generation;
+use generation::{Api, Output};
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 type Result<T> = std::result::Result<T, Failure>;
@@ -46,14 +47,10 @@ enum ReplySpeed {
     Fast,
 }
 fn url(provider: &str) -> Result<&'static str> {
-    match provider {
-        "openai" => Ok("https://api.openai.com/v1/chat/completions"),
-        "deepseek" => Ok("https://api.deepseek.com/chat/completions"),
-        _ => Err("请选择 DeepSeek 或 OpenAI。".into()),
-    }
+    Ok(Api::select(provider, "")?.url())
 }
 fn profile_view(provider: &str, p: &Profile) -> Value {
-    json!({"provider":provider,"model":p.model,"speed":p.speed.unwrap_or_default(),"endpoint":url(provider).ok(),"binding":format!("personal-api-v1-{provider}")})
+    json!({"provider":provider,"model":p.model,"speed":p.speed.unwrap_or_default(),"endpoint":Api::select(provider,&p.model).ok().map(Api::url),"binding":format!("personal-api-v1-{provider}")})
 }
 fn settings(app: &AppHandle, update: Option<(&str, Profile)>) -> Result<Profiles> {
     let _lock = CONFIG_LOCK.lock().map_err(|_| "配置暂时不可用")?;
@@ -157,13 +154,27 @@ fn field<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
 }
 
 fn open(path: &Path) -> Result<Connection> {
-    let db = Connection::open(path)?;
+    let mut db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(5))?;
     db.execute_batch("PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY, title TEXT NOT NULL, updated INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
-      CREATE TABLE IF NOT EXISTS turns(seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, thread TEXT NOT NULL REFERENCES threads(id), created INTEGER NOT NULL, model TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL, owner TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', note TEXT);
+      CREATE TABLE IF NOT EXISTS turns(seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, thread TEXT NOT NULL REFERENCES threads(id), created INTEGER NOT NULL, model TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL, owner TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', note TEXT, progress TEXT);
       CREATE INDEX IF NOT EXISTS turns_thread ON turns(thread,seq);")?;
-    db.execute("UPDATE turns SET status='failed',error='应用已重启，上一次请求的结果未知。' WHERE status='running' AND substr(owner,1,32)<>?1",[owner()])?;
+    let has_progress = |db: &Connection| {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('turns') WHERE name='progress')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+    };
+    if !has_progress(&db)? {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !has_progress(&tx)? {
+            tx.execute("ALTER TABLE turns ADD COLUMN progress TEXT", [])?;
+        }
+        tx.commit()?;
+    }
+    db.execute("UPDATE turns SET status='failed',answer='',error='应用已重启，上一次请求的结果未知。' WHERE status='running' AND substr(owner,1,32)<>?1",[owner()])?;
     Ok(db)
 }
 fn summary(db: &Connection, thread: &str) -> Result<Value> {
@@ -171,7 +182,7 @@ fn summary(db: &Connection, thread: &str) -> Result<Value> {
 }
 fn read(db: &Connection, thread: &str, before: i64) -> Result<Value> {
     let mut result = summary(db, thread)?;
-    let mut stmt=db.prepare("SELECT seq,id,created,model,json_extract(payload,'$.text'),json_extract(payload,'$.material'),status,answer,error,owner,json_extract(payload,'$.personalReplySpeed') FROM turns WHERE thread=?1 AND seq<?2 ORDER BY seq DESC LIMIT 31")?;
+    let mut stmt=db.prepare("SELECT seq,id,created,model,json_extract(payload,'$.text'),json_extract(payload,'$.material'),status,answer,error,owner,json_extract(payload,'$.personalReplySpeed'),progress FROM turns WHERE thread=?1 AND seq<?2 ORDER BY seq DESC LIMIT 31")?;
     let mut rows = stmt.query(params![thread, before])?;
     let mut turns = Vec::new();
     let mut older = false;
@@ -183,7 +194,11 @@ fn read(db: &Connection, thread: &str, before: i64) -> Result<Value> {
         let tid: String = r.get(1)?;
         let mut files=db.prepare("SELECT key,json_extract(value,'$.name'),json_extract(value,'$.seconds') FROM turns,json_each(turns.payload,'$.attachments') WHERE turns.id=?1")?;
         let attachments=files.query_map([&tid],|a|Ok(json!({"id":format!("{tid}:{}",a.get::<_,i64>(0)?),"name":a.get::<_,String>(1)?,"seconds":a.get::<_,Option<f64>>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        turns.push(json!({"seq":r.get::<_,i64>(0)?,"id":tid,"created":r.get::<_,i64>(2)?,"selection":{"model":r.get::<_,String>(3)?,"speed":r.get::<_,Option<String>>(10)?},"text":r.get::<_,String>(4)?,"material":r.get::<_,Option<String>>(5)?.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()?,"status":r.get::<_,String>(6)?,"answer":r.get::<_,String>(7)?,"error":r.get::<_,String>(8)?,"attachments":attachments,"attempt":r.get::<_,String>(9)?}));
+        let progress = r
+            .get::<_, Option<String>>(11)?
+            .map(|raw| serde_json::from_str::<Value>(&raw))
+            .transpose()?;
+        turns.push(json!({"seq":r.get::<_,i64>(0)?,"id":tid,"created":r.get::<_,i64>(2)?,"selection":{"model":r.get::<_,String>(3)?,"speed":r.get::<_,Option<String>>(10)?},"text":r.get::<_,String>(4)?,"material":r.get::<_,Option<String>>(5)?.map(|raw|serde_json::from_str::<Value>(&raw)).transpose()?,"status":r.get::<_,String>(6)?,"answer":r.get::<_,String>(7)?,"error":r.get::<_,String>(8)?,"attachments":attachments,"attempt":r.get::<_,String>(9)?,"progress":progress}));
     }
     turns.reverse();
     result["before"] = if older {
@@ -261,55 +276,41 @@ fn http_error(status: u16) -> String {
     };
     format!("模型 API 返回 HTTP {status}，{why}。")
 }
-fn generation_body(provider: &str, profile: &Profile, messages: Vec<Value>) -> Value {
-    let mut body = json!({"model":profile.model,"messages":messages,"stream":false});
-    match (provider, profile.speed) {
-        ("openai", Some(ReplySpeed::Standard)) => body["service_tier"] = json!("default"),
-        ("openai", Some(ReplySpeed::Fast)) => body["service_tier"] = json!("fast"),
-        ("deepseek", Some(ReplySpeed::Fast)) => body["thinking"] = json!({"type":"disabled"}),
-        _ => {}
+fn checkpoint(db: &Connection, turn: &str, attempt: &str, output: &Output, api: Api) -> Result<()> {
+    let count = db.execute(
+        "UPDATE turns SET progress=json_patch(progress,?3),answer=?4 WHERE id=?1 AND owner=?2 AND status='running'",
+        params![turn,attempt,output.progress(api).to_string(),output.answer()],
+    )?;
+    if count == 0 {
+        return Err("这次请求已结束。".into());
     }
-    body
+    Ok(())
 }
 
-async fn generate(provider: &str, profile: Profile, messages: Vec<Value>) -> Result<String> {
-    let client = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(240))
-        .build()?;
-    let mut response = client
-        .post(url(provider)?)
-        .bearer_auth(&profile.key)
-        .json(&generation_body(provider, &profile, messages))
-        .send()
-        .await
-        .map_err(|_| "模型 API 连接失败或超时，请检查网络。")?;
-    if !response.status().is_success() {
-        return Err(http_error(response.status().as_u16()).into());
+fn finish_attempt(
+    db: &Connection,
+    turn: &str,
+    attempt: &str,
+    output: &Output,
+    api: Api,
+    result: Result<()>,
+) -> Result<()> {
+    let (status, answer, error) = match result {
+        Ok(()) => ("completed", output.answer(), String::new()),
+        Err(error) => ("failed", String::new(), error.to_string()),
+    };
+    let progress = output.progress(api).to_string();
+    let changed = db.execute(
+        "UPDATE turns SET status=?3,answer=?4,error=?5,progress=json_set(json_patch(progress,?6),'$.finishedAt',?7)
+         WHERE id=?1 AND owner=?2 AND status='running'",
+        params![turn,attempt,status,answer,error,progress,now()],
+    )?;
+    if changed == 0 {
+        // A stop can arrive between a network chunk and its throttled checkpoint.
+        db.execute("UPDATE turns SET progress=json_patch(progress,?3) WHERE id=?1 AND owner=?2 AND status='stopped'",
+            params![turn,attempt,progress])?;
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "读取模型回复时连接中断。")?
-    {
-        if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
-            return Err("模型回复超出大小限制。".into());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    let body: Value = serde_json::from_slice(&bytes).map_err(|_| "模型返回了无效的 JSON。")?;
-    let choice = &body["choices"][0];
-    if choice["finish_reason"] == "length" {
-        return Err("回复超过模型长度限制，请缩小问题范围。".into());
-    }
-    choice["message"]["content"]
-        .as_str()
-        .or_else(|| choice["message"]["refusal"].as_str())
-        .filter(|s| !s.trim().is_empty())
-        .map(ToOwned::to_owned)
-        .ok_or_else(|| "模型没有返回文字回复。".into())
+    Ok(())
 }
 
 async fn worker(
@@ -320,36 +321,41 @@ async fn worker(
     profile: Profile,
     messages: Vec<Value>,
 ) {
+    let active = || -> Result<bool> {
+        Ok(Connection::open(&path)?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM turns WHERE id=?1 AND status='running' AND owner=?2)",
+            params![turn, attempt],
+            |r| r.get::<_, bool>(0),
+        )?)
+    };
     let wait_stop = async {
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            let running = Connection::open(&path).and_then(|db| {
-                db.query_row(
-                    "SELECT status='running' AND owner=?2 FROM turns WHERE id=?1",
-                    params![turn, attempt],
-                    |r| r.get::<_, bool>(0),
-                )
-            });
-            if matches!(running, Ok(false)) {
+            if matches!(active(), Ok(false)) {
                 break;
             }
         }
     };
-    let result = tokio::select! { response=generate(&provider,profile,messages)=>response, _=wait_stop=>return };
-    let (status, answer, error) = match result {
-        Ok(a) => ("completed", a, String::new()),
-        Err(e) => ("failed", String::new(), e.to_string()),
+    let mut output = Output::default();
+    let (api, result) = match Api::select(&provider, &profile.model) {
+        Ok(api) => {
+            let result = tokio::select! {
+                result=generation::generate(api,profile,messages,&mut output,active,|snapshot| {
+                    checkpoint(&Connection::open(&path)?,&turn,&attempt,snapshot,api)
+                })=>result,
+                _=wait_stop=>Err("这次请求已结束。".into()),
+            };
+            (api, result)
+        }
+        Err(error) => (Api::Chat, Err(error)),
     };
-    if let Ok(db) = open(&path) {
-        let _ = db.execute(
-            "UPDATE turns SET status=?2,answer=?3,error=?4 WHERE id=?1 AND status='running' AND owner=?5",
-            params![turn, status, answer, error, attempt],
-        );
+    if let Ok(db) = Connection::open(&path) {
+        let _ = finish_attempt(&db, &turn, &attempt, &output, api, result);
     }
 }
 
 fn stop_attempt(db: &Connection, thread: &str, turn: &str, attempt: &str) -> Result<()> {
-    let changed=db.execute("UPDATE turns SET status='stopped' WHERE thread=?1 AND id=?2 AND owner=?3 AND status='running'",params![thread,turn,attempt])?;
+    let changed=db.execute("UPDATE turns SET status='stopped',answer='',progress=json_set(progress,'$.finishedAt',?4) WHERE thread=?1 AND id=?2 AND owner=?3 AND status='running'",params![thread,turn,attempt,now()])?;
     if changed == 0 {
         return Err("这次请求的状态已变化，请重新查看。".into());
     }
@@ -363,11 +369,11 @@ fn claim_retry(
     attempt: &str,
 ) -> Result<Option<(String, Option<ReplySpeed>, Vec<Value>)>> {
     let changed = db.execute(
-        "UPDATE turns SET owner=?4,status='running',error='',answer=''
+        "UPDATE turns SET owner=?4,status='running',error='',answer='',progress=json_object('startedAt',?5)
          WHERE id=?2 AND thread=?1 AND owner=?3 AND status IN ('failed','stopped')
            AND NOT EXISTS(SELECT 1 FROM turns newer WHERE newer.thread=?1 AND newer.seq>turns.seq)
            AND EXISTS(SELECT 1 FROM threads WHERE id=?1 AND archived=0)",
-        params![thread, turn, previous, attempt],
+        params![thread, turn, previous, attempt, now()],
     )?;
     if changed == 0 {
         return Ok(None);
@@ -574,7 +580,7 @@ fn dispatch(app: &AppHandle, a: Value) -> Result<Value> {
             let t = now();
             tx.execute("INSERT INTO threads(id,title,updated) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET updated=excluded.updated",params![thread,if title.is_empty(){"附件对话"}else{&title},t])?;
             let attempt = format!("{}:{:032x}", owner(), rand::random::<u128>());
-            tx.execute("INSERT INTO turns(id,thread,created,model,payload,status,owner) VALUES(?1,?2,?3,?4,?5,'running',?6)",params![turn,thread,t,profile.model,raw,attempt])?;
+            tx.execute("INSERT INTO turns(id,thread,created,model,payload,status,owner,progress) VALUES(?1,?2,?3,?4,?5,'running',?6,json_object('startedAt',?3))",params![turn,thread,t,profile.model,raw,attempt])?;
             tx.commit()?;
             tauri::async_runtime::spawn(worker(
                 path,
@@ -675,20 +681,18 @@ mod tests {
     fn speed_is_sent_as_the_providers_actual_request_parameter() {
         let mut profile: Profile =
             serde_json::from_value(json!({"model":"gpt-6.2-sol","key":"test"})).unwrap();
-        assert!(generation_body("openai", &profile, vec![])
+        assert!(Api::Responses
+            .body(&profile, &[])
             .get("service_tier")
             .is_none());
         profile.speed = Some(ReplySpeed::Standard);
         assert_eq!(
-            generation_body("openai", &profile, vec![])["service_tier"],
+            Api::Responses.body(&profile, &[])["service_tier"],
             "default"
         );
         profile.speed = Some(ReplySpeed::Fast);
-        assert_eq!(
-            generation_body("openai", &profile, vec![])["service_tier"],
-            "fast"
-        );
-        let deepseek = generation_body("deepseek", &profile, vec![]);
+        assert_eq!(Api::Responses.body(&profile, &[])["service_tier"], "fast");
+        let deepseek = Api::DeepSeek.body(&profile, &[]);
         assert_eq!(deepseek["thinking"]["type"], "disabled");
         assert!(deepseek.get("service_tier").is_none());
     }

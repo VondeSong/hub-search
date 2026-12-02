@@ -459,6 +459,45 @@ it.each([
   }
 });
 
+it("reads personal API process snapshots separately from the answer across updates and attempts", async () => {
+  runtimeCapabilities.mobile = true;
+  const handler = invoke.getMockImplementation()!;
+  const turn = {
+    id: "turn", seq: 1, attempt: "first", text: "问题", answer: "", status: "running", attachments: [],
+    progress: { entries: [{ kind: "thinking", text: "比较方案" }] },
+  };
+  invoke.mockImplementation((cmd, args) => args.action.op === "read" ? Promise.resolve({
+    thread: { ...entries[0], before: null, turns: [structuredClone(turn)] },
+  }) : handler(cmd, args));
+  await render();
+  await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
+  const refresh = () => act(async () => { window.dispatchEvent(new Event("online")); });
+  const process = () => node.querySelector<HTMLElement>(".bw-cot-card")!;
+  expect(process().textContent).toContain("模型思考内容比较方案");
+  turn.progress.entries[0].text += "的差别";
+  await refresh();
+  expect(process().querySelectorAll("li")).toHaveLength(1);
+  expect(process().textContent).toContain("比较方案的差别");
+  await act(async () => process().querySelector("button")!.click());
+  turn.status = "failed";
+  await refresh();
+  expect(process().querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+  turn.attempt = "second";
+  turn.status = "running";
+  turn.progress.entries = [{ kind: "summary", text: "重新核对" }, { kind: "update", text: "查到两项" }];
+  await refresh();
+  expect(process().textContent).toContain("模型公开摘要重新核对查到两项");
+  expect(node.textContent).not.toContain("比较方案");
+  turn.answer = "最终答案";
+  turn.status = "completed";
+  await refresh();
+  expect(process().textContent).not.toContain("重新核对");
+  await act(async () => process().querySelector("button")!.click());
+  expect(process().textContent).toContain("重新核对");
+  expect(process().textContent).not.toContain("最终答案");
+  expect(node.textContent).toContain("最终答案");
+});
+
 it("shows inline collapsible process, single model trigger, and secondary materials/results views on mobile", async () => {
   runtimeCapabilities.mobile = true;
   const handler = invoke.getMockImplementation()!;
