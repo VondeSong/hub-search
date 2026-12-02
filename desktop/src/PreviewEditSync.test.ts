@@ -44,6 +44,25 @@ it("reports a verified write with an outstanding index without replaying the not
   unsubscribe();
 });
 
+it("reads new Obsidian notes as v4 and replays a persisted v3 draft on its source layout", async () => {
+  vi.useFakeTimers();
+  const sync = await import("./PreviewEditSync");
+  const legacy = { ...draft("old"), layoutVersion: 3 };
+  vi.mocked(invoke).mockResolvedValue(legacy);
+  await sync.readSource(target);
+  expect(invoke).toHaveBeenLastCalledWith("load_preview_blocks", expect.objectContaining({layoutVersion:4}));
+  localStorage.setItem("hub.preview-outbox." + sync.editKey(target), JSON.stringify({target, draft:legacy, revision:1}));
+  sync.startPreviewSync();
+  expect(() => sync.queueEdit(target, {...legacy,layoutVersion:4})).toThrow("布局版本");
+  await sync.readSource(target);
+  expect(invoke).toHaveBeenLastCalledWith("load_preview_blocks", expect.objectContaining({layoutVersion:3}));
+  const {canonicalNoteMatch} = await import("./PreviewNoteStructure");
+  expect(canonicalNoteMatch(legacy,{...legacy,layoutVersion:4})).toBe(false);
+  await vi.advanceTimersByTimeAsync(600);
+  expect(invoke).toHaveBeenCalledWith("commit_preview_blocks", expect.objectContaining({layoutVersion:3, rows:legacy.rows}));
+  expect(sync.pendingDraft(target)).toBeUndefined();
+});
+
 it("preserves legacy Craft drafts without retrying or checkpointing them", async () => {
   vi.useFakeTimers();
   const sync = await import("./PreviewEditSync");

@@ -9,16 +9,50 @@ static LINE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:(?:#{1,3}|>) | *(?:[-+*]|[0-9]{1,9}[.)]) (?:\[[ xX]\] )?)?(.*)$").unwrap()
 });
 
-fn supported_line(line: &str) -> bool {
+fn supported_line(line: &str, rich: bool) -> bool {
     let Some(parts) = LINE.captures(line) else {
         return false;
     };
     let content = parts.get(1).unwrap().as_str();
     content.trim() == content
         && !content.chars().any(char::is_control)
-        && !["[[", "]]", "[!", "==", "%%", "::", "^[", "^", "<", ">"]
+        && (!rich || !content.contains("!["))
+        && (rich || !(content.contains("[[") || content.contains("]]")))
+        && !["[!", "==", "%%", "::", "^[", "^", "<", ">"]
             .iter()
             .any(|s| content.contains(s))
+}
+
+// Match the literal token that the editor can reproduce and require its exact
+// extent to be a parser event. Delimiters cannot span rows or nest.
+static INLINE: LazyLock<Regex> = LazyLock::new(|| {
+    let label = r"[^*_\[\]\\`<>\r\n]+";
+    let wiki = r"\[\[[^|#^*\[\]\\`<>\r\n]+\|[^|*\[\]\\`<>\r\n]+\]\]";
+    let link = r"\[[^*\[\]\\`<>\r\n]+\]\((?:https?://[^\s()<>\\]+|[^:\s()<>\\]+)\)";
+    Regex::new(&format!(
+        r"\*\*{label}\*\*|\*{label}\*|__{label}__|_{label}_|{wiki}|{link}"
+    ))
+    .unwrap()
+});
+
+fn inline_matches(line: &str, start: usize, parsed: &[Range<usize>]) -> bool {
+    let content = LINE.captures(line).unwrap().get(1).unwrap();
+    let first = parsed.partition_point(|r| r.start < start);
+    let mut ranges = parsed[first..]
+        .iter()
+        .take_while(|r| r.start < start + line.len());
+    let mut end = content.start();
+    for token in INLINE.find_iter(content.as_str()) {
+        let pos = content.start() + token.start();
+        let next = content.start() + token.end();
+        if line[end..pos].contains(['*', '[', ']'])
+            || ranges.next() != Some(&(start + pos..start + next))
+        {
+            return false;
+        }
+        end = next;
+    }
+    ranges.next().is_none() && !line[end..].contains(['*', '[', ']'])
 }
 
 fn comment_ranges(body: &str) -> Vec<Range<usize>> {
@@ -48,18 +82,20 @@ fn comment_ranges(body: &str) -> Vec<Range<usize>> {
     protected
 }
 
-pub(super) fn spans(body: &str) -> Vec<Range<usize>> {
+pub(super) fn spans(body: &str, rich: bool) -> Vec<Range<usize>> {
     let protected = comment_ranges(body);
     let mut spans = Vec::new();
     let mut depth = 0;
     let mut list_depth = 0usize;
     let mut item_depths = Vec::new();
     let mut allowed = false;
+    let mut inline = Vec::new();
     let mut start = 0;
     for (event, offset) in Parser::new_ext(body, Options::all()).into_offset_iter() {
         match event {
             Event::Start(tag) => {
                 if depth == 0 {
+                    inline.clear();
                     start = offset.start;
                     allowed = true;
                     item_depths.clear();
@@ -77,14 +113,33 @@ pub(super) fn spans(body: &str) -> Vec<Range<usize>> {
                 {
                     allowed &= id.is_none() && classes.is_empty() && attrs.is_empty();
                 }
-                allowed &= matches!(
-                    tag,
-                    Tag::Paragraph
-                        | Tag::Heading { .. }
-                        | Tag::List(_)
-                        | Tag::Item
-                        | Tag::BlockQuote(None)
-                );
+                let rich_token = rich
+                    && match &tag {
+                        Tag::Strong | Tag::Emphasis => true,
+                        Tag::Link {
+                            link_type, title, ..
+                        } => {
+                            title.is_empty()
+                                && matches!(
+                                    link_type,
+                                    pulldown_cmark::LinkType::Inline
+                                        | pulldown_cmark::LinkType::WikiLink { has_pothole: true }
+                                )
+                        }
+                        _ => false,
+                    };
+                if rich_token {
+                    inline.push(offset.clone());
+                }
+                allowed &= rich_token
+                    || matches!(
+                        tag,
+                        Tag::Paragraph
+                            | Tag::Heading { .. }
+                            | Tag::List(_)
+                            | Tag::Item
+                            | Tag::BlockQuote(None)
+                    );
             }
             Event::End(tag) => {
                 if matches!(tag, TagEnd::List(_)) {
@@ -119,7 +174,10 @@ pub(super) fn spans(body: &str) -> Vec<Range<usize>> {
                                 TagEnd::Paragraph => !list_line(line) && !line.starts_with("> "),
                                 _ => false,
                             };
-                            if !typed || !supported_line(line) {
+                            if !typed
+                                || !supported_line(line, rich)
+                                || (rich && !inline_matches(line, pos, &inline))
+                            {
                                 allowed = false;
                                 break;
                             }
@@ -162,8 +220,14 @@ pub(super) fn spans(body: &str) -> Vec<Range<usize>> {
 
 const FIRST_NEW_ID: usize = 1_000_000_000;
 
-pub(super) fn compose(body: &str, rows: &[Block], default_eol: &str) -> Result<String, String> {
-    let original = super::blocks(body, Some(3));
+pub(super) fn compose(
+    body: &str,
+    rows: &[Block],
+    default_eol: &str,
+    rich: bool,
+) -> Result<String, String> {
+    let layout = Some(if rich { 4 } else { 3 });
+    let original = super::blocks(body, layout);
     let by_id: HashMap<_, _> = original.iter().map(|row| (row.id, row)).collect();
     let mut used = HashSet::new();
     for row in rows {
@@ -177,7 +241,7 @@ pub(super) fn compose(body: &str, rows: &[Block], default_eol: &str) -> Result<S
         } else if row.id < FIRST_NEW_ID || row.group.is_none() {
             return Err("新增段落身份无效".into());
         }
-        if row.group.is_some() && !supported_line(&row.text) {
+        if row.group.is_some() && !supported_line(&row.text, rich) {
             return Err("段落包含不支持的 Markdown 内容".into());
         }
     }
@@ -271,7 +335,7 @@ pub(super) fn compose(body: &str, rows: &[Block], default_eol: &str) -> Result<S
     result.push_str(&body[end..]);
     // Reparse before writing. Newly typed Markdown must remain editable and
     // must never absorb or reinterpret a protected source line.
-    let parsed = super::blocks(&result, Some(3));
+    let parsed = super::blocks(&result, layout);
     if signature(rows) != signature(&parsed) {
         return Err("修改改变了受保护的 Markdown 结构".into());
     }
@@ -308,7 +372,7 @@ mod tests {
         let body = "1. Parent\n2. Child";
         let mut rows = super::super::blocks(body, Some(3));
         rows[1].text = "   2. Child".into();
-        let changed = compose(body, &rows, "\n").unwrap();
+        let changed = compose(body, &rows, "\n", false).unwrap();
         let mut list_depth = 0;
         let mut child_depth = None;
         for event in Parser::new(&changed) {
@@ -339,14 +403,17 @@ mod tests {
             assert!(rows
                 .iter()
                 .any(|row| row.group.is_some() && row.text == "尾段"));
-            assert_eq!(compose(&body, &rows, "\n").unwrap(), body);
+            assert_eq!(compose(&body, &rows, "\n", false).unwrap(), body);
         }
     }
 
     #[test]
     fn comment_delimiters_in_code_do_not_hide_following_paragraphs() {
         let body = "~~~text\n%%\n~~~\n\nfirst\n\n`%%`\n\nsecond\n\n%%hidden%%\n\nlast";
-        let editable: Vec<_> = spans(body).into_iter().map(|range| &body[range]).collect();
+        let editable: Vec<_> = spans(body, false)
+            .into_iter()
+            .map(|range| &body[range])
+            .collect();
         assert_eq!(editable, ["first", "second", "last"]);
     }
 
@@ -363,15 +430,71 @@ mod tests {
     }
 
     #[test]
+    fn rich_rows_preserve_source_bytes_and_protected_boundaries() {
+        let file = "\u{feff}---\r\nname: 示例\r\n---\r\n**旧词** 和 [[目标|别名]]\r\n第二行\r\n\r\n*斜体* [网站](https://example.org/x)\r\n\r\n| A | B |\r\n|---|---|\r\n| 1 | 2 |\r\n\r\n%% 原注释 %%\r\n\r\n尾段\n";
+        let (prefix, body) = crate::obsidian_edit::split(file).unwrap();
+        let mut rows = super::super::blocks(body, Some(4));
+        assert_eq!(rows.iter().filter(|r| r.group.is_some()).count(), 4);
+        assert_eq!(rows[1].soft_break_before, Some(true));
+        for r in &rows {
+            assert_eq!(body.get(r.id..r.id + r.text.len()), Some(r.text.as_str()));
+        }
+        rows[0].text = rows[0].text.replace("旧词", "新词");
+        assert_eq!(
+            format!("{prefix}{}", compose(body, &rows, "\n", true).unwrap()),
+            file.replace("旧词", "新词")
+        );
+        let last = rows.len() - 1;
+        rows.swap(0, last);
+        assert!(compose(body, &rows, "\n", true).is_err());
+        assert!(super::super::blocks(body, Some(3))[0].group.is_none());
+    }
+
+    #[test]
+    fn rich_paragraphs_move_by_source_id_and_reject_ambiguous_tokens() {
+        let body = "段 [[目标|别名]]\r\n\r\n**第二段**";
+        let mut rows = super::super::blocks(body, Some(4));
+        rows.swap(0, 1);
+        assert_eq!(
+            compose(body, &rows, "\n", true).unwrap(),
+            "**第二段**\r\n\r\n段 [[目标|别名]]"
+        );
+        rows[0].text.push_str(" 和 [[目标|别名]]");
+        rows.pop();
+        assert_eq!(
+            compose(body, &rows, "\n", true).unwrap(),
+            "**第二段** 和 [[目标|别名]]"
+        );
+        let original = "_旧斜体_ 与 __旧粗体__ [相邻笔记](../note.md#section)";
+        let mut under = super::super::blocks(original, Some(4));
+        assert_eq!(under[0].group, Some(0));
+        under[0].text = original.replace("旧", "新");
+        assert_eq!(
+            compose(original, &under, "\n", true).unwrap(),
+            under[0].text
+        );
+        for locked in [
+            "**跨\n段**",
+            "_跨\n段_",
+            "[[目标]]",
+            "![[目标|别名]]",
+            "[引用][id]",
+            "**内 *嵌* 套**",
+        ] {
+            assert!(spans(locked, true).is_empty(), "{locked}");
+        }
+    }
+
+    #[test]
     fn editable_types_and_nested_lists_preserve_crlf() {
         let body = "# 甲\r\n\r\n## 乙\r\n\r\n### 丙\r\n\r\n- 项目\r\n  - [x] 子项\r\n\r\n1. 编号\r\n\r\n> 引用\r\n\r\n段落\r\n";
         let rows = super::super::blocks(body, Some(3));
         assert_eq!(rows.len(), 8);
         assert!(rows.iter().all(|r| r.group == Some(0)));
-        assert_eq!(compose(body, &rows, "\n").unwrap(), body);
+        assert_eq!(compose(body, &rows, "\n", false).unwrap(), body);
         let mut rows = rows;
         rows.insert(5, new_row("  - [ ] 新任务", 1, 0));
-        let edited = compose(body, &rows, "\n").unwrap();
+        let edited = compose(body, &rows, "\n", false).unwrap();
         assert!(edited.contains("  - [x] 子项\r\n  - [ ] 新任务"));
         assert!(!edited.replace("\r\n", "").contains('\n'));
     }
@@ -382,17 +505,23 @@ mod tests {
         let mut rows = super::super::blocks(body, Some(3));
         rows[0].text = "第一".into();
         rows.insert(1, new_row("段", 1, 0));
-        assert_eq!(compose(body, &rows, "\n").unwrap(), "第一\n\n段\n\n尾段");
+        assert_eq!(
+            compose(body, &rows, "\n", false).unwrap(),
+            "第一\n\n段\n\n尾段"
+        );
         rows[1].soft_break_before = Some(true);
-        assert_eq!(compose(body, &rows, "\n").unwrap(), "第一\n段\n\n尾段");
+        assert_eq!(
+            compose(body, &rows, "\n", false).unwrap(),
+            "第一\n段\n\n尾段"
+        );
         rows.remove(1);
         rows[0].text = "合并".into();
         rows.pop();
         rows.push(new_row("合并", 2, 0));
-        assert_eq!(compose(body, &rows, "\n").unwrap(), "合并\n\n合并");
-        assert_eq!(compose(body, &[], "\n").unwrap(), "");
+        assert_eq!(compose(body, &rows, "\n", false).unwrap(), "合并\n\n合并");
+        assert_eq!(compose(body, &[], "\n", false).unwrap(), "");
         assert_eq!(
-            compose("", &[new_row("开始", 3, 0)], "\r\n").unwrap(),
+            compose("", &[new_row("开始", 3, 0)], "\r\n", false).unwrap(),
             "开始"
         );
     }
@@ -403,12 +532,18 @@ mod tests {
         let mut rows = super::super::blocks(body, Some(3));
         rows[1].text = "- [ ] 二行".into();
         assert_eq!(
-            compose(body, &rows, "\n").unwrap(),
+            compose(body, &rows, "\n", false).unwrap(),
             "一行\r\n- [ ] 二行\r\n\r\n三行"
         );
         let original = "引言\n1. 第一项";
         assert_eq!(
-            compose(original, &super::super::blocks(original, Some(3)), "\n").unwrap(),
+            compose(
+                original,
+                &super::super::blocks(original, Some(3)),
+                "\n",
+                false
+            )
+            .unwrap(),
             original
         );
     }
@@ -417,7 +552,7 @@ mod tests {
     fn protected_source_and_boundaries_survive_or_reject_proposal() {
         let body="甲\r\n\r\n<!-- hub-journal:v1 begin entry -->\r\n乙\r\n丙\r\n<!-- hub-journal:v1 end entry -->\r\n\r\n```\ncode\n```\n\n[[链接]]\n\n尾";
         let mut rows = super::super::blocks(body, Some(3));
-        assert_eq!(compose(body, &rows, "\n").unwrap(), body);
+        assert_eq!(compose(body, &rows, "\n", false).unwrap(), body);
         let editable: Vec<_> = rows
             .iter()
             .filter(|r| r.group.is_some())
@@ -426,12 +561,12 @@ mod tests {
         assert_eq!(editable, ["甲", "乙", "丙", "尾"]);
         let last = rows.len() - 1;
         rows.swap(0, last);
-        assert!(compose(body, &rows, "\n").is_err());
+        assert!(compose(body, &rows, "\n", false).is_err());
         rows.swap(0, last);
         rows[0].text = "```".into();
-        assert!(compose(body, &rows, "\n").is_err());
+        assert!(compose(body, &rows, "\n", false).is_err());
         rows.remove(1);
-        assert!(compose(body, &rows, "\n").is_err());
+        assert!(compose(body, &rows, "\n", false).is_err());
     }
 
     #[test]

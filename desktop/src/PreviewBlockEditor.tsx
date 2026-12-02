@@ -1,3 +1,4 @@
+import AxisMarkdownEditor from "./AxisMarkdownEditor";
 import Document from "@tiptap/extension-document";
 import Paragraph from "@tiptap/extension-paragraph";
 import Text from "@tiptap/extension-text";
@@ -164,7 +165,10 @@ type EditorProps = {
   focusStatus?: boolean;
   initialRead?: Promise<Draft> | null;
   initialBlockId?: string;
+  initialSource?: { identity?: string; version?: string; text?: string };
   initialTextOffset?: number;
+  expanded?: boolean;
+  onToggleExpanded?: () => void;
   previewTitle?: string;
   readingBody?: React.ReactNode;
   onOpenOriginal: () => void | Promise<void>;
@@ -185,9 +189,12 @@ function ObsidianBlockEditor({
   focusStatus = false,
   initialRead,
   initialBlockId,
+  initialSource,
   initialTextOffset,
   previewTitle,
   readingBody,
+  expanded,
+  onToggleExpanded,
   onClose,
 }: EditorProps) {
   const key =
@@ -398,6 +405,7 @@ function ObsidianBlockEditor({
       live = false;
       stopTrackingDrag.current();
       if (composing.current && document.activeElement instanceof HTMLElement && region.current?.contains(document.activeElement)) document.activeElement.blur();
+      if (composing.current && edited.current && current.current) queueEdit(t, current.current);
       clearTimeout(timer);
       flushDocument(t);
       window.removeEventListener("hub:preview-sync", update);
@@ -670,6 +678,22 @@ function ObsidianBlockEditor({
           if (event.key === "Escape" || event.key === "Enter") event.stopPropagation();
           return;
         }
+        if ((event.target as Element).closest(".axis-editor-input")) {
+          if (event.key === "Escape" && (event.target as Element).closest(".axis-markdown-menu")) return;
+          if (event.key === "Escape") {
+            event.preventDefault(); event.stopPropagation(); onClose(); return;
+          }
+          if ((event.ctrlKey || event.metaKey) && ["z","y"].includes(event.key.toLowerCase())) {
+            event.preventDefault();
+            event.stopPropagation();
+            restoreHistory(event.shiftKey || event.key.toLowerCase() === "y");
+            return;
+          }
+          if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+            event.preventDefault(); event.stopPropagation(); save();
+          }
+          return;
+        }
         const command = event.ctrlKey || event.metaKey;
         const row = (event.target as Element).closest<HTMLElement>("[data-row-index]");
         const index = Number(row?.dataset.rowIndex);
@@ -712,54 +736,60 @@ function ObsidianBlockEditor({
         compositionReceipt.current = null;
         confirmedCompositionReceipt.current = false;
       }}
-      onCompositionEnd={() => {
-        composing.current = false;
-        const receipt = compositionReceipt.current;
-        const start = compositionStart.current;
-        compositionReceipt.current = compositionStart.current = null;
-        if (start && receipt && current.current) {
-          const typed=current.current;
-          // An acknowledged local write can change byte offsets or assign a Craft block ID.
-          // Transfer the finalized composition only after checking the original row identities.
-          const sameIntent=confirmedCompositionReceipt.current && start.identity===receipt.identity &&
-            start.rows.length===receipt.rows.length && start.rows.every((row,i)=>{
-              const fresh=receipt.rows[i];
-              return row.text===fresh.text && row.blockStyle===fresh.blockStyle && row.editKind===fresh.editKind &&
-                (provider!=="craft" || (start.base?.[row.id]?.id ?? receipt.createdBindings?.[row.id])===receipt.base?.[fresh.id]?.id);
-            });
-          if (sameIntent) {
-            current.current=start;
-            present.current(receipt,true);
-            if (typed!==start) {
-              const rows=receipt.rows.map((row,i)=>({...row,text:typed.rows[i].text,rich:typed.rows[i].rich}));
-              apply(rows,true);
+      onCompositionEnd={event => {
+        const finish = () => {
+          composing.current = false;
+          const receipt = compositionReceipt.current;
+          const start = compositionStart.current;
+          compositionReceipt.current = compositionStart.current = null;
+          if (start && receipt && current.current) {
+            const typed=current.current;
+            // An acknowledged local write can change byte offsets or assign a Craft block ID.
+            // Transfer the finalized composition only after checking the original row identities.
+            const sameIntent=confirmedCompositionReceipt.current && start.identity===receipt.identity &&
+              start.rows.length===receipt.rows.length && start.rows.every((row,i)=>{
+                const fresh=receipt.rows[i];
+                return row.text===fresh.text && row.blockStyle===fresh.blockStyle && row.editKind===fresh.editKind &&
+                  (provider!=="craft" || (start.base?.[row.id]?.id ?? receipt.createdBindings?.[row.id])===receipt.base?.[fresh.id]?.id);
+              });
+            if (sameIntent && typed.rows.length === start.rows.length &&
+                typed.rows.every((row,i) => row.id === start.rows[i].id)) {
+              current.current=start;
+              present.current(receipt,true);
+              if (typed!==start) {
+                const rows=receipt.rows.map((row,i)=>({...row,text:typed.rows[i].text,rich:typed.rows[i].rich}));
+                apply(rows,true);
+              }
+              return;
             }
+            if (provider==="obsidian") {
+              if (typed===start) present.current(receipt,false);
+              else queueEdit(target,typed); // The native version guard will review a concurrent source edit.
+              return;
+            }
+            const merged = mergeCraftComposition(start, typed, receipt);
+            // Undo must not restore earlier versions of other rows changed during composition.
+            const sameRows = receipt.rows.length === start.rows.length && receipt.rows.every((row, i) => {
+              const previous = start.rows[i];
+              return row.id === previous.id && row.text === previous.text && row.editKind === previous.editKind &&
+                receipt.base?.[row.id]?.id === start.base?.[previous.id]?.id;
+            });
+            if (!sameRows) {
+              history.current = merged !== receipt && !Object.keys(merged.conflicts ?? {}).length ? [{rows:receipt.rows}] : [];
+              redoStack.current = [];
+            }
+            current.current = merged;
+            setDraft(merged);
+            userProfileStorage.removeItem(key);
+            if (merged !== receipt) queueEdit(target, merged);
             return;
           }
-          if (provider==="obsidian") {
-            if (typed===start) present.current(receipt,false);
-            else queueEdit(target,typed); // The native version guard will review a concurrent source edit.
-            return;
-          }
-          const merged = mergeCraftComposition(start, typed, receipt);
-          // Undo must not restore earlier versions of other rows changed during composition.
-          const sameRows = receipt.rows.length === start.rows.length && receipt.rows.every((row, i) => {
-            const previous = start.rows[i];
-            return row.id === previous.id && row.text === previous.text && row.editKind === previous.editKind &&
-              receipt.base?.[row.id]?.id === start.base?.[previous.id]?.id;
-          });
-          if (!sameRows) {
-            history.current = merged !== receipt && !Object.keys(merged.conflicts ?? {}).length ? [{rows:receipt.rows}] : [];
-            redoStack.current = [];
-          }
-          current.current = merged;
-          setDraft(merged);
-          userProfileStorage.removeItem(key);
-          if (merged !== receipt) queueEdit(target, merged);
-          return;
-        }
-        if (edited.current && current.current)
-          queueEdit(target, current.current);
+          if (edited.current && current.current)
+            queueEdit(target, current.current);
+        };
+        // The editor flushes final composition mutations in a microtask.
+        if ((event.target as Element).closest(".axis-editor-input")) queueMicrotask(finish);
+        else finish();
       }}
     >
       <fieldset disabled={pending}>
@@ -772,6 +802,7 @@ function ObsidianBlockEditor({
         </legend>
         <div className="preview-edit-toolbar" role="group" aria-label="文档操作">
         <button onClick={onClose}>返回阅读</button>
+        {onToggleExpanded && <button onClick={onToggleExpanded}>{expanded ? "返回预览栏" : "全宽编辑"}</button>}
         <button disabled={!getSyncSnapshot(target).canSyncNow && !userProfileStorage.getItem(key)} onClick={save}>{getSyncSnapshot(target).canRetry ? "立即重试" : "立即同步"}</button>
         {getSyncSnapshot(target).phase === "synced_index_warn" && <button onClick={async () => {
           setPending(true);
@@ -850,7 +881,12 @@ function ObsidianBlockEditor({
           </aside>
         )}
         <div className="preview-edit-document">
-        {draft?.rows.map((row, i) => {
+        {draft?.layoutVersion === 4 && !draft.structureConflict && !Object.keys(draft.conflicts ?? {}).length ?
+          <div className="axis-editor-input"><AxisMarkdownEditor rows={draft.rows} onChange={apply}
+            renderProtected={row => <ReadonlyBlock text={row.text} provider={provider} libraryId={libraryId} documentId={documentId} />}
+            documentKey={JSON.stringify([key, draft.identity])} sourceVersion={draft.version} initialRowId={draft.identity === initialSource?.identity && draft.version === initialSource.version &&
+              draft.rows.some(row => String(row.id) === initialBlockId && row.text === initialSource.text) ? Number(initialBlockId) : undefined}
+            initialOffset={initialTextOffset} /></div> : draft?.rows.map((row, i) => {
           const base = draft.base?.[row.id];
           const nativeId = base?.id ?? String(row.id);
           const canStructure = structural(draft,row,provider);

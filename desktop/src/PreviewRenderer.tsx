@@ -27,18 +27,40 @@ import { formatDidaPreviewDate } from "./DidaPreviewDate";
 const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkBlockAnchors];
 const OBSIDIAN_REMARK_PLUGINS = [remarkGfm, remarkMath, remarkInlineTags, remarkBlockAnchors, remarkObsidianHtmlComments];
 const REHYPE_PLUGINS = [rehypeKatex];
+const OBSIDIAN_BODY_PLUGINS = [...OBSIDIAN_REMARK_PLUGINS, remarkSourceLines];
 const previewUrlTransform = (url: string) => url.startsWith("feishu-media://") ? url : defaultUrlTransform(url);
 
 type MarkdownAstNode = {
   type: string;
   value?: string;
   children?: MarkdownAstNode[];
-  position?: { start?: { offset?: number } };
+  position?: { start?: { offset?: number; line?: number } };
   data?: {
     hName?: string;
     hProperties?: Record<string, unknown>;
   };
 };
+
+// ReactMarkdown parses the properties panel separately. Only tag nodes from the
+// note body, where line numbers can be verified against the editable snapshot.
+function remarkSourceLines() {
+  return (tree: MarkdownAstNode) => {
+    function visit(node: MarkdownAstNode) {
+      if (["paragraph", "heading", "listItem"].includes(node.type) && node.position?.start?.line) {
+        node.data ??= {};
+        node.data.hProperties ??= {};
+        node.data.hProperties.axisSourceLine = node.position.start.line;
+      }
+      node.children?.forEach(visit);
+    }
+    visit(tree);
+  };
+}
+
+function sourceLineProps(node?: { properties?: Record<string, unknown> }) {
+  const line = node?.properties?.axisSourceLine;
+  return typeof line === "number" ? { "data-axis-source-line": line } : {};
+}
 
 function remarkObsidianHtmlComments() {
   return (tree: MarkdownAstNode) => {
@@ -525,8 +547,8 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
   const selectedDocumentTitle = selected.documentTitle;
   const remarkPlugins = selectedProvider === "craft" ? CRAFT_REMARK_PLUGINS : selectedProvider === "dida365" ? DIDA_REMARK_PLUGINS : selectedProvider === "obsidian" ? OBSIDIAN_REMARK_PLUGINS : REMARK_PLUGINS;
   const components = useMemo<Components>(() => ({
-    p: ({ children }) => <p><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></p>,
-    li: ({ children }) => <li><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></li>,
+    p: ({ children, node }) => <p {...sourceLineProps(node)}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></p>,
+    li: ({ children, node }) => <li {...sourceLineProps(node)}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></li>,
     summary: ({ children }) => <summary><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></summary>,
     h1: ({ children, node }) => {
       const headingText = typeof children === "string"
@@ -535,13 +557,13 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
           ? children.filter((child): child is string => typeof child === "string").join("")
           : "";
       const isParentDocument = hasSectionContext && headingText.trim() === selectedDocumentTitle?.trim();
-      return <h1 id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined} className={isParentDocument ? "preview-document-root" : undefined}>
+      return <h1 {...sourceLineProps(node)} id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined} className={isParentDocument ? "preview-document-root" : undefined}>
         {isParentDocument && <small>父文档</small>}
         <span><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></span>
       </h1>;
     },
-    h2: ({ children, node }) => <h2 id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h2>,
-    h3: ({ children, node }) => <h3 id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h3>,
+    h2: ({ children, node }) => <h2 {...sourceLineProps(node)} id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h2>,
+    h3: ({ children, node }) => <h3 {...sourceLineProps(node)} id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h3>,
     h4: ({ children, node }) => <h4 id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h4>,
     h5: ({ children, node }) => <h5 id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h5>,
     h6: ({ children, node }) => <h6 id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h6>,
@@ -622,13 +644,21 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
     () => renderablePreviewMarkdown(selectedProvider, didaContent?.body ?? frontmatter?.body ?? markdown),
     [didaContent, frontmatter, markdown, selectedProvider],
   );
+  const bodyPlugins = useMemo(() => {
+    if (selectedProvider !== "obsidian") return remarkPlugins;
+    const source = frontmatter?.body ?? markdown;
+    // Wiki-link and callout presentation can fold multiline input; those render
+    // positions cannot address an original line reliably.
+    return source === content || source.split("\n").length === content.split("\n").length
+      ? OBSIDIAN_BODY_PLUGINS : remarkPlugins;
+  }, [selectedProvider, remarkPlugins, frontmatter, markdown, content]);
   const headings = useMemo(() => libraryLayout ? [] : previewHeadings(content), [content, libraryLayout]);
   const body = <div className={`preview-document preview-document-${selectedProvider}`}>
     {didaContent && <DidaMetadata items={didaContent.metadata} />}
     {!libraryLayout && <PreviewOutline headings={headings} title={selectedDocumentTitle || selected.title} />}
     {frontmatter?.metadata && <details key={selectedDocumentId} className="preview-properties" open={matchTerms.some(term => term.trim() && frontmatter.metadata.toLocaleLowerCase().includes(term.toLocaleLowerCase())) ? true : undefined}><summary>文档属性</summary><ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={REHYPE_PLUGINS} components={components} urlTransform={previewUrlTransform}>{frontmatter.metadata}</ReactMarkdown></details>}
     <ReactMarkdown
-    remarkPlugins={remarkPlugins}
+    remarkPlugins={bodyPlugins}
     rehypePlugins={REHYPE_PLUGINS}
     components={components}
     urlTransform={previewUrlTransform}

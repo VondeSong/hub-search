@@ -418,7 +418,7 @@ export const PreviewPane = memo(function PreviewPane({
                 {libraryUpdated && <span>更新于 {libraryUpdated}</span>}
               </div>}
               {libraryPaper ? !previewTarget && libraryHeader() : contentBefore}
-              {previewTarget ? <PreviewEditableBody key={JSON.stringify(previewTarget)} target={previewTarget} result={selected} previewTitle={displayTitle} onSourceTitle={showSourceTitle} renderHeader={libraryPaper ? libraryHeader : action => editHost && createPortal(action, editHost)} onOpenOriginal={result => openSelectedResult(result, "preview")}>
+              {previewTarget ? <PreviewEditableBody key={JSON.stringify(previewTarget)} target={previewTarget} result={selected} readingMarkdown={previewMarkdown ?? undefined} previewTitle={displayTitle} onSourceTitle={showSourceTitle} renderHeader={libraryPaper ? libraryHeader : action => editHost && createPortal(action, editHost)} onOpenOriginal={result => openSelectedResult(result, "preview")}>
                 {previewLoading ? <div className="preview-loading"><LoaderCircle className="spin" />正在加载预览…</div> : renderedPreviewMarkdown}
               </PreviewEditableBody> : isPdfContent(selected.contentType) ? <PdfPreviewPanel key={selected.sourceItemId ?? selected.id} selected={selected} query={pdfQuery} page={pdfPreviewPage ?? pdfPreview?.pageNumber ?? selected.pageNumber ?? 1} preview={pdfPreview} loading={previewLoading} error={previewMarkdown} terms={selectedMatchTerms} onPageChange={setPdfPreviewPage}/> : previewLoading ? (
                 <div className="preview-loading"><LoaderCircle className="spin" />正在加载预览…</div>

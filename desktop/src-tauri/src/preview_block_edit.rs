@@ -92,8 +92,8 @@ fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
     let mut rows = Vec::new();
     let mut end = 0;
     let mut group = 0;
-    let spans = if layout_version == Some(3) {
-        obsidian::spans(body)
+    let spans = if matches!(layout_version, Some(3 | 4)) {
+        obsidian::spans(body, layout_version == Some(4))
     } else {
         paragraph_ranges(body, layout_version == Some(2))
     };
@@ -116,7 +116,7 @@ fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
             text: body[span.clone()].into(),
             group: Some(group),
             move_group: None,
-            soft_break_before: (layout_version == Some(3)
+            soft_break_before: (matches!(layout_version, Some(3 | 4))
                 && end != 0
                 && matches!(gap, "\n" | "\r\n"))
             .then_some(true),
@@ -136,7 +136,7 @@ fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
             rich: None,
         });
     }
-    if layout_version == Some(3) && rows.is_empty() {
+    if matches!(layout_version, Some(3 | 4)) && rows.is_empty() {
         rows.push(Block {
             id: body.len(),
             text: String::new(),
@@ -272,24 +272,37 @@ pub(crate) async fn commit_preview_blocks(
     if base.file_identity != identity || !base.utf8 {
         return Err("原件身份已变化，草稿已保留".into());
     }
-    c.execute_batch("CREATE TABLE IF NOT EXISTS preview_note_edits(library TEXT,document TEXT,identity TEXT,version TEXT,proposal TEXT,before_bytes TEXT,after_hash TEXT, PRIMARY KEY(library,document,identity,version,proposal))").map_err(|e|e.to_string())?;
+    c.execute_batch(RECEIPT_SCHEMA).map_err(|e| e.to_string())?;
     let mut written_version = base.hash.clone();
-    let proposal = files::hash(&serde_json::to_vec(&rows).map_err(|e| e.to_string())?);
+    let proposal = proposal_key(&rows, layout_version)?;
     let (root, file, _) = files::path(&c, &library_id, &document_id)?;
     if base.hash != version {
-        let already: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM preview_note_edits WHERE library=? AND document=? AND identity=? AND version=? AND proposal=? AND after_hash=?)", params![library_id,document_id,identity,version,proposal,base.hash], |r|r.get(0)).map_err(|e|e.to_string())?;
+        let already: bool = c
+            .query_row(
+                MATCH_RECEIPT,
+                params![
+                    library_id,
+                    document_id,
+                    identity,
+                    version,
+                    proposal,
+                    base.hash
+                ],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
         if !already {
             return Err("原件内容已变化，草稿已保留".into());
         }
     } else {
         let (prefix, body) = files::split(&base.before)?;
-        let result = if layout_version == Some(3) {
+        let result = if matches!(layout_version, Some(3 | 4)) {
             let eol = if base.before.contains("\r\n") {
                 "\r\n"
             } else {
                 "\n"
             };
-            obsidian::compose(body, &rows, eol)?
+            obsidian::compose(body, &rows, eol, layout_version == Some(4))?
         } else {
             compose_legacy(body, &rows, layout_version)?
         };
@@ -341,9 +354,46 @@ pub(crate) async fn commit_preview_blocks(
     )
 }
 
+const RECEIPT_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS preview_note_edits(library TEXT,document TEXT,identity TEXT,version TEXT,proposal TEXT,before_bytes TEXT,after_hash TEXT, PRIMARY KEY(library,document,identity,version,proposal))";
+const MATCH_RECEIPT: &str = "SELECT EXISTS(SELECT 1 FROM preview_note_edits WHERE library=? AND document=? AND identity=? AND version=? AND proposal=? AND after_hash=?)";
+
+fn proposal_key(rows: &[Block], layout: Option<u8>) -> Result<String, String> {
+    let hash = files::hash(&serde_json::to_vec(rows).map_err(|e| e.to_string())?);
+    Ok(if layout == Some(4) {
+        format!("v4:{hash}")
+    } else {
+        hash
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replay_requires_same_layout_proposal_and_exact_post_write_hash() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(RECEIPT_SCHEMA).unwrap();
+        let rows = blocks("**当前**", Some(4));
+        let rich = proposal_key(&rows, Some(4)).unwrap();
+        let old = proposal_key(&rows, Some(3)).unwrap();
+        assert_eq!(old, files::hash(&serde_json::to_vec(&rows).unwrap()));
+        conn.execute(
+            "INSERT INTO preview_note_edits VALUES('lib','doc','id','before',?,'','after')",
+            [&rich],
+        )
+        .unwrap();
+        let matches = |proposal: &str, current: &str| {
+            conn.query_row(
+                MATCH_RECEIPT,
+                params!["lib", "doc", "id", "before", proposal, current],
+                |r| r.get::<_, bool>(0),
+            )
+            .unwrap()
+        };
+        assert!(matches(&rich, "after"));
+        assert!(!matches(&old, "after"));
+        assert!(!matches(&rich, "external"));
+    }
     #[test]
     fn preserves_readonly_markdown_and_byte_offsets() {
         let body =

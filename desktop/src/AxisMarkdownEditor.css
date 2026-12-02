@@ -1,0 +1,27 @@
+.axis-markdown-document { color: var(--hub-text-primary, CanvasText); font-size: var(--preview-font-size, 15px); line-height: 1.68; outline: none; overflow-wrap: anywhere; white-space: pre-wrap; }
+.axis-markdown-document > [data-row-id] { position: relative; margin: 0 0 10px; }
+.axis-markdown-document > h1 { margin: 30px 0 9px; font-size: 1.48em; line-height: 1.32; letter-spacing: -.022em; }
+.axis-markdown-document > h2 { margin: 26px 0 9px; font-size: 1.22em; line-height: 1.36; letter-spacing: -.015em; }
+.axis-markdown-document > h3 { margin: 20px 0 9px; font-size: 1.05em; line-height: 1.42; letter-spacing: -.01em; }
+.axis-markdown-document > :first-child { margin-top: 0; }
+.axis-markdown-document > blockquote {
+  margin-block: 14px;
+  padding: 13px 16px;
+  border: .5px solid color-mix(in srgb, var(--hub-accent, #2563eb) 11%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--hub-accent, #2563eb) 5.5%, var(--hub-control-fill, #f4f5f7));
+  font-size: .94em;
+  line-height: 1.72;
+}
+.axis-markdown-document [data-marker]:not([data-marker=""], [data-kind="task"])::before { content: attr(data-marker) " "; color: var(--hub-text-secondary); }
+.axis-markdown-link { color: var(--hub-accent,#2563eb); text-decoration: underline; }
+.axis-markdown-protected { white-space: normal; }
+.axis-markdown-protected pre { overflow-x: auto; white-space: pre; }
+.axis-markdown-grip { position: absolute; inset-inline-start: -1.5rem; top: 0; width: 1.4rem; opacity: 0; cursor: grab; user-select: none; }
+.axis-markdown-grip::before { content: "⠿"; }
+.axis-markdown-document [data-row-id]:hover > .axis-markdown-grip { opacity: .65; }
+.axis-markdown-protected table { border-collapse: collapse; white-space: normal; }
+.axis-markdown-protected :is(th, td) { border: 1px solid var(--hub-hairline, #ddd); padding: .25em .6em; text-align: start; }
+.axis-markdown-document input[type="checkbox"] { margin-inline: 0 .5em; }
+.axis-markdown-editor { position: relative; }
+.axis-markdown-menu { position: absolute; z-index: 2; inset-inline-start: 1rem; max-width: min(32rem, 95%); display: flex; flex-wrap: wrap; gap: .25rem; background: var(--hub-content-surface,#fff); border: 1px solid var(--hub-hairline,#ddd); padding: .4rem; border-radius: 6px; }

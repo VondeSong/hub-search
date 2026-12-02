@@ -51,6 +51,16 @@ it("hides Obsidian journal metadata comments while keeping code examples visible
 });
 
 describe("preview markdown conversion", () => {
+  it("keeps body line numbers for repeated Obsidian paragraphs and excludes rendered properties", () => {
+    const html = renderToStaticMarkup(createElement(PreviewRenderer, {
+      selected: result({ provider: "obsidian" }),
+      markdown: "---\r\nkind: note\r\n---\r\nSame **bold**\r\n\r\nSame **bold**\r\n\r\n- [[target|alias]]",
+      matchTerms: [], hasSectionContext: false, onOpenLink: () => {},
+    }));
+    expect(html.match(/data-axis-source-line="\d+"/g)).toEqual([
+      'data-axis-source-line="1"', 'data-axis-source-line="3"', 'data-axis-source-line="5"',
+    ]);
+  });
   it.each(["craft", "obsidian"] as const)("hides block metadata while preserving navigation and code for %s", (provider) => {
     const html = renderToStaticMarkup(createElement(PreviewRenderer, {
       selected: result({ provider }),

@@ -1,4 +1,4 @@
-import { canonicalNoteMatch, noteStructureChanged, onlyTransientNoteRows, rebindNoteStructure } from "./PreviewNoteStructure";
+import { structuredNote, canonicalNoteMatch, noteStructureChanged, onlyTransientNoteRows, rebindNoteStructure } from "./PreviewNoteStructure";
 import type { Conflict } from "./PreviewCraftMerge";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -83,7 +83,7 @@ function draftLayoutVersion(target: Target) {
   if (target.provider === "craft") return 3;
   const saved = pendingDraft(target);
   if (saved) return saved.layoutVersion ?? 1;
-  return userProfileStorage.getItem("hub.preview-edit." + editKey(target)) ? 1 : 3;
+  return userProfileStorage.getItem("hub.preview-edit." + editKey(target)) ? 1 : 4;
 }
 type Slot = {
   job: Job;
@@ -170,7 +170,7 @@ export async function discardDraft(target: Target) {
   if (target.provider !== "obsidian") throw Error("Craft 预览为只读");
   const slot = slots.get(editKey(target)), revision = slot?.job.revision;
   if (slot?.busy) throw Error("正在同步，请稍后重读");
-  const fresh = await readSource(target, false, undefined, 3);
+  const fresh = await readSource(target, false, undefined, 4);
   if (slots.get(editKey(target)) !== slot || slot?.job.revision !== revision) throw Error("草稿已变化，请重新核对");
   resolveFromSource(target);
   userProfileStorage.removeItem("hub.preview-edit." + editKey(target));
@@ -226,6 +226,8 @@ export function queueEdit(target: Target, draft: Draft) {
     slots.set(key, s);
   }
   if (s.job.draft.identity !== draft.identity) throw Error("文件身份已变更");
+  if ((s.job.draft.layoutVersion ?? 1) !== (draft.layoutVersion ?? 1))
+    throw Error("冲突：已有草稿使用不同的布局版本");
   if ((s.job.noteRejections ?? 0) >= maxNoteRejections)
     s.job = { ...s.job, noteRejections: undefined };
   s.job = { ...s.job, pausedMessage: undefined, draft, revision: s.job.revision + 1 };
@@ -272,7 +274,7 @@ export function resolveFromSource(t: Target) {
 }
 function sameLayout(a: Draft, b: Draft) {
   return (
-    a.identity === b.identity &&
+    (a.layoutVersion ?? 1) === (b.layoutVersion ?? 1) && a.identity === b.identity &&
     a.rows.length === b.rows.length &&
     a.rows.every(
       (r, i) => r.text === b.rows[i].text && r.group === b.rows[i].group && !!r.softBreakBefore === !!b.rows[i].softBreakBefore,
@@ -285,7 +287,7 @@ function uniqueParagraphAt(rows: Row[], text: string, index: number) {
 }
 function mergeNote(local: Draft, remote: Draft): Draft {
   const base = local.originalRows!;
-  if (local.layoutVersion === 3 && noteStructureChanged(local)) throw Error("冲突：结构编辑期间原笔记已变化，本机草稿已保留");
+  if (structuredNote(local) && noteStructureChanged(local)) throw Error("冲突：结构编辑期间原笔记已变化，本机草稿已保留");
   if (
     base.length !== remote.rows.length ||
     base.some((r, i) => r.group !== remote.rows[i].group)
@@ -318,7 +320,7 @@ function orderedNote(d: Draft) {
     d.rows.every((r, i) => r.id === d.originalRows![i].id && r.group === d.originalRows![i].group && !!r.softBreakBefore===!!d.originalRows![i].softBreakBefore);
 }
 function sameNoteShape(a: Draft, b: Draft) {
-  return a.identity === b.identity && a.rows.length === b.rows.length &&
+  return (a.layoutVersion ?? 1) === (b.layoutVersion ?? 1) && a.identity === b.identity && a.rows.length === b.rows.length &&
     a.rows.every((r, i) => r.group === b.rows[i].group);
 }
 function retainedNoteEdits(ack: Draft, fresh: Draft) {
@@ -401,17 +403,18 @@ async function deliver(key: string, s: Slot) {
     if (!sent.confirmed) {
       ack = sent.inFlight?.step ?? batch.draft;
       if (ack.originalRows || sent.inFlight) {
-        const remote = await readSource(t);
+        const remote = await readSource(t, false, undefined, ack.layoutVersion ?? 1);
+        if ((remote.layoutVersion ?? 1) !== (ack.layoutVersion ?? 1)) throw Error("冲突：草稿与来源布局版本不一致");
         if (ack.identity !== remote.identity)
           throw Error("冲突：文件身份已变化，提交状态待核对");
         if (!sent.inFlight && sent.reviewedVersion && sent.reviewedVersion !== remote.version)
           throw Error("冲突：核对差异后原件又有修改，请重新查看差异");
-        if (sent.inFlight && sameLayout(ack, remote)) needsWrite = false;
+        if (sent.inFlight && ack.layoutVersion !== 4 && sameLayout(ack, remote)) needsWrite = false;
         else if (sent.inFlight) {
           // Native v3 compares the original file identity and hash, or verifies
           // the exact proposal's recorded post-write hash. This also covers
           // Markdown removing an empty row when a response was lost.
-          if (ack.layoutVersion !== 3 || (remote.version !== ack.version && !canonicalNoteMatch(ack,remote)))
+          if (!structuredNote(ack) || (remote.version !== ack.version && !canonicalNoteMatch(ack,remote)))
             throw Error("冲突：写入结果未知，原件已有其他版本");
         }
         else {
@@ -461,12 +464,12 @@ async function deliver(key: string, s: Slot) {
     }
     const receipt = s.job.indexReceipt;
     const refreshCache = !receipt || typeof receipt !== "object" || !!receipt.version;
-    const fresh = await readSource(t, refreshCache, receipt?.version);
+    const fresh = await readSource(t, refreshCache, receipt?.version, ack.layoutVersion ?? 1);
     const newer = s.job.revision !== (s.job.confirmedRevision ?? sent.revision);
     const writtenNoteVersion = t.provider === "obsidian" && !!receipt?.version && receipt.version === fresh.version;
     const exactNoteReceipt = writtenNoteVersion && canonicalNoteMatch(ack,fresh);
     const localNoteReceipt = !s.job.confirmedWithoutWrite && (exactNoteReceipt ||
-      (writtenNoteVersion && ack.layoutVersion !== 3 && sameLayout(ack,fresh)));
+      (writtenNoteVersion && !structuredNote(ack) && sameLayout(ack,fresh)));
     if (t.provider === "obsidian" && !exactNoteReceipt && !sameLayout(ack, fresh) && !retainedNoteEdits(ack, fresh))
       throw Error(
         ack.identity !== fresh.identity
@@ -476,7 +479,7 @@ async function deliver(key: string, s: Slot) {
     if (newer) {
       // Obsidian offsets change after writing. Rebind only to the verified written layout.
       const intent = s.job.confirmedIntent ?? ack;
-      if (intent.layoutVersion === 3 && (noteStructureChanged(intent) || noteStructureChanged(s.job.draft) || exactNoteReceipt && !sameLayout(ack,fresh))) {
+      if (structuredNote(intent) && (noteStructureChanged(intent) || noteStructureChanged(s.job.draft) || exactNoteReceipt && !sameLayout(ack,fresh))) {
         const draft = rebindNoteStructure(intent,s.job.draft,fresh);
         s.job = {...s.job,draft,confirmed:undefined,indexReceipt:undefined};
         s.dirty = true;

@@ -1,5 +1,9 @@
 import type { Draft, Row } from "./PreviewEditSync";
 
+export function structuredNote(draft: Draft) {
+  return draft.layoutVersion === 3 || draft.layoutVersion === 4;
+}
+
 export function noteStructureChanged(draft: Draft) {
   return (
     !!draft.originalRows &&
@@ -15,7 +19,7 @@ export function noteStructureChanged(draft: Draft) {
 // A blank Markdown row exists only in the editor until it acquires content.
 // Deleting all text, editing another row, moving or deleting any nonempty row still writes.
 export function onlyTransientNoteRows(draft: Draft) {
-  if (draft.layoutVersion !== 3 || !draft.originalRows) return false;
+  if (!structuredNote(draft) || !draft.originalRows) return false;
   const rows = draft.rows.filter((row) => row.text !== "");
   const original = draft.originalRows.filter((row) => row.text !== "");
   return (
@@ -38,8 +42,8 @@ export function onlyTransientNoteRows(draft: Draft) {
 // Native Markdown can absorb empty rows into separators and combine adjacent read-only ranges.
 export function canonicalNoteMatch(a: Draft, b: Draft) {
   if (
-    a.layoutVersion !== 3 ||
-    b.layoutVersion !== 3 ||
+    !structuredNote(a) ||
+    a.layoutVersion !== b.layoutVersion ||
     a.identity !== b.identity
   )
     return false;
@@ -64,7 +68,7 @@ export function rebindNoteStructure(
   local: Draft,
   fresh: Draft,
 ): Draft {
-  if (!canonicalNoteMatch(intent, fresh))
+  if (intent.layoutVersion !== local.layoutVersion || !canonicalNoteMatch(intent, fresh))
     throw Error("冲突：继续编辑时 Markdown 结构已变化");
   const mapping = new Map<number, Row>(),
     groups = new Map<number, number>();
