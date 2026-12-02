@@ -24,19 +24,21 @@ Hub 的搜索批次收起时露出首条查询及其余数量。展开后，单�
 
 历史原型的「用时 1.8s」容易被读成静态文字。新版使用「工作过程 · 1.8 秒」和右侧展开箭头，整行响应点按。320、390 和 430 CSS px 宽的触摸视口下，入口分别宽 262、332 和 372 CSS px，均高 44 CSS px。草稿及历史只读操作见[手机输入与阅读规则](AGENTS_UI_INTERACTION_PLAN.md#2430-axis-手机原型的输入与阅读)。
 
-**Android 个人模型会话。** 有可查看的记录和起始时间时，首段正文出现前显示「已处理」，开始回答后显示「用时」，完成时显示整轮时长。展开后可读本机检索、模型公开进展和摘要，较长摘要可单独展开。连接耗时与 HTTP 状态放在折叠的「请求详情」。无过程记录的已完成轮次直接呈现回答。验收项为 UI-A91。[客户端组件](../src/CloudAgents.tsx) · [移动端 Agents #32](https://github.com/VondeSong/hub-search/issues/32)
+**Android 个人模型会话（UI-A91）。** 手机和桌面直接使用同一个 `AgentActivity` 组件。手机把每次请求保存的本机检索、材料回执、公开进展、摘要和首段回答映射为桌面的活动事件，沿用其顺序、分组、摘要预览、展开层级和计时格式。缺少时间戳的旧记录显示「工作过程」。每次重试单独保存展开选择。[桌面工作过程](../src/AgentActivity.tsx) · [手机事件适配](../src/MobileAgentActivity.ts) · [移动端 Agents #32](https://github.com/VondeSong/hub-search/issues/32)
 
-Android 的「工作过程」整行可点，高度按原型设为 44 CSS px。运行中已有过程、正文尚未到达时，默认展开。用户可以单独打开检索或指定材料回执，查看实际资料标题、份数及大小。模型进度和模型提供的公开摘要在同一列表阅读。手动收起或打开回执后的展开选择保留到该轮完成。没有手动选择时，跟随最新内容的读者会在正文出现后看到过程收起。已向上滚至离底部至少 36 CSS px 的读者保留展开状态和阅读位置。若在正文到达前滚回底部，则恢复跟随。Android 移动会话记录提供整轮起止时间，手机原型的逐步回放使用示例数据的单步时标。[客户端回归](../src/CloudAgents.test.tsx) · [设备验收记录](ANDROID_REVIEW_ASSISTANT_ACCEPTANCE_20261201.md#android-agent-layout)
+运行时显示「已处理」，首段正文到达后显示「用时」，完成后显示整轮时长。跟随最新消息时，首段正文会收起过程。已上翻或已手动展开阅读的用户保留阅读位置。长摘要点开可读全文，公开进展直接阅读。手机连接耗时和 HTTP 回执归入右侧「过程选项」里的「请求详情」。旧版手机独有的定时回放已退役，桌面的记录可直接逐项展开查看。[客户端回归](../src/CloudAgents.test.tsx)
 
-**Android 个人 API 的过程来源。** DeepSeek 在 `reasoning_content` 中提供的内容显示为「模型思考内容」。OpenAI 推理模型通过 Responses API 请求与桌面 Codex 相同的 `detailed` 公开摘要。如果模型明确拒绝这一详略选项，可降级请求。手机按服务商实际返回的内容分别显示公开摘要、标为 `commentary` 的进展和回答正文。旧 OpenAI 型号沿用 Chat Completions。[DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/) · [OpenAI 推理摘要](https://developers.openai.com/api/docs/guides/reasoning) · [OpenAI 消息阶段](https://developers.openai.com/api/docs/guides/deployment-checklist)
+**Android 个人 API 的过程来源。** DeepSeek 在 `reasoning_content` 中提供的内容作为推理摘要事件交给共享组件。OpenAI 推理模型通过 Responses API 请求与桌面 Codex 相同的 `detailed` 公开摘要。如果模型明确拒绝这一详略选项，可降级请求。手机按服务商实际返回的内容分别显示公开摘要、标为 `commentary` 的进展和回答正文。旧 OpenAI 型号沿用 Chat Completions。[DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/) · [OpenAI 推理摘要](https://developers.openai.com/api/docs/guides/reasoning) · [OpenAI 消息阶段](https://developers.openai.com/api/docs/guides/deployment-checklist)
 
 本机按当前请求保存公开过程和已收到的正文。流中断、手动停止后，已收到的回答标为「部分回复」。应用重启后也可阅读上次已写入的片段。重试会在原轮次开始一次新请求，使用原问题和材料。后续对话的助手历史、结果页和保存到速记的内容只取自已完成的回答。升级前已被清空的片段无法从旧记录恢复。[原生请求与存储](../src-tauri/src/cloud_agents/personal.rs) · [服务商协议回归](../src-tauri/src/cloud_agents/personal/generation/tests.rs)
 
 **Android 实机图反馈（2026-12-02）。** 「调研一下拿破仑」的截图显示顶部召回数为零，展开后只有一条带 Markdown 标记的公开摘要。新轮次把本机检索的命中数与耗时写进回执，零命中也可展开。每次模型请求记录实测等待时长及 HTTP 状态码，未收到响应头时记录连接失败或超时。重试沿用原材料数量，时间线只展示本次尝试。旧会话沿用已有记录。OpenAI 终包按输出项合并公开摘要和进展，保留流中已到达的条目；尚未明确用途的消息在确认阶段后归入进展或回答。服务商决定公开摘要的内容和数量。
 
-手机回答卡按原型使用紧凑的正文和时间线。摘要中的标题、列表与段落按 Markdown 排版，正文里的表格可单独横向滚动。点击「回放过程」可按顺序重看已记录的多条步骤；显示节奏用于阅读，回执旁标注的时间才是实测耗时。回放期间保留最终回答，可随时显示全部步骤。[手机聊天组件](../src/CloudAgents.tsx) · [手机样式](../src/CloudAgents.css)
+**旧版手机展示。** 前一版使用独立时间线和定时回放。截图中的检索、发送材料及其耗时属于原型演示。现行手机界面以桌面组件和本轮记录为准，回答区继续支持 Markdown 和宽表横滑。
 
-**2026-12-03 USB 真机复验。** 在 411 CSS px 宽的 Android 真机上覆盖安装同签名 ARM64 开发包，使用既有 OpenAI 配置单独发起一次「调研一下拿破仑关于命运的态度」。GPT‑6.2 Sol 在 45.4 秒开始输出正文，91.4 秒确认完成。重新加载界面并打开该会话后，SQLite 仍读出 1,150 个正文字符，本轮记录了零条公开摘要，HTTP 200 留在默认收起的请求详情。同机原有的「调研一下拿破仑」会话含一条 244 字符的公开摘要，展开后可阅读全文。旧版已清空的失败记录仍为空。实机覆盖了成功、重开和历史摘要的渲染，中断及停止后保留部分正文由原生和组件用例覆盖。
+**2026-12-03 USB 真机复验（移植前的独立时间线）。** 在 411 CSS px 宽的 Android 真机上覆盖安装同签名 ARM64 开发包，使用既有 OpenAI 配置单独发起一次「调研一下拿破仑关于命运的态度」。GPT‑6.2 Sol 在 45.4 秒开始输出正文，91.4 秒确认完成。重新加载界面并打开该会话后，SQLite 仍读出 1,150 个正文字符，本轮记录了零条公开摘要，HTTP 200 留在默认收起的请求详情。同机原有的「调研一下拿破仑」会话含一条 244 字符的公开摘要，展开后可阅读全文。旧版已清空的失败记录仍为空。实机覆盖了成功、重开和历史摘要的渲染，中断及停止后保留部分正文由原生和组件用例覆盖。
+
+**2026-12-03 共用桌面组件后的验证。** 在 320、390、411 CSS px 的 Chromium 触摸视口中，手机生产组件回读上述两次真机记录的内容。长摘要可按桌面方式展开，零摘要轮次可查看检索回执，三个视口都无横向溢出。按已记录的首答和结束时间驱动组件，核对了跟随底部、主动展开阅读和正文仅出现一次。此次窄屏验证使用本地回执桩。
 
 ![Axis 本地原型在 390 × 844 视口下展开历史过程，底部显示只读状态与新建入口](process-video-20261120/12-mobile-history.png)
 

@@ -816,13 +816,13 @@ body > .agent-panel:focus-within { z-index:206; }
   .agent-operation-group > summary > .agent-phase-warning { order:2; }
 }
 .agent-activity-heading { display:flex; align-items:center; justify-content:space-between; gap:6px; }
-.agent-body .agent-runtime-toggle { display:grid; place-items:center; flex:none; width:28px; height:28px; padding:0; border:0; background:transparent; color:var(--hub-text-secondary); }
-.agent-body .agent-runtime-toggle:is(:hover,:focus-visible,[aria-expanded="true"]) { color:var(--hub-text-primary); }
+.agent-activity .agent-runtime-toggle { display:grid; place-items:center; flex:none; width:28px; height:28px; padding:0; border:0; background:transparent; color:var(--hub-text-secondary); }
+.agent-activity .agent-runtime-toggle:is(:hover,:focus-visible,[aria-expanded="true"]) { color:var(--hub-text-primary); }
 .agent-runtime-details { padding:8px 0; color:var(--hub-text-secondary); }
 .agent-activity-options { margin-block: 6px; padding: 8px 10px; border: 1px solid var(--hub-separator); border-radius: 8px; }
 .agent-activity-options > .agent-runtime-details { padding-block-start: 0; }
 .agent-activity-options > .agent-answer-actions { margin: 0; }
-.agent-panel .agent-activity-options .agent-answer-actions > button { width: auto; height: auto; min-height: 28px; padding: 4px 8px; gap: 5px; font-size: 12px; white-space: nowrap; }
+.agent-activity .agent-activity-options .agent-answer-actions > button { width: auto; height: auto; min-height: 28px; padding: 4px 8px; gap: 5px; font-size: 12px; white-space: nowrap; }
 .agent-runtime-details p { margin:0 0 4px; color:var(--hub-text-primary); }
 .agent-runtime-details ul { margin:0; padding-inline-start:18px; }
 .agent-runtime-details :is(p,li), .agent-web-details li { overflow-wrap:anywhere; }
@@ -874,15 +874,15 @@ body > .agent-panel:focus-within { z-index:206; }
 .agent-operation-group > summary::-webkit-details-marker,
 .agent-context-event summary::-webkit-details-marker { display:none; }
 .agent-process-explanation { margin-top:16px; font-size:11px; }
-.agent-body .agent-activity-toggle, .agent-activity .agent-elapsed {
+.agent-activity .agent-activity-toggle, .agent-activity .agent-elapsed {
   display:flex; align-items:center; gap:6px; width:fit-content; min-height:24px;
   box-sizing:border-box; border:0; border-radius:8px; padding:4px 0; margin:0; color:var(--agent-chat-secondary);
   font-family:var(--agent-chat-mono); font-size:11.5px; font-weight:500; line-height:16px; background:transparent;
 }
-.agent-body .agent-activity-toggle { margin-inline-start:-8px; padding-inline:8px; }
+.agent-activity .agent-activity-toggle { margin-inline-start:-8px; padding-inline:8px; }
 .agent-activity-toggle > svg { flex:none; width:14px; height:14px; opacity:.7; }
-.agent-body .agent-activity-toggle:hover { background:var(--agent-chat-hover); }
-.agent-body .agent-activity-toggle:focus-visible { outline:2px solid var(--hub-accent); outline-offset:2px; }
+.agent-activity .agent-activity-toggle:hover { background:var(--agent-chat-hover); }
+.agent-activity .agent-activity-toggle:focus-visible { outline:2px solid var(--hub-accent); outline-offset:2px; }
 .agent-activity-empty { margin:0; }
 .agent-activity .agent-live-status, .agent-activity .agent-reasoning { color:var(--hub-text-secondary); }
 .agent-activity .agent-live-status { margin:6px 0 0; }
@@ -890,7 +890,7 @@ body > .agent-panel:focus-within { z-index:206; }
 .agent-operation-group .agent-step-running { color:var(--hub-text-tertiary); }
 .agent-live-status { overflow-wrap:anywhere; }
 .agent-activity-events summary:is(:hover,:focus-visible),
-.agent-body .agent-activity-toggle:is(:hover,:focus-visible) { color:var(--hub-text-primary); }
+.agent-activity .agent-activity-toggle:is(:hover,:focus-visible) { color:var(--hub-text-primary); }
 .agent-activity summary > .agent-reasoning-chevron { opacity:.65; }
 .agent-activity details[open] > summary > .agent-reasoning-chevron { transform:none; }
 .agent-activity details > summary:is(:hover,:focus-visible) > .agent-reasoning-chevron { opacity:1; }

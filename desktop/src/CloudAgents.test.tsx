@@ -376,7 +376,7 @@ it("keeps the photo visible and reconciles a lost upload receipt even before the
   expect(outbox).toHaveBeenCalledWith("device", null, submitted?.turn);
 });
 
-it("shows a single mobile status while waiting and only offers disclosure for recorded steps", async () => {
+it("keeps empty runs free of invented steps and shows the real waiting or failure status", async () => {
   runtimeCapabilities.mobile = true;
   const handler = invoke.getMockImplementation()!;
   const turns = [
@@ -395,10 +395,14 @@ it("shows a single mobile status while waiting and only offers disclosure for re
 
   const cards = [...node.querySelectorAll(".bw-answer-card")];
   expect(cards).toHaveLength(turns.length);
-  expect(node.querySelector(".bw-cot-header")).toBeNull();
+  expect(node.querySelector(".agent-operation-group, .agent-context-event, .agent-commentary, [aria-label='思考摘要']")).toBeNull();
+  expect(node.textContent).not.toMatch(/(?:已处理|用时)\s*\d/);
   expect(cards[0].textContent).toContain("简短回答");
-  const statuses = cards.map(card => [...card.querySelectorAll('[role="status"]')].map(el => el.textContent).filter(Boolean));
-  expect(statuses).toEqual([[], ["连接中断"], ["已停止"], ["本机已接收，等待执行"], ["等待停止确认"], ["正在回复"]]);
+  expect(cards[1].textContent).toContain("连接中断");
+  expect(cards[2].textContent).toContain("已停止");
+  expect(cards[3].textContent).toContain("本机已接收，等待执行");
+  expect(cards[4].textContent).toContain("等待停止确认");
+  expect(cards[5].querySelector(".agent-live-status")?.textContent).toBe("正在思考");
 });
 
 it("opens actual material receipts during a run and remembers a manual collapse", async () => {
@@ -415,17 +419,20 @@ it("opens actual material receipts during a run and remembers a manual collapse"
   }) : handler(cmd, args));
   await render();
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
-  const process = node.querySelector<HTMLButtonElement>(".bw-cot-header")!;
+  const process = node.querySelector<HTMLButtonElement>(".agent-activity-toggle")!;
   expect(process.getAttribute("aria-expanded")).toBe("true");
-  await click("已附带召回资料");
-  expect(node.querySelector("details.bw-activity-receipt[open] p")?.textContent).toContain("架构说明");
+  const receipt = node.querySelector<HTMLDetailsElement>(".agent-context-event details")!;
+  await act(async () => receipt.querySelector("summary")!.click());
+  expect(receipt.open).toBe(true);
+  expect(receipt.textContent).toContain("架构说明");
   await act(async () => process.click());
   expect(process.getAttribute("aria-expanded")).toBe("false");
-  expect(node.querySelector("details.bw-activity-receipt")).toBeNull();
+  expect(node.querySelector(".agent-activity-events")).toBeNull();
 });
 
 it.each([
   { scenario: "reads earlier steps", distances: [340], manual: undefined, staysOpen: true },
+  { scenario: "opens the process without scrolling before the answer arrives", distances: [], manual: "open", staysOpen: true },
   { scenario: "moves just outside the mobile follow range", distances: [48], manual: undefined, staysOpen: true },
   { scenario: "stays at the latest step", distances: [0], manual: undefined, staysOpen: false },
   { scenario: "returns to the latest step", distances: [340, 0], manual: undefined, staysOpen: false },
@@ -445,7 +452,7 @@ it.each([
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
   const messages = node.querySelector<HTMLDivElement>(".cloud-agents-messages")!;
   Object.defineProperties(messages, { scrollHeight: { value: 1600 }, clientHeight: { value: 480 } });
-  const header = messages.querySelector<HTMLButtonElement>(".bw-cot-header")!;
+  const header = messages.querySelector<HTMLButtonElement>(".agent-activity-toggle")!;
   expect(header.getAttribute("aria-expanded")).toBe("true");
   if (manual) {
     await act(async () => header.click());
@@ -460,8 +467,10 @@ it.each([
   for (status of ["running", "completed"]) {
     await act(async () => window.dispatchEvent(new Event("online")));
     expect(messages.textContent).toContain(answer);
+    expect(messages.querySelector(".bw-answer-markdown")?.textContent).toBe(answer);
+    expect(messages.querySelector(".agent-activity")?.textContent).not.toContain(answer);
     expect(header.getAttribute("aria-expanded")).toBe(String(staysOpen));
-    if (distances[distances.length - 1] > 0) expect(messages.scrollTop).toBe(readingPosition);
+    if (!distances.length || distances[distances.length - 1] > 0) expect(messages.scrollTop).toBe(readingPosition);
   }
 });
 
@@ -478,12 +487,11 @@ it("reads personal API process snapshots separately from the answer across updat
   await render();
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
   const refresh = () => act(async () => { window.dispatchEvent(new Event("online")); });
-  const process = () => node.querySelector<HTMLElement>(".bw-cot-card")!;
-  expect(process().textContent).toContain("模型思考内容比较方案");
+  const process = () => node.querySelector<HTMLElement>(".agent-activity")!;
+  expect(process().querySelector('[aria-label="思考摘要"]')?.textContent).toBe("比较方案");
   turn.progress.entries[0].text += "的差别";
   await refresh();
-  expect(process().querySelectorAll("li")).toHaveLength(1);
-  expect(process().textContent).toContain("比较方案的差别");
+  expect([...process().querySelectorAll('[aria-label="思考摘要"]')].map(e => e.textContent)).toEqual(["比较方案的差别"]);
   await act(async () => process().querySelector("button")!.click());
   turn.status = "failed";
   await refresh();
@@ -492,8 +500,13 @@ it("reads personal API process snapshots separately from the answer across updat
   turn.status = "running";
   turn.progress.entries = [{ kind: "summary", text: "重新核对" }, { kind: "update", text: "查到两项" }];
   await refresh();
-  expect(process().textContent).toContain("模型公开摘要重新核对查到两项");
+  expect(process().querySelector('[aria-label="思考摘要"]')?.textContent).toBe("重新核对");
+  expect(process().querySelector(".agent-commentary")?.textContent).toBe("查到两项");
   expect(node.textContent).not.toContain("比较方案");
+  const messages = node.querySelector<HTMLDivElement>(".cloud-agents-messages")!;
+  Object.defineProperties(messages, { scrollHeight: { value: 1600 }, clientHeight: { value: 480 } });
+  messages.scrollTop = 1120;
+  await act(async () => messages.dispatchEvent(new Event("scroll")));
   turn.answer = "最终答案";
   turn.status = "completed";
   await refresh();
@@ -520,9 +533,9 @@ it("freezes the process heading at first answer and retains interrupted text sep
   await render();
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
   const card = node.querySelector<HTMLElement>(".bw-answer-card")!;
-  const header = card.querySelector<HTMLButtonElement>(".bw-cot-header")!;
+  const header = card.querySelector<HTMLButtonElement>(".agent-activity-toggle")!;
   expect(header.textContent).toContain("已处理");
-  expect(card.querySelector<HTMLDetailsElement>(".bw-process-summary")?.open).toBe(true);
+  expect(card.querySelector<HTMLDetailsElement>("details.agent-reasoning")?.open).toBe(false);
   turn.answer = "已经接收的一段回复";
   turn.progress.answerStartedAt = startedAt + 2000;
   const refresh = () => act(async () => { window.dispatchEvent(new Event("online")); });
@@ -533,18 +546,18 @@ it("freezes the process heading at first answer and retains interrupted text sep
     turn.error = turn.status === "failed" ? "模型回复未完整结束。" : "";
     turn.progress.finishedAt = startedAt + 4500;
     await refresh();
-    expect(header.textContent).toBe("用时 4.5 秒");
+    expect(header.querySelector(".agent-run-time")?.textContent).toBe("用时 4 秒");
     expect(card.querySelector(".bw-partial-label")?.textContent).toContain(turn.status === "failed" ? "未完整接收" : "已停止");
     expect(card.querySelector(".bw-answer-markdown")?.textContent).toBe(turn.answer);
     expect(card.querySelector(".bw-answer-receipt-bar")).toBeNull();
     expect(card.textContent).toContain("重新请求本轮模型");
   }
   await act(async () => header.click());
-  const longSummary = card.querySelector<HTMLDetailsElement>(".bw-process-summary")!;
+  const longSummary = card.querySelector<HTMLDetailsElement>("details.agent-reasoning")!;
   expect(longSummary.open).toBe(false);
   await act(async () => longSummary.querySelector("summary")!.click());
   expect(longSummary.open).toBe(true);
-  expect(longSummary.querySelector(".bw-process-markdown")?.textContent).toBe(summary);
+  expect(longSummary.querySelector("p")?.textContent).toBe(summary);
   await chooseSessionAction("查看会话成果");
   expect(node.querySelector('[aria-label="会话成果"]')?.textContent).toContain("完成的回答会留在这里");
 });
@@ -560,19 +573,25 @@ it("reopens a failed turn with just local search and HTTP headers without invent
   } }) : handler(cmd, args));
   await render();
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
-  await click("工作过程");
   const card = node.querySelector<HTMLElement>(".bw-answer-card")!;
-  expect(card.querySelectorAll(".bw-cot-list > li")).toHaveLength(1);
-  expect(card.querySelector(".bw-process-entry")).toBeNull();
+  const header = card.querySelector<HTMLButtonElement>(".agent-activity-toggle")!;
+  await act(async () => header.click());
+  const timeline = card.querySelector(".agent-activity-events")!;
+  expect(timeline.textContent).toContain("检索");
+  expect(timeline.textContent).not.toContain("HTTP");
+  expect(timeline.querySelector('[aria-label="思考摘要"], .agent-commentary')).toBeNull();
   expect(card.querySelector(".bw-answer-markdown")).toBeNull();
-  expect(card.textContent).toContain("本轮未记录模型公开进展。");
-  expect(card.querySelector<HTMLDetailsElement>(".bw-request-details")?.open).toBe(false);
+  await click("过程选项");
+  await click("请求详情");
+  expect(card.querySelector(".agent-activity-options")?.textContent).toContain("HTTP 200");
 });
 
 it("renders zero-hit search and public Markdown in the timeline, with transport receipts in separate details", async () => {
   runtimeCapabilities.mobile = true;
   const handler = invoke.getMockImplementation()!;
-  invoke.mockImplementation((cmd, args) => args.action.op === "read" ? Promise.resolve({ thread: {
+  invoke.mockImplementation((cmd, args) => args.action.op === "config"
+    ? Promise.resolve({ endpoint: "https://api.openai.com/v1/responses", binding: "personal-api-v1-openai", provider: "openai" })
+    : args.action.op === "read" ? Promise.resolve({ thread: {
     ...entries[0], before: null, turns: [{
       id: "research", seq: 1, text: "调研一下拿破仑", status: "completed", attachments: [],
       answer: "# 拿破仑简明调研\n\n| 时间 | 事件 |\n|---|---|\n| 1769 | 出生 |",
@@ -580,7 +599,8 @@ it("renders zero-hit search and public Markdown in the timeline, with transport 
         startedAt: 500, finishedAt: 40500, recall: { count: 0, elapsedMs: 0 },
         requests: [{ status: 400, elapsedMs: 24 }, { status: 200, elapsedMs: 1370 }],
         entries: [
-          { kind: "summary", text: "**Considering reliable sources**\n\n第一段\n\n- 一项依据" },
+          { kind: "summary", text: "准备核对资料" },
+          { kind: "summary", text: "**Considering reliable sources**\n\n" + "对照隔年出版的两份史料，区分当时的表述与后人的转述。".repeat(3) + "\n\n- 一项依据" },
           { kind: "update", text: "已核对两项" },
           { kind: "summary", text: "**核对结论**\n\n末段" },
         ],
@@ -589,35 +609,38 @@ it("renders zero-hit search and public Markdown in the timeline, with transport 
   } }) : handler(cmd, args));
   await render();
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
-  await click("工作过程 · 用时 40 秒");
   const card = node.querySelector<HTMLElement>(".bw-answer-card")!;
-  const timeline = card.querySelector<HTMLOListElement>(".bw-cot-list")!;
+  const header = card.querySelector<HTMLButtonElement>(".agent-activity-toggle")!;
+  expect(header.getAttribute("aria-expanded")).toBe("true");
+  const timeline = card.querySelector<HTMLElement>(".agent-activity-events")!;
   expect(card.querySelector(".bw-answer-meta")?.textContent).toContain("自动召回 0 篇");
   expect(node.querySelector(".bw-turn-context-strip")?.textContent).toBe("本机自动召回 0 篇");
-  expect(timeline.children).toHaveLength(4);
-  expect(timeline.querySelector("summary time")?.textContent).toBe("0 毫秒");
   expect(timeline.textContent).not.toContain("HTTP");
-  expect(card.querySelector(".bw-cot-header")?.textContent).not.toContain("步");
-  const diagnostics = card.querySelector<HTMLDetailsElement>(".bw-request-details")!;
-  expect(diagnostics.open).toBe(false);
+  expect(header.textContent).toBe("用时 40 秒");
+  expect(card.querySelector(".agent-activity-options")).toBeNull();
+  await click("过程选项");
   await click("请求详情");
-  expect(diagnostics.open).toBe(true);
-  expect([...diagnostics.querySelectorAll("li")].map(item => item.textContent)).toEqual([
+  expect([...card.querySelectorAll(".agent-activity-options li")].map(item => item.textContent)).toEqual([
     "HTTP 400 · 收到响应头 · 24 毫秒", "HTTP 200 · 收到响应头 · 1.4 秒",
   ]);
-  expect([...timeline.querySelectorAll(".bw-process-markdown strong")].map(el => el.textContent)).toEqual(["Considering reliable sources", "核对结论"]);
-  expect(timeline.querySelector(".bw-process-markdown li")?.textContent).toBe("一项依据");
-  expect(timeline.textContent).not.toContain("**");
+  const group = timeline.querySelector<HTMLDetailsElement>(".agent-operation-group")!;
+  expect(group.open).toBe(false);
+  expect(group.querySelector("summary")?.textContent).toContain("准备核对资料另 1 条");
+  await act(async () => group.querySelector("summary")!.click());
+  expect(group.open).toBe(true);
+  const longSummary = group.querySelector<HTMLDetailsElement>("details.agent-reasoning")!;
+  expect(longSummary.open).toBe(false);
+  await act(async () => longSummary.querySelector("summary")!.click());
+  expect(longSummary.querySelector("strong")?.textContent).toBe("Considering reliable sources");
+  expect(longSummary.querySelector("li")?.textContent).toBe("一项依据");
+  const commentary = timeline.querySelector(".agent-commentary")!;
+  expect(commentary.textContent).toBe("已核对两项");
+  expect(longSummary.compareDocumentPosition(commentary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(timeline.querySelector('[aria-label="思考摘要"]')?.textContent).toContain("核对结论");
   expect(card.querySelector(".bw-answer-markdown h1")?.textContent).toBe("拿破仑简明调研");
   expect(card.querySelector(".bw-answer-markdown .cloud-markdown-table table")).toBeTruthy();
-  const sends = () => invoke.mock.calls.filter(([, args]) => args?.action?.op === "send").length;
-  const beforeReplay = sends();
-  await click("回放过程");
-  expect(timeline.children).toHaveLength(1);
-  expect(card.querySelector(".bw-answer-markdown h1")).toBeTruthy();
-  await click("显示全部步骤");
-  expect(timeline.children).toHaveLength(4);
-  expect(sends()).toBe(beforeReplay);
+  expect(card.textContent).not.toContain("回放过程");
+  expect(invoke.mock.calls.some(([, args]) => args?.action?.op === "send")).toBe(false);
 });
 
 it("shows inline collapsible process, single model trigger, and secondary materials/results views on mobile", async () => {
@@ -635,15 +658,14 @@ it("shows inline collapsible process, single model trigger, and secondary materi
   // Only one model trigger exists in the mobile chat view (no duplicate in composer).
   expect(node.querySelectorAll('button[aria-label="选择模型"]')).toHaveLength(1);
   // Collapsible process expands in place without a modal dialog.
-  expect(node.textContent).not.toContain("核对图片中的日期。");
-  await click("工作过程 · 用时 3 秒");
+  const header = node.querySelector<HTMLButtonElement>(".agent-activity-toggle")!;
+  expect(header.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => header.click());
   expect(node.querySelector('[role="dialog"]')).toBeNull();
-  expect(node.querySelector(".bw-cot-list")?.children).toHaveLength(2);
-  expect(node.textContent).toContain("已读取用户选定的图片。");
-  expect(node.textContent).toContain("模型公开摘要");
-  expect(node.textContent).toContain("核对图片中的日期。");
+  expect(node.querySelector(".agent-commentary")?.textContent).toBe("已读取用户选定的图片。");
+  expect(node.querySelector('[aria-label="思考摘要"]')?.textContent).toBe("核对图片中的日期。");
   expect(node.textContent).toContain("3 秒");
-  await click("工作过程 · 用时 3 秒");
+  await act(async () => header.click());
   expect(node.textContent).not.toContain("已读取用户选定的图片。");
   // Secondary materials/results views remain reachable from the session menu.
   await chooseSessionAction("查看会话材料");

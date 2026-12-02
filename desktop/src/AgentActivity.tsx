@@ -14,7 +14,7 @@ type ActivitySource = {url:string;title?:string|null;query?:string|null};
 type PatchPreview = {patch?:string|null;truncated?:boolean; added?:number|null; removed?:number|null};
 type FileChange = PatchPreview & {path:string};
 export type ActivityEvent = { id: string; sequence?:number; updatedAt?:number; operation?:string|null; serviceId?:string|null; serviceTitle?:string|null; toolName?:string|null; agentIds?:string[]|null; agentStates?:Record<string,{status:string}>|null; origin?:string; truncated?:boolean; kind: "answer" | "context" | "message" | "reasoning" | "plan" | "unpublishedAnswer" | "webSearch" | "skill" | "tool" | "status"; state: string; label: string; detail?: string | null; url?:string|null; actionId?: string; resultRef?: ToolResultRef; readSpan?: {title:string;start:number;end:number;total:number}; createdAt: number; finishedAt?: number; exitCode?:number|null; commandOutput?:string|null; outputTruncated?:boolean; fileChanges?:FileChange[]|null; imageCount?:number; action?:string|null; queries?:string[]|null; pattern?:string|null; sourceRefs?:ActivitySource[]|null; resultCount?:number|null; errorCount?:number|null; errors?:{refId:string;url?:string|null;reason?:string|null}[]|null; omittedSourceCount?:number|null };
-export type ActivityRun = { workId?:string;currentWorkRevision?:number;authorizationVersion?:number;runId: string; revision: number; state: string; running: boolean; native?:boolean; capabilities?:{externalTools?:{server:string;tools:string[];writeRepository?:string|null}[];webSearch?:string;nativeCapabilities?:{workspace:boolean;multiAgent:boolean}}|null; measurement?:{turnTokens?:{inputTokens?:number|null;cachedInputTokens?:number|null;uncachedInputTokens?:number|null;outputTokens?:number|null}}; canSteer?:boolean; startedAt: number; finishedAt?: number | null; steps: number; events: ActivityEvent[]; workspaceChanges?: (PatchPreview & {files:number})|null; validity?: string };
+export type ActivityRun = { workId?:string;currentWorkRevision?:number;authorizationVersion?:number;runId: string; revision: number; state: string; running: boolean; native?:boolean; capabilities?:{externalTools?:{server:string;tools:string[];writeRepository?:string|null}[];webSearch?:string;nativeCapabilities?:{workspace:boolean;multiAgent:boolean}}|null; measurement?:{turnTokens?:{inputTokens?:number|null;cachedInputTokens?:number|null;uncachedInputTokens?:number|null;outputTokens?:number|null}}; canSteer?:boolean; timingUnavailable?:boolean; startedAt: number; finishedAt?: number | null; steps: number; events: ActivityEvent[]; workspaceChanges?: (PatchPreview & {files:number})|null; validity?: string };
 
 const DisclosureContext=createContext<{
   expanded:Map<string,boolean>;
@@ -369,7 +369,8 @@ function elapsed(milliseconds: number) {
 const isOperation=(event:ActivityEvent)=>["context","tool","skill","webSearch"].includes(event.kind);
 const isMaterialContext=(event:ActivityEvent)=>event.kind==="context" && event.origin==="hub-context" && !event.operation;
 const isWorkspaceRule=(event:ActivityEvent)=>event.label==="已加载知识库工作规则";
-const isCodexSummary=(event:ActivityEvent)=>event.kind==="reasoning" && !!event.origin?.startsWith("codex");
+const segmentedOrigin = (event:ActivityEvent) => event.origin === "openai-responses" || !!event.origin?.startsWith("codex");
+const isSegmentedSummary = (event:ActivityEvent) => event.kind === "reasoning" && segmentedOrigin(event);
 const operationFailed=(event:ActivityEvent)=>event.state==="failed" || event.state==="interrupted" || !!event.errorCount;
 const phaseToolLabels = new Map([
   ["github.fetch_issue", "读取 GitHub 议题"],
@@ -530,7 +531,7 @@ function OperationPhase({events,scope,current,live,segmented,settled,runId}:{eve
 }
 function ActivityTimeline({events,scope,running,segmented,settled,runId}:{events:ActivityEvent[];scope:ToolResultScope|null;running:boolean;segmented:boolean;settled:boolean;runId:string}) {
   const groups:ActivityEvent[][]=[];
-  const boundary=(event:ActivityEvent)=>event.operation==="imageInput" || event.operation==="viewImage" || !isOperation(event) && !isCodexSummary(event);
+  const boundary=(event:ActivityEvent)=>event.operation==="imageInput" || event.operation==="viewImage" || !isOperation(event) && !isSegmentedSummary(event);
   let previousOperation: ActivityEvent | undefined;
   for(const event of events){
     const previous=groups[groups.length-1];
@@ -552,7 +553,7 @@ function ActivityTimeline({events,scope,running,segmented,settled,runId}:{events
   const reportedStatus=latest.some(event=>boundary(event) && event.state==="running");
   const continuingWebPhase=latest.some(event=>event.kind==="webSearch");
   return <>
-    {groups.map(group=>boundary(group[0]) || (group.length===1 && (isMaterialContext(group[0]) || isCodexSummary(group[0])))
+    {groups.map(group=>boundary(group[0]) || (group.length===1 && (isMaterialContext(group[0]) || isSegmentedSummary(group[0])))
       ? <ActivityEventView key={group[0].id} event={group[0]} scope={scope} runId={runId}/>
       : <OperationPhase key={group[0].id} events={group} scope={scope} runId={runId} segmented={segmented} settled={settled} live={running && group===latest} current={group===latest ? current : undefined}/>)}
     {running && !current && !reportedStatus && !continuingWebPhase && <p className="agent-live-status" role="status"><span>正在思考</span></p>}
@@ -585,8 +586,10 @@ function RuntimePermissions({capabilities,events}:{capabilities:NonNullable<Acti
   </div>;
 }
 
-export function AgentActivity({ value, onRecheck, requestText }: { value: ActivityRun; onRecheck?: () => void; requestText?:string }) {
-  const hasNativeSegments = value.native && !value.validity && value.events.some(event=>event.kind==="message") && value.events.some(event=>event.origin?.startsWith("codex"));
+export function AgentActivity({ value, onRecheck, requestText, showLiveAnswer = true, extraOptions }: {
+  value: ActivityRun; onRecheck?: () => void; requestText?:string; showLiveAnswer?:boolean; extraOptions?:ReactNode;
+}) {
+  const hasNativeSegments = value.native && !value.validity && value.events.some(event=>event.kind==="message") && value.events.some(segmentedOrigin);
   const [expanded, setExpanded] = useActivityDisclosure(`run:${value.runId}`,value.running || !!hasNativeSegments);
   const [reviewing, setReviewing] = useActivityDisclosure(`reviewing:${value.runId}`,false);
   const isFollowing = useContext(FollowConversationContext);
@@ -625,7 +628,7 @@ export function AgentActivity({ value, onRecheck, requestText }: { value: Activi
   const processEvents=value.events.filter(event=>event.kind!=="answer"&&!(showRecovery&&event.kind==="unpublishedAnswer")&&!isThinkingPlaceholder(event)&&!(event.kind==="message"&&publicSummaries.some(summary=>summary.label.trim()===event.label.trim()&&summary.createdAt<=event.createdAt))).sort((a,b)=>a.sequence!=null&&b.sequence!=null?a.sequence-b.sequence:a.createdAt-b.createdAt);
   const publicProcess = !value.validity && !value.running
     ? processEvents.filter(event => event.kind !== "unpublishedAnswer" && event.label.trim()) : [];
-  const hasProcessOptions = !!value.capabilities || publicProcess.length > 0;
+  const hasProcessOptions = !!extraOptions || !!value.capabilities || publicProcess.length > 0;
   const processSummary = permissionsOpen
     ? publicProcess.map(event => {
         const label = event.kind === "webSearch" ? webLabel(event) : activityLabel(event).trim();
@@ -651,7 +654,7 @@ export function AgentActivity({ value, onRecheck, requestText }: { value: Activi
   const outcome = stopped || value.validity ? "attention" : !value.running && value.state==="completed" ? "completed" : undefined;
   const runTime = <>
     {outcome && <span className="agent-run-outcome" data-outcome={outcome} aria-hidden="true"/>}
-    <span className="agent-run-time">{timeLabel} {duration}</span>
+    <span className="agent-run-time">{value.timingUnavailable ? "工作过程" : `${timeLabel} ${duration}`}</span>
     {stateLabel && <span className="agent-activity-state" data-paused={paused || undefined}>{stateLabel}</span>}
   </>;
   const timeControl = canDisclose ? <button type="button" className="agent-activity-toggle" title={processOpen ? "收起工作过程" : "展开工作过程"} aria-expanded={processOpen} aria-controls={processOpen ? detailsId : undefined} onClick={()=>{
@@ -672,6 +675,7 @@ export function AgentActivity({ value, onRecheck, requestText }: { value: Activi
     </div>
     {permissionsOpen && hasProcessOptions && <div id={permissionsId} className="agent-activity-options">
       {value.capabilities && <RuntimePermissions capabilities={value.capabilities} events={processEvents}/>}
+      {extraOptions}
       {processSummary && <AgentAnswerActions text={processSummary} label="工作过程摘要" buttonText="复制工作过程摘要" showLabel/>}
     </div>}
     {value.validity && <div className="agent-process-failure" role="status">
@@ -688,7 +692,7 @@ export function AgentActivity({ value, onRecheck, requestText }: { value: Activi
     {clipped && (!expanded || !clippingInText) && <p className="agent-note" role="status" aria-label="过程显示限制">过程消息超过显示上限，后续内容未展示。</p>}
     {showRecovery && <AgentRecoveryCard controls={recovery} draft={unpublished?.label} truncated={unpublished?.truncated} runId={value.runId}/>}
     {!showRecovery && !expanded && unpublished && <ActivityEventView event={unpublished} scope={null} runId={value.runId}/>}
-    {value.running && answer && <div className="agent-report agent-answer agent-native-answer" aria-label="正在生成回答" aria-busy="true">{answer.origin==="deepseek"&&<p className="agent-note">{answer.truncated?"回答预览已达显示上限，仍在接收；完整回答核验后交付":"回答预览 · 完整接收并核验后交付"}</p>}<PublicText text={answer.label}/></div>}
+    {showLiveAnswer && value.running && answer && <div className="agent-report agent-answer agent-native-answer" aria-label="正在生成回答" aria-busy="true">{answer.origin==="deepseek"&&<p className="agent-note">{answer.truncated?"回答预览已达显示上限，仍在接收；完整回答核验后交付":"回答预览 · 完整接收并核验后交付"}</p>}<PublicText text={answer.label}/></div>}
     {workspace && <PatchDetails stateKey={`workspace:${value.runId}`} title={`本轮文件变更 · ${workspace.files} 个文件`} value={workspace}/>}
   </section>;
 }

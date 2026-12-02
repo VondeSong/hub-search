@@ -30,7 +30,7 @@ import { Archive,
   X,
 } from "lucide-react";
 import { CustomPageIcon as FileText } from "./CustomPageIcon";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { todayKey } from "./ActionEvidence";
@@ -55,6 +55,10 @@ import {
   type RecallMaterialsResult,
   type Upload,
 } from "./CloudAgentMedia";
+import { ActivityDisclosureProvider, AgentActivity } from "./AgentActivity";
+import { mobileAgentActivity, mobileModelSteps as modelSteps, type MobileAgentProgress as Progress, type MobileModelStep as ModelStep } from "./MobileAgentActivity";
+import "./AgentInvestigation.css";
+import "./AgentAssistantRefinement.css";
 import "./CloudAgents.css";
 import { MobileAgentConnections, useMobileAgentLinks } from "./MobileAgentConnections";
 import { RetiredAgentDrafts } from "./RetiredAgentDrafts";
@@ -72,14 +76,6 @@ type Summary = CloudThreadSummary;
 export type CloudContinuationPayload = { threadId: string; title: string; text: string };
 export type CloudEmbedRequest = { token: number; mode: "thread" | "new" | "settings" | "list"; threadId?: string };
 type Attachment = { id: string; name: string; seconds?: number | null };
-type ModelStep = { kind: "update" | "summary" | "thinking"; text: string };
-type Progress = {
-  startedAt?: number; answerStartedAt?: number; finishedAt?: number;
-  recall?: DraftTurn["recall"];
-  sourceRecallCount?: number;
-  requests?: Array<{ elapsedMs: number } & ({ status: number } | { failure: "timeout" | "connection" })>;
-  entries?: ModelStep[]; summary?: string[]; updates?: string[];
-};
 type Turn = { id: string; attempt?: string; seq: number; created?: number; text: string; answer: string; error?: string; status: "queued" | "running" | "stopping" | "completed" | "failed" | "stopped"; attachments: Attachment[]; material?: MaterialSnapshot; progress?: Progress; selection?: ModelSelection | null };
 type Thread = Summary & { turns: Turn[]; before: number | null; skill?: { name: string; version: string; paths: string[] } | null; selection?: ModelSelection | null };
 type CacheState = {cached?:boolean;cachedAt?:number;cacheWarning?:string;accessDenied?:boolean;error?:string};
@@ -90,13 +86,6 @@ const chatView = (value: unknown): ChatView => value === "materials" || value ==
 const active = (turn?: Pick<Turn, "status">) => turn && ["queued", "running", "stopping"].includes(turn.status);
 const processKey = (turn: Turn) => `${turn.id}/${turn.attempt ?? ""}`;
 const stepLabel = (kind: ModelStep["kind"]) => kind === "thinking" ? "模型思考内容" : kind === "summary" ? "模型公开摘要" : undefined;
-function modelSteps(progress?: Progress): ModelStep[] {
-  const entries = progress?.entries ?? [
-    ...(progress?.updates ?? []).map(text => ({ kind: "update" as const, text })),
-    ...(progress?.summary ?? []).map(text => ({ kind: "summary" as const, text })),
-  ];
-  return entries.filter(entry => entry.text.trim());
-}
 const statusText = { queued: "本机已接收，等待执行", running: "正在回复", stopping: "等待停止确认", completed: "已完成", failed: "未完成", stopped: "已停止" };
 const localMaterialCall = <T,>(op: string, fields: Record<string, unknown> = {}) => invoke<T>("cloud_agents", { action: { op, ...fields } });
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -168,123 +157,26 @@ function elapsedLabel(ms: number) {
   return ms < 1000 ? `${ms} 毫秒` : `${Number((ms / 1000).toFixed(1))} 秒`;
 }
 
-function ProcessReceipt({ title, icon, elapsedMs, children, onInspect }: {
-  title: string; icon: ReactNode; elapsedMs?: number; children: ReactNode; onInspect: () => void;
+function MobileRunProgress({ turn, provider, waitingToStop }: {
+  turn: Turn; provider?: PersonalConnection["provider"]; waitingToStop: boolean;
 }) {
-  return <li><details className="bw-activity-receipt" onToggle={event => { if (event.currentTarget.open) onInspect(); }}>
-    <summary>{icon}<span>{title}</span>{elapsedMs !== undefined && <time>{elapsedLabel(elapsedMs)}</time>}<ChevronRight size={14} aria-hidden="true"/></summary>
-    <p>{children}</p>
-  </details></li>;
-}
-
-function MobileProcessEntry({ step, running, markdown, onInspect }: {
-  step: ModelStep; running: boolean; markdown: (text: string) => ReactNode; onInspect: () => void;
-}) {
-  const [expanded, setExpanded] = useState(running);
-  const label = stepLabel(step.kind);
-  const preview = label && Array.from(step.text.replace(/[#*\s]+/g, " ").trim());
-  const body = <div className="bw-process-markdown">{markdown(step.text)}</div>;
-  return <li className={`bw-process-entry is-${step.kind}`}>
-    {label && <small className="bw-cot-source">{label}</small>}
-    {preview && preview.length > 72 ? <details open={expanded} className="bw-process-summary">
-      <summary onClick={event => {
-        event.preventDefault();
-        setExpanded(!expanded);
-        onInspect();
-      }}>{expanded ? "收起全文" : `${preview.slice(0, 72).join("")}…`}<ChevronRight size={13} aria-hidden="true"/></summary>
-      {body}
-    </details> : body}
-  </li>;
-}
-
-function InlineRunProgress({
-  turn,
-  waitingToStop,
-  expanded,
-  onToggle,
-  onInspect,
-  markdown,
-}: {
-  turn: Turn;
-  waitingToStop: boolean;
-  expanded: boolean;
-  onToggle: () => void;
-  onInspect: () => void;
-  markdown: (text: string) => ReactNode;
-}) {
-  const { progress } = turn;
-  const parsedMaterial = parseMaterialBundle(turn.material);
-  const state = waitingToStop ? statusText.stopping : statusText[turn.status];
-  const isRunning = Boolean(active(turn));
-  const processing = isRunning && !turn.answer;
-  const end = progress?.finishedAt ?? progress?.answerStartedAt ?? (processing ? Date.now() : undefined);
-  const duration = progress?.startedAt != null && end != null
-    ? elapsedLabel(Math.max(0, end - progress.startedAt))
-    : undefined;
-  const heading = duration ? `${processing ? "已处理" : "用时"} ${duration}` : "工作过程";
-  const requests = progress?.requests ?? [];
-  const steps: ReactNode[] = [];
-  const recall = progress?.recall;
-  const materialNames = parsedMaterial?.items.map(item => `《${item.title}》`).join("、");
-  if (recall || parsedMaterial?.items.length) {
-    const count = recall?.count ?? parsedMaterial?.items.length ?? 0;
-    const title = recall ? "检索本机资料" : parsedMaterial?.mode === "auto-rag" ? "已附带召回资料" : "附带指定材料";
-    steps.push(<ProcessReceipt key="material" title={title}
-      icon={recall ? <Search size={14} aria-hidden="true"/> : <Paperclip size={14} aria-hidden="true"/>}
-      elapsedMs={recall?.elapsedMs} onInspect={onInspect}>
-      {count === 0 ? "已检索当前范围，未找到相关资料。" : <>{recall ? "召回" : "随本轮附带"} {count} 篇{parsedMaterial && `（${formatMaterialKb(parsedMaterial.totalBytes)} KB）`}{materialNames && ` · ${materialNames}`}</>}
-    </ProcessReceipt>);
-  }
-  const publicSteps = modelSteps(progress);
-  for (const [index, step] of publicSteps.entries()) {
-    steps.push(<MobileProcessEntry key={`model-${index}`} step={step} running={isRunning} markdown={markdown} onInspect={onInspect}/>);
-  }
-  const stepCount = steps.length;
-  const [replayCount, setReplayCount] = useState<number | null>(null);
-  useEffect(() => {
-    if (replayCount === null) return;
-    if (!expanded || replayCount >= stepCount) { setReplayCount(null); return; }
-    const timer = window.setTimeout(() => setReplayCount(replayCount + 1), 900);
-    return () => window.clearTimeout(timer);
-  }, [expanded, replayCount, stepCount]);
-  if (!steps.length && !requests.length) {
-    return isRunning && (!turn.answer || waitingToStop) ? <p className="bw-cot-state" role="status">
-      <LoaderCircle size={13} className="cloud-agents-spinner" aria-hidden="true"/>{state}
-    </p> : null;
-  }
-  return <div className={`bw-cot-card${expanded ? " is-open" : ""}`}>
-    <button
-      type="button"
-      className="bw-cot-header"
-      aria-label={duration ? `工作过程 · ${heading}` : heading}
-      aria-expanded={expanded}
-      onClick={onToggle}
-    >
-      <span className="bw-cot-header-main">
-        <i className="bw-activity-dot" data-status={turn.status} aria-hidden="true"/>
-        <strong>{heading}</strong>
-        {(waitingToStop || turn.status === "stopping" || turn.status === "queued") && <span role="status">{state}</span>}
-      </span>
-      {expanded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
-    </button>
-    {expanded && <div className="bw-cot-steps">
-      {steps.length > 0 && <ol className="bw-cot-list" aria-label="公开工作过程">
-        {replayCount === null ? steps : steps.slice(0, replayCount)}
-      </ol>}
-      {!isRunning && !publicSteps.length && requests.length > 0 && <p className="bw-cot-state">本轮未记录模型公开进展。</p>}
-      {!isRunning && stepCount > 1 && <button type="button" className="bw-process-replay" onClick={() => {
-        setReplayCount(replayCount === null ? 1 : null);
-      }}>{replayCount === null ? "回放过程" : "显示全部步骤"}</button>}
-      {requests.length > 0 && <details className="bw-request-details" onToggle={event => { if (event.currentTarget.open) onInspect(); }}>
-        <summary>请求详情<ChevronRight size={13} aria-hidden="true"/></summary>
-        <ol>{requests.map((request, index) => <li key={index}>
-          {turn.selection?.model && `${modelLabel(turn.selection.model)} · `}
-          {"status" in request ? `HTTP ${request.status} · 收到响应头` :
-            request.failure === "timeout" ? "等待响应超时" : "连接失败，未收到响应头"} · {elapsedLabel(request.elapsedMs)}
-        </li>)}</ol>
-      </details>}
-    </div>}
-  </div>;
+  const run = mobileAgentActivity(turn, provider);
+  const requests = turn.progress?.requests;
+  const delivery = waitingToStop || turn.status === "stopping" ? statusText.stopping
+    : turn.status === "queued" ? statusText.queued : undefined;
+  const requestDetails = requests?.length ? <details className="bw-request-details">
+    <summary>请求详情<ChevronRight size={13} aria-hidden="true"/></summary>
+    <ol>{requests.map((request, index) => <li key={index}>
+      {turn.selection?.model && `${modelLabel(turn.selection.model)} · `}
+      {"status" in request ? `HTTP ${request.status} · 收到响应头` :
+        request.failure === "timeout" ? "等待响应超时" : "连接失败，未收到响应头"} · {elapsedLabel(request.elapsedMs)}
+    </li>)}</ol>
+  </details> : undefined;
+  return <>
+    {delivery && <p className="cloud-agents-answer-state" role="status">{delivery}</p>}
+    {(turn.status !== "queued" || run.events.length > 0) &&
+      <AgentActivity value={run} showLiveAnswer={false} extraOptions={requestDetails}/>}
+  </>;
 }
 
 function RunProgress({ turn, waitingToStop }: { turn: Turn; waitingToStop: boolean }) {
@@ -395,7 +287,6 @@ export default function CloudAgents({
   const [materials, setMaterials] = useState<MaterialSnapshot[]>([]);
   const [contextMode, setContextMode] = useState<AgentContextMode>("auto-rag");
   const [recalling, setRecalling] = useState(false);
-  const [cotExpanded, setCotExpanded] = useState<Record<string, boolean>>({});
   const [materialPicker, setMaterialPicker] = useState(false);
   const [skills, setSkills] = useState<SkillChoice[]>();
   const [skillVersion, setSkillVersion] = useState("");
@@ -411,7 +302,7 @@ export default function CloudAgents({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  const autoOpenProcess = useRef<string | undefined>(undefined);
+  const isFollowing = useCallback(() => follow.current, []);
   const sending = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -642,7 +533,7 @@ export default function CloudAgents({
         access(data);
         const result = data.thread;
         if (!result) return;
-        if (thread === selected) showSnapshot(result);
+        if (thread === selected) setSnapshot(result);
         if (data.account) setAccount(data.account);
         if (active(result.turns[result.turns.length - 1])) running = true;
         if (pending?.thread === thread && result.turns.some(item => item.id === pending.turn)) {
@@ -673,20 +564,6 @@ export default function CloudAgents({
     void sync();
     return () => { live = false; clearTimeout(timer); document.removeEventListener("visibilitychange", wake); window.removeEventListener("online", wake); };
   }, [binding, selected, chatOpen, settings, known, pending, syncVersion, query]);
-
-  function showSnapshot(thread: Thread) {
-    if (mobile) {
-      const latest = thread.turns[thread.turns.length - 1];
-      const next = latest && active(latest) && !latest.answer ? processKey(latest) : undefined;
-      const previous = autoOpenProcess.current;
-      if (previous && previous !== next && !follow.current && thread.turns.some(turn => processKey(turn) === previous)) {
-        // Keep the process mounted as its answer arrives, unless the reader explicitly closed it.
-        setCotExpanded(choices => choices[previous] === undefined ? { ...choices, [previous]: true } : choices);
-      }
-      autoOpenProcess.current = next;
-    }
-    setSnapshot(thread);
-  }
 
   useEffect(() => {
     if (follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
@@ -827,7 +704,7 @@ export default function CloudAgents({
     try {
       const result = await call<{ thread: Thread }>("update", { thread, ...changes });
       if (selectedRef.current === thread) {
-        showSnapshot(result.thread); setRename(undefined);
+        setSnapshot(result.thread); setRename(undefined);
         if (changes.archived) showList();
       }
       refresh(v => v + 1);
@@ -1530,7 +1407,9 @@ export default function CloudAgents({
           <button type="button" onClick={network ? () => refresh(value => value + 1) : showSettings}>{network ? "重新读取" : "查看连接"}</button>
         </div>}
         {notice && <p className="cloud-agents-notice" role="status">{notice}</p>}
-        <div ref={scroll} className="cloud-agents-messages" role="log" aria-label="会话消息" aria-live="off" hidden={view !== "chat"} onScroll={event => {
+        <div ref={scroll} className="cloud-agents-messages" role="log" aria-label="会话消息" aria-live="off" hidden={view !== "chat"} onClickCapture={event => {
+          if (mobile && event.target instanceof Element && event.target.closest(".agent-activity-toggle, .agent-activity summary, .agent-runtime-toggle")) follow.current = false;
+        }} onScroll={event => {
           const el = event.currentTarget;
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < (mobile ? 36 : 96);
         }}>
@@ -1539,6 +1418,7 @@ export default function CloudAgents({
             <div className="cloud-agents-empty">
               <p>{mobile ? "从一个问题开始" : "新对话"}</p>
             </div>)}
+          <ActivityDisclosureProvider key={JSON.stringify([binding, selected])} isFollowing={isFollowing}>
           {turns.map(turn => {
             const key = processKey(turn);
             const stoppingTurn = waitingToStop !== undefined && waitingToStop === turn.attempt && Boolean(active(turn));
@@ -1567,15 +1447,7 @@ export default function CloudAgents({
                     {parsedTurnMaterials ? (parsedTurnMaterials.mode === "auto-rag" ? `自动召回 ${parsedTurnMaterials.items.length} 篇` : `手动指定 ${parsedTurnMaterials.items.length} 篇`) : zeroRecall ? "自动召回 0 篇" : legacyNoMaterial ? "未附本机资料" : "个人 API"}
                   </span>
                 </div>}
-                {mobile ? <InlineRunProgress
-                  turn={turn}
-                  waitingToStop={stoppingTurn}
-                  key={key}
-                  expanded={cotExpanded[key] ?? Boolean(active(turn) && !turn.answer)}
-                  onToggle={() => setCotExpanded(prev => ({ ...prev, [key]: !(prev[key] ?? (active(turn) && !turn.answer)) }))}
-                  onInspect={() => setCotExpanded(prev => ({ ...prev, [key]: true }))}
-                  markdown={markdown}
-                /> : (desktopEmbedded && (active(turn) || modelSteps(turn.progress).length > 0)) && <RunProgress key={key} turn={turn} waitingToStop={stoppingTurn}/>}
+                {mobile ? <MobileRunProgress key={key} turn={turn} provider={connection?.provider} waitingToStop={stoppingTurn}/> : (desktopEmbedded && (active(turn) || modelSteps(turn.progress).length > 0)) && <RunProgress key={key} turn={turn} waitingToStop={stoppingTurn}/>}
                 {mobile && partial && turn.answer && <p className="bw-partial-label">部分回复 · {turn.status === "stopped" ? "已停止" : "未完整接收"}</p>}
                 {turn.answer ? (mobile ? <div className="bw-answer-markdown">{markdown(turn.answer)}</div> : markdown(turn.answer)) : !mobile && !desktopEmbedded && active(turn) && <p className="cloud-agents-answer-state" role="status">{stoppingTurn ? statusText.stopping : statusText[turn.status]}</p>}
                 {mobile && parsedTurnMaterials && turn.answer && <div className="bw-citation-row">
@@ -1591,6 +1463,7 @@ export default function CloudAgents({
               </div>
             </article>;
           })}
+          </ActivityDisclosureProvider>
           {displayedPending && <article className="cloud-agents-turn is-pending">
             <div className="cloud-agents-user-message">
               {!mobile && <div className="cloud-agents-metadata"><span>你</span>{displayedPending.created && <time dateTime={new Date(displayedPending.created).toISOString()}>{stamp(displayedPending.created)}</time>}</div>}
