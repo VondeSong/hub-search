@@ -237,6 +237,7 @@ function AppContent() {
 
   const [pendingTaskTarget, setPendingTaskTarget] = useState<{ taskId: string; libraryId: string; insightId?: string } | null>(null);
   const [pendingInsightId, setPendingInsightId] = useState<string>("");
+  const [questionMaterial, setQuestionMaterial] = useState<import("./AgentMaterials").AgentMaterial>();
   const moduleQueries = useRef<Partial<Record<DesktopSidebarView, string>>>({});
   const selectDesktopSidebarView = useCallback((view: DesktopSidebarView) => {
     if (view === desktopSidebarView) return;
@@ -1385,6 +1386,11 @@ useEffect(() => {
         : undefined,
     },
     previewPaneProps: {
+      onAskInsight: isMobileLayout ? undefined : material => {
+        setPendingInsightId("");
+        setQuestionMaterial(material);
+        selectDesktopSidebarView("insights");
+      },
       selected: previewSelected,
       canGoBack: !librariesActive && previewNavigation.index > 0,
       canGoForward: !librariesActive && previewNavigation.index >= 0 && previewNavigation.index < previewNavigation.entries.length - 1,
@@ -1676,6 +1682,8 @@ useEffect(() => {
       preview={browsingPreview && <PreviewPane {...workspaceProps.previewPaneProps} libraryLayout label="文档预览" onClose={() => setLibraryPreview(undefined)} />}
     /> : insightsActive ? <Suspense fallback={<div className="workspace-lazy-loading">正在打开洞察…</div>}>{isMobileLayout && !advancedInsights ? <LazyMobileInsights advanced={()=>pushMobileRoute("insight-tools")} openTask={id=>{window.history.pushState({hubMobileRoute:"tasks",hubInsightTask:id},"");applyMobileRoute("tasks");}}/> : <LazyInsightsWorkspace
       libraries={spaces}
+      initialQuestionMaterial={questionMaterial}
+      onQuestionMaterialHandled={()=>setQuestionMaterial(undefined)}
       initialInsightId={pendingInsightId || undefined}
       onInitialInsightHandled={() => setPendingInsightId("")}
       onOpenTask={(target) => {

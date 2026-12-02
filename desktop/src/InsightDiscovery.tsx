@@ -12,7 +12,9 @@ import {userProfileStorage} from "./UserProfileStorage";
 import type {Insight,InsightCandidates,InsightCandidate,InsightSource} from "./InsightTypes";
 import type {useInsights} from "./useInsights";
 import {InsightMethods} from "./InsightMethods";
-import {InsightFindingText} from "./InsightFindingText";
+import {findingSections,InsightFindingText} from "./InsightFindingText";
+import {findingCommand,previousFindings,QuestionCitations,InsightQuestionComposer,type FindingCommand,type InsightQuestionIntent} from "./InsightQuestionComposer";
+export type {InsightQuestionIntent} from "./InsightQuestionComposer";
 import {InsightInlineHistory} from "./InsightInlineHistory";
 import {InsightHistoryLookup} from "./InsightHistoryLookup";
 import {insightSourceChanged} from "./InsightTypes";
@@ -32,16 +34,20 @@ export async function startDiscoveryRun(id:string,status:Status){
  if(status.lifecycle.requiresExplicitResume&&!status.lifecycle.canResume)throw Error("这次分析还有待核对结果，请先打开原分析处理");
  await call({action:status.lifecycle.requiresExplicitResume?"resume":"respond",id,mode:"quick",...(status.lifecycle.requiresExplicitResume?lifecycleRequest(status.lifecycle,crypto.randomUUID()):{}),...(codexScopeId?{codexScopeId}:{})});
 }
-export function InsightDiscovery({data,target,onOpenWork,onView}:{data:ReturnType<typeof useInsights>;target?:Insight;onOpenWork:(id:string)=>void;onView:(item:Insight)=>void}){
- const [id,setId]=useState(target?.workId??userProfileStorage.getItem(LAST)??"");
- const [question,setQuestion]=useState(target?"这些新记录是否影响原判断？请说明应该维持还是调整，以及依据。":"");
- const [materials,setMaterials]=useState<AgentMaterial[]>([]),[bundle,setBundle]=useState<Discovery|null>(null),[status,setStatus]=useState<Status|null>(null);
+export function InsightDiscovery({data,target,intent,onOpenWork,onView,onShowFollowedChanges,onDraftChange}:{data:ReturnType<typeof useInsights>;target?:Insight;intent?:InsightQuestionIntent;onOpenWork:(id:string)=>void;onView:(item:Insight)=>void;onShowFollowedChanges?:()=>void;onDraftChange?:(draft:InsightQuestionIntent)=>void}){
+ const [id,setId]=useState(target?.workId??(intent?"":userProfileStorage.getItem(LAST)??""));
+ const [question,setQuestion]=useState(intent?.question??(target?"这些新记录是否影响原判断？请说明应该维持还是调整，以及依据。":""));
+ const [materials,setMaterials]=useState<AgentMaterial[]>(intent?.materials??[]),[bundle,setBundle]=useState<Discovery|null>(null),[status,setStatus]=useState<Status|null>(null);
+ const draftListener=useRef(onDraftChange);draftListener.current=onDraftChange;
+ useEffect(()=>{draftListener.current?.({question,materials});},[question,materials]);
+ const [selecting,setSelecting]=useState(false),[notice,setNotice]=useState(""),[choice,setChoice]=useState<{command:FindingCommand;delivery:string}|null>(null);
+ const [choosePrior,setChoosePrior]=useState(false),[scopeNote,setScopeNote]=useState("");
  const [inherited,setInherited]=useState<{title:string;locator:unknown;sourcePath:string}[]>([]);
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[source,setSource]=useState<InsightSource["excerpt"]|null>(null);
  const [saved,setSaved]=useState<Record<string,Insight>>({}),[targetItem,setTargetItem]=useState(target),[checked,setChecked]=useState<Record<string,boolean>>({});
  const [pendingPreparation,setPendingPreparation]=useState(false),[previewing,setPreviewing]=useState(false),[showAll,setShowAll]=useState(false);
  const alive=useRef(true),request=useRef(0),locked=useRef(false),pending=useRef<Record<string,unknown>|null>(null),currentId=useRef(id);
- const restoreQuestion=useRef(!target);
+ const restoreQuestion=useRef(!target&&!intent);
  const currentTarget=useRef(targetItem);currentTarget.current=targetItem;
  const openSource=useRef({source,previewing});openSource.current={source,previewing};
  const scope=useRef<string[]>([]),readingLibrary=useRef<string|undefined>(undefined);scope.current=[...materials.map(m=>m.locator.libraryId),...inherited.map(s=>(s.locator as {libraryId?:string})?.libraryId)].filter((id):id is string=>typeof id==="string");
@@ -71,16 +77,18 @@ export function InsightDiscovery({data,target,onOpenWork,onView}:{data:ReturnTyp
  useEffect(()=>{if(!id||(!busy&&!status?.runActive&&!status?.lifecycle?.activeRunId))return;let stopped=false;let timer:ReturnType<typeof setTimeout>;const poll=async()=>{await refresh(id);if(!stopped)timer=setTimeout(()=>void poll(),2000);};timer=setTimeout(()=>void poll(),2000);return()=>{stopped=true;clearTimeout(timer);};},[id,busy,status?.runActive,status?.lifecycle?.activeRunId]);
  useEffect(()=>setShowAll(false),[bundle?.results?.origin.deliveryRecordId]);
  const running=!!status?.runActive||!!status?.lifecycle?.activeRunId;
- async function start(){
+ async function start(nextTarget=targetItem){
   if(locked.current||data.unresolved)return;locked.current=true;setBusy(true);setError("");setSource(null);setChecked({});
   try{
    const q=question.trim()||"从这些资料中找出当前可用的旧经验、值得注意的联系或变化，说明条件与未知。";
-   const current=id?await call<Status>({action:"status",id}):null;
-   const args={action:"insightDiscoveryPrepare",id,expectedRevision:current?.work.revision,question:q,notes:materials.map(m=>m.locator),...(targetItem?{targetInsightId:targetItem.id,targetRevision:targetItem.rowRevision}:{})};
+   const workId=nextTarget?.workId??id;
+   const current=workId?await call<Status>({action:"status",id:workId}):null;
+   const args={action:"insightDiscoveryPrepare",id:workId,expectedRevision:current?.work.revision,question:q,notes:materials.map(m=>m.locator),...(nextTarget?{targetInsightId:nextTarget.id,targetRevision:nextTarget.rowRevision}:{})};
    const old=pending.current;const {operationId:_,expectedRevision:__,...oldRequest}=old??{};const {expectedRevision:___,...identity}=args;
    if(old&&JSON.stringify(oldRequest)!==JSON.stringify(identity))throw Error("请先核对上次准备的结果，再开始不同的分析");
    if(!old)pending.current={...args,operationId:crypto.randomUUID()};
    userProfileStorage.setItem(PENDING,JSON.stringify(pending.current));
+   if(nextTarget)setTargetItem(nextTarget);
    setPendingPreparation(true);await completePreparation();
   }catch(e){if(alive.current)setError(String(e));}finally{locked.current=false;if(alive.current)setBusy(false);}
  }
@@ -89,6 +97,8 @@ export function InsightDiscovery({data,target,onOpenWork,onView}:{data:ReturnTyp
   const prepared=await call<Discovery>(pending.current);
   if(!alive.current)return;
   ++scopeEpoch.current;scopeWork.current="";currentId.current=prepared.workId;setId(prepared.workId);setBundle(prepared);setMaterials([]);setSaved({});
+  setInherited(prepared.sources.map(s=>({title:s.title,locator:s.locator,sourcePath:s.path})));
+  if(intent){setQuestion("");setSelecting(false);setNotice("");setChoice(null);setChoosePrior(false);}
   userProfileStorage.setItem(LAST,prepared.workId);userProfileStorage.removeItem(PENDING);pending.current=null;setPendingPreparation(false);
   if(!prepared.results)await run(prepared.workId);else await refresh(prepared.workId);
  }
@@ -101,38 +111,105 @@ export function InsightDiscovery({data,target,onOpenWork,onView}:{data:ReturnTyp
   const ticket=++request.current;readingLibrary.current=(value.locator as {libraryId?:string})?.libraryId;if(!recheck)setSource(null);setPreviewing(preview);
   try{const result=await call<InsightSource["excerpt"]>({action:preview?"insightDiscoveryPreview":"insightDiscoverySource",id:currentId.current,locator:value.locator,version:value.version,startChar});if(alive.current&&ticket===request.current)setSource(result);}catch(e){if(alive.current&&ticket===request.current){scopeWork.current="";setSource(null);setBundle(null);setStatus(null);setInherited([]);setTargetItem(old=>old?{...old,snapshot:undefined}:old);setChecked({});setError(String(e));}}
  }
- async function save(candidate:InsightCandidate,outcome?:"maintain"|"revise"){
-  if(!bundle?.results||!checked[candidate.findingPointer]||locked.current)return;locked.current=true;setBusy(true);setError("");
+ async function save(candidate:InsightCandidate,outcome?:"maintain"|"revise",explicit=false){
+  if(!bundle?.results||(!explicit&&!checked[candidate.findingPointer])||locked.current||data.unresolved||running)return;
+  if(savedFindings[candidate.findingPointer]){setNotice("这份成果已经保留，无需重复保存。");return;}
+  if(targetItem&&bundle.config.targetRevision!=null&&bundle.config.targetRevision!==targetItem.rowRevision){
+   setError("原判断已更新，请重新核对后再保存。");return;
+  }
+  locked.current=true;setBusy(true);setError("");
   try{
    const result=await data.saveCandidate(bundle.results.origin,candidate,targetItem,[],bundle.results.contextOptions?.map(v=>v.evidenceId)??[],outcome);
-   if(alive.current){setSaved(old=>({...old,[candidate.findingPointer]:result.item}));if(targetItem)setTargetItem(result.item);}
+   if(alive.current){setSaved(old=>({...old,[candidate.findingPointer]:result.item}));if(targetItem)setTargetItem(result.item);
+    if(intent){setQuestion("");setChoice(null);setNotice(`已保存到这条发现的 v${result.item.headRevision}。`);}}
   }catch(e){if(alive.current)setError(String(e));}finally{locked.current=false;if(alive.current)setBusy(false);}
  }
- function fresh(){++request.current;++scopeEpoch.current;scopeWork.current="";readingLibrary.current=undefined;currentId.current="";setId("");setTargetItem(undefined);setBundle(null);setStatus(null);setInherited([]);setMaterials([]);setQuestion("");setSource(null);setSaved({});setChecked({});userProfileStorage.removeItem(LAST);setError("");}
+ function fresh(){++request.current;++scopeEpoch.current;scopeWork.current="";readingLibrary.current=undefined;currentId.current="";setId("");setTargetItem(undefined);setBundle(null);setStatus(null);setInherited([]);setMaterials([]);setQuestion("");setSource(null);setSaved({});setChecked({});if(!intent)userProfileStorage.removeItem(LAST);setError("");}
  const results=bundle?.results;
+ const savedFindings={...saved};
+ if(intent&&results)for(const item of data.items??[]){
+  const snapshot=item.snapshot;
+  if(item.checking||item.validity==="unavailable"||!snapshot||item.workId!==results.origin.workId||
+     snapshot.origin.deliveryRecordId!==results.origin.deliveryRecordId||snapshot.origin.deliveryHash!==results.origin.deliveryHash)continue;
+  if("findingPointer" in snapshot&&typeof snapshot.findingPointer==="string")savedFindings[snapshot.findingPointer]=item;
+ }
+ const lastWork=intent&&!target&&!intent.materials?.length&&!intent.question&&!id&&!materials.length&&!question.trim()?userProfileStorage.getItem(LAST):null;
+ async function resumeLast(workId:string){
+  if(locked.current||busy||running)return;
+  locked.current=true;setBusy(true);setError("");currentId.current=workId;setId(workId);
+  try{await refresh(workId);}finally{locked.current=false;if(alive.current)setBusy(false);}
+ }
  const reviewing=!!bundle?.config.targetInsightId;
+ const previousText=targetItem?(bundle?.config.previousText||targetItem.snapshot?.text||"当前来源不可访问"):undefined;
+ const comparisonText=intent&&previousText?(findingSections(previousText).body||previousText):previousText;
+ const eligible=results?.candidates.filter(candidate=>candidate.eligibility==="verifiedSources")??[];
+ const priorOptions=intent&&!id&&!targetItem&&materials.length?previousFindings(data.items??[],materials):[];
+ function chooseCommand(command:FindingCommand,candidate:InsightCandidate){
+  if(!results||candidate.eligibility!=="verifiedSources")return;
+  if(savedFindings[candidate.findingPointer]){setNotice("这份成果已经保留，无需重复保存。");setQuestion("");setChoice(null);return;}
+  if(reviewing&&command==="keep"){
+   setNotice("要保留原判断，还是采用本次结果？请选择下方的「维持原判断」或「更新这条判断」。");
+   setChoice(null);return;
+  }
+  if(command!=="keep"&&!reviewing){setNotice("当前没有要更新的原判断。可以先保留本次发现，或回到一条已保存发现核对变化。");return;}
+  void save(candidate,reviewing?(command==="maintain"?"maintain":"revise"):undefined,true);
+ }
+ function submitQuestion(){
+  if(busy||running||locked.current||!question.trim())return;
+  setNotice("");setChoice(null);setChoosePrior(false);setScopeNote("");setError("");
+  if(onShowFollowedChanges&&/^(?:我关注的|关注的)(?:事情|事项|主题|发现)(?:最近|近期)?(?:有什么变化|有哪些变化|有什么更新|有变化吗)[？?。]?$/.test(question.trim())){
+   setQuestion("");onShowFollowedChanges();return;
+  }
+  const command=findingCommand(question);
+  if(command){
+   if(!eligible.length){setNotice("还没有可以保存的核对结果。请先结合资料提问。");return;}
+   if(eligible.length>1){setChoice({command,delivery:results!.origin.deliveryRecordId});setNotice("本次有多条发现，请选择要处理的一条。");return;}
+   chooseCommand(command,eligible[0]);return;
+  }
+  if(!materials.length&&!inherited.length){setSelecting(true);setNotice("请选择本次要分析的资料，再发送这个问题。");return;}
+  if(!id&&!targetItem&&/(?:上次|之前|以往|原来|已有|过去).{0,5}(?:判断|结论|发现)|(?:原|旧)判断/.test(question)){
+   if(priorOptions.length===1&&!data.more){void start(priorOptions[0]);return;}
+   if(priorOptions.length){setChoosePrior(true);setNotice("这份资料关联已有判断，请选择要接续的一条。");return;}
+   setScopeNote("已载入的发现中未找到与所选资料对应的原判断。本轮按这次资料中的记录分析。");
+  }
+  const retained=Object.values(savedFindings);
+  void start(targetItem??(retained.length===1?retained[0]:undefined));
+ }
  function follow(item:Insight){setTargetItem(item);setBundle(null);setSaved({});setChecked({});setMaterials([]);setQuestion("这些后续记录是否影响原判断？请说明维持还是调整，以及依据。");}
  return <div className="insight-discovery-flow">
-  <p className="idd-intro"><Sparkles size={15}/>使用本机已同步的真实资料；点击开始后调用当前助手模型。</p>
+  {!intent&&<p className="idd-intro"><Sparkles size={15}/>使用本机已同步的真实资料；点击开始后调用当前助手模型。</p>}
   {pendingPreparation&&!busy&&<div className="idd-progress" role="status"><p>上次准备的结果需要核对；将按原问题与原资料恢复，不重复创建分析。</p><button type="button" onClick={()=>{setBusy(true);void completePreparation().catch(e=>setError(String(e))).finally(()=>setBusy(false));}}>核对上次准备并继续</button></div>}
   {source&&<section className="idd-source"><button type="button" onClick={()=>{++request.current;readingLibrary.current=undefined;setSource(null);}}> <ArrowLeft size={14}/>返回发现</button><h3>{source.title}</h3><p className="insights-muted">{source.sourcePath} · 第{source.startChar+1}–{source.endChar} / {source.totalChars}字符</p><div className="idd-source-text"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{img:({alt})=><span>［图片：{alt||"未读取"}］</span>,a:({children})=><span>{children}</span>}}>{source.facts?.provider==="craft"?renderableCraftMarkdown(source.content):source.content}</ReactMarkdown></div>{(source.facts?.unreadImageCount??0)>0&&<p className="insights-muted">以下为读取的文字；图片内容未读取，图片访问地址已省略。</p>}<details><summary>{(source.facts?.unreadImageCount??0)>0?"核对本次读取的文字":"逐字核对原文"}</summary><blockquote>{source.content}</blockquote></details>{source.startChar>0&&<button type="button" onClick={()=>void readSource(source,0,previewing)}>从头阅读</button>}{source.endChar<source.totalChars&&<button type="button" onClick={()=>void readSource(source,source.endChar,previewing)}>继续读原文</button>}</section>}<div hidden={!!source}>
-   {id&&<button type="button" disabled={busy||running} onClick={fresh}> <Plus size={14}/>另开始一次发现</button>}
+   {id&&<button type="button" disabled={busy||running||pendingPreparation||!!data.unresolved} onClick={()=>{fresh();setChoice(null);setNotice("");setScopeNote("");setChoosePrior(false);setSelecting(false);}}> <Plus size={14}/>{intent?"新提问":"另开始一次发现"}</button>}
+   {lastWork&&<button type="button" disabled={busy||pendingPreparation||!!data.unresolved} onClick={()=>void resumeLast(lastWork)}>继续上次分析</button>}
    {targetItem&&!results?.candidates.some(candidate=>candidate.eligibility==="verifiedSources")&&<section className="idd-original"><p className="idd-kicker">原判断 · 历史保留</p><ReactMarkdown remarkPlugins={[remarkGfm]} components={{img:()=>null,a:({children})=><span>{children}</span>}}>{bundle?.config.previousText||targetItem.snapshot?.text||"当前来源不可访问"}</ReactMarkdown></section>}
-   <label className="idd-question">{targetItem?"这次要核对什么":"当前关心什么"}<textarea aria-label="发现问题" rows={2} maxLength={1200} disabled={busy||running} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="例如：这些旧经验能怎样帮助目前的工作？也可以留空，开放探索。"/></label>
+   {intent?<InsightQuestionComposer value={question} setValue={value=>{setQuestion(value);setChoice(null);setChoosePrior(false);setNotice("");}}
+     busy={busy||running||pendingPreparation||!!data.unresolved} hasAnswer={!!results} hasTarget={!!targetItem}
+     sources={[...inherited.map(s=>s.title),...materials.map(s=>s.title)]} onMaterials={()=>setSelecting(v=>!v)}
+     onSubmit={submitQuestion} message={notice}
+     choices={choice&&results?.origin.deliveryRecordId===choice.delivery?eligible:[]}
+     onChoose={candidate=>{if(choice)chooseCommand(choice.command,candidate);}}/>:
+    <label className="idd-question">{targetItem?"这次要核对什么":"当前关心什么"}<textarea aria-label="发现问题" rows={2} maxLength={1200} disabled={busy||running} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="例如：这些旧经验能怎样帮助目前的工作？也可以留空，开放探索。"/></label>}
+   {intent&&choosePrior&&<div className="insight-question-options">{priorOptions.map(item=><button type="button" key={item.id} disabled={busy||running||!!data.unresolved} onClick={()=>{setChoosePrior(false);void start(item);}}>{item.snapshot?.text.slice(0,90)} · v{item.headRevision}</button>)}<button type="button" disabled={busy||running||!!data.unresolved} onClick={()=>{setChoosePrior(false);void start();}}>仅分析本次资料</button></div>}
+   {intent&&scopeNote&&<p className="insights-muted">{scopeNote}</p>}
+   {(!intent||selecting)&&<div>
    {!!inherited.length&&<details className="idd-scope"><summary>继续使用的 {inherited.length} 份资料</summary>{inherited.map((s,i)=><p key={i}>{s.title}<small> · {s.sourcePath}</small></p>)}</details>}
-   <details className="idd-materials" open={!bundle&&!targetItem}><summary>{id?"加入后续本地记录":"这次允许使用哪些本地资料"}{materials.length?` · 已选 ${materials.length} 份`:""}</summary><AgentMaterials onPreview={note=>void readSource({locator:note.locator},0,true)} description="选中的笔记只用于这次发现，不授权整个资料库。" embedded hideFooter selected={materials} retained={inherited.map(s=>s.locator) as AgentMaterial["locator"][]} disabled={busy||running} onChange={setMaterials}/></details>
+   <details className="idd-materials" open={!!intent||(!bundle&&!targetItem)}><summary>{id?"加入后续本地记录":"这次允许使用哪些本地资料"}{materials.length?` · 已选 ${materials.length} 份`:""}</summary><AgentMaterials onPreview={note=>void readSource({locator:note.locator},0,true)} description="选中的笔记只用于这次发现，不授权整个资料库。" embedded hideFooter selected={materials} retained={inherited.map(s=>s.locator) as AgentMaterial["locator"][]} disabled={busy||running} onChange={setMaterials}/></details>
    <InsightHistoryLookup notes={[...inherited.map(s=>s.locator),...materials.map(s=>s.locator)] as AgentMaterial["locator"][]} disabled={busy||running} onPreview={note=>void readSource(note,0,true)} onAdd={note=>setMaterials(old=>old.some(s=>JSON.stringify(s.locator)===JSON.stringify(note.locator))?old:[...old,note])}/>
-   <div className="idd-start"><p className="insights-muted">每轮只读明确选中的1–32份资料。保存、查看和展开原文不启动模型；本次不启用持续观察。</p><button type="button" className="insights-primary" disabled={busy||running||(!materials.length&&!inherited.length)||!!data.unresolved} onClick={()=>void start()}>{busy||running?"正在核对…":targetItem?"核对这次变化":id?"结合新记录再发现":"开始发现"}<ArrowRight size={15}/></button></div>
+   </div>}
+   {!intent&&<div className="idd-start"><p className="insights-muted">每轮只读明确选中的1–32份资料。保存、查看和展开原文不启动模型；本次不启用持续观察。</p><button type="button" className="insights-primary" disabled={busy||running||(!materials.length&&!inherited.length)||!!data.unresolved} onClick={()=>void start()}>{busy||running?"正在核对…":targetItem?"核对这次变化":id?"结合新记录再发现":"开始发现"}<ArrowRight size={15}/></button></div>}
    {(busy||running)&&<div className="idd-progress" role="status"><RefreshCw size={15}/>正在读取资料和分析，结果会直接显示在这里。<button type="button" disabled={!status?.lifecycle||!running} onClick={()=>{if(status?.lifecycle)void call({action:"cancel",id,...lifecycleRequest(status.lifecycle,crypto.randomUUID())}).then(()=>refresh(id)).catch(e=>setError(String(e)));}}>停止本轮</button></div>}
    {id&&!running&&!busy&&!results&&bundle&&<div className="idd-progress"><p>尚未得到可读取的本轮成果。可以查看实际状态，或明确开始下一轮。</p><button type="button" onClick={()=>void refresh(id)}>核对运行状态</button><button type="button" onClick={()=>{setBusy(true);void run(id).catch(e=>setError(String(e))).finally(()=>setBusy(false));}}>继续本次分析</button></div>}
    {results&&<section aria-label="本次发现" className="idd-results"><p className="idd-kicker">本次结果 · {bundle?.sources.length} 份明确资料</p>{!results.candidates.some(c=>c.eligibility==="verifiedSources")&&<p>{results.reason??"这次没有可保留的有依据发现；这不代表其他资料中没有联系。"}</p>}{(showAll?results.candidates:results.candidates.slice(0,3)).map(candidate=><article className="idd-finding" key={candidate.findingPointer}>{candidate.eligibility!=="verifiedSources"?<p className="insights-muted">{candidate.reason??"此条依据当前不可采用"}</p>:<>
-    <InsightFindingText text={candidate.text??""} previous={targetItem?(bundle?.config.previousText||targetItem.snapshot?.text||"当前来源不可访问"):undefined}/>
+    <InsightFindingText text={candidate.text??""} previous={comparisonText}/>
+    {intent&&targetItem?.snapshot&&bundle?.config.targetRevision===targetItem.rowRevision&&<QuestionCitations items={targetItem.snapshot.sourceCitations} label="原判断依据" onRead={s=>void readSource(s)}/>}
+    {intent&&<QuestionCitations items={candidate.sourceCitations??[]} label="本次原文依据" onRead={s=>void readSource(s)}/>}
     {!!results.contextOptions?.length&&<details><summary>本轮共同背景 · {results.contextOptions.length}份</summary>{results.contextOptions.map(c=><button type="button" key={c.evidenceId} onClick={()=>void readSource(c)}>{c.title}</button>)}</details>}<InsightMethods entries={candidate.methodDependencies}/><div className="idd-evidence">{candidate.sourceCitations?.filter((s,i,all)=>all.findIndex(x=>JSON.stringify([x.excerpt.locator,x.excerpt.version,x.excerpt.startChar,x.excerpt.endChar])===JSON.stringify([s.excerpt.locator,s.excerpt.version,s.excerpt.startChar,s.excerpt.endChar]))===i).map((s,i)=><button key={i} type="button" onClick={()=>void readSource(s.excerpt)}><BookOpen size={14}/>{s.excerpt.title}</button>)}</div>
     {targetItem&&<p className="insights-muted">维持会保留原判断文字，将本次说明与新依据存入修订历史；采用修订则使用上面的新正文。来源已变化时须先重新核对。</p>}
-    {saved[candidate.findingPointer]?<div className="idd-saved" role="status"><Check size={16}/>{reviewing?"本次复核已保存，原历史保留。":"已保留，已进入发现列表。"}<button type="button" onClick={()=>onView(saved[candidate.findingPointer])}>查看历史与纠正</button><button type="button" onClick={()=>follow(saved[candidate.findingPointer])}><GitBranch size={14}/>加入后续记录</button></div>:<><label className="idd-check"><input type="checkbox" checked={!!checked[candidate.findingPointer]} onChange={e=>setChecked(old=>({...old,[candidate.findingPointer]:e.target.checked}))}/>已核对这条发现的直接依据、共同背景、分析方法与适用条件</label><footer>{targetItem?<><button type="button" disabled={busy||!checked[candidate.findingPointer]} onClick={()=>void save(candidate,"maintain")}>维持判断并留记录</button><button type="button" className="insights-primary" disabled={busy||!checked[candidate.findingPointer]} onClick={()=>void save(candidate,"revise")}>采用这次修订</button></>:<button type="button" className="insights-primary" disabled={busy||!checked[candidate.findingPointer]} onClick={()=>void save(candidate)}><Plus size={15}/>保留这条发现</button>}</footer></>}
+    {savedFindings[candidate.findingPointer]?<div className="idd-saved" role="status"><Check size={16}/>{reviewing?"本次复核已保存，原历史保留。":"已保留，已进入发现列表。"}<button type="button" onClick={()=>onView(savedFindings[candidate.findingPointer])}>查看历史与纠正</button><button type="button" onClick={()=>follow(savedFindings[candidate.findingPointer])}><GitBranch size={14}/>加入后续记录</button></div>:intent?<><p className="insights-muted">选择保留或更新，即确认将这条判断与上列引文、共同背景和方法一起保存。</p><footer>{reviewing?<><button type="button" disabled={busy||running||!!data.unresolved} onClick={()=>chooseCommand("maintain",candidate)}>维持原判断</button><button type="button" className="insights-primary" disabled={busy||running||!!data.unresolved} onClick={()=>chooseCommand("revise",candidate)}>更新这条判断</button></>:<button type="button" className="insights-primary" disabled={busy||running||!!data.unresolved} onClick={()=>chooseCommand("keep",candidate)}>保留这条发现</button>}</footer></>:<><label className="idd-check"><input type="checkbox" checked={!!checked[candidate.findingPointer]} onChange={e=>setChecked(old=>({...old,[candidate.findingPointer]:e.target.checked}))}/>已核对这条发现的直接依据、共同背景、分析方法与适用条件</label><footer>{targetItem?<><button type="button" disabled={busy||!checked[candidate.findingPointer]} onClick={()=>void save(candidate,"maintain")}>维持判断并留记录</button><button type="button" className="insights-primary" disabled={busy||!checked[candidate.findingPointer]} onClick={()=>void save(candidate,"revise")}>采用这次修订</button></>:<button type="button" className="insights-primary" disabled={busy||!checked[candidate.findingPointer]} onClick={()=>void save(candidate)}><Plus size={15}/>保留这条发现</button>}</footer></>}
    </>}</article>)}{!showAll&&results.candidates.length>3&&<button type="button" onClick={()=>setShowAll(true)}>再看 {results.candidates.length-3} 条发现</button>}</section>}
    {(targetItem||Object.values(saved)[0])&&<InsightInlineHistory item={targetItem??Object.values(saved)[0]} generation={data.generation} onReadSource={source=>void readSource(source)}/>}
-   {results&&status?.work.report&&<details className="idd-answer"><summary>查看完整回答与说明</summary><ReactMarkdown remarkPlugins={[remarkGfm]} components={{img:()=>null,a:({children})=><span>{children}</span>}}>{status.work.report.prose?.markdown??status.work.report.summary}</ReactMarkdown></details>}
+   {results&&status?.work.report&&<details className="idd-answer" open={!!intent&&!eligible.length}><summary>查看完整回答与说明</summary><ReactMarkdown remarkPlugins={[remarkGfm]} components={{img:()=>null,a:({children})=><span>{children}</span>}}>{status.work.report.prose?.markdown??status.work.report.summary}</ReactMarkdown></details>}
    {id&&<footer className="idd-run-footer"><button type="button" onClick={()=>onOpenWork(id)}>查看原分析与用量<ArrowRight size={14}/></button><button type="button" disabled={busy} onClick={()=>void refresh(id)}>刷新结果</button></footer>}
   </div>
   {(error||status?.run?.error)&&<p className="insights-error" role="alert">{error||status?.run?.error}</p>}

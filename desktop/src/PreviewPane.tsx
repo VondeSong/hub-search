@@ -60,6 +60,7 @@ function loadPreviewWideText(): boolean {
 }
 
 export type PreviewPaneProps = {
+  onAskInsight?: (material: import("./AgentMaterials").AgentMaterial) => void;
   libraryLayout?: boolean;
   favoritesLayout?: boolean;
   sourceIcon?: ReactNode;
@@ -113,6 +114,7 @@ export type PreviewPaneProps = {
 };
 
 export const PreviewPane = memo(function PreviewPane({
+  onAskInsight,
   libraryLayout = false,
   favoritesLayout = false,
   sourceIcon,
@@ -334,7 +336,7 @@ export const PreviewPane = memo(function PreviewPane({
             </button>
           )}
           {toolbarActions}
-          {runtimeCapabilities.desktop && selected.provider !== "hub" && <Suspense fallback={null}><LazyAgentInvestigation result={selected} compact favoritesStyle={favoritesLayout} onPreviewCitation={showCitation} /></Suspense>}
+          {runtimeCapabilities.desktop && selected.provider !== "hub" && <Suspense fallback={null}><LazyAgentInvestigation result={selected} compact favoritesStyle={favoritesLayout} onPreviewCitation={showCitation} onAskInsight={onAskInsight}/></Suspense>}
           {showMoreMenu && <details ref={moreMenuRef} className="preview-more-menu" onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.stopPropagation();

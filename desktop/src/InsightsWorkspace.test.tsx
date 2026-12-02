@@ -23,7 +23,14 @@ async function clickDesktopMore(text:string){
  await act(async()=>more.click());
  await click(text);
 }
-async function mount(){host=document.createElement("div");document.body.append(host);root=createRoot(host);await act(async()=>root.render(<AgentPanelContext.Provider value={openWork}><InsightsWorkspace/></AgentPanelContext.Provider>));}
+async function mount(view:"discoveries"|"ask"="discoveries"){
+ host=document.createElement("div");document.body.append(host);root=createRoot(host);
+ await act(async()=>root.render(<AgentPanelContext.Provider value={openWork}><InsightsWorkspace/></AgentPanelContext.Provider>));
+ if(view==="discoveries") {
+  const tab=[...host.querySelectorAll<HTMLButtonElement>('.insights-mode-switch [role="tab"]')].find(node=>node.textContent?.startsWith("全部发现"));
+  if(tab)await act(async()=>tab.click());
+ }
+}
 beforeEach(()=>{
  localStorage.clear();listeners.clear();invoke.mockReset();openWork.mockReset();store.items=[item()];store.lostReply=false;
  invoke.mockImplementation(async(_command:string,{args}:{args:Record<string,unknown>})=>{
@@ -60,6 +67,32 @@ it("reads and filters stored findings without invoking a model",async()=>{
  expect(document.body.textContent).toContain("已处理");
  expect(invoke.mock.calls.filter(([,v])=>["respond","resume","run"].includes(v.args.action))).toHaveLength(0);
  expect(invoke.mock.calls.find(([,v])=>v.args.action==="insightStatus")?.[1].args.expectedRevision).toBe(1);
+});
+
+it("opens the question home and shows only readable followed findings that need review",async()=>{
+ const first=store.items[0];first.validity="review";
+ const ignored={...item("ignored"),followed:false,validity:"review" as const};
+ const restricted={...item("restricted"),snapshot:undefined,validity:"unavailable" as const};
+ store.items.push(ignored,restricted);
+ await mount("ask");
+ expect(host.querySelector('.insights-mode-switch [aria-selected="true"]')?.textContent).toBe("提问");
+ await click("我关注的事情最近有什么变化？");
+ expect(host.querySelectorAll('[aria-label="关注变化"] button')).toHaveLength(1);
+ expect(invoke.mock.calls.some(([,v])=>["respond","resume","insightImport","insightUpdate"].includes(v.args.action))).toBe(false);
+});
+
+it("keeps a hand-written question when choosing a previous finding",async()=>{
+ await mount("ask");
+ const input=()=>host.querySelector<HTMLTextAreaElement>('textarea[aria-label="洞察问题"]')!;
+ const question="这份记录还符合周日的安排吗？";
+ await act(async()=>{
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input(),question);
+  input().dispatchEvent(new Event("input",{bubbles:true}));
+ });
+ await click("和已有判断对照");
+ await act(async()=>host.querySelector<HTMLButtonElement>('section[aria-label="选择原判断"] button')!.click());
+ expect(input().value).toBe(question);
+ expect(invoke.mock.calls.some(([,v])=>v.args.action==="respond")).toBe(false);
 });
 
 it("opens the same original Work and rechecks a citation before showing its source",async()=>{
@@ -195,9 +228,9 @@ it("preserves the draft and original finding when switching between cards and co
  await click("查看发现");const area=document.querySelector<HTMLTextAreaElement>('textarea[aria-label="你的补充"]')!;
  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(area,"尚未保存的补充");area.dispatchEvent(new Event("input",{bubbles:true}));});
  await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="列表与详情"]')!.click());
- expect(host.querySelector('section[aria-label="发现与依据"]')).not.toBeNull();expect(host.querySelector('textarea')!.value).toBe("尚未保存的补充");
+ expect(host.querySelector('section[aria-label="发现与依据"]')).not.toBeNull();expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="你的补充"]')!.value).toBe("尚未保存的补充");
  await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="卡片浏览"]')!.click());
- expect(host.querySelector('dialog[aria-label="发现与依据"]')).not.toBeNull();expect(host.querySelector('textarea')!.value).toBe("尚未保存的补充");expect(store.items[0].headRevision).toBe(1);
+ expect(host.querySelector('dialog[aria-label="发现与依据"]')).not.toBeNull();expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="你的补充"]')!.value).toBe("尚未保存的补充");expect(store.items[0].headRevision).toBe(1);
 });
 
 
@@ -393,14 +426,14 @@ it("aligns desktop single-row 3-mode topbar, list-header filters, stable split d
  const workspace=host.querySelector<HTMLElement>(".insights-workspace")!;
  expect(workspace.querySelector(".insights-navigation, .insights-nav-trigger")).toBeNull();
 
- // Single-row 3-mode switch switches between 全部发现 / 阶段回顾 / 关注主题
+ // The desktop tabs put questions first and retain the three browsing modes.
  const modeTabs=[...host.querySelectorAll<HTMLButtonElement>('.insights-mode-switch [role="tab"]')];
- expect(modeTabs.map(t=>t.textContent?.replace(/\d+\+?$/,"").trim())).toEqual(["全部发现","阶段回顾","关注主题"]);
- await act(async()=>modeTabs[1].click());
- expect(host.querySelector('[aria-label="回顾问题"]')).not.toBeNull();
+ expect(modeTabs.map(t=>t.textContent?.replace(/\d+\+?$/,"").trim())).toEqual(["提问","全部发现","阶段回顾","关注主题"]);
  await act(async()=>modeTabs[2].click());
+ expect(host.querySelector('[aria-label="回顾问题"]')).not.toBeNull();
+ await act(async()=>modeTabs[3].click());
  expect(host.querySelector(".insight-notebook")).not.toBeNull();
- await act(async()=>modeTabs[0].click());
+ await act(async()=>modeTabs[1].click());
 
  // List header quick scope pills and inline perspective/status filters work without model calls
  const reviewPill=[...host.querySelectorAll<HTMLButtonElement>('.insights-scope-pills [role="tab"]')].find(b=>b.textContent?.includes("待复核"))!;
@@ -461,7 +494,7 @@ it("switches to discoveries when typing in topbar search from stageReview, topic
  });
  await mount();
 
- const modeTabs=()=>[...host.querySelectorAll<HTMLButtonElement>('.insights-mode-switch [role="tab"]')];
+ const modeTabs=()=>[...host.querySelectorAll<HTMLButtonElement>('.insights-mode-switch [role="tab"]')].filter(tab=>tab.textContent!=="提问");
  const searchInput=host.querySelector<HTMLInputElement>('input[aria-label="搜索发现与依据"]')!;
  const typeQuery=async(value:string)=>{
   searchInput.focus();

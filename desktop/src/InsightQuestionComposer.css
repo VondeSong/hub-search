@@ -1,0 +1,13 @@
+.insight-question-panel { margin: 18px 0; }
+.insight-question-panel > label { display: block; margin: 0 0 10px; font-weight: 600; font-size: 17px; }
+.insight-question-panel form { padding: 10px 12px; border: 1px solid var(--hub-separator); border-radius: 10px; background: var(--hub-content-surface); }
+.insight-question-panel form:focus-within { border-color: var(--hub-accent); }
+.insight-question-panel textarea { width: 100%; min-height: 52px; box-sizing: border-box; resize: vertical; border: 0; background: transparent; color: inherit; font: inherit; line-height: 1.6; }
+.insight-question-panel textarea:focus { outline: 0; }
+.insight-question-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.insight-question-panel ul,.insight-question-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0; }
+.insight-question-panel ul { list-style: none; margin: 7px 0 0; }
+.insight-question-panel li { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--hub-text-secondary); overflow-wrap: anywhere; }
+.insight-question-options button { text-align: left; white-space: normal; }
+.insight-question-result blockquote { margin: 4px 0; padding: 0 10px; border-left: 2px solid var(--hub-separator); white-space: pre-wrap; }
+.insight-question-result summary { cursor: pointer; font-size: 12px; color: var(--hub-text-secondary); }

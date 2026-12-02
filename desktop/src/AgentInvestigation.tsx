@@ -131,11 +131,16 @@ function WindowShapeIcon({shape}:{shape:typeof windowShapes[number]["id"]}) {
   </svg>;
 }
 
-export function AgentInvestigation(props: { result: SearchResult; compact?: boolean; favoritesStyle?: boolean; onPreviewCitation?: (value: CitationLocation | null) => void }) {
+export function AgentInvestigation(props: { result: SearchResult; compact?: boolean; favoritesStyle?: boolean; onPreviewCitation?: (value: CitationLocation | null) => void; onAskInsight?: (material: AgentMaterial) => void }) {
  const open=useContext(AgentPanelContext);
  const browsing=useContext(AgentBrowsingContext);
  useEffect(()=>{const entry={result:props.result};browsing?.setEntry(entry);return()=>browsing?.setEntry(current=>current===entry?null:current);},[props.result,browsing?.setEntry]);
- return open ? <button type="button" className={`agent-launcher agent-launcher-compact${props.favoritesStyle ? " favorite-agent-launcher" : ""}`} aria-label="询问助手" title="打开 Hub 助手" onClick={()=>open({result:props.result})}>{props.favoritesStyle ? <><Sparkles size={14} aria-hidden="true" /><span>问助手</span></> : <MessageSquare size={18}/>}</button> : <PersistentSourceInvestigation {...props}/>;
+ const source=props.result;
+ const locator=props.onAskInsight && investigationAnchor(source);
+ return <>
+  {locator?.kind==="note"&&<button type="button" className="agent-launcher agent-launcher-compact" title="带上当前资料向洞察提问" onClick={()=>props.onAskInsight?.({locator,title:source.documentTitle||source.title,path:source.path,libraryName:source.libraryName||source.spaceName})}>问洞察</button>}
+  {open ? <button type="button" className={`agent-launcher agent-launcher-compact${props.favoritesStyle ? " favorite-agent-launcher" : ""}`} aria-label="询问助手" title="打开 Hub 助手" onClick={()=>open({result:props.result})}>{props.favoritesStyle ? <><Sparkles size={14} aria-hidden="true" /><span>问助手</span></> : <MessageSquare size={18}/>}</button> : <PersistentSourceInvestigation {...props}/>}
+ </>;
 }
 export function PersistentSourceInvestigation({ result, compact = false, onPreviewCitation, initiallyOpen=false, startFresh=false }: { result: SearchResult; compact?: boolean; onPreviewCitation?: (value: CitationLocation | null) => void; initiallyOpen?:boolean; startFresh?:boolean }) {
   const [pinned, setPinned] = useState<SearchResult | null>(initiallyOpen?result:null);
