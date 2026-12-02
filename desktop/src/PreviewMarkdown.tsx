@@ -8,10 +8,12 @@ import {
   Play,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { Provider } from "./ProviderLabels";
 import { formatFileSize } from "./FileFormatting";
+import { isAxisAttachmentHref, nativeAxisAttachments } from "./AxisAttachmentSource";
+import { runtimeCapabilities } from "./RuntimePlatform";
 import { LifecycleVideo } from "./LifecycleVideo";
 import { useModalFocus } from "./useModalFocus";
 
@@ -29,6 +31,27 @@ type MarkdownResourceInfo = {
 };
 
 type ResourceLocation = { provider: Provider; spaceId: string; documentId: string; source: string };
+export function isLocalEditorAttachment(provider: Provider, href?: string) {
+  return runtimeCapabilities.localVault && provider === "obsidian" && !!href && isAxisAttachmentHref(href);
+}
+const pendingNoteReads = new Map<string, Promise<unknown>>();
+async function withPreviewNote<T>(libraryId: string, documentId: string, active: () => boolean, action: () => Promise<T>) {
+  try { return await action(); }
+  catch (error) {
+    if (String(error).replace(/^Error:\s*/, "") !== "请先打开这篇本地 Obsidian 笔记。") throw error;
+    if (!active()) return;
+    // A cold reading pane can show the indexed note before its first native snapshot.
+    const key = JSON.stringify([libraryId, documentId]);
+    let read = pendingNoteReads.get(key);
+    if (!read) {
+      read = invoke("load_preview_blocks", { libraryId, documentId, layoutVersion: 4, refreshCache: false })
+        .finally(() => pendingNoteReads.delete(key));
+      pendingNoteReads.set(key, read);
+    }
+    await read;
+    if (active()) return action();
+  }
+}
 function shareActiveResourceRead<T>(read: (location: ResourceLocation) => Promise<T>) {
   // Attachments can change independently of the Markdown. Share only an active read.
   const pending = new Map<string, Promise<T>>();
@@ -121,6 +144,16 @@ export function PreviewMarkdownMedia({
       return cancel;
     }
     setMedia(undefined);
+    if (!collectionKey && isLocalEditorAttachment(provider, src)) {
+      let objectUrl: string | undefined;
+      void withPreviewNote(spaceId, documentId, () => !cancelled,
+        () => nativeAxisAttachments.readImage({ libraryId: spaceId, documentId }, src)).then(blob => {
+        if (cancelled || !blob) return;
+        objectUrl = URL.createObjectURL(blob);
+        setMedia({ source: objectUrl, mimeType: blob.type, mediaType: "image" });
+      }).catch(reason => { if (!cancelled) setFailed(String(reason)); });
+      return () => { cancel(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
+    }
     if (collectionKey) {
       void invoke<MarkdownMediaPreview>("collection_media_preview", {key: collectionKey, url: src})
         .then(value => {
@@ -265,6 +298,8 @@ export function PreviewAttachmentLink({
   const [viewportRef, nearViewport] = usePreviewNearViewport<HTMLAnchorElement>();
   const [info, setInfo] = useState<MarkdownResourceInfo | undefined>();
   const [openError, setOpenError] = useState("");
+  const openGeneration = useRef(0);
+  useLayoutEffect(() => () => { openGeneration.current++; }, [provider, spaceId, documentId, href]);
   useEffect(() => {
     if (!nearViewport) return;
     let cancelled = false;
@@ -280,7 +315,8 @@ export function PreviewAttachmentLink({
     }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [documentId, href, nearViewport, provider, spaceId]);
-  const title = info?.title || label;
+  const managed = isLocalEditorAttachment(provider, href);
+  const title = managed ? label : info?.title || label;
   const extension = attachmentExtension(title) || attachmentExtension(label) || "file";
   const typeLabel = extension === "md" || extension === "txt" || extension === "log"
     ? "Text File"
@@ -296,6 +332,12 @@ export function PreviewAttachmentLink({
         void invoke<boolean>("open_craft_attachment", { spaceId, documentId, source: href })
           .then(opened => { if (!opened) onOpen(href); })
           .catch(reason => setOpenError(String(reason)));
+      } else if (managed) {
+        const generation = ++openGeneration.current;
+        const active = () => generation === openGeneration.current;
+        void withPreviewNote(spaceId, documentId, active,
+          () => nativeAxisAttachments.openFile({ libraryId: spaceId, documentId }, href))
+          .catch(reason => { if (active()) setOpenError(String(reason)); });
       } else onOpen(href);
     }}
   >

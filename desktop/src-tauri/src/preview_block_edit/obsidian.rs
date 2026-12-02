@@ -16,11 +16,26 @@ fn supported_line(line: &str, rich: bool) -> bool {
     let content = parts.get(1).unwrap().as_str();
     content.trim() == content
         && !content.chars().any(char::is_control)
-        && (!rich || !content.contains("!["))
+        && (!rich || !content.contains("![") || image_line(line))
         && (rich || !(content.contains("[[") || content.contains("]]")))
         && !["[!", "==", "%%", "::", "^[", "^", "<", ">"]
             .iter()
             .any(|s| content.contains(s))
+}
+
+// Only a complete literal row can represent an imported image. The span must
+// also match the actual CommonMark image event, outside protected source.
+fn image_line(line: &str) -> bool {
+    let Some((name, href)) = line
+        .strip_prefix("![")
+        .and_then(|s| s.strip_suffix(')'))
+        .and_then(|s| s.split_once("]("))
+    else {
+        return false;
+    };
+    !name.is_empty()
+        && name.chars().all(crate::editor_attachments::label_char)
+        && crate::editor_attachments::image_href(href)
 }
 
 // Match the literal token that the editor can reproduce and require its exact
@@ -41,6 +56,9 @@ fn inline_matches(line: &str, start: usize, parsed: &[Range<usize>]) -> bool {
     let mut ranges = parsed[first..]
         .iter()
         .take_while(|r| r.start < start + line.len());
+    if image_line(line) {
+        return ranges.next() == Some(&(start..start + line.len())) && ranges.next().is_none();
+    }
     let mut end = content.start();
     for token in INLINE.find_iter(content.as_str()) {
         let pos = content.start() + token.start();
@@ -55,7 +73,7 @@ fn inline_matches(line: &str, start: usize, parsed: &[Range<usize>]) -> bool {
     ranges.next().is_none() && !line[end..].contains(['*', '[', ']'])
 }
 
-fn comment_ranges(body: &str) -> Vec<Range<usize>> {
+pub(super) fn comment_ranges(body: &str) -> Vec<Range<usize>> {
     if !body.contains("%%") {
         return Vec::new();
     }
@@ -116,6 +134,12 @@ pub(super) fn spans(body: &str, rich: bool) -> Vec<Range<usize>> {
                 let rich_token = rich
                     && match &tag {
                         Tag::Strong | Tag::Emphasis => true,
+                        Tag::Image {
+                            link_type: pulldown_cmark::LinkType::Inline,
+                            dest_url,
+                            title,
+                            ..
+                        } => title.is_empty() && crate::editor_attachments::image_href(dest_url),
                         Tag::Link {
                             link_type, title, ..
                         } => {
@@ -448,6 +472,54 @@ mod tests {
         rows.swap(0, last);
         assert!(compose(body, &rows, "\n", true).is_err());
         assert!(super::super::blocks(body, Some(3))[0].group.is_none());
+    }
+
+    #[test]
+    fn editor_attachment_rows_round_trip_in_v4_and_stay_protected_in_v3() {
+        let path = format!("axis-attachments/{}.png", "a".repeat(64));
+        let image = format!("![相片 01.png]({path})");
+        let document = format!("[讲义.pdf](axis-attachments/{}.pdf)", "b".repeat(64));
+        let source = "先前的段落\r\n\r\n~~~\n![[内部原样]]\n~~~\r\n\r\n末段\n";
+        let mut rows = super::super::blocks(source, Some(4));
+        rows.insert(1, new_row(&image, 1, 0));
+        rows.insert(2, new_row(&document, 2, 0));
+        let edited = compose(source, &rows, "\n", true).unwrap();
+        assert_eq!(
+            edited,
+            source.replace(
+                "先前的段落",
+                &format!("先前的段落\r\n\r\n{image}\r\n\r\n{document}")
+            )
+        );
+        let reopened = super::super::blocks(&edited, Some(4));
+        assert!(reopened
+            .iter()
+            .any(|row| row.group == Some(0) && row.text == image));
+        assert!(reopened
+            .iter()
+            .any(|row| row.group == Some(0) && row.text == document));
+        assert_eq!(compose(&edited, &reopened, "\n", true).unwrap(), edited);
+        let legacy = super::super::blocks(&edited, Some(3));
+        assert!(legacy
+            .iter()
+            .any(|row| row.group.is_none() && row.text.contains(&image)));
+        assert_eq!(compose(&edited, &legacy, "\n", false).unwrap(), edited);
+        for raw in [
+            format!("![x](../{path})"),
+            format!("![x](https://example.org/{path})"),
+            format!("![x]({path} \"t\")"),
+            format!("text {image}"),
+            format!("# {image}"),
+            format!("![[{path}]]"),
+            format!("~~~\n{image}\n~~~"),
+            format!("%%\n{image}\n%%"),
+        ] {
+            assert!(spans(&raw, true).is_empty(), "{raw}");
+            assert!(
+                compose("ok", &[new_row(&raw, 5, 0)], "\n", true).is_err(),
+                "{raw}"
+            );
+        }
     }
 
     #[test]

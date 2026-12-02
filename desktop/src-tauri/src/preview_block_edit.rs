@@ -218,7 +218,12 @@ pub(crate) async fn load_preview_blocks(
 ) -> Result<serde_json::Value, String> {
     let db = database_path(&app)?;
     let c = open_database(&db)?;
-    let base = files::snapshot(&c, &library_id, &document_id)?;
+    let base = files::snapshot_with_limit(
+        &c,
+        &library_id,
+        &document_id,
+        files::NoteLimit::for_preview(layout_version),
+    )?;
     let mut warning = None;
     let mut cache_updated = false;
     if refresh_cache == Some(true) && known_version.as_ref() != Some(&base.hash) {
@@ -249,6 +254,10 @@ pub(crate) async fn load_preview_blocks(
             .lines()
             .any(|line| line.starts_with("craft_space: "))
         && vault.join(".hub-export").join("manifest.json").is_file();
+    #[cfg(windows)]
+    if layout_version == Some(4) {
+        state.editor_attachment_grants.remember(&base, &base.hash)?;
+    }
     Ok(
         serde_json::json!({"version":base.hash,"identity":base.file_identity,"layoutVersion":layout_version.unwrap_or(1),"rows":blocks(body, layout_version),"cacheUpdated":cache_updated,"indexWarning":warning,"indexFlushed":refresh_cache == Some(true) && warning.is_none(),
             "writeTarget":{"vault":vault.file_name().and_then(|name| name.to_str()).unwrap_or(&base.vault),"path":base.relative_path,"craftReadingCopy":craft_reading_copy}}),
@@ -268,21 +277,56 @@ pub(crate) async fn commit_preview_blocks(
 ) -> Result<serde_json::Value, String> {
     let db = database_path(&app)?;
     let c = open_database(&db)?;
-    let base = files::snapshot(&c, &library_id, &document_id)?;
+    let base = files::snapshot_with_limit(
+        &c,
+        &library_id,
+        &document_id,
+        files::NoteLimit::for_preview(layout_version),
+    )?;
+    let (root, file, _) = files::path(&c, &library_id, &document_id)?;
+    let written_version = commit_note(&c, &base, &version, &identity, &rows, layout_version)?;
+    #[cfg(windows)]
+    if layout_version == Some(4) {
+        state
+            .editor_attachment_grants
+            .remember(&base, &written_version)?;
+    }
+    let (cache_updated, warning) =
+        match sync_obsidian_changed_paths_database(&db, &library_id, &root, &HashSet::from([file]))
+        {
+            Err(e) => (false, Some(e)),
+            Ok(summary) if summary.failed > 0 => (false, Some("索引刷新失败".to_string())),
+            Ok(_) => match flush_preview_index(&app, &state, &library_id, &document_id).await {
+                Ok(()) => (true, None),
+                Err(e) => (true, Some(e)),
+            },
+        };
+    Ok(
+        serde_json::json!({"version": written_version, "cacheUpdated": cache_updated, "indexFlushed": warning.is_none(), "indexWarning": warning}),
+    )
+}
+
+fn commit_note(
+    c: &rusqlite::Connection,
+    base: &files::Snapshot,
+    version: &str,
+    identity: &str,
+    rows: &[Block],
+    layout_version: Option<u8>,
+) -> Result<String, String> {
     if base.file_identity != identity || !base.utf8 {
         return Err("原件身份已变化，草稿已保留".into());
     }
     c.execute_batch(RECEIPT_SCHEMA).map_err(|e| e.to_string())?;
     let mut written_version = base.hash.clone();
-    let proposal = proposal_key(&rows, layout_version)?;
-    let (root, file, _) = files::path(&c, &library_id, &document_id)?;
+    let proposal = proposal_key(rows, layout_version)?;
     if base.hash != version {
         let already: bool = c
             .query_row(
                 MATCH_RECEIPT,
                 params![
-                    library_id,
-                    document_id,
+                    base.library_id,
+                    base.document_id,
                     identity,
                     version,
                     proposal,
@@ -302,9 +346,9 @@ pub(crate) async fn commit_preview_blocks(
             } else {
                 "\n"
             };
-            obsidian::compose(body, &rows, eol, layout_version == Some(4))?
+            obsidian::compose(body, rows, eol, layout_version == Some(4))?
         } else {
-            compose_legacy(body, &rows, layout_version)?
+            compose_legacy(body, rows, layout_version)?
         };
         let frontmatter_newline = if body.is_empty()
             && !prefix.ends_with('\n')
@@ -321,12 +365,14 @@ pub(crate) async fn commit_preview_blocks(
         };
         let after = format!("{prefix}{frontmatter_newline}{result}");
         if after != base.before {
-            let mut locked = files::LockedNote::open(&c, &base)?;
+            let limit = files::NoteLimit::for_preview(layout_version);
+            limit.check_write(&after)?;
+            let mut locked = files::LockedNote::open_with_limit(c, base, limit)?;
             c.execute(
                 "INSERT OR IGNORE INTO preview_note_edits VALUES(?,?,?,?,?,?,?)",
                 params![
-                    library_id,
-                    document_id,
+                    base.library_id,
+                    base.document_id,
                     identity,
                     version,
                     proposal,
@@ -339,19 +385,7 @@ pub(crate) async fn commit_preview_blocks(
             written_version = files::hash(after.as_bytes());
         }
     }
-    let (cache_updated, warning) =
-        match sync_obsidian_changed_paths_database(&db, &library_id, &root, &HashSet::from([file]))
-        {
-            Err(e) => (false, Some(e)),
-            Ok(summary) if summary.failed > 0 => (false, Some("索引刷新失败".to_string())),
-            Ok(_) => match flush_preview_index(&app, &state, &library_id, &document_id).await {
-                Ok(()) => (true, None),
-                Err(e) => (true, Some(e)),
-            },
-        };
-    Ok(
-        serde_json::json!({"version": written_version, "cacheUpdated": cache_updated, "indexFlushed": warning.is_none(), "indexWarning": warning}),
-    )
+    Ok(written_version)
 }
 
 const RECEIPT_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS preview_note_edits(library TEXT,document TEXT,identity TEXT,version TEXT,proposal TEXT,before_bytes TEXT,after_hash TEXT, PRIMARY KEY(library,document,identity,version,proposal))";
@@ -369,6 +403,106 @@ fn proposal_key(rows: &[Block], layout: Option<u8>) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn long_v4_note_writes_exact_bytes_and_replays_only_its_receipt() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let fixture = files::tests::Fixture::new();
+        let prefix = "\u{feff}---\r\naliases: [长文]\r\n---\r\n";
+        let body = "开头\r\n\r\n~~~json\r\n{\"data\":\"";
+        let end = "\"}\r\n~~~\r\n\r\n结尾\r\n";
+        let text = format!(
+            "{prefix}{body}{}{end}",
+            "x".repeat(512 * 1024 - 1 - prefix.len() - body.len() - end.len())
+        );
+        let doc = fixture.seed("long.md", &text);
+        let c = fixture.c();
+        let snap = |layout| {
+            files::snapshot_with_limit(&c, "notes", &doc, files::NoteLimit::for_preview(layout))
+        };
+        let layout = Some(4);
+        assert!(files::snapshot(&c, "notes", &doc).is_err());
+        for legacy in [None, Some(1), Some(2), Some(3), Some(5)] {
+            assert!(snap(legacy).is_err());
+        }
+        let before = snap(layout).unwrap();
+        let mut rows = blocks(files::split(&before.before).unwrap().1, layout);
+        let protected = rows
+            .iter()
+            .position(|r| r.group.is_none() && r.text.len() > 500_000)
+            .unwrap();
+        let original_json =
+            std::mem::replace(&mut rows[protected].text, "~~~json\r\n{}\r\n~~~".into());
+        assert!(commit_note(
+            &c,
+            &before,
+            &before.hash,
+            &before.file_identity,
+            &rows,
+            layout
+        )
+        .unwrap_err()
+        .contains("只读块"));
+        assert_eq!(snap(layout).unwrap().hash, before.hash);
+        rows[protected].text = original_json;
+        rows.last_mut().unwrap().text.push('!');
+        let expected = text.replace("结尾", "结尾!");
+        let write = |base: &files::Snapshot, rows: &[Block]| {
+            commit_note(&c, base, &before.hash, &before.file_identity, rows, layout)
+        };
+        let hash = write(&before, &rows).unwrap();
+        let after = snap(layout).unwrap();
+        assert_eq!(after.before, expected);
+        assert_eq!(after.hash, hash);
+        assert_eq!(after.file_identity, before.file_identity);
+        assert_eq!(write(&after, &rows).unwrap(), hash);
+        let backup: String = c
+            .query_row("SELECT before_bytes FROM preview_note_edits", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(STANDARD.decode(backup).unwrap(), text.as_bytes());
+        let (root, file, _) = files::path(&c, "notes", &doc).unwrap();
+        let db = fixture.root.join("craft-search.sqlite3");
+        let index = sync_obsidian_changed_paths_database(
+            &db,
+            "notes",
+            &root,
+            &HashSet::from([file.clone()]),
+        )
+        .unwrap();
+        assert_eq!(index.failed, 0);
+        let cached: String = c
+            .query_row(
+                "SELECT markdown FROM documents WHERE space_id='notes' AND id=?1",
+                [&doc],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cached, expected);
+
+        let mut larger = blocks(files::split(&after.before).unwrap().1, layout);
+        larger.last_mut().unwrap().text.push('x');
+        assert!(
+            commit_note(&c, &after, &hash, &before.file_identity, &larger, layout)
+                .unwrap_err()
+                .contains("512 KiB")
+        );
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM preview_note_edits", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(snap(layout).unwrap().hash, hash);
+        std::fs::write(&file, format!("{expected}!")).unwrap();
+        assert!(snap(layout).is_err());
+        std::fs::write(&file, "外部修改").unwrap();
+        assert!(write(&snap(layout).unwrap(), &rows).is_err());
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "外部修改");
+    }
+
     #[test]
     fn replay_requires_same_layout_proposal_and_exact_post_write_hash() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();

@@ -63,6 +63,117 @@ it("reads new Obsidian notes as v4 and replays a persisted v3 draft on its sourc
   expect(sync.pendingDraft(target)).toBeUndefined();
 });
 
+it("restores a long v4 draft and verifies the complete protected JSON after a write", async () => {
+  vi.useFakeTimers();
+  let sync = await import("./PreviewEditSync");
+  const protectedRow = { id: 5, group: null, text: '~~~json\n{"data":"' + "内容".repeat(72_000) + '"}\n~~~' };
+  const original = { ...draft("old"), layoutVersion: 4, rows: [...draft("old").rows, protectedRow] };
+  const wanted = { ...original, originalRows: original.rows, rows: [...draft("new").rows, protectedRow] };
+  const key = "hub.preview-outbox." + sync.editKey(target);
+  sync.queueEdit(target, wanted);
+  sync.flushDocument(target);
+  vi.clearAllTimers();
+  vi.resetModules();
+  sync = await import("./PreviewEditSync");
+  let remote = original;
+  let writes = 0;
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name !== "commit_preview_blocks") return remote;
+    const journal = localStorage.getItem(key)!;
+    const inFlight = JSON.parse(journal).inFlight;
+    expect(new TextEncoder().encode(journal).byteLength).toBeLessThan(8 * 1024 * 1024);
+    expect(inFlight.step.rows).toEqual(wanted.rows);
+    expect((args as Draft).rows).toEqual(wanted.rows);
+    writes++;
+    remote = { ...original, version: "v2", rows: wanted.rows };
+    return { version: "v2", indexFlushed: true };
+  });
+  sync.startPreviewSync();
+  expect(sync.pendingDraft(target)).toEqual(wanted);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(writes).toBe(1);
+  expect(sync.getSyncSnapshot(target).phase).toBe("synced");
+  expect(localStorage.getItem(key)).toBeNull();
+});
+
+it("pauses a rejected v4 file-size proposal and commits a corrected revision", async () => {
+  vi.useFakeTimers();
+  const sync = await import("./PreviewEditSync");
+  let remote = { ...draft("original"), layoutVersion: 4 };
+  const writes: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "load_preview_blocks") return remote;
+    const text = (args as Draft).rows[0].text;
+    writes.push(text);
+    if (text.length > 512 * 1024) throw "修改后的笔记超过 512 KiB";
+    remote = {...draft(text, "v2"), layoutVersion: 4};
+    return {version:"v2"};
+  });
+  const oversized = {...remote, rows: draft("x".repeat(512 * 1024 + 1)).rows, originalRows: remote.rows};
+  sync.queueEdit(target, oversized);
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(writes).toHaveLength(1);
+  expect(sync.pendingDraft(target)).toBe(oversized);
+  expect(sync.getSyncSnapshot(target).phase).toBe("blocked");
+  expect(JSON.parse(localStorage.getItem("hub.preview-outbox." + sync.editKey(target))!).inFlight).toBeUndefined();
+  sync.queueEdit(target, {...oversized, rows: draft("fits").rows});
+  await vi.advanceTimersByTimeAsync(3500);
+  expect(writes[1]).toBe("fits");
+  expect(sync.getSyncSnapshot(target).phase).toBe("synced");
+});
+
+it("keeps a v4 draft when its replay record exceeds the profile limit and permits a smaller edit", async () => {
+  vi.useFakeTimers();
+  const sync = await import("./PreviewEditSync");
+  const { initializeUserProfileStorage } = await import("./UserProfileStorage");
+  const key = "hub.preview-outbox." + sync.editKey(target);
+  const values: Record<string, string> = {};
+  const rows = Array.from({length: 42_000}, (_, i) => ({id: i * 3, group: 0, text: "A"}));
+  const original = { ...draft("unused"), layoutVersion: 4, rows };
+  const wanted = { ...original, originalRows: rows, rows: [{...rows[0], text:"B"}, ...rows.slice(1)] };
+  let remote: Draft = original;
+  const writes: string[] = [];
+  vi.stubGlobal("__TAURI_INTERNALS__", {invoke});
+  try {
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      if (name === "load_user_profile") return {contextId:"profile", initialized:true, values};
+      if (name === "save_user_profile_changes") {
+        for (const {key, value} of (args as {changes: {key:string; value:string|null}[]}).changes)
+          if (value === null) delete values[key]; else values[key] = value;
+        return;
+      }
+      if (name === "load_preview_blocks") return remote;
+      if (name !== "commit_preview_blocks") throw Error(String(name));
+      const proposed = (args as Draft).rows;
+      writes.push(proposed[0].text);
+      remote = {...original, version:"v2", rows:proposed};
+      return {version:"v2"};
+    });
+    await initializeUserProfileStorage();
+    sync.queueEdit(target, wanted);
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(writes).toEqual([]);
+    expect(sync.getSyncSnapshot(target).message).toContain("8 MB");
+    expect(JSON.parse(values[key]).draft.rows[0].text).toBe("B");
+    expect(JSON.parse(values[key]).inFlight).toBeUndefined();
+
+    const tooLarge = { ...wanted, rows: [{...rows[0], text:"X".repeat(8 * 1024 * 1024)}] };
+    sync.queueEdit(target, tooLarge);
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(sync.pendingDraft(target)).toBe(tooLarge);
+    expect(sync.getSyncSnapshot(target).phase).not.toBe("saved_local");
+    expect(sync.getSyncSnapshot(target).message).toContain("8 MB");
+    expect(JSON.parse(values[key]).draft.rows[0].text).toBe("B");
+    expect(writes).toEqual([]);
+    sync.queueEdit(target, { ...wanted, rows: [{...rows[0], text:"C"}] });
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(writes).toEqual(["C"]);
+    expect(sync.getSyncSnapshot(target).phase).toBe("synced");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("preserves legacy Craft drafts without retrying or checkpointing them", async () => {
   vi.useFakeTimers();
   const sync = await import("./PreviewEditSync");

@@ -14,6 +14,7 @@ import "katex/dist/katex.min.css";
 import "./PreviewContent.css";
 import {
   ATTACHMENT_EXTENSIONS,
+  isLocalEditorAttachment,
   attachmentExtension,
   markdownNodeText,
   PreviewAttachmentLink,
@@ -615,7 +616,7 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
           {libraryLayout ? <FileSymlink className="preview-page-icon" size={22} aria-hidden="true" /> : <CraftPageIcon size={22} />}<strong>{children}</strong>
         </a>;
       }
-      return selectedProvider!=="hub" && href && ATTACHMENT_EXTENSIONS.has(extension)
+      return selectedProvider!=="hub" && href && (ATTACHMENT_EXTENSIONS.has(extension) || isLocalEditorAttachment(selectedProvider, href))
         ? <PreviewAttachmentLink
           href={href}
           label={label || `附件.${extension}`}

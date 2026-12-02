@@ -1,0 +1,245 @@
+import { Fragment, type Node as DocNode } from "@tiptap/pm/model";
+import { closeHistory } from "@tiptap/pm/history";
+import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState } from "@tiptap/pm/state";
+import type { EditorView, NodeView } from "@tiptap/pm/view";
+import {
+  maximumAttachmentSize, nativeAxisAttachments, parseAxisAttachment,
+  type AxisAttachment, type AxisAttachmentOptions,
+} from "./AxisAttachmentSource";
+import { markdownNode, markdownRows } from "./AxisMarkdownModel";
+import { allocateId, sibling } from "./PreviewBlockOperations";
+import type { Row } from "./PreviewEditSync";
+
+const positions = new PluginKey<ReadonlyMap<symbol, number>>("axis-attachment-positions");
+const inserted = "axis-attachment-inserted";
+const empty = new Map<symbol, number>();
+const lostPosition = "导入位置已变更，请重新选择插入位置。";
+
+function transferredFiles(data: DataTransfer | null) {
+  if (data?.files?.length) return Array.from(data.files);
+  return Array.from(data?.items ?? []).flatMap(item => {
+    const file = item.kind === "file" && item.getAsFile();
+    return file ? [file] : [];
+  });
+}
+
+function insertionRow(doc: DocNode, pos: number) {
+  const point = doc.resolve(pos);
+  if (point.parent.isTextblock) return point.parent;
+  if (point.nodeBefore?.type.name === "attachment") return point.nodeBefore;
+  if (point.nodeAfter?.type.name === "attachment") return point.nodeAfter;
+}
+
+function insertAttachments(view: EditorView, pos: number, files: AxisAttachment[]) {
+  const { state } = view;
+  const point = state.doc.resolve(pos);
+  const row = insertionRow(state.doc, pos)?.attrs.row as Row | undefined;
+  if (!row || row.group === null) return false;
+  const rows = markdownRows(state.doc);
+  const nodes = files.map(file => markdownNode({
+    id: allocateId(rows), text: file.markdown, group: row.group,
+    ...(row.moveGroup === undefined ? {} : { moveGroup: row.moveGroup }),
+  }));
+  const tr = closeHistory(state.tr);
+  let at = pos;
+  if (point.parent.isTextblock) {
+    if (point.parentOffset === 0) at = point.before();
+    else {
+      const tail = markdownNode(sibling(row, rows, "obsidian", ""));
+      tr.split(pos, 1, [{ type: tail.type, attrs: tail.attrs }]);
+      at++;
+    }
+  } else {
+    // A reopened attachment-only document needs an editable line after the insert.
+    nodes.push(markdownNode(sibling(row, rows, "obsidian", "")));
+  }
+  tr.insert(at, Fragment.fromArray(nodes));
+  tr.setMeta(inserted, { pos, following: at + files.length + 1 });
+  if (!point.parent.isTextblock) tr.setSelection(TextSelection.create(tr.doc, at + nodes.length));
+  view.dispatch(tr);
+  return view.state.doc === tr.doc;
+}
+
+export function createMarkdownAttachments(options: () => AxisAttachmentOptions | undefined,
+  report: (message: string) => void) {
+  let disposed = false;
+  let composing = false;
+  let resume: (() => void) | undefined;
+  let queue: Promise<void> = Promise.resolve();
+  const fresh = new Map<string, File>();
+  const plugin = new Plugin<ReadonlyMap<symbol, number>>({
+    key: positions,
+    props: { handleKeyDown(view, event) {
+      const { selection, doc } = view.state;
+      if (event.key !== "Enter" || event.isComposing || !(selection instanceof NodeSelection) ||
+          selection.node.type.name !== "attachment") return false;
+      const line = markdownNode(sibling(selection.node.attrs.row, markdownRows(doc), "obsidian", ""));
+      const tr = view.state.tr.insert(selection.to, line);
+      view.dispatch(tr.setSelection(TextSelection.create(tr.doc, selection.to + 1)).scrollIntoView());
+      return true;
+    } },
+    state: {
+      init: () => empty,
+      apply(tr, previous) {
+        const explicit = tr.getMeta(positions);
+        if (explicit) return explicit;
+        if (!previous.size || !tr.docChanged) return previous;
+        const mapped = new Map<symbol, number>();
+        previous.forEach((pos, id) => {
+          // Multiple pastes at the same caret finish in the order they were started.
+          const block = tr.getMeta(inserted);
+          if (block?.pos === pos) { mapped.set(id, block.following); return; }
+          const next = tr.mapping.mapResult(pos, -1);
+          if (!next.deleted && insertionRow(tr.doc, next.pos)) mapped.set(id, next.pos);
+          else if (next.deleted) {
+            const previousPoint = tr.before.resolve(pos);
+            if (!previousPoint.parent.isTextblock) return;
+            // A grip move replaces a range, but the original paragraph travels intact.
+            tr.doc.forEach((node, at) => {
+              if (node.isTextblock && node.attrs.row.id === previousPoint.parent.attrs.row.id &&
+                  node.eq(previousPoint.parent)) mapped.set(id, at + 1 + previousPoint.parentOffset);
+            });
+          }
+        });
+        return mapped;
+      },
+    },
+  });
+  function reserve(view: EditorView, pos = view.state.selection instanceof NodeSelection ? view.state.selection.to : view.state.selection.from) {
+    if (!options()) return;
+    const point = view.state.doc.resolve(pos);
+    // Drops on the document padding can resolve to the gap beside a paragraph.
+    if (!point.depth && point.nodeAfter?.isTextblock) pos++;
+    else if (!point.depth && point.nodeBefore?.isTextblock) pos--;
+    const node = insertionRow(view.state.doc, pos);
+    if (!node) { report("请在可编辑的正文段落中选择插入位置。"); return; }
+    const id = Symbol();
+    const map = new Map(positions.getState(view.state));
+    map.set(id, pos);
+    view.dispatch(view.state.tr.setMeta(positions, map));
+    return id;
+  }
+  function release(view: EditorView, id: symbol) {
+    if (disposed || !positions.getState(view.state)?.has(id)) return;
+    const map = new Map(positions.getState(view.state));
+    map.delete(id);
+    view.dispatch(view.state.tr.setMeta(positions, map));
+  }
+  function importFiles(view: EditorView, files: File[], id: symbol | undefined) {
+    const context = options();
+    if (!context || !id) return;
+    const originalTarget = context.target();
+    const backend = context.backend ?? nativeAxisAttachments;
+    const active = () => !disposed && positions.getState(view.state)?.has(id);
+    const run = async () => {
+      if (!active()) { if (!disposed) report(lostPosition); return; }
+      const oversized = files.find(file => file.size > maximumAttachmentSize);
+      if (oversized) throw Error("附件超过 32 MiB：" + oversized.name);
+      report("正在导入附件…");
+      const target = originalTarget ?? await (context.target() ?? context.prepare?.());
+      if (!target || disposed) { if (!disposed) report(""); return; }
+      const sameDocument = () => JSON.stringify(target) === JSON.stringify(options()?.target());
+      const added: AxisAttachment[] = [];
+      try {
+        for (const file of files) {
+          if (!active() || !sameDocument()) throw Error(lostPosition);
+          const result = await backend.importFile(target, file);
+          const parsed = parseAxisAttachment(result.markdown);
+          if (!parsed || parsed.href !== result.href || parsed.image !== result.image)
+            throw Error("未能识别附件链接。");
+          added.push(result);
+          if (result.image) fresh.set(result.href, file);
+        }
+      } finally {
+        // Never split the DOM while the IME still owns its composing text.
+        while (!disposed && (composing || view.composing)) await new Promise<void>(done => { resume = done; });
+        if (added.length && !disposed) {
+          const pos = positions.getState(view.state)?.get(id);
+          if (pos === undefined || !sameDocument() || !insertAttachments(view, pos, added)) throw Error(lostPosition);
+        }
+      }
+      if (!disposed) report("");
+    };
+    const pending = queue = queue.then(run).catch(e => {
+      if (!disposed) report(e instanceof Error ? e.message : String(e));
+    }).finally(() => { fresh.clear(); release(view, id); });
+    if (context.pending) {
+      context.pending.current = pending;
+      void pending.then(() => { if (context.pending?.current === pending) context.pending.current = null; });
+    }
+  }
+  function transfer(view: EditorView, data: DataTransfer | null, pos?: number) {
+    if (!options()) return false;
+    const files = transferredFiles(data);
+    if (!files.length) return false;
+    importFiles(view, files, reserve(view, pos));
+    return true;
+  }
+  function nodeView(node: DocNode): NodeView {
+    const file = node.attrs.file as AxisAttachment;
+    const dom = document.createElement("div");
+    dom.contentEditable = "false";
+    dom.dataset.rowId = String(node.attrs.row.id);
+    dom.className = "axis-markdown-attachment";
+    const context = options();
+    const backend = context?.backend ?? nativeAxisAttachments;
+    if (!context) {
+      dom.textContent = file.name;
+      return { dom };
+    }
+    const button = dom.appendChild(document.createElement("button"));
+    button.type = "button";
+    button.textContent = file.name;
+    button.title = "打开 " + file.name;
+    button.onclick = () => {
+      const target = options()?.target();
+      if (target) void backend.openFile(target, file.href).catch(e => { if (!disposed) report(String(e)); });
+    };
+    let destroyed = false;
+    let objectUrl: string | undefined;
+    let observer: IntersectionObserver | undefined;
+    if (file.image) {
+      const original = fresh.get(file.href);
+      async function show() {
+        observer?.disconnect();
+        const target = options()?.target();
+        if (!target) return;
+        try {
+          const blob = original ?? await backend.readImage(target, file.href);
+          if (destroyed) return;
+          const image = document.createElement("img");
+          image.alt = file.name;
+          image.decoding = "async";
+          image.onerror = () => { button.textContent = file.name; button.title = "无法解码图片，点击打开文件"; };
+          image.src = objectUrl = URL.createObjectURL(blob);
+          button.replaceChildren(image);
+        } catch (error) {
+          if (!destroyed) button.title = "无法预览：" + String(error);
+        }
+      }
+      if (original || typeof IntersectionObserver === "undefined") void show();
+      else {
+        observer = new IntersectionObserver(entries => {
+          if (entries.some(entry => entry.isIntersecting)) void show();
+        }, { rootMargin: "320px" });
+        observer.observe(dom);
+      }
+    }
+    return { dom, ignoreMutation: () => true,
+      stopEvent: event => event.target instanceof Element && !!event.target.closest("button"),
+      destroy() { destroyed = true; observer?.disconnect(); if (objectUrl) URL.revokeObjectURL(objectUrl); } };
+  }
+  return {
+    plugin, nodeView, reserve, release, importFiles, transfer,
+    rebind(before: EditorState, after: EditorState, locate: (pos: number) => number | undefined) {
+      const previous = positions.getState(before);
+      if (!previous?.size) return after;
+      const mapped = new Map<symbol, number>();
+      previous.forEach((pos, id) => { const next = locate(pos); if (next !== undefined) mapped.set(id, next); });
+      return after.apply(after.tr.setMeta(positions, mapped));
+    },
+    compositionStarted() { composing = true; },
+    compositionEnded() { composing = false; resume?.(); resume = undefined; },
+    dispose() { disposed = true; resume?.(); fresh.clear(); },
+  };
+}

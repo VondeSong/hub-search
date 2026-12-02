@@ -24,4 +24,6 @@
 .axis-markdown-protected :is(th, td) { border: 1px solid var(--hub-hairline, #ddd); padding: .25em .6em; text-align: start; }
 .axis-markdown-document input[type="checkbox"] { margin-inline: 0 .5em; }
 .axis-markdown-editor { position: relative; }
+.axis-markdown-attachment > button { max-width: 100%; padding: 0; border: 0; background: transparent; color: var(--hub-accent,#2563eb); text-align: start; text-decoration: underline; overflow-wrap: anywhere; white-space: normal; cursor: pointer; }
+.axis-markdown-attachment img { display: block; max-width: 100%; max-height: 65vh; object-fit: contain; }
 .axis-markdown-menu { position: absolute; z-index: 2; inset-inline-start: 1rem; max-width: min(32rem, 95%); display: flex; flex-wrap: wrap; gap: .25rem; background: var(--hub-content-surface,#fff); border: 1px solid var(--hub-hairline,#ddd); padding: .4rem; border-radius: 6px; }

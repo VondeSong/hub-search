@@ -21,6 +21,9 @@ mod collection_models;
 mod content;
 mod database;
 mod database_maintenance_entry;
+#[cfg(windows)]
+mod editor_attachment_commands;
+mod editor_attachments;
 mod file_lock;
 #[cfg(any(test, feature = "experimental-local-file-text"))]
 mod file_text;
@@ -357,6 +360,8 @@ struct VaultWatchHealth {
 
 #[derive(Default)]
 struct AppState {
+    #[cfg(windows)]
+    editor_attachment_grants: editor_attachment_commands::Grants,
     sessions: Mutex<HashMap<String, McpSession>>,
     pending_feishu: Mutex<HashMap<String, PendingFeishuAuthorization>>,
     search_index: Mutex<Option<SearchIndex>>,
@@ -34897,6 +34902,12 @@ pub fn run() {
                 preview_block_edit::craft::load_craft_preview_blocks,
                 preview_block_edit::load_preview_blocks,
                 preview_block_edit::commit_preview_blocks,
+                #[cfg(windows)]
+                editor_attachment_commands::axis_editor_import_attachment,
+                #[cfg(windows)]
+                editor_attachment_commands::axis_editor_read_attachment,
+                #[cfg(windows)]
+                editor_attachment_commands::axis_editor_open_attachment,
                 shared_memory::shared_memory,
                 user_profile::load_user_profile,
                 user_profile::import_legacy_user_profile,

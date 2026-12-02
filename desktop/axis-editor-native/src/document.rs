@@ -1,19 +1,26 @@
+use crate::editor_attachments::{NoteFolder, Store};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, Write},
-    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    },
     path::{Path, PathBuf},
     sync::Mutex,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_SHARE_READ,
+    GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
 };
 
 const BOM: &[u8] = b"\xef\xbb\xbf";
 const CONFLICT: &str = "CONFLICT: 原文件已变更、移动或被占用。草稿可另存为新文件。";
+const ATTACHMENT_CONFLICT: &str =
+    "无法复制草稿附件。请确认原笔记仍在原位置，且与恢复前的版本一致。";
 
 #[derive(Debug, Serialize)]
 pub struct Document {
@@ -25,7 +32,13 @@ pub struct Document {
 
 // Separately launched windows get separate grants and share only the OS file lock.
 #[derive(Default)]
-pub struct Session(Mutex<HashMap<PathBuf, String>>);
+pub struct Session(Mutex<HashMap<PathBuf, Grant>>);
+
+#[derive(Clone)]
+struct Grant {
+    version: String,
+    attachments_only: bool,
+}
 
 fn io_message(error: io::Error) -> String {
     error.to_string()
@@ -198,12 +211,152 @@ fn create(path: &Path, content: &str, bom: bool) -> Result<Document, String> {
     Ok(result)
 }
 
+// The caller pins the ancestors first and retains this handle through the operation.
+fn verified_note(path: &Path, expected: &str, check_content: bool) -> Result<File, String> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(file_error)?;
+    let meta = file.metadata().map_err(file_error)?;
+    let id = identity(&file)?;
+    if !meta.is_file()
+        || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || expected.split(':').nth(1) != Some(&id)
+        || (check_content && version(&id, &bytes(&mut file).map_err(io_message)?) != expected)
+    {
+        return Err(CONFLICT.into());
+    }
+    Ok(file)
+}
+
+fn confirm_recovery(
+    path: &Path,
+    expected: &str,
+    confirm: Option<&dyn Fn(&Path) -> bool>,
+    cancelled: &str,
+) -> Result<(), String> {
+    if !path.is_absolute() || !(expected.starts_with("bom:") || expected.starts_with("utf8:")) {
+        return Err(CONFLICT.into());
+    }
+    markdown(path)?;
+    let confirm = confirm.ok_or(CONFLICT)?;
+    if !confirm(path) {
+        return Err(cancelled.into());
+    }
+    Ok(())
+}
+
 impl Session {
-    fn remember(&self, doc: Document) -> Result<Document, String> {
-        self.0
+    fn grant(&self, path: &Path) -> Result<Option<Grant>, String> {
+        Ok(self
+            .0
             .lock()
             .map_err(|_| "文件会话异常。")?
-            .insert(doc.path.clone(), doc.version.clone());
+            .get(path)
+            .cloned())
+    }
+
+    pub fn recover_attachment_access(
+        &self,
+        path: &Path,
+        expected: &str,
+        content: &str,
+        confirm: &dyn Fn(&Path) -> bool,
+    ) -> Result<(), String> {
+        if crate::layout::attachment_references(content).is_empty() {
+            return Ok(());
+        }
+        match self.grant(path)? {
+            Some(grant) if grant.version != expected => return Err(CONFLICT.into()),
+            Some(_) => {}
+            None => confirm_recovery(path, expected, Some(confirm), "已取消读取附件。")?,
+        }
+        let _folder = NoteFolder::for_note(path)?;
+        let _note = verified_note(path, expected, true)?;
+        // Do not downgrade an existing open document or replace a newer grant.
+        let mut grants = self.0.lock().map_err(|_| "文件会话异常。")?;
+        let grant = grants.entry(path.to_owned()).or_insert_with(|| Grant {
+            version: expected.to_owned(),
+            attachments_only: true,
+        });
+        if grant.version != expected {
+            return Err(CONFLICT.into());
+        }
+        Ok(())
+    }
+
+    pub fn with_attachment_store<T>(
+        &self,
+        path: &Path,
+        create: bool,
+        action: impl FnOnce(&Store) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let grant = self.grant(path)?.ok_or("请先用此窗口打开笔记。")?;
+        if create && grant.attachments_only {
+            return Err("恢复的附件只读。请先保存草稿或另存副本，再插入附件。".into());
+        }
+        let folder = NoteFolder::for_note(path)?;
+        let _note = verified_note(path, &grant.version, create || grant.attachments_only)?;
+        action(&folder.store(create)?)
+    }
+
+    fn copy_attachments(
+        &self,
+        source: Option<&Path>,
+        expected: Option<&str>,
+        target: &Path,
+        content: &str,
+    ) -> Result<(), String> {
+        let Some(source) = source else {
+            return Ok(());
+        };
+        if source.parent() == target.parent() {
+            return Ok(());
+        }
+        let hrefs = crate::layout::attachment_references(content);
+        if hrefs.is_empty() {
+            return Ok(());
+        }
+        let grant = self
+            .grant(source)?
+            .ok_or("跨目录另存需要复制附件，请先授权读取原笔记附件。")?;
+        if Some(grant.version.as_str()) != expected {
+            return Err(ATTACHMENT_CONFLICT.into());
+        }
+        let folder = NoteFolder::for_note(source)?;
+        // For a normally opened file, Save As can salvage its content-addressed
+        // attachments after an external edit. Recovery consent is version-specific.
+        let _note = if grant.attachments_only {
+            Some(
+                verified_note(source, &grant.version, true).map_err(|error| {
+                    if error == CONFLICT {
+                        ATTACHMENT_CONFLICT.into()
+                    } else {
+                        error
+                    }
+                })?,
+            )
+        } else {
+            None
+        };
+        let original = folder.store(false)?;
+        let destination = NoteFolder::for_note(target)?.store(true)?;
+        for href in hrefs {
+            original.copy_to(&destination, &href)?;
+        }
+        Ok(())
+    }
+
+    fn remember(&self, doc: Document) -> Result<Document, String> {
+        self.0.lock().map_err(|_| "文件会话异常。")?.insert(
+            doc.path.clone(),
+            Grant {
+                version: doc.version.clone(),
+                attachments_only: false,
+            },
+        );
         Ok(doc)
     }
 
@@ -222,24 +375,10 @@ impl Session {
         expected: &str,
         confirm: Option<&dyn Fn(&Path) -> bool>,
     ) -> Result<Document, String> {
-        let grant = self
-            .0
-            .lock()
-            .map_err(|_| "文件会话异常。")?
-            .get(path)
-            .cloned();
-        match grant.as_deref() {
-            Some(version) if version == expected => {}
-            None if path.is_absolute()
-                && (expected.starts_with("bom:") || expected.starts_with("utf8:")) =>
-            {
-                let confirm = confirm.ok_or(CONFLICT)?;
-                markdown(path)?;
-                if !confirm(path) {
-                    return Err("已取消恢复保存，草稿仍保留。".into());
-                }
-            }
-            _ => return Err(CONFLICT.into()),
+        match self.grant(path)? {
+            Some(grant) if grant.version != expected => return Err(CONFLICT.into()),
+            Some(grant) if !grant.attachments_only => {}
+            _ => confirm_recovery(path, expected, confirm, "已取消恢复保存，草稿仍保留。")?,
         }
         // A restored draft does not grant access by itself. Check the real identity
         // and bytes in overwrite's exclusive handle even after native confirmation.
@@ -273,6 +412,7 @@ impl Session {
                 if same_source(&target) {
                     return Err(CONFLICT.into());
                 }
+                self.copy_attachments(source, expected, &target, content)?;
                 create(&target, content, bom)?
             }
             Err(e) => return Err(file_error(e)),
@@ -291,12 +431,17 @@ impl Session {
                 if !confirm(&real) {
                     return Ok(None);
                 }
+                self.copy_attachments(source, expected, &real, content)?;
                 overwrite(&real, content, &disk.version, bom)?
             }
         };
         self.remember(doc).map(Some)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/attachment_recovery/mod.rs"]
+mod attachment_recovery_tests;
 
 #[cfg(test)]
 mod tests {
@@ -319,6 +464,87 @@ mod tests {
         assert_eq!(fs::read(path).unwrap(), encoded(&changed, true));
         assert_ne!(result.version, same.version);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn editor_attachment_save_as_copies_only_managed_references_and_preserves_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("输入.md");
+        fs::write(&input, encoded("原文", true)).unwrap();
+        let fresh_dir = dir.path().join("另一个位置");
+        fs::create_dir(&fresh_dir).unwrap();
+        let output = fresh_dir.join("另存.md");
+        let session = Session::default();
+        assert!(session
+            .with_attachment_store(&input, true, |_| Ok(()))
+            .is_err());
+        let note = session.open(&input).unwrap();
+        let bytes = b"\x89PNG\r\n\x1a\ntest";
+        let (image, unused) = session
+            .with_attachment_store(&note.path, true, |store| {
+                Ok((
+                    store.import("图片.png", bytes)?,
+                    store.import("别的.txt", b"unused")?,
+                ))
+            })
+            .unwrap();
+        let changed = format!(
+            "---\r\nkey: '{}'\r\n---\r\n{}\r\n\r\n~~~\n{}\n~~~\r\n\r\n%%\n{}\n%%\r\n\r\n[旧链接](../notes/h.md)",
+            unused.markdown, image.markdown, unused.markdown, unused.markdown
+        );
+        fs::write(&note.path, b"external").unwrap();
+        assert!(session
+            .with_attachment_store(&note.path, true, |_| Ok(()))
+            .is_err());
+        assert!(Session::default()
+            .save_as(
+                &output,
+                &changed,
+                Some(&note.path),
+                Some(&note.version),
+                |_| true
+            )
+            .is_err());
+        assert!(!output.exists());
+        let copied = session
+            .save_as(
+                &output,
+                &changed,
+                Some(&note.path),
+                Some(&note.version),
+                |_| true,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(copied.content, changed);
+        assert_eq!(fs::read(&copied.path).unwrap(), encoded(&changed, true));
+        assert_eq!(fs::read(&note.path).unwrap(), b"external");
+        assert_eq!(fs::read(fresh_dir.join(&image.href)).unwrap(), bytes);
+        assert!(!fresh_dir.join(&unused.href).exists());
+        assert_eq!(
+            session
+                .with_attachment_store(&copied.path, false, |store| store.preview(&image.href))
+                .unwrap()
+                .bytes,
+            bytes
+        );
+
+        fs::write(fresh_dir.join(&image.href), b"unrelated bytes").unwrap();
+        let second = fresh_dir.join("再存.md");
+        assert!(session
+            .save_as(
+                &second,
+                &changed,
+                Some(&note.path),
+                Some(&note.version),
+                |_| true
+            )
+            .is_err());
+        assert!(!second.exists());
+        assert_eq!(
+            fs::read(fresh_dir.join(&image.href)).unwrap(),
+            b"unrelated bytes"
+        );
     }
 
     #[test]

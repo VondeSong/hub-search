@@ -1,12 +1,45 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { nativeAxisAttachments, type AxisAttachmentBackend, type AxisAttachmentTarget } from "../AxisAttachmentSource";
 import type { Row } from "../PreviewEditSync";
 import type { DiskFile, WorkingDocument } from "./document";
 import { rowsChanged } from "./document";
 
+// The same image node can resume after a denied request without remounting
+// the editor and losing the user's intervening edits or undo history.
+export function deferRecoveredAttachments() {
+  let resume!: (target: AxisAttachmentTarget | null) => void;
+  const permission = new Promise<AxisAttachmentTarget | null>(resolve => { resume = resolve; });
+  let granted = false;
+  const unavailable = "草稿附件尚未授权读取。";
+  const backend: AxisAttachmentBackend = {
+    async readImage(target, href) {
+      const allowed = granted ? target : await permission;
+      if (!allowed) throw Error(unavailable);
+      return nativeAxisAttachments.readImage(allowed, href);
+    },
+    async openFile(target, href) {
+      if (granted) await nativeAxisAttachments.openFile(target, href);
+    },
+    async importFile(target, file) {
+      if (!granted) throw Error(unavailable);
+      return nativeAxisAttachments.importFile(target, file);
+    },
+  };
+  return {
+    backend,
+    finish(file: DiskFile | null) {
+      granted = !!file;
+      resume(file && { path: file.path });
+    },
+  };
+}
+
 export const native = {
   startup: () => invoke<DiskFile | null>("axis_startup_document"),
   open: () => invoke<DiskFile | null>("axis_open_document"),
+  recoverAttachmentAccess: (file: DiskFile, content: string) =>
+    invoke<void>("axis_recover_attachment_access", { path: file.path, expectedVersion: file.version, content }),
   layout: (content: string) => invoke<Row[]>("axis_layout_document", { content }),
   serialize: ({ body }: WorkingDocument, forSource = false): Promise<string> =>
     body.mode === "source" || !rowsChanged(body) ? Promise.resolve(body.content) :

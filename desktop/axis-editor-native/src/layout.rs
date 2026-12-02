@@ -94,6 +94,25 @@ pub fn parse(content: &str) -> Vec<Block> {
     }
 }
 
+pub(crate) fn attachment_references(content: &str) -> std::collections::BTreeSet<String> {
+    let body = split(content).map(|(_, body)| body).unwrap_or(content);
+    let comments = obsidian::comment_ranges(body);
+    Parser::new_ext(body, Options::all())
+        .into_offset_iter()
+        .filter_map(|(event, span)| {
+            let Event::Start(Tag::Image { dest_url, .. } | Tag::Link { dest_url, .. }) = event
+            else {
+                return None;
+            };
+            let hidden = comments
+                .get(comments.partition_point(|r| r.end <= span.start))
+                .is_some_and(|r| r.start < span.end);
+            (!hidden && crate::editor_attachments::leaf(&dest_url).is_some())
+                .then(|| dest_url.into_string())
+        })
+        .collect()
+}
+
 pub fn compose(content: &str, rows: &[Block]) -> Result<String, String> {
     let (prefix, body) = match editable_parts(content) {
         Ok(parts) => parts,

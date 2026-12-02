@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Code2, FilePlus2, FolderOpen, PencilLine, Save, SaveAll } from "lucide-react";
+import { Code2, FilePlus2, FolderOpen, Paperclip, PencilLine, Save, SaveAll } from "lucide-react";
 import AxisMarkdownEditor from "../AxisMarkdownEditor";
 import { startDraftSession, type DraftSession, type Recoverable } from "./drafts";
 import { isDirty, richDocument, sourceInput, textareaValue, type DiskFile, type WorkingDocument } from "./document";
-import { native } from "./native";
+import { deferRecoveredAttachments, native } from "./native";
 import "./editor.css";
 
-type Action = "new" | "open" | "save" | "saveAs" | "close" | "source" | "rich" | "recover" | "discardDraft";
+type Action = "new" | "open" | "save" | "saveAs" | "close" | "source" | "rich" | "recover" | "retryAttachments" | "discardDraft";
 type Choice = { title: string; detail: string; options: { label: string; value: string }[] };
 const cancel = { label: "取消", value: "cancel" };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -38,12 +38,16 @@ export default function App() {
   const composing = useRef(false);
   const [error, setError] = useState("");
   const [storageError, setStorageError] = useState("");
+  const [attachmentError, setAttachmentError] = useState("");
+  const recoveryAccess = useRef<ReturnType<typeof deferRecoveredAttachments> | null>(null);
   const [drafts, setDrafts] = useState<Recoverable[]>([]);
   const journal = useRef<DraftSession | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
   const resolveChoice = useRef<((value: string) => void) | null>(null);
   const selectStart = useRef<number | undefined>(undefined);
   const workspace = useRef<HTMLElement>(null);
+  const attachmentPicker = useRef<HTMLInputElement>(null);
+  const importing = useRef<Promise<void> | null>(null);
   const dispatch = useRef<(action: Action) => void>(() => {});
   const dirty = !!doc && isDirty(doc);
 
@@ -68,10 +72,28 @@ export default function App() {
   async function refreshDrafts() {
     if (journal.current) setDrafts(await journal.current.list());
   }
+  function finishAttachmentRecovery(file: DiskFile | null) {
+    recoveryAccess.current?.finish(file);
+    recoveryAccess.current = null;
+    setAttachmentError("");
+  }
+  async function allowRecoveredAttachments(restored: WorkingDocument) {
+    if (!restored.file || !recoveryAccess.current) return;
+    try {
+      const content = await native.serialize(restored, true);
+      await native.recoverAttachmentAccess(restored.file, content);
+      finishAttachmentRecovery(restored.file);
+    } catch (e) {
+      const detail = message(e);
+      setAttachmentError("文字草稿已恢复。暂时无法读取附件。" + (detail.startsWith("CONFLICT:") ?
+        "原笔记已变更、移动或被占用。请确认原笔记的位置和版本后重试。" : detail));
+    }
+  }
   async function openFile(file: DiskFile | null) {
     const content = file?.content ?? "";
     const rows = await native.layout(content);
     await journal.current?.change(null);
+    finishAttachmentRecovery(null);
     assign(richDocument(file, content, rows));
     nextGeneration(n => n + 1);
   }
@@ -90,12 +112,15 @@ export default function App() {
       saved = await native.saveAs(active.file, content, true);
     }
     if (!saved) return false;
+    finishAttachmentRecovery(saved);
     // Native row IDs refer to byte offsets in the opened Markdown. Keep that
     // baseline for this editing session so a save preserves selection and undo.
-    assign({ file: saved, body: active.body.mode === "rich"
-      ? { ...active.body, savedRows: active.body.rows }
-      : { mode: "source", content: saved.content } });
-    try { await journal.current?.change(null); }
+    const latestBody = current.current!.body;
+    const next: WorkingDocument = { file: saved, body: active.body.mode === "rich" && latestBody.mode === "rich"
+      ? { ...latestBody, savedRows: active.body.rows }
+      : { mode: "source", content: saved.content } };
+    assign(next);
+    try { await journal.current?.change(isDirty(next) ? next : null); }
     catch (e) { setStorageError("文件已保存，恢复草稿未能清除。" + message(e)); }
     return true;
   }
@@ -116,9 +141,12 @@ export default function App() {
         document.activeElement.blur();
       }
       await Promise.resolve();
+      await importing.current;
       const active = current.current;
       if (action === "save" || action === "saveAs") {
         if (active) await save(action === "saveAs");
+      } else if (action === "retryAttachments") {
+        if (active) await allowRecoveredAttachments(active);
       } else if (action === "rich" || action === "source") {
         if (!active || active.body.mode === action) return;
         const content = await native.serialize(active, true);
@@ -139,9 +167,19 @@ export default function App() {
           try { await native.destroy(); }
           catch (e) { if (active && isDirty(current.current!)) await journal.current?.change(current.current); throw e; }
         } else if (action === "recover" && candidate && journal.current) {
-          const restored = await journal.current.recover(candidate.owner);
-          if (restored) { assign(restored); nextGeneration(n => n + 1); }
-          else setError("这份草稿已在其他窗口处理。");
+          const restored: WorkingDocument | null = await journal.current.recover(candidate.owner);
+          if (restored) {
+            finishAttachmentRecovery(null);
+            // Newly inserted rows can contain links absent from the saved Markdown.
+            // Native confirms only references found by the Save As Markdown parser.
+            if (restored.file && (restored.body.content.includes("axis-attachments") ||
+                (restored.body.mode === "rich" && restored.body.rows.some(row => row.text.includes("axis-attachments"))))) {
+              recoveryAccess.current = deferRecoveredAttachments();
+            }
+            assign(restored);
+            nextGeneration(n => n + 1);
+            await allowRecoveredAttachments(restored);
+          } else setError("这份草稿已在其他窗口处理。");
           await refreshDrafts();
         }
       }
@@ -195,6 +233,8 @@ export default function App() {
       unlisten?.();
       journal.current?.close();
       journal.current = null;
+      recoveryAccess.current?.finish(null);
+      recoveryAccess.current = null;
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("focus", focus);
     };
@@ -213,6 +253,7 @@ export default function App() {
         <button title="打开 (Ctrl+O)" disabled={busy} onClick={() => void run("open")}><FolderOpen />打开</button>
         <button title="保存 (Ctrl+S)" disabled={busy || !doc} onClick={() => void run("save")}><Save />保存</button>
         <button title="另存为 (Ctrl+Shift+S)" disabled={busy || !doc} onClick={() => void run("saveAs")}><SaveAll />另存为</button>
+        {mode === "rich" && <button disabled={busy || !!attachmentError} onClick={() => attachmentPicker.current?.click()}><Paperclip />插入附件</button>}
       </div>
       <div className="mode-switch" role="group" aria-label="编辑模式">
         <button aria-pressed={mode === "rich"} disabled={busy || !doc} onClick={() => void run("rich")}><PencilLine />正文</button>
@@ -220,6 +261,8 @@ export default function App() {
       </div>
     </header>
     {(error || storageError) && <div className="alert" role="alert">{[error, storageError].filter(Boolean).join(" ")}</div>}
+    {attachmentError && <div className="alert" role="alert">{attachmentError}{" "}
+      <button disabled={busy} onClick={() => void run("retryAttachments")}>重试读取附件</button></div>}
     {drafts.length > 0 && <aside className="recovery" aria-label="可恢复的草稿">{drafts.map(item =>
       <div className="draft" key={item.owner}><span title={item.name}>未保存的草稿 · <strong>{item.name}</strong></span>
         <time dateTime={new Date(item.updated).toISOString()}>{new Date(item.updated).toLocaleString("zh-CN")}</time>
@@ -232,6 +275,11 @@ export default function App() {
         {doc.body.mode === "rich" ? <>
           {doc.body.rows.length === 1 && doc.body.rows[0].text === "" && <span className="placeholder" aria-hidden="true">开始写作…</span>}
           <AxisMarkdownEditor documentKey={String(generation)} sourceVersion={doc.file?.version ?? "new"}
+            attachments={{
+              picker: attachmentPicker, pending: importing, backend: recoveryAccess.current?.backend,
+              target: () => current.current?.file ? { path: current.current.file.path } : null,
+              prepare: async () => await save(true) && current.current?.file ? { path: current.current.file.path } : null,
+            }}
             rows={doc.body.rows} onChange={rows => {
               const active = current.current;
               if (active?.body.mode === "rich") edit({ ...active, body: { ...active.body, rows } });

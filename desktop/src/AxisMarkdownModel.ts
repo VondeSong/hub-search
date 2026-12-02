@@ -1,6 +1,7 @@
 import { Schema, type Node as DocNode, type DOMOutputSpec, type Mark } from "@tiptap/pm/model";
 import { Plugin, type Transaction } from "@tiptap/pm/state";
 import { inspectBlock } from "./PreviewBlockOperations";
+import { parseAxisAttachment } from "./AxisAttachmentSource";
 import type { Row } from "./PreviewEditSync";
 
 // Keep examples inside code literal. Elsewhere, the editing view omits source
@@ -19,7 +20,7 @@ function protectedDOM(row: Row): DOMOutputSpec {
 }
 export const markdownSchema = new Schema({
   nodes: {
-    doc: { content: "(row | protected)*" },
+    doc: { content: "(row | protected | attachment)*" },
     row: {
       content: "text*", attrs: { row: {}, prefix: {}, kind: {} },
       toDOM(node): DOMOutputSpec {
@@ -34,6 +35,10 @@ export const markdownSchema = new Schema({
     protected: {
       attrs: { row: {} }, atom: true, isolating: true, selectable: false,
       toDOM: n => protectedDOM(n.attrs.row),
+    },
+    attachment: {
+      attrs: { row: {}, file: {} }, atom: true,
+      toDOM: n => ["div", { contenteditable: "false", "data-row-id": n.attrs.row.id }, n.attrs.file.name],
     },
     text: { group: "inline" },
   },
@@ -51,6 +56,10 @@ export const markdownSchema = new Schema({
 });
 
 export function markdownNode(row: Row) {
+  if (row.group !== null && !row.editKind) {
+    const file = parseAxisAttachment(row.text);
+    if (file) return markdownSchema.nodes.attachment.create({ row, file });
+  }
   const { body, type, indent, marker } = inspectBlock(row, "obsidian");
   const locked = () => markdownSchema.nodes.protected.create({ row });
   if (row.group === null || row.editKind || /[\r\n]|!\[|<!--|%%|^\s*\||^#{4}|^\s*(?:~~~|```)/.test(row.text)) return locked();
@@ -90,7 +99,7 @@ export function markdownRows(doc: DocNode): Row[] {
   const rows: Row[] = [];
   doc.forEach(node => {
     const row: Row = node.attrs.row;
-    if (node.type.name === "protected") { rows.push(row); return; }
+    if (!node.isTextblock) { rows.push(row); return; }
     let text = String(node.attrs.prefix);
     node.forEach(inline => { text += markedText(inline.text!, inline.marks[0]); });
     rows.push(text === row.text ? row : { ...row, text });
@@ -107,7 +116,7 @@ export function allowedChange(tr: Transaction) {
       let group: number | undefined;
       doc.nodesBetween(from, to, node => {
         if (node.type.name === "protected") allowed = false;
-        if (node.type.name === "row") {
+        else {
           const next = node.attrs.row.group;
           if (group !== undefined && group !== next) allowed = false;
           group = next;
@@ -121,7 +130,7 @@ export function allowedChange(tr: Transaction) {
   const protectedNodes: DocNode[] = [];
   const segments = new Map<number, number>();
   tr.before.forEach(node => {
-    if (node.isTextblock) segments.set(node.attrs.row.id, protectedNodes.length);
+    if (node.type.name !== "protected") segments.set(node.attrs.row.id, protectedNodes.length);
     else protectedNodes.push(node);
   });
   let segment = 0;
@@ -130,8 +139,9 @@ export function allowedChange(tr: Transaction) {
     const id = node.attrs.row.id;
     if (ids.has(id)) valid = false;
     ids.add(id);
-    if (node.isTextblock) {
+    if (node.type.name !== "protected") {
       if (segments.has(id) && segments.get(id) !== segment) valid = false;
+      if (!node.isTextblock) return;
       const body = node.textContent;
       if (/[\r\n]|!\[|<!--|%%|^\s*\||^\s*(?:~~~|```)/.test(body)) valid = false;
       node.forEach(inline => {

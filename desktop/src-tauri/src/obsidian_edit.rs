@@ -12,6 +12,44 @@ use std::{
 };
 
 const MAX_BYTES: u64 = 48_000;
+
+#[derive(Clone, Copy)]
+pub(crate) enum NoteLimit {
+    Legacy,
+    LocalPreviewV4,
+}
+
+impl NoteLimit {
+    pub(crate) fn for_preview(layout: Option<u8>) -> Self {
+        if layout == Some(4) {
+            Self::LocalPreviewV4
+        } else {
+            Self::Legacy
+        }
+    }
+
+    fn bytes(self) -> u64 {
+        match self {
+            Self::Legacy => MAX_BYTES,
+            Self::LocalPreviewV4 => 512 * 1024,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Legacy => "48 KB",
+            Self::LocalPreviewV4 => "512 KiB",
+        }
+    }
+
+    pub(crate) fn check_write(self, text: &str) -> Result<(), String> {
+        if text.len() as u64 > self.bytes() {
+            return Err(format!("修改后的笔记超过 {}", self.label()));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Snapshot {
@@ -97,20 +135,32 @@ pub(crate) fn identity(_: &File) -> Result<String, String> {
     Err("当前平台尚未提供受控笔记写入".into())
 }
 
-fn read(file: &mut File) -> Result<Vec<u8>, String> {
-    if file.metadata().map_err(|_| "无法核对笔记大小")?.len() > MAX_BYTES {
-        return Err("本次仅支持不超过 48 KB 的笔记，请缩小笔记后再编辑".into());
+fn read(file: &mut File, limit: NoteLimit) -> Result<Vec<u8>, String> {
+    if file.metadata().map_err(|_| "无法核对笔记大小")?.len() > limit.bytes() {
+        return Err(format!(
+            "本次仅支持不超过 {} 的笔记，请缩小笔记后再编辑",
+            limit.label()
+        ));
     }
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1)
+    file.take(limit.bytes() + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "无法读取笔记原文件")?;
-    if bytes.len() as u64 > MAX_BYTES {
+    if bytes.len() as u64 > limit.bytes() {
         return Err("笔记大小在读取时发生变化".into());
     }
     Ok(bytes)
 }
 pub(crate) fn snapshot(c: &Connection, library: &str, document: &str) -> Result<Snapshot, String> {
+    snapshot_with_limit(c, library, document, NoteLimit::Legacy)
+}
+
+pub(crate) fn snapshot_with_limit(
+    c: &Connection,
+    library: &str,
+    document: &str,
+    limit: NoteLimit,
+) -> Result<Snapshot, String> {
     let (root, file, relative) = path(c, library, document)?;
     let mut options = OpenOptions::new();
     options.read(true);
@@ -123,7 +173,7 @@ pub(crate) fn snapshot(c: &Connection, library: &str, document: &str) -> Result<
         .open(file)
         .map_err(|_| "笔记正被其他程序写入，请稍后重试")?;
     let id = identity(&f)?;
-    let bytes = read(&mut f)?;
+    let bytes = read(&mut f, limit)?;
     Ok(Snapshot {
         library_id: library.into(),
         document_id: document.into(),
@@ -139,12 +189,21 @@ pub(crate) fn snapshot(c: &Connection, library: &str, document: &str) -> Result<
 pub(crate) struct LockedNote {
     file: File,
     _directories: Vec<File>,
+    limit: NoteLimit,
 }
 impl LockedNote {
     pub(crate) fn open(c: &Connection, base: &Snapshot) -> Result<Self, String> {
+        Self::open_with_limit(c, base, NoteLimit::Legacy)
+    }
+
+    pub(crate) fn open_with_limit(
+        c: &Connection,
+        base: &Snapshot,
+        limit: NoteLimit,
+    ) -> Result<Self, String> {
         #[cfg(not(windows))]
         {
-            let _ = (c, base);
+            let _ = (c, base, limit);
             return Err("当前平台尚未提供受控笔记写入".into());
         }
         #[cfg(windows)]
@@ -183,12 +242,13 @@ impl LockedNote {
                 .share_mode(0)
                 .open(file)
                 .map_err(|_| "笔记正在被其他程序使用，请关闭该文件的占用后重试")?;
-            if identity(&f)? != base.file_identity || hash(&read(&mut f)?) != base.hash {
+            if identity(&f)? != base.file_identity || hash(&read(&mut f, limit)?) != base.hash {
                 return Err("原笔记已变化或被替换；草稿已保留，请重新准备修改".into());
             }
             Ok(Self {
                 file: f,
                 _directories: directories,
+                limit,
             })
         }
     }
@@ -196,9 +256,7 @@ impl LockedNote {
     /// A crash can leave partial bytes; restart observes them and offers a new
     /// explicitly confirmed restore proposal, never an automatic overwrite.
     pub(crate) fn write(&mut self, after: &str) -> Result<(), String> {
-        if after.len() as u64 > MAX_BYTES {
-            return Err("修改后的笔记超过 48 KB".into());
-        }
+        self.limit.check_write(after)?;
         self.file
             .seek(SeekFrom::Start(0))
             .and_then(|_| self.file.write_all(after.as_bytes()))
@@ -208,7 +266,7 @@ impl LockedNote {
         self.file
             .seek(SeekFrom::Start(0))
             .map_err(|_| "写入后无法回读")?;
-        if read(&mut self.file)? != after.as_bytes() {
+        if read(&mut self.file, self.limit)? != after.as_bytes() {
             return Err("写入后回读不一致，请核对结果".into());
         }
         Ok(())
@@ -250,9 +308,7 @@ pub(crate) fn compose(base: &Snapshot, body: &str) -> Result<String, String> {
             normalized
         }
     );
-    if result.len() as u64 > MAX_BYTES {
-        return Err("修改后的笔记超过 48 KB".into());
-    }
+    NoteLimit::Legacy.check_write(&result)?;
     Ok(result)
 }
 

@@ -428,8 +428,20 @@ async function deliver(key: string, s: Slot) {
       if (needsWrite) {
         s.job = { ...s.job, inFlight: { ...batch, step: ack } };
         s.dirty = true;
-        persist(key, s);
-        await flushUserProfileStorage();
+        try {
+          persist(key, s);
+          await flushUserProfileStorage();
+        } catch (error) {
+          // The command has not been sent. Keep the latest editable draft if
+          // the larger replay record cannot be stored. An earlier send still
+          // needs its original receipt check after restart.
+          if (!sent.inFlight) {
+            s.job = { ...s.job, inFlight: undefined };
+            s.dirty = true;
+            persist(key, s);
+          }
+          throw error;
+        }
         try {
           const receipt = await invoke<IndexReceipt>("commit_preview_blocks", {
             ...t,
@@ -547,7 +559,7 @@ async function deliver(key: string, s: Slot) {
     const message = rejectionLimit
       ? "冲突：原件连续变化，已暂停重试，草稿已保留"
       : errorMessage(e);
-    const invalid =
+    const invalid = message.includes("修改后的笔记超过 512 KiB") ||
       /无法应用跨结构修改|仅支持单行纯文本段落|改变了 Markdown 结构|段落数量不匹配|无法跨越只读块|只读块发生变化|无法修改只读块|只读块顺序发生变化|段落包含不支持|修改改变了受保护|新增段落身份无效|段落所在分组无效|段落身份重复/.test(
         message,
       );

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
-import type { DiskFile } from "./document";
+import type { DiskFile, WorkingDocument } from "./document";
 import type { Row } from "../PreviewEditSync";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), setTitle: vi.fn(), onCloseRequested: vi.fn(), destroy: vi.fn() }));
@@ -78,6 +78,104 @@ function keyboard(key: string, shiftKey = false) {
   return act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, ctrlKey: true, cancelable: true })); });
 }
 
+function offerDraft(draft: WorkingDocument) {
+  journal.list.mockResolvedValueOnce([{ owner: "previous", name: draft.file?.name ?? "未命名.md", updated: Date.now() }]);
+  journal.recover.mockResolvedValue(draft);
+}
+
+it.each(["已取消读取。", "CONFLICT:原文件已变更。"])("preserves a restored rich draft and resumes its image after retry (%s)", async reason => {
+  startup = reason.startsWith("CONFLICT:") ? original : null;
+  const href = "axis-attachments/" + "f".repeat(64) + ".png";
+  const image = "![草稿图](" + href + ")";
+  const base = { id: 0, text: original.content, group: 0 };
+  const rows = [base, { id: -1, text: image, group: 0 }];
+  offerDraft({ file: original, body: { mode: "rich", content: original.content, initialRows: [base], rows } });
+  const fallback = bridge.invoke.getMockImplementation()!;
+  const authorize = vi.fn().mockRejectedValueOnce(reason).mockResolvedValue(undefined);
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL() { return "blob:recovered"; }
+    static revokeObjectURL() {}
+  });
+  bridge.invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === "axis_source_draft" || cmd === "axis_compose_document") return args.rows.map((r: Row) => r.text).join("\n\n");
+    if (cmd === "axis_recover_attachment_access") return authorize(args);
+    if (cmd === "axis_editor_read_attachment") return new ArrayBuffer(1);
+    return fallback(cmd, args);
+  });
+  await render();
+  expect(authorize).not.toHaveBeenCalled();
+  await click("恢复");
+  const editor = host.querySelector<HTMLElement>('[aria-label="文档正文"]')!;
+  expect(authorize).toHaveBeenCalledWith({ path, expectedVersion: "v1", content: original.content + "\n\n" + image });
+  expect(editor.textContent).toContain("甲");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(reason.startsWith("CONFLICT:") ? "请确认原笔记的位置和版本后重试" : reason);
+  expect(host.querySelector("footer")?.textContent).toContain("未保存");
+  await click("草稿图");
+  expect(bridge.invoke.mock.calls.some(([cmd]) => ["axis_editor_read_attachment", "axis_editor_open_attachment", "axis_save_document"].includes(cmd))).toBe(false);
+  await act(async () => {
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { getData: () => "继续" } });
+    editor.dispatchEvent(event);
+  });
+  await click("重试读取附件");
+  expect(authorize).toHaveBeenCalledTimes(2);
+  expect(host.querySelector("img")?.alt).toBe("草稿图");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(editor.textContent).toContain("继续甲");
+  await act(async () => { editor.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })); });
+  expect(editor.textContent).not.toContain("继续");
+  await keyboard("s", true);
+  expect(bridge.invoke).toHaveBeenCalledWith("axis_save_document_as", {
+    content: original.content + "\n\n" + image, sourcePath: path, expectedVersion: "v1", suggestedName: original.name,
+  });
+});
+
+it("requests a read grant for source-mode attachment recovery and retains Ctrl+S conflict handling", async () => {
+  const content = "[草稿](axis-attachments/" + "a".repeat(64) + ".pdf)";
+  offerDraft({ file: original, body: { mode: "source", content } });
+  const fallback = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation((cmd, args) => cmd === "axis_recover_attachment_access" ? Promise.resolve() : fallback(cmd, args));
+  await render();
+  await click("恢复");
+  expect(bridge.invoke).toHaveBeenCalledWith("axis_recover_attachment_access", { path, expectedVersion: "v1", content });
+  expect(bridge.invoke.mock.calls.some(([cmd]) => cmd === "axis_save_document")).toBe(false);
+  saveError = "CONFLICT:外部修改";
+  await keyboard("s");
+  expect(host.querySelector("dialog h2")?.textContent).toBe("无法安全写回原文件");
+  await click("继续编辑");
+  expect(host.querySelector("textarea")?.value).toBe(content);
+});
+
+it("abandons pending image reads when leaving a denied draft", async () => {
+  const image = "![图片](axis-attachments/" + "c".repeat(64) + ".png)";
+  const base = { id: 0, text: original.content, group: 0 };
+  offerDraft({ file: original, body: { mode: "rich", content: original.content,
+    initialRows: [base], rows: [base, { id: -1, text: image, group: 0 }] } });
+  const fallback = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === "axis_source_draft") return original.content + "\n\n" + image;
+    if (cmd === "axis_recover_attachment_access") throw Error("已取消读取。");
+    return fallback(cmd, args);
+  });
+  await render();
+  await click("恢复");
+  expect(host.querySelector(".axis-markdown-attachment")).not.toBeNull();
+  await keyboard("n");
+  await click("放弃更改");
+  expect(host.querySelector("footer")?.textContent).toContain("新文档");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(bridge.invoke.mock.calls.some(([cmd]) => cmd === "axis_editor_read_attachment")).toBe(false);
+});
+
+it.each([original, null])("recovers plain or untitled drafts without requesting file access", async file => {
+  const content = file ? "普通草稿" : "[草稿](axis-attachments/" + "b".repeat(64) + ".pdf)";
+  offerDraft({ file, body: { mode: "source", content } });
+  await render();
+  await click("恢复");
+  expect(host.querySelector("textarea")?.value).toBe(content);
+  expect(bridge.invoke.mock.calls.some(([cmd]) => cmd === "axis_recover_attachment_access")).toBe(false);
+});
+
 it("opens a Windows launch argument, presents an aliased link as inert text and saves to the versioned file", async () => {
   startup = { ...original, content: "[[私人笔记|别名]]" };
   await render();
@@ -100,6 +198,49 @@ it("saves a new file through Save As with no source path or version", async () =
   await keyboard("s");
   expect(bridge.invoke).toHaveBeenCalledWith("axis_save_document_as",
     { content: "新文件", suggestedName: "未命名.md", sourcePath: null, expectedVersion: null });
+});
+it.each([true, false])("preserves typing while an untitled attachment waits for Save As (accepted=%s)", async accepted => {
+  startup = null;
+  const href = "axis-attachments/" + "a".repeat(64) + ".pdf";
+  const markdown = "[材料.pdf](" + href + ")";
+  const originalInvoke = bridge.invoke.getMockImplementation()!;
+  let finish!: (file: DiskFile | null) => void;
+  bridge.invoke.mockImplementation(async (cmd, args, options) => {
+    if (cmd === "axis_save_document_as") return new Promise(resolve => { finish = resolve; });
+    if (cmd === "axis_editor_import_attachment") {
+      expect(args).toBeInstanceOf(ArrayBuffer);
+      expect(JSON.parse(decodeURIComponent(options.headers["x-axis-target"]))).toEqual({ path });
+      expect(decodeURIComponent(options.headers["x-axis-name"])).toBe("材料.pdf");
+      return { href, markdown, name: "材料.pdf", image: false };
+    }
+    if (cmd === "axis_compose_document") return args.rows.map((row: Row) => row.text).join("\n\n");
+    return originalInvoke(cmd, args);
+  });
+  await render();
+  async function pasteFileOrText(text: string, files: File[] = []) {
+    await act(async () => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", { value: { getData: () => text, files } });
+      host.querySelector('[role="textbox"]')!.dispatchEvent(event);
+    });
+  }
+  const file = new File(["pdf"], "材料.pdf");
+  Object.defineProperty(file, "arrayBuffer", { value: async () => new ArrayBuffer(3) });
+  await pasteFileOrText("原稿");
+  await pasteFileOrText("", [file]);
+  expect(bridge.invoke).toHaveBeenCalledWith("axis_save_document_as", expect.objectContaining({ content: "原稿" }));
+  await pasteFileOrText("继续");
+  await act(async () => finish(accepted ? { ...original, content: "原稿" } : null));
+  expect(host.querySelector("footer")?.textContent).toContain("未保存");
+  if (accepted) {
+    expect(host.querySelector(".axis-markdown-attachment button")?.textContent).toBe("材料.pdf");
+    await keyboard("s");
+    expect(bridge.invoke).toHaveBeenCalledWith("axis_save_document", { path, expectedVersion: "v1", content: "原稿\n\n" + markdown + "\n\n继续" });
+  } else {
+    expect(host.querySelector('[role="textbox"]')?.textContent).toBe("原稿继续");
+    expect(host.querySelector("footer")?.textContent).toContain("未命名.md");
+    expect(bridge.invoke.mock.calls.some(([cmd]) => cmd === "axis_editor_import_attachment")).toBe(false);
+  }
 });
 it("backspaces the intended CRLF between two differently terminated blank lines", async () => {
   startup = { ...original, content: "first\r\n\nsecond" };

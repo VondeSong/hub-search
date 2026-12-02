@@ -2,11 +2,49 @@
 
 use axis_editor::{
     document::{Document, Session},
+    editor_attachments::{Imported, Upload},
     layout::{self, Block},
 };
 use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult};
 use std::path::{Path, PathBuf};
 use tauri::{State, WebviewWindow};
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttachmentTarget {
+    path: PathBuf,
+}
+
+#[tauri::command]
+async fn axis_editor_import_attachment(
+    state: State<'_, Session>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Imported, String> {
+    let upload = Upload::<AttachmentTarget>::parse(&request)?;
+    let path = upload.target.path.clone();
+    state.with_attachment_store(&path, true, |store| upload.save(store))
+}
+
+#[tauri::command]
+async fn axis_editor_read_attachment(
+    state: State<'_, Session>,
+    target: AttachmentTarget,
+    href: String,
+    raw: Option<bool>,
+) -> Result<tauri::ipc::Response, String> {
+    state.with_attachment_store(&target.path, false, |store| {
+        store.preview(&href)?.response(raw)
+    })
+}
+
+#[tauri::command]
+async fn axis_editor_open_attachment(
+    state: State<'_, Session>,
+    target: AttachmentTarget,
+    href: String,
+) -> Result<(), String> {
+    state.with_attachment_store(&target.path, false, |store| store.open(&href))
+}
 
 #[tauri::command]
 async fn axis_startup_document(state: State<'_, Session>) -> Result<Option<Document>, String> {
@@ -34,6 +72,39 @@ async fn axis_open_document(
 }
 
 #[tauri::command]
+async fn axis_recover_attachment_access(
+    window: WebviewWindow,
+    path: PathBuf,
+    expected_version: String,
+    content: String,
+    state: State<'_, Session>,
+) -> Result<(), String> {
+    state.recover_attachment_access(&path, &expected_version, &content, &|target| {
+        confirm_recovery_action(
+            &window,
+            target,
+            "允许读取此笔记的草稿附件吗？",
+            "将核对原笔记的版本，再读取附件供预览或另存副本。原笔记不会被修改。",
+        )
+    })
+}
+
+fn confirm_recovery_action(
+    window: &WebviewWindow,
+    target: &Path,
+    question: &str,
+    detail: &str,
+) -> bool {
+    MessageDialog::new()
+        .set_parent(window)
+        .set_title("Axis Editor · 恢复草稿")
+        .set_description(format!("{question}\n\n{}\n\n{detail}", target.display()))
+        .set_buttons(MessageButtons::YesNo)
+        .show()
+        == MessageDialogResult::Yes
+}
+
+#[tauri::command]
 async fn axis_save_document(
     window: WebviewWindow,
     path: PathBuf,
@@ -41,11 +112,19 @@ async fn axis_save_document(
     expected_version: String,
     state: State<'_, Session>,
 ) -> Result<Document, String> {
-    state.save_or_recover(&path, &content, &expected_version, Some(&|target| {
-        MessageDialog::new().set_parent(&window).set_title("Axis Editor · 恢复草稿")
-            .set_description(format!("允许将恢复的草稿保存回此文件吗？\n\n{}\n\n仅在原件与编辑前的版本一致时才会保存。", target.display()))
-            .set_buttons(MessageButtons::YesNo).show() == MessageDialogResult::Yes
-    }))
+    state.save_or_recover(
+        &path,
+        &content,
+        &expected_version,
+        Some(&|target| {
+            confirm_recovery_action(
+                &window,
+                target,
+                "允许将恢复的草稿保存回此文件吗？",
+                "仅在原件与编辑前的版本一致时才会保存。",
+            )
+        }),
+    )
 }
 
 #[tauri::command]
@@ -126,8 +205,12 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             axis_startup_document,
             axis_open_document,
+            axis_recover_attachment_access,
             axis_save_document,
             axis_save_document_as,
+            axis_editor_import_attachment,
+            axis_editor_read_attachment,
+            axis_editor_open_attachment,
             axis_layout_document,
             axis_compose_document,
             axis_source_draft

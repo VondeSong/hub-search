@@ -1,7 +1,7 @@
 # Windows x64: install Rust MSVC and Visual Studio C++ Build Tools, then run
 # npm ci in desktop. This script builds the production frontend and NSIS bundle.
 [CmdletBinding()]
-param ([switch]$TestOnly)
+param ([switch]$TestOnly, [switch]$SmallInstaller)
 
 $ErrorActionPreference = 'Stop'
 $native = $PSScriptRoot
@@ -26,7 +26,11 @@ try {
         } finally {
             Pop-Location
         }
-        & '../node_modules/.bin/tauri.cmd' build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
+        $bundleArgs = @('build', '--target', 'x86_64-pc-windows-msvc', '--bundles', 'nsis')
+        if ($SmallInstaller) {
+            $bundleArgs += @('--config', (Join-Path $native 'small-installer.json'))
+        }
+        & '../node_modules/.bin/tauri.cmd' @bundleArgs -- --locked
     }
     if ($LASTEXITCODE -ne 0) { throw "Build command failed ($LASTEXITCODE)." }
 } finally {

@@ -1,12 +1,15 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { applyRows, changeBlock, replacement, styleSelection } from "./AxisMarkdownCommands";
+import { createMarkdownAttachments } from "./AxisMarkdownAttachments";
+import type { AxisAttachmentOptions } from "./AxisAttachmentSource";
 import { Fragment, Slice, type Node as DocNode } from "@tiptap/pm/model";
 import { AllSelection, EditorState, Plugin, Selection, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, EditorView } from "@tiptap/pm/view";
 import { keymap } from "@tiptap/pm/keymap";
+import { ReplaceStep } from "@tiptap/pm/transform";
 import { baseKeymap } from "@tiptap/pm/commands";
 import { history, redo, undo } from "@tiptap/pm/history";
 import { markdownSchema, markdownNode, markdownRows, protectedMarkdown, protectRows } from "./AxisMarkdownModel";
@@ -15,6 +18,7 @@ import type { Row } from "./PreviewEditSync";
 import "./AxisMarkdownEditor.css";
 
 export interface AxisMarkdownEditorProps {
+  attachments?: AxisAttachmentOptions;
   rows: Row[];
   documentKey: string;
   sourceVersion?: string;
@@ -23,6 +27,20 @@ export interface AxisMarkdownEditorProps {
   renderProtected?: (row: Row) => ReactNode;
   onChange: (rows: Row[]) => void;
 }
+// Portals retain the same immutable rows between edits in a writable paragraph.
+// Keep the Markdown parsers out of the host's per-keystroke React render.
+const ProtectedBlocks = memo(function ProtectedBlocks({ blocks, render }: {
+  blocks: { dom: HTMLElement; row: Row }[];
+  render: AxisMarkdownEditorProps["renderProtected"];
+}) {
+  return blocks.map(({ dom, row }) => createPortal(
+    render ? render({ ...row, text: protectedMarkdown(row.text) }) :
+      <Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
+        img: ({ alt }) => <span>{alt ? "附件：" + alt : "附件"}</span>,
+        a: ({ href, children }) => <span className="axis-markdown-link" title={href}>{children}</span>,
+      }}>{protectedMarkdown(row.text, true)}</Markdown>,
+    dom, String(row.id)));
+});
 function cursor(doc: DocNode, id: number | undefined, offset: number, fallback: number) {
   let result = Math.min(fallback, doc.content.size);
   doc.forEach((node, pos) => {
@@ -59,40 +77,55 @@ function insertLines(view: EditorView, lines: string[]) {
 }
 function handles() {
   let dragged: number | undefined;
-  return new Plugin({ props: {
-    decorations(state) {
-      const widgets: Decoration[] = [];
-      state.doc.forEach((node, pos) => {
-        if (!node.isTextblock) return;
-        if (node.attrs.kind === "task") {
-          const checked = /\[x\]/i.test(node.attrs.prefix);
-          widgets.push(Decoration.widget(pos + 1, view => {
-            const checkbox = document.createElement("input");
-            checkbox.type = "checkbox";
-            checkbox.checked = checked;
-            checkbox.setAttribute("aria-label", "切换待办完成状态");
-            checkbox.onchange = () => { changeBlock(view, node.attrs.row.id, "check"); };
-            return checkbox;
-          }, { side: -1, key: "check-" + node.attrs.row.id + checked, stopEvent: () => true }));
-        }
-        widgets.push(Decoration.widget(pos + 1, () => {
-          const handle = document.createElement("span");
-          handle.className = "axis-markdown-grip";
-          handle.draggable = true;
-          handle.title = "拖动段落";
-          handle.contentEditable = "false";
-          handle.addEventListener("dragstart", e => {
-            dragged = node.attrs.row.id;
-            e.dataTransfer?.setData("text/x-axis-row", String(dragged));
-          });
-          return handle;
-        }, { side: -1, key: String(node.attrs.row.id),
-          // ProseMirror cancels mousedown for text selection, which prevents native grip drags.
-          stopEvent: e => e.type === "mousedown" || e.type === "dragstart",
-        }));
-      });
-      return DecorationSet.create(state.doc, widgets);
+  function build(doc: DocNode) {
+    const widgets: Decoration[] = [];
+    doc.forEach((node, pos) => {
+      if (!node.isTextblock) return;
+      if (node.attrs.kind === "task") {
+        const checked = /\[x\]/i.test(node.attrs.prefix);
+        widgets.push(Decoration.widget(pos + 1, view => {
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.checked = checked;
+          checkbox.setAttribute("aria-label", "切换待办完成状态");
+          checkbox.onchange = () => { changeBlock(view, node.attrs.row.id, "check"); };
+          return checkbox;
+        }, { side: -1, key: "check-" + node.attrs.row.id + checked, stopEvent: () => true }));
+      }
+      widgets.push(Decoration.widget(pos + 1, () => {
+        const handle = document.createElement("span");
+        handle.className = "axis-markdown-grip";
+        handle.draggable = true;
+        handle.title = "拖动段落";
+        handle.contentEditable = "false";
+        handle.addEventListener("dragstart", e => {
+          dragged = node.attrs.row.id;
+          e.dataTransfer?.setData("text/x-axis-row", String(dragged));
+        });
+        return handle;
+      }, { side: -1, key: String(node.attrs.row.id),
+        // ProseMirror cancels mousedown for text selection, which prevents native grip drags.
+        stopEvent: e => e.type === "mousedown" || e.type === "dragstart",
+      }));
+    });
+    return DecorationSet.create(doc, widgets);
+  }
+  return new Plugin<DecorationSet>({ state: {
+    init: (_, state) => build(state.doc),
+    apply(tr, widgets) {
+      if (!tr.docChanged) return widgets;
+      const step = tr.steps[0];
+      // A closed inline replacement within one row cannot change its task
+      // state, grip or identity. Structural commands can change all three.
+      if (tr.steps.length === 1 && step instanceof ReplaceStep && !step.slice.openStart && !step.slice.openEnd &&
+          (!step.slice.size || step.slice.content.firstChild?.isInline)) {
+        const from = tr.before.resolve(step.from);
+        if (from.parent.isTextblock && from.sameParent(tr.before.resolve(step.to))) return widgets.map(tr.mapping, tr.doc);
+      }
+      return build(tr.doc);
     },
+  }, props: {
+    decorations(state) { return this.getState(state); },
     handleDOMEvents: {
       dragover(_, e) { if (dragged === undefined) return false; e.preventDefault(); return true; },
       dragend() { dragged = undefined; return false; },
@@ -142,6 +175,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
   latest.current = props;
   const refresh = useRef<() => void>(() => {});
   const editor = useRef<EditorView | null>(null);
+  const [attachmentStatus, setAttachmentStatus] = useState("");
   const [notice, setNotice] = useState("");
   const [menu, setMenu] = useState<{ id: number; top: number } | null>(null);
   const openMenu = (id: number) => {
@@ -160,7 +194,9 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
     // updates here so accepting an IME candidate cannot overwrite another row.
     let pending: { base: Row[] } | undefined;
     const makeDoc = (input: Row[]) => markdownSchema.nodes.doc.create(null, input.map(markdownNode));
-    const plugins = [protectRows, history(), handles(), keymap({
+    setAttachmentStatus("");
+    const attachments = createMarkdownAttachments(() => latest.current.attachments, setAttachmentStatus);
+    const plugins = [protectRows, attachments.plugin, history(), handles(), keymap({
       "Mod-z": undo, "Shift-Mod-z": redo, "Mod-y": redo,
       "Mod-b": (_, __, v) => !!v && styleSelection(v, "bold"),
       "Mod-i": (_, __, v) => !!v && styleSelection(v, "italic"),
@@ -177,6 +213,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       state: EditorState.create({ doc, plugins, selection: cursor(doc, latest.current.initialRowId, latest.current.initialOffset ?? 0, 0) }),
       attributes: { role: "textbox", "aria-label": "文档正文", "aria-multiline": "true", class: "axis-markdown-document" },
       nodeViews: {
+        attachment: attachments.nodeView,
         protected(node) {
           const dom = document.createElement("div");
           dom.contentEditable = "false";
@@ -219,7 +256,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       dispatchTransaction(this: EditorView, tr) {
         const prev = this.state;
         const first = prev.doc.firstChild;
-        if (tr.docChanged && !tr.doc.childCount && first?.isTextblock)
+        if (tr.docChanged && !tr.doc.childCount && first && (first.isTextblock || first.type.name === "attachment"))
           tr.insert(0, markdownNode({ ...first.attrs.row, text: "" }));
         if (needsSelection && tr.docChanged) { this.updateState(prev); return; }
         const next = prev.apply(tr);
@@ -231,6 +268,49 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       },
     });
     editor.current = view;
+    const picker = latest.current.attachments?.picker.current;
+    let choice: symbol | undefined;
+    const pick = (event: Event) => {
+      if (choice) attachments.release(view, choice);
+      choice = attachments.reserve(view);
+      if (!choice) event.preventDefault();
+    };
+    const selected = () => {
+      const files = Array.from(picker?.files ?? []);
+      if (files.length) {
+        attachments.importFiles(view, files, choice ?? attachments.reserve(view));
+        view.focus();
+      } else if (choice) attachments.release(view, choice);
+      choice = undefined;
+      if (picker) picker.value = "";
+    };
+    const cancel = () => {
+      if (choice) attachments.release(view, choice);
+      choice = undefined;
+    };
+    const paste = (event: ClipboardEvent) => {
+      if (attachments.transfer(view, event.clipboardData)) { event.preventDefault(); event.stopPropagation(); }
+    };
+    const dragover = (event: DragEvent) => {
+      if (latest.current.attachments && Array.from(event.dataTransfer?.types ?? []).includes("Files")) event.preventDefault();
+    };
+    const drop = (event: DragEvent) => {
+      const data = event.dataTransfer;
+      if (!latest.current.attachments || !data || !(data.files?.length || Array.from(data.types ?? []).includes("Files"))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const row = event.target instanceof Element && event.target.closest("[data-row-id]");
+      const point = view.posAtCoords({ left: event.clientX, top: event.clientY });
+      if (row && row.classList.contains("axis-markdown-protected")) setAttachmentStatus("请将附件拖到可编辑的正文段落。");
+      else if (point) attachments.transfer(view, data, point.pos);
+      else setAttachmentStatus("请将附件拖到可编辑的正文段落。");
+    };
+    picker?.addEventListener("click", pick);
+    picker?.addEventListener("change", selected);
+    picker?.addEventListener("cancel", cancel);
+    view.dom.addEventListener("paste", paste, true);
+    view.dom.addEventListener("dragover", dragover, true);
+    view.dom.addEventListener("drop", drop, true);
     updatePortals();
     setMenu(null);
     if (latest.current.initialRowId !== undefined) view.focus();
@@ -285,21 +365,36 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       const anchor = locate(old.$anchor), head = locate(old.$head);
       const selection = TextSelection.between(doc.resolve(anchor), doc.resolve(head));
       if (needsSelection) setNotice("段落位置已变更，请点击正文或使用方向键重新定位。");
+      const sameRevision = version === latest.current.sourceVersion;
+      const next = attachments.rebind(view.state, EditorState.create({ doc, plugins, selection }), pos => {
+        const p = view.state.doc.resolve(pos);
+        const i = p.index(0);
+        const j = sameRevision ? input.findIndex(row => row.id === rows[i]?.id) : matchingRow(rows, input, i);
+        if (!p.parent.isTextblock || j < 0 || input[j].text !== rows[i]?.text) return;
+        return cursor(doc, input[j].id, p.parentOffset, pos).head;
+      });
       version = latest.current.sourceVersion;
       rows = input;
-      view.updateState(EditorState.create({ doc, plugins, selection }));
+      view.updateState(next);
       updatePortals();
       if (publish) latest.current.onChange(input);
     };
     let timer: ReturnType<typeof setTimeout>;
-    const started = () => { compositionBase = rows; };
+    const started = () => { clearTimeout(timer); compositionBase = rows; attachments.compositionStarted(); };
     const ended = () => {
-      timer = setTimeout(() => { if (pending) refresh.current(); }, 25);
+      timer = setTimeout(() => { if (pending) refresh.current(); attachments.compositionEnded(); }, 25);
       compositionBase = undefined;
     };
     view.dom.addEventListener("compositionstart", started);
     view.dom.addEventListener("compositionend", ended);
     return () => {
+      attachments.dispose();
+      picker?.removeEventListener("click", pick);
+      picker?.removeEventListener("change", selected);
+      picker?.removeEventListener("cancel", cancel);
+      view.dom.removeEventListener("paste", paste, true);
+      view.dom.removeEventListener("dragover", dragover, true);
+      view.dom.removeEventListener("drop", drop, true);
       clearTimeout(timer);
       view.dom.removeEventListener("compositionstart", started);
       view.dom.removeEventListener("compositionend", ended);
@@ -310,6 +405,8 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
   }, [props.documentKey]);
   useLayoutEffect(() => refresh.current(), [props.rows, props.sourceVersion]);
   return <div className="axis-markdown-editor">
+    {props.attachments && <input key={props.documentKey} hidden type="file" multiple ref={props.attachments.picker} aria-label="选择附件文件" />}
+    {attachmentStatus && <div role="status">{attachmentStatus}</div>}
     {notice && <div role="status">{notice}</div>}
     <div ref={root} onClick={e => {
       const grip = (e.target as HTMLElement).closest(".axis-markdown-grip");
@@ -327,12 +424,6 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
         if (editor.current) changeBlock(editor.current, menu.id, "insert");
         setMenu(null); editor.current?.focus();
       }}>在下方插入段落</button></div>}
-    {protectedBlocks.map(({ dom, row }) => createPortal(
-      props.renderProtected ? props.renderProtected({ ...row, text: protectedMarkdown(row.text) }) :
-        <Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
-          img: ({ alt }) => <span>{alt ? "附件：" + alt : "附件"}</span>,
-          a: ({ href, children }) => <span className="axis-markdown-link" title={href}>{children}</span>,
-        }}>{protectedMarkdown(row.text, true)}</Markdown>,
-      dom, String(row.id)))}
+    <ProtectedBlocks blocks={protectedBlocks} render={props.renderProtected} />
   </div>;
 }

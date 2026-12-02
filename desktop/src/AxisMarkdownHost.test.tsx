@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { PreviewEditableBody } from "./PreviewEditableBody";
 import { readingRow } from "./AxisMarkdownHostPosition";
 import { pendingDraft, resolveFromSource } from "./PreviewEditSync";
+import { runtimeCapabilities } from "./RuntimePlatform";
 import type { SearchResult } from "./SearchTypes";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -71,5 +72,44 @@ it("opens the second formatted paragraph in place and switches width without rep
     await act(async () => root.unmount());
     resolveFromSource(target);
     host.remove();
+  }
+});
+
+it("imports to the Obsidian document selected in preview and includes its relative link in the normal outbox", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const previous = runtimeCapabilities.localVault;
+  runtimeCapabilities.localVault = true;
+  const href = "axis-attachments/" + "a".repeat(64) + ".pdf";
+  const markdownLink = "[说明.pdf](" + href + ")";
+  vi.mocked(invoke).mockImplementation(async (command, args, options) => {
+    if (command === "axis_editor_import_attachment") {
+      expect(args).toBeInstanceOf(ArrayBuffer);
+      const headers = options!.headers as Record<string, string>;
+      expect(JSON.parse(decodeURIComponent(headers["x-axis-target"]))).toEqual({ libraryId: "vault", documentId: "note" });
+      return { href, markdown: markdownLink, name: "说明.pdf", image: false };
+    }
+    return draft;
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<PreviewEditableBody target={target} result={target as SearchResult}
+      previewTitle="Demo" readingMarkdown={markdown} onOpenOriginal={() => {}}>
+      <p data-axis-source-line="1">Same <strong>text</strong></p>
+    </PreviewEditableBody>));
+    const edit = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "编辑正文块")!;
+    await act(async () => { edit.click(); await vi.dynamicImportSettled(); });
+    const button = Array.from(host.querySelectorAll("button")).find(b => b.textContent === "插入附件")!;
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const file = new File(["pdf"], "说明.pdf");
+    Object.defineProperty(file, "arrayBuffer", { value: async () => new ArrayBuffer(3) });
+    Object.defineProperty(input, "files", { value: [file] });
+    await act(async () => { button.click(); input.dispatchEvent(new Event("change")); });
+    expect(pendingDraft(target)?.rows.some(row => row.text === markdownLink && row.group === 0)).toBe(true);
+    expect(host.querySelector(".axis-markdown-attachment button")?.textContent).toBe("说明.pdf");
+  } finally {
+    runtimeCapabilities.localVault = previous;
+    await act(async () => root.unmount());
+    resolveFromSource(target); host.remove();
   }
 });

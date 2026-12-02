@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
@@ -56,6 +56,41 @@ it("mounts one editor, suppresses source markers and stays silent on prop update
   expect(element.querySelector("h2")?.textContent).toBe("新主题");
   expect(change).not.toHaveBeenCalled();
   await act(async () => root.unmount());
+});
+
+it("reuses protected previews and maps the task grip while typing at the start of its row", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const original = [row(1, "只读", null), row(2, "- [ ] 任务", 1), row(3, "结尾", 1)];
+  const renderProtected = vi.fn((r: Row) => <span>{r.text}</span>);
+  function Host({ render = renderProtected }) {
+    const [rows, setRows] = useState(original);
+    return <AxisMarkdownEditor documentKey="memo" initialRowId={2} rows={rows} onChange={setRows} renderProtected={render} />;
+  }
+  try {
+    await act(async () => root.render(<Host />));
+    const task = host.querySelector<HTMLElement>('[data-row-id="2"]')!;
+    const checkbox = task.querySelector<HTMLInputElement>("input")!;
+    const grip = task.querySelector(".axis-markdown-grip");
+    const text = task.lastChild as Text;
+    await act(async () => { text.insertData(0, "新"); await new Promise(done => setTimeout(done, 30)); });
+    expect(task.textContent).toBe("新任务");
+    expect(task.querySelector("input")).toBe(checkbox);
+    expect(task.querySelector(".axis-markdown-grip")).toBe(grip);
+    expect(renderProtected).toHaveBeenCalledTimes(1);
+    await act(async () => checkbox.click());
+    expect(task.querySelector<HTMLInputElement>("input")?.checked).toBe(true);
+    expect(renderProtected).toHaveBeenCalledTimes(1);
+    const updated = vi.fn((r: Row) => <span>{r.text}预览</span>);
+    await act(async () => root.render(<Host render={updated} />));
+    expect(host.querySelector(".axis-markdown-protected")?.textContent).toBe("只读预览");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
 });
 
 it("splits at the caret, reuses the task marker and undoes after a host echo", async () => {

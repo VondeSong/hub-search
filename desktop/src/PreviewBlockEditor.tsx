@@ -1,12 +1,13 @@
 import AxisMarkdownEditor from "./AxisMarkdownEditor";
+import { runtimeCapabilities } from "./RuntimePlatform";
 import Document from "@tiptap/extension-document";
 import Paragraph from "@tiptap/extension-paragraph";
 import Text from "@tiptap/extension-text";
 import { EditorContent, useEditor } from "@tiptap/react";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { FileText, Plus, GripVertical, MoreHorizontal, Redo2, Undo2 } from "lucide-react";
+import { FileText, Plus, GripVertical, MoreHorizontal, Paperclip, Redo2, Undo2 } from "lucide-react";
 import { remarkBlockAnchors, renderablePreviewMarkdown } from "./PreviewRenderer";
 import { PreviewMarkdownMedia } from "./PreviewMarkdown";
 import { CraftFormattedVersion, PreviewCraftRichText } from "./PreviewCraftRichText";
@@ -201,6 +202,9 @@ function ObsidianBlockEditor({
     "hub.preview-edit." +
     JSON.stringify([provider, libraryId, documentId, pageId]);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const attachmentPicker = useRef<HTMLInputElement>(null);
+  const allowAttachments = runtimeCapabilities.localVault && provider === "obsidian" && draft?.layoutVersion === 4 &&
+    !draft.structureConflict && !Object.keys(draft.conflicts ?? {}).length;
   const labels=useMemo(()=>blockLabels(draft?.rows ?? [],provider),[draft?.rows,provider]);
   const [message, setMessage] = useState("");
   const [review, setReview] = useState<Awaited<ReturnType<typeof reviewNoteRecovery>>>();
@@ -231,6 +235,9 @@ function ObsidianBlockEditor({
   const present = useRef<(value:Draft,confirmed:boolean)=>void>(()=>{});
   const caret = useRef<number | "end">("end");
   const current = useRef<Draft | null>(null);
+  const renderProtected = useCallback((row: Row) =>
+    <ReadonlyBlock text={row.text} provider={provider} libraryId={libraryId} documentId={documentId} />,
+    [provider, libraryId, documentId]);
   const target = { provider, libraryId, documentId, pageId };
   const viewKeys = useRef(new Map<number, string>());
   const edited = useRef(false);
@@ -802,6 +809,7 @@ function ObsidianBlockEditor({
         </legend>
         <div className="preview-edit-toolbar" role="group" aria-label="文档操作">
         <button onClick={onClose}>返回阅读</button>
+        {allowAttachments && <button type="button" onClick={() => attachmentPicker.current?.click()}><Paperclip size={15}/>插入附件</button>}
         {onToggleExpanded && <button onClick={onToggleExpanded}>{expanded ? "返回预览栏" : "全宽编辑"}</button>}
         <button disabled={!getSyncSnapshot(target).canSyncNow && !userProfileStorage.getItem(key)} onClick={save}>{getSyncSnapshot(target).canRetry ? "立即重试" : "立即同步"}</button>
         {getSyncSnapshot(target).phase === "synced_index_warn" && <button onClick={async () => {
@@ -883,7 +891,8 @@ function ObsidianBlockEditor({
         <div className="preview-edit-document">
         {draft?.layoutVersion === 4 && !draft.structureConflict && !Object.keys(draft.conflicts ?? {}).length ?
           <div className="axis-editor-input"><AxisMarkdownEditor rows={draft.rows} onChange={apply}
-            renderProtected={row => <ReadonlyBlock text={row.text} provider={provider} libraryId={libraryId} documentId={documentId} />}
+            renderProtected={renderProtected}
+            attachments={allowAttachments ? { picker: attachmentPicker, target: () => ({ libraryId, documentId }) } : undefined}
             documentKey={JSON.stringify([key, draft.identity])} sourceVersion={draft.version} initialRowId={draft.identity === initialSource?.identity && draft.version === initialSource.version &&
               draft.rows.some(row => String(row.id) === initialBlockId && row.text === initialSource.text) ? Number(initialBlockId) : undefined}
             initialOffset={initialTextOffset} /></div> : draft?.rows.map((row, i) => {
