@@ -118,6 +118,30 @@ it("keeps each named view's condition color independent and persists it across l
   expect(persisted().views.map(item => item.colorMode)).toEqual(["status", "source"]);
 });
 
+it("reads the visual viewport only while positioning the creation dialog", async () => {
+  const height = vi.fn(() => 900);
+  const top = vi.fn(() => 0);
+  const viewport = Object.defineProperties(new EventTarget(), {
+    height: { get: height }, offsetTop: { get: top }, scale: { value: 1 },
+  });
+  vi.stubGlobal("visualViewport", viewport);
+  try {
+    await mount(true);
+    const add = container.querySelector<HTMLButtonElement>('[aria-label="新建视图"]')!;
+    await act(async () => add.focus());
+    expect(height).not.toHaveBeenCalled();
+    expect(top).not.toHaveBeenCalled();
+    await click("新建视图");
+    expect(height).toHaveBeenCalled();
+    expect(top).toHaveBeenCalled();
+    await click("取消", container.querySelector("dialog")!);
+    height.mockClear(); top.mockClear();
+    await act(async () => { viewport.dispatchEvent(new Event("resize")); add.dispatchEvent(new FocusEvent("focusin", { bubbles: true })); });
+    expect(height).not.toHaveBeenCalled();
+    expect(top).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("fits the creation form to the keyboard viewport, keeps its footer separate from scrolling content and submits without dismissing the keyboard", async () => {
   const viewport = Object.assign(new EventTarget(), { height: 900, offsetTop: 0, scale: 1 });
   vi.stubGlobal("visualViewport", viewport); vi.stubGlobal("innerHeight", 900);

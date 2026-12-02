@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { runtimeCapabilities } from "./RuntimePlatform";
 import { invoke } from "@tauri-apps/api/core";
 import type { Root } from "mdast";
@@ -30,27 +30,36 @@ function insertAttachments(count: number) {
   };
 }
 
-const MediaSlots = createContext<ReactNode[]>([]);
+const emptySlots: ReactNode[] = [];
+const MediaSlots = createContext<ReactNode[]>(emptySlots);
+const OpenReadingLink = createContext<((url:string)=>Promise<void>) | null>(null);
 const ReadingMediaSlot: NonNullable<Components["div"]> = ({node,children})=>{
  const attachments=useContext(MediaSlots);
  const index=node?.properties["data-reading-attachment"];
  return index==null?<div>{children}</div>:attachments[Number(index)];
 };
 
-function Text({text,open,attachments=[]}:{text:string;open:(url:string)=>Promise<void>;attachments?:ReactNode[]}) {
- return <MediaSlots.Provider value={attachments}><div className="collection-post-text">
-   <ReactMarkdown remarkPlugins={[remarkGfm, [insertAttachments, attachments.length]]} skipHtml components={{
-     a:({href,children})=><a className="preview-text-link" href={href} onClick={event=>{event.preventDefault();if(href)void open(href);}}>{children}</a>,
-     img:({alt})=><span>{alt}</span>,
-     div:ReadingMediaSlot,
-   }}>{text}</ReactMarkdown>
- </div></MediaSlots.Provider>;
+const markdownComponents: Components = {
+ a: function ReadingLink({href,children}) {
+   const open = useContext(OpenReadingLink);
+   return <a className="preview-text-link" href={href} onClick={event=>{if(href && open){event.preventDefault();void open(href);}}}>{children}</a>;
+ },
+ img: ({alt})=><span>{alt}</span>,
+ div: ReadingMediaSlot,
+};
+const ParsedText = memo(function ParsedText({text, count}:{text:string; count:number}) {
+ return <ReactMarkdown remarkPlugins={[remarkGfm, [insertAttachments, count]]} skipHtml components={markdownComponents}>{text}</ReactMarkdown>;
+});
+function Text({text,open,attachments=emptySlots}:{text:string;open:(url:string)=>Promise<void>;attachments?:ReactNode[]}) {
+ return <OpenReadingLink.Provider value={open}><MediaSlots.Provider value={attachments}><div className="collection-post-text">
+   <ParsedText text={text} count={attachments.length}/>
+ </div></MediaSlots.Provider></OpenReadingLink.Provider>;
 }
 
 type InlineAttachments = { saved: string[]; states: ReadingAttachmentState[]; onInspect?: () => void };
 function Body({post,itemKey,open,depth=0,inline}:{post:CollectionPost;itemKey:string;open:(url:string)=>Promise<void>;depth?:number;inline?:InlineAttachments}) {
  const attachments = post.media.map((media,index) => {
-   const key = media.url+":"+index;
+   const key = JSON.stringify([itemKey,media.url,index]);
    if (!inline) return <CollectionAttachment key={key} media={media} itemKey={itemKey}/>;
    const state = inline.states.find(item=>item.url===media.url);
    return <InlineReadingAttachment key={key} media={media} itemKey={itemKey} local={state?.local ?? inline.saved.includes(media.url)} size={state?.size} onInspect={inline.onInspect}/>;
@@ -63,32 +72,39 @@ function Body({post,itemKey,open,depth=0,inline}:{post:CollectionPost;itemKey:st
  {post.quote&&depth<5?<blockquote className="collection-quote" aria-label="引用原帖"><header><a className="preview-text-link" href={post.quote.url} onClick={event=>{event.preventDefault();void open(post.quote!.url);}}>引用原帖 · {post.quote.authorName} @{post.quote.authorHandle}</a><time dateTime={post.quote.publishedAt}>{timestamp(post.quote.publishedAt)}</time></header><Body post={post.quote} itemKey={itemKey} open={open} depth={depth+1} inline={inline}/></blockquote>:post.quotedText?<blockquote><Text text={post.quotedText} open={open}/></blockquote>:post.quoteId?<p className="collections-note"><a className="preview-text-link" href={`https://x.com/i/status/${post.quoteId}`} onClick={event=>{event.preventDefault();void open(`https://x.com/i/status/${post.quoteId}`);}}>引用原帖</a> · 引用内容暂不可用</p>:null}
  {post.contentStatus==="partial"&&<p className="collections-note">正文可能不完整，请打开原文查看。</p>}</>;
 }
-export function CollectionPostBody({post,itemKey,open,inlineMedia,savedMedia,onInspect}:{post:CollectionPost;itemKey:string;open:(url:string)=>Promise<void>;inlineMedia?:boolean;savedMedia?:string[];onInspect?:()=>void}) {
- const [attachmentStates,setAttachmentStates] = useState<ReadingAttachmentState[]>([]);
- const hasMedia = collectionAttachments(post).length>0;
+export const CollectionPostBody = memo(function CollectionPostBody({post,itemKey,open,inlineMedia,savedMedia,onInspect}:{post:CollectionPost;itemKey:string;open:(url:string)=>Promise<void>;inlineMedia?:boolean;savedMedia?:string[];onInspect?:()=>void}) {
+ const media = collectionAttachments(post);
+ const [attachmentStatus,setAttachmentStatus] = useState<{key:string; media:typeof media; states:ReadingAttachmentState[]}>();
  useEffect(()=>{
-   if(!inlineMedia||!hasMedia)return;
+   if (!inlineMedia || !media.length) { setAttachmentStatus(undefined); return; }
    let active=true, generation=0;
    const read=()=>{
      const current=++generation;
-     void invoke<ReadingAttachmentState[]>("reading_attachment_status",{key:itemKey}).then(states=>{
-       if(active&&current===generation&&Array.isArray(states))setAttachmentStates(states);
-     }).catch(()=>{/* Local, registered files remain readable through the existing media loader. */});
+     queueMicrotask(() => {
+       if (!active || current !== generation) return;
+       void invoke<ReadingAttachmentState[]>("reading_attachment_status",{key:itemKey}).then(states=>{
+         if(active&&current===generation&&Array.isArray(states))setAttachmentStatus({key:itemKey,media,states});
+       }).catch(()=>{if(active&&current===generation)setAttachmentStatus(undefined);});
+     });
    };
    const changed=(event:Event)=>{if((event as CustomEvent<string>).detail===itemKey)read();};
-   setAttachmentStates([]);
    read();
    window.addEventListener("hub:reading-attachment-ready",changed);
-   return()=>{active=false;window.removeEventListener("hub:reading-attachment-ready",changed);};
- },[itemKey,inlineMedia,hasMedia]);
+   window.addEventListener("hub:reading-cache-changed",read);
+   return()=>{active=false;window.removeEventListener("hub:reading-attachment-ready",changed);window.removeEventListener("hub:reading-cache-changed",read);};
+ },[itemKey,inlineMedia,media]);
+ const attachmentStates = attachmentStatus?.key === itemKey && attachmentStatus.media === media ? attachmentStatus.states : [];
  const inline=inlineMedia?{saved:savedMedia||[],states:attachmentStates,onInspect}:undefined;
- const parts=[post,...(post.thread||[])].sort((a,b)=>a.id.length-b.id.length||a.id.localeCompare(b.id));
- const seen=new Set<string>();const visible=parts.map(part=>visibleMedia(part,seen));
+ const parts = useMemo(() => {
+   const ordered = [post,...(post.thread||[])].sort((a,b)=>a.id.length-b.id.length||a.id.localeCompare(b.id));
+   const seen = new Set<string>();
+   return ordered.map(part=>visibleMedia(part,seen));
+ }, [post]);
  const replies=post.thread?.length||0;
  const pending=["pending","partial"].includes(post.threadStatus||"")||((post.threadFormat||0)<2&&(post.replyCount||0)>0);
  const limited=post.threadStatus==="limited";
- return <div className="collection-posts">{visible.map((part,index)=><section className={index?"collection-thread-part":"collection-main-post"} key={part.id}>
+ return <div className="collection-posts">{parts.map((part,index)=><section className={index?"collection-thread-part":"collection-main-post"} key={part.id}>
  {parts.length>1&&<header className="collection-thread-source"><a className="preview-text-link" href={part.url} onClick={event=>{event.preventDefault();void open(part.url);}}>{part.authorName} @{part.authorHandle}</a><time dateTime={part.publishedAt}>{timestamp(part.publishedAt)}</time>{part.replyToId&&part.replyToId!==post.id&&<a className="preview-text-link collection-reply-to" href={`https://x.com/i/status/${part.replyToId}`} onClick={event=>{event.preventDefault();void open(`https://x.com/i/status/${part.replyToId}`);}}>回复 {part.replyToHandle?`@${part.replyToHandle}`:parts.find(parent=>parent.id===part.replyToId)?.authorName||"原帖"}</a>}</header>}
  <Body post={part} itemKey={itemKey} open={open} inline={inline}/></section>)}
  {(replies>0||pending||limited)&&<footer className="collection-replies-summary"><p>已获取 {replies} 条回复{typeof post.replyCount==="number"?` · X 显示 ${post.replyCount} 条`:""}</p>{pending&&<p>回复尚待补全，可更新内容或在下次同步继续。</p>}{limited&&<p>{post.threadError||"X 本次未返回更多可访问的回复"}，可更新内容重试。</p>}</footer>}</div>;
-}
+});

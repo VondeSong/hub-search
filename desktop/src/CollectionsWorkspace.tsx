@@ -35,7 +35,8 @@ import { usePreviewLinkCopy } from "./usePreviewLinkCopy";
 import { open as chooseDirectory } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { ArrowLeft, ArrowUpRight, Bookmark, Archive, GripVertical, PanelRight, Circle, PanelLeft, RefreshCw, Search, FolderOpen, X, LoaderCircle, LayoutList, Table2, Columns3, LayoutGrid, Paperclip, MoreHorizontal, Link2, Check, RotateCcw, Layers, Heart, Send, CircleCheck, Maximize2, Minimize2 } from "lucide-react";
 import { WorkspaceHeaderContext } from "./WorkspaceChrome";
 import { useVisiblePolling } from "./useVisiblePolling";
@@ -90,6 +91,24 @@ const readingLayouts = [
   { id: "board", label: "阅读进度看板", icon: Columns3 },
   { id: "gallery", label: "视觉灵感画廊", icon: LayoutGrid },
 ] as const;
+function ReturningTableBody({ firstRows, remainingRows }: { firstRows: ReactNode; remainingRows: () => ReactNode }) {
+  const [complete, setComplete] = useState(false);
+  const reveal = useCallback(() => flushSync(() => setComplete(true)), []);
+  useLayoutEffect(() => {
+    if (complete) return;
+    const finish = () => startTransition(() => setComplete(true));
+    const idle = typeof window.requestIdleCallback === "function";
+    const task = idle ? window.requestIdleCallback(finish, { timeout: 150 }) : window.setTimeout(finish, 0);
+    window.addEventListener("beforeprint", reveal);
+    return () => {
+      window.removeEventListener("beforeprint", reveal);
+      if (idle) window.cancelIdleCallback(task); else window.clearTimeout(task);
+    };
+  }, [complete, reveal]);
+  return <tbody aria-busy={complete ? undefined : true} onKeyDownCapture={complete ? undefined : reveal}
+    onWheelCapture={complete ? undefined : reveal}>{firstRows}{complete && remainingRows()}</tbody>;
+}
+
 function loadPreviewWidth() {
   try {
     const value = Number(userProfileStorage.getItem(PREVIEW_WIDTH_KEY));
@@ -192,6 +211,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   const [didaSession,setDidaSession] = useState<ReadingDidaSession|null>(null);
   const databaseRef=useRef<HTMLDivElement>(null);
   const inspectorRef=useRef<ReadingArticleToolsHandle>(null);
+  const inspectAttachments = useCallback(() => inspectorRef.current?.open(), []);
   const previewBackRef=useRef<HTMLButtonElement>(null);
   const bodyRef=useRef<HTMLDivElement>(null);
   const [bodyWidth,setBodyWidth]=useState(0);
@@ -206,11 +226,17 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   const useSplitReading=!compactPreview;
   useEffect(()=>{
     const body=bodyRef.current;if(!body)return;
-    const measure=()=>setBodyWidth(Math.round(body.getBoundingClientRect().width));
-    measure();window.addEventListener("resize",measure);
-    const observer=typeof ResizeObserver!=="undefined"?new ResizeObserver(measure):null;
-    observer?.observe(body);
-    return()=>{observer?.disconnect();window.removeEventListener("resize",measure);resizeCleanup.current?.();};
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(([entry]) => {
+        if (entry) setBodyWidth(Math.round(entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width));
+      });
+      observer.observe(body, {box: "border-box"});
+      return () => { observer.disconnect(); resizeCleanup.current?.(); };
+    }
+    const measure = () => setBodyWidth(Math.round(body.getBoundingClientRect().width));
+    measure();
+    window.addEventListener("resize", measure);
+    return () => { window.removeEventListener("resize", measure); resizeCleanup.current?.(); };
   },[]);
   const persistPreviewWidth=(value:number)=>{
     const width=Math.min(maximumPreviewWidth,Math.max(MIN_READING_PANEL,Math.round(value)));
@@ -330,9 +356,10 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   },[dataRevision]);
 
   const acceptPage = useCallback((value: CollectionPage, readMinute: number) => {
-    const previousBody = pageSnapshot.current?.body;
-    const body = previousBody && value.items.some(item => item.key === previousBody.key && item.summaryRevision === previousBody.revision) ? previousBody : undefined;
-    pageSnapshot.current = { key:loadKey, page:value, body, overview:overviewRef.current,
+    const bodyReads = pageSnapshot.current?.bodyReads?.filter(read =>
+      value.items.some(item => item.key === read.key && item.summaryRevision === read.revision)
+    ) ?? [];
+    pageSnapshot.current = { key:loadKey, page:value, bodyReads, overview:overviewRef.current,
       overviewSource:loadedOverviewSource.current, compact:compactList, readMinute };
     pageLoadKey.current = loadKey;
     setFailedPageKey(null);
@@ -550,31 +577,43 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   const showReading=!!row&&previewEnabled&&(useSplitReading||detailOpen);
   const bodyKey = showReading && row?.summaryRevision !== undefined ? row.key : undefined;
   const bodyRevision = row?.summaryRevision;
-  const [body,setBody] = useState<ReadingBody>(() => pageSnapshot.current?.body ?? { key: "" });
+  const bodySnapshot = pageSnapshot.current;
+  const bodyReads = bodySnapshot?.bodyReads;
+  const cachedBody = bodyReads?.find(read => read.key === bodyKey && read.revision === bodyRevision);
+  const [body,setBody] = useState<ReadingBody>();
   const [retryBody,setRetryBody] = useState(0);
   useEffect(()=>{
-    if(!bodyKey)return;
-    const restored = pageSnapshot.current?.body;
-    if (restored?.key === bodyKey && restored.revision === bodyRevision && restored.post) {
-      setBody(restored);
-      return;
+    if (!bodyKey || bodyRevision === undefined || !bodySnapshot || bodySnapshot !== pageSnapshot.current) return;
+    // A live frontend update can retain a list snapshot created by the previous version.
+    const reads = bodySnapshot.bodyReads ??= [];
+    let read = reads.find(entry => entry.key === bodyKey && entry.revision === bodyRevision);
+    if (read?.post) return;
+    if (!read) {
+      // A tab can unmount before IPC returns. Keep the two most recent reads
+      // on the page so returning to the same article can join its request.
+      read = { key: bodyKey, revision: bodyRevision, request: invoke<CollectionItem["post"]>("reading_collection_post", {key:bodyKey}) };
+      if (reads.length >= 2) reads.shift();
+      reads.push(read);
     }
     let current=true;
-    invoke<CollectionItem["post"]>("reading_collection_post",{key:bodyKey}).then(
+    const entry = read;
+    const revision = dataRevision.current;
+    entry.request.then(
       post=>{
-        if (!current) return;
-        const loaded = { key: bodyKey, revision: bodyRevision, post };
-        const latest = pageSnapshot.current;
-        if (latest?.page.items.some(item => item.key === bodyKey && item.summaryRevision === bodyRevision)) {
-          latest.body = loaded;
-        }
-        setBody(loaded);
+        if (!pageSnapshot.current?.bodyReads?.includes(entry)) return;
+        entry.post = post;
+        if (current) setBody(entry);
       },
-      error=>{if(current)setBody({key:bodyKey,revision:bodyRevision,error:String(error)});}
+      error=>{
+        const latest = pageSnapshot.current?.bodyReads;
+        const index = latest?.indexOf(entry) ?? -1;
+        if (latest && index >= 0) latest.splice(index, 1);
+        if (current && revision === dataRevision.current) setBody({key:bodyKey, revision:bodyRevision, error:String(error)});
+      }
     );
     return ()=>{current=false;};
-  },[bodyKey,bodyRevision,retryBody,pageSnapshot]);
-  const detail = bodyKey && body?.key===bodyKey && body.revision===bodyRevision ? body : undefined;
+  },[bodyKey,bodyRevision,bodySnapshot,retryBody,pageSnapshot,dataRevision]);
+  const detail = cachedBody?.post ? cachedBody : body?.error && body.key === bodyKey && body.revision === bodyRevision ? body : undefined;
   const selected = row && detail?.post ? {...row,post:detail.post} : row;
   useEffect(()=>{if(!showReading)setReadingFocusMode(false);},[showReading]);
   const reading = useMobileReadingPosition(readingContentRef, runtimeCapabilities.mobile && showReading ? selected?.key : undefined, selected ? fullTitle(selected) : "");
@@ -600,7 +639,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   };
   const shownItems=page?.items||[];
   const batchItems=shownItems.filter(item=>checkedKeys.has(item.key));
-  useEffect(()=>{setCheckedKeys(new Set());setArticleMenu(false);},[loadKey]);
+  useEffect(()=>{setCheckedKeys(current=>current.size ? new Set() : current);setArticleMenu(false);},[loadKey]);
   useEffect(()=>{setOpenReadingKey(null);},[activeEntry.kind,activeEntry.id,view.layout]);
   const toggleChecked=(key:string)=>setCheckedKeys(current=>{
     const next=new Set(current);
@@ -645,7 +684,10 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
     }
     wasDetailOpen.current=detailOpen;
   },[detailOpen,session.scrollTop]);
-  const open = async(url:string)=>{try {await invoke("open_external_url",{url});} catch(e){setError(String(e));}};
+  const open = useCallback(async (url: string) => {
+    try { await invoke("open_external_url", {url}); }
+    catch (error) { setError(String(error)); }
+  }, []);
   const store = async(saveSettings:boolean)=>{
     setSavingStorage(true);setError("");setNotice("");
     try {
@@ -738,7 +780,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   const needsAttention=(operation:CollectionLibraryOperation)=>!operation.parked&&operation.phase!=="cancelled"&&(!!operation.error||["failed","partial","unknown","needs_review"].includes(operation.phase));
   const issues=(item:CollectionItem)=>item.attentionOperations||operations.filter(o=>o.key===item.key&&needsAttention(o));
   const renderIssues=(item:CollectionItem)=>view.attentionOnly&&<div className="collection-attention-actions">{issues(item).map(o=><button key={o.target} onClick={e=>{e.stopPropagation();openReview(item.key,o.target);}}><span>{libraries.find(l=>l.id===o.target)?.name||o.plan?.libraryName||"资料库"}</span>：{o.phase==="unknown"?"待核对":o.phase==="needs_review"?"需要补充":o.phase==="partial"?"继续补齐":"查看失败记录"}</button>)}{item.attentionIssues?.map(issue=><button key={issue.kind} onClick={e=>{e.stopPropagation();setSyncMenu(true);}}>{issue.kind==="sourceCancellation"?"来源取消失败":"内容更新失败"}：查看同步记录</button>)}{issues(item).length===0&&!item.attentionIssues?.length&&<span>来源或附件处理需要检查，可查看同步与连接记录。</span>}</div>;
-  const readControl=(item:CollectionItem)=><button className="collection-read-control" data-status={readingStatus(item)} type="button" disabled={propertyBusy} aria-label={`${item.read?"标为待读":"标为已读"}：${title(item)}`} aria-pressed={item.read} onClick={e=>{e.stopPropagation();void toggleRead(item);}}>{statusIcon(item.lifecycle==="archived"?"archived":readingStatus(item))}</button>;
+  const readControl=(item:CollectionItem, toggle = () => toggleRead(item))=><button className="collection-read-control" data-status={readingStatus(item)} type="button" disabled={propertyBusy} aria-label={`${item.read?"标为待读":"标为已读"}：${title(item)}`} aria-pressed={item.read} onClick={e=>{e.stopPropagation();void toggle();}}>{statusIcon(item.lifecycle==="archived"?"archived":readingStatus(item))}</button>;
   const badge=(item:CollectionItem)=><span className={`collection-source-badge ${item.post.source||"bookmarks"}`}>{sourceName(item.post.source||"bookmarks")}</span>;
   const saveProperties=async(item:CollectionItem,status:string,tags:string[],prefix="")=>{if(propertyWrite.current)return false;propertyWrite.current=true;setPropertyBusy(true);setError("");setNotice("");try{const message=await invoke<string>("set_collection_properties",{key:item.key,status,tags,expectedStatus:readingStatus(item),expectedTags:item.tags||[]});setNotice(`${prefix}${message||"状态与标签已保存"}`);await finishPropertyWrite(item.key,status,tags);return true;}catch(e){setError(String(e));return false;}finally{propertyWrite.current=false;setPropertyBusy(false);}};
   const applyBatch=async(action:"read"|"in_progress"|"archived")=>{
@@ -852,6 +894,47 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   const cardValue=(item:CollectionItem,field:CardField)=>field==="destination"?copyLibraries(item).map(l=>l.name).join("、"):field==="status"?(({unread:"待读",read:"已读",in_progress:"进行中",abandoned:"放弃"} as Record<string,string>)[readingStatus(item)]||"待读"):field==="source"?sourceName(item.post.source||"bookmarks"):field==="author"?(item.post.authorName||item.post.authorHandle):field==="published"?date(item.post.publishedAt):field==="collected"?date(item.collectedAt):field==="liked"?(item.post.liked||item.post.source==="likes"?"是":"否"):`${downloaded(item)}/${collectionAttachments(item.post).length} 已下载`;
   const cardStyle=(item:CollectionItem)=>{const rule=view.layout==="gallery"?cards.rules.find(rule=>{const value=cardValue(item,rule.field);return rule.operator==="equals"?value===rule.value:rule.operator==="contains"?value.includes(rule.value):rule.operator==="not_contains"?!value.includes(rule.value):rule.operator==="is_empty"?!value:!!value;}):undefined;if(rule)return {background:rule.color};const color=view.colorMode==="source"?({bookmarks:"#737b86",likes:"#c77b98",telegram:"#2198d4",dida:"#4a71f3"} as Record<string,string>)[item.post.source||"bookmarks"]:view.colorMode==="status"?({unread:"#2088e9",in_progress:"#c18a24",read:"#3a9e61",abandoned:"#89909b",archived:"#89909b"} as Record<string,string>)[readingStatus(item)]:undefined;return color?{background:`color-mix(in srgb, ${color} 12%, var(--hub-content-surface, #fff))`}:undefined;};
   const fields=(item:CollectionItem,column:Column)=>column==="destination"?copyBadges(item):column==="source"?badge(item):column==="author"?(item.post.authorName||item.post.authorHandle):column==="published"?date(item.post.publishedAt):column==="collected"?date(item.collectedAt):column==="liked"?(item.post.liked||item.post.source==="likes"?"是":"否"):`${downloaded(item)}/${collectionAttachments(item.post).length} 已下载`;
+  // Row events use the latest committed selection and write handlers even when
+  // a preview or sync update can reuse the table body.
+  const tableActions = useRef({openItem, toggleRead});
+  useLayoutEffect(() => { tableActions.current = {openItem, toggleRead}; });
+  const tableItems = page?.items;
+  const selectedTableKey = selected?.key;
+  const [returnedTable] = useState(() => {
+    if (runtimeCapabilities.mobile || view.layout !== "table" || session.scrollTop || !tableItems) return;
+    // The desktop table has 42px rows. Using the whole window covers the
+    // visible table even when the toolbar changes height.
+    const count = Math.ceil(window.innerHeight / 42) + 2;
+    if (tableItems.length < Math.max(40, count + 8) || tableItems.slice(count).some(item => item.key === selectedTableKey)) return;
+    return { items: tableItems, count };
+  });
+  const tableBody = useMemo(() => {
+    if (view.layout !== "table" || !tableItems?.length) return null;
+    const columns = (Object.keys(labels) as Column[]).filter(column => view.columns[column]);
+    const renderRow = (item: CollectionItem) => {
+      const rowTitle = title(item);
+      const drag = (event: React.DragEvent) => {
+        event.dataTransfer.effectAllowed = "copy";
+        event.dataTransfer.setData("application/x-hub-agent-source", JSON.stringify({itemKey: item.key, title: rowTitle}));
+      };
+      const open = () => tableActions.current.openItem(item.key);
+      return <tr key={item.key} className={selectedTableKey === item.key ? "selected" : ""}
+        style={cardStyle(item)} tabIndex={0} draggable onDragStart={drag} onClick={open}
+        onKeyDown={event => { if (event.target === event.currentTarget && event.key === "Enter") open(); }}>
+        <td><div className="reading-table-status">
+          {!runtimeCapabilities.mobile && checkItem(item)}
+          {readControl(item, () => tableActions.current.toggleRead(item))}
+        </div></td>
+        <td><button className="collection-title-link" draggable onDragStart={drag}>{rowTitle}</button>{renderIssues(item)}</td>
+        {columns.map(column => <td key={column}>{fields(item, column)}</td>)}
+      </tr>;
+    };
+    if (returnedTable?.items === tableItems) {
+      return <ReturningTableBody firstRows={tableItems.slice(0, returnedTable.count).map(renderRow)}
+        remainingRows={() => tableItems.slice(returnedTable.count).map(renderRow)} />;
+    }
+    return <tbody>{tableItems.map(renderRow)}</tbody>;
+  }, [returnedTable, tableItems, selectedTableKey, view.layout, view.columns, view.colorMode, view.attentionOnly, checkedKeys, propertyBusy, libraries, operations]);
   const jobVisible=Boolean(job?.id && (job.running || job.outcome==="paused" || job.outcome==="failed"));
   const visibleColumns:TableColumn[]=["status","title",...(Object.keys(labels) as Column[]).filter(c=>view.columns[c])];
   const widths={...tableWidths};for(const c of visibleColumns){const saved=view.widths?.[c];if(typeof saved==="number"&&Number.isFinite(saved))widths[c]=Math.min(1600,Math.max(c==="status"?44:72,saved));}
@@ -1001,7 +1084,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
           {view.columns.published&&<time data-reading-property="published" title={date(item.post.publishedAt)}>{runtimeCapabilities.mobile?date(item.post.publishedAt):readingListDate(item.post.publishedAt)}</time>}
           {view.columns.collected&&<time data-reading-property="collected" title={"收集于 "+date(item.collectedAt)}>{runtimeCapabilities.mobile?date(item.collectedAt):readingListDate(item.collectedAt)}</time>}{view.columns.liked&&<small data-reading-property="liked">喜欢：{fields(item,"liked")}</small>}{!runtimeCapabilities.mobile&&view.columns.media&&collectionAttachments(item.post).length>0&&<small className="reading-attachment-count" title="本机附件"><Paperclip size={11}/>{downloaded(item)}/{collectionAttachments(item.post).length}</small>}{!runtimeCapabilities.mobile&&item.tags?.[0]&&<small className="reading-list-tag">{item.tags[0]}</small>}</div>
         </article>)}
-        {view.layout==="table"&&!!page?.items.length&&<div className="collection-table-wrap"><table ref={tableRef} className="task-database-table" style={{width:visibleColumns.reduce((sum,c)=>sum+widths[c],0),minWidth:view.widths?0:"100%"}}><colgroup>{visibleColumns.map(c=><col key={c} style={{width:widths[c]}}/>)}</colgroup><thead><tr>{visibleColumns.map(c=><th data-column={c} key={c} className={c==="status"?"task-check-column":c==="title"?"task-title-column":undefined}><span>{tableLabels[c]}</span><CollectionColumnResize name={tableLabels[c]} column={c} width={widths[c]} min={c==="status"?44:72} onStart={()=>beginResize(c)} onChange={width=>setWidths({[c]:width})}/></th>)}</tr></thead><tbody>{page.items.map(item=><tr key={item.key} className={selected?.key===item.key?"selected":""} style={cardStyle(item)} tabIndex={0} draggable onDragStart={event=>{event.dataTransfer.effectAllowed="copy";event.dataTransfer.setData("application/x-hub-agent-source",JSON.stringify({itemKey:item.key,title:title(item)}));}} onClick={()=>openItem(item.key)} onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==="Enter")openItem(item.key);}}><td><div className="reading-table-status">{!runtimeCapabilities.mobile&&checkItem(item)}{readControl(item)}</div></td><td><button className="collection-title-link" draggable onDragStart={event=>{event.dataTransfer.effectAllowed="copy";event.dataTransfer.setData("application/x-hub-agent-source",JSON.stringify({itemKey:item.key,title:title(item)}));}} onClick={()=>openItem(item.key)}>{title(item)}</button>{renderIssues(item)}</td>{(Object.keys(labels) as Column[]).filter(c=>view.columns[c]).map(c=><td key={c}>{fields(item,c)}</td>)}</tr>)}</tbody></table></div>}
+        {view.layout==="table"&&!!page?.items.length&&<div className="collection-table-wrap"><table ref={tableRef} className="task-database-table" style={{width:visibleColumns.reduce((sum,c)=>sum+widths[c],0),minWidth:view.widths?0:"100%"}}><colgroup>{visibleColumns.map(c=><col key={c} style={{width:widths[c]}}/>)}</colgroup><thead><tr>{visibleColumns.map(c=><th data-column={c} key={c} className={c==="status"?"task-check-column":c==="title"?"task-title-column":undefined}><span>{tableLabels[c]}</span><CollectionColumnResize name={tableLabels[c]} column={c} width={widths[c]} min={c==="status"?44:72} onStart={()=>beginResize(c)} onChange={width=>setWidths({[c]:width})}/></th>)}</tr></thead>{tableBody}</table></div>}
         {view.layout==="board"&&<div className="collection-board" ref={boardRef}>{boardStatuses.map(status=><section key={status} data-reading-status={status} aria-label={`${boardLabels[status]}列`} className={boardDropStatus===status?"collection-board-drop-target":""}><header><strong>{boardLabels[status]}</strong><small>本页 {page?.items.filter(i=>readingStatus(i)===status).length||0}</small></header>{page?.items.filter(i=>readingStatus(i)===status).map(item=><article key={item.key} aria-label={`阅读卡片：${title(item)}`} className={`${selected?.key===item.key?"selected ":""}${boardDragKey===item.key?"collection-board-dragging":""}`} style={cardStyle(item)} draggable={false} onPointerDown={event=>beginBoardDrag(event,item)} onClickCapture={event=>{if(suppressBoardClick.current){event.preventDefault();event.stopPropagation();}}}>
           <div className="collection-board-card-heading"><button className="collection-board-title" onPointerDown={event=>event.stopPropagation()} draggable onDragStart={event=>{event.dataTransfer.effectAllowed="copy";event.dataTransfer.setData("application/x-hub-agent-source",JSON.stringify({itemKey:item.key,title:title(item)}));}} onClick={()=>openItem(item.key)}>{title(item)}</button><button className="collection-board-drag" aria-label={`移动阅读卡片：${title(item)}`} title="拖到另一列；方向键或 Home / End 更改状态" disabled={propertyBusy||item.lifecycle==="archived"||item.lifecycle==="deleting"} onKeyDown={event=>moveBoardWithKeyboard(event,item)}><GripVertical size={14}/></button></div>
           {view.columns.author&&<p data-reading-property="author">{item.post.authorName}</p>}{renderIssues(item)}<footer>{readControl(item)}{view.columns.source&&badge(item)}{view.columns.destination&&copyBadges(item)}{view.columns.media&&<small data-reading-property="media">{collectionAttachments(item.post).length?`${collectionAttachments(item.post).length} 个附件`:"文字"}</small>}{view.columns.published&&<small data-reading-property="published">{date(item.post.publishedAt)}</small>}{view.columns.collected&&<small data-reading-property="collected" title="创建日期">{date(item.collectedAt)}</small>}{view.columns.liked&&<small data-reading-property="liked">喜欢：{fields(item,"liked")}</small>}</footer></article>)}</section>)}</div>}
@@ -1061,7 +1144,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
           {selected.lifecycle!=="archived"&&issues(selected).length>0&&<div className="reading-context-alert warning"><span>{issues(selected)[0]?.detail||"这篇内容有待处理的资料库副本"}</span><button onClick={()=>openReview(selected.key,issues(selected)[0]?.target)}>查看处理记录</button></div>}
           <div className="reading-article-kicker"><strong>{readingSourceLabel(selectedSource)}</strong><span aria-hidden="true">·</span>{(!bodyKey || detail?.post) && <span>约 {readingMinutes(selected.post.text)} 分钟阅读</span>}</div>
           <PreviewTitle agentSource={{itemKey:selected.key,title:fullTitle(selected)}} text={fullTitle(selected)}>{title(selected)}</PreviewTitle>
-        </>}<dl><div><dt>作者</dt><dd>{selected.post.authorName}{selected.post.authorHandle&&` @${selected.post.authorHandle}`}</dd></div><CollectionProperties key={selected.key} status={readingStatus(selected)} tags={selected.tags||[]} options={page?.availableTags||[]} disabled={propertyBusy} reference={!runtimeCapabilities.mobile} icon={statusIcon} archived={selected.lifecycle==="archived"} allowDelete={!runtimeCapabilities.mobile} sourceActions={!runtimeCapabilities.mobile && !selected.cloudImported} onLifecycle={state=>void lifecycle(selected,state)} save={async(status,tags)=>{await saveProperties(selected,status,tags);}}/>{runtimeCapabilities.mobile?<div><dt>保存位置</dt><dd>在桌面端管理资料库副本</dd></div>:<CollectionDestination libraries={libraries} destinationId={selected.destinationId} storageLocation={selected.storageLocation} storageLocations={selected.storageLocations} defaultConfig={storage.config} operation={selected.operation} disabled={propertyBusy} onChange={id=>void move(selected,id)} onRemove={id=>void removeDestination(selected,id)} onReview={()=>openReview(selected.key,selected.operation?.target)}/>}<div><dt>{runtimeCapabilities.mobile?"发布时间":"收集时间"}</dt><dd title={"收集于 "+date(selected.collectedAt)}>{date(runtimeCapabilities.mobile?selected.post.publishedAt:selected.collectedAt)}</dd></div>{runtimeCapabilities.mobile&&<div><dt>创建日期</dt><dd>{date(selected.collectedAt)}</dd></div>}</dl>{bodyKey && !detail?.post ? <p role="status">{detail?.error ? <>正文加载失败 <button onClick={()=>setRetryBody(n=>n+1)}>重试</button></> : "正在读取正文…"}</p> : <CollectionPostBody post={selected.post} itemKey={selected.key} open={open} inlineMedia={!runtimeCapabilities.mobile} savedMedia={selected.savedMedia} onInspect={()=>inspectorRef.current?.open()}/>}
+        </>}<dl><div><dt>作者</dt><dd>{selected.post.authorName}{selected.post.authorHandle&&` @${selected.post.authorHandle}`}</dd></div><CollectionProperties key={selected.key} status={readingStatus(selected)} tags={selected.tags||[]} options={page?.availableTags||[]} disabled={propertyBusy} reference={!runtimeCapabilities.mobile} icon={statusIcon} archived={selected.lifecycle==="archived"} allowDelete={!runtimeCapabilities.mobile} sourceActions={!runtimeCapabilities.mobile && !selected.cloudImported} onLifecycle={state=>void lifecycle(selected,state)} save={async(status,tags)=>{await saveProperties(selected,status,tags);}}/>{runtimeCapabilities.mobile?<div><dt>保存位置</dt><dd>在桌面端管理资料库副本</dd></div>:<CollectionDestination libraries={libraries} destinationId={selected.destinationId} storageLocation={selected.storageLocation} storageLocations={selected.storageLocations} defaultConfig={storage.config} operation={selected.operation} disabled={propertyBusy} onChange={id=>void move(selected,id)} onRemove={id=>void removeDestination(selected,id)} onReview={()=>openReview(selected.key,selected.operation?.target)}/>}<div><dt>{runtimeCapabilities.mobile?"发布时间":"收集时间"}</dt><dd title={"收集于 "+date(selected.collectedAt)}>{date(runtimeCapabilities.mobile?selected.post.publishedAt:selected.collectedAt)}</dd></div>{runtimeCapabilities.mobile&&<div><dt>创建日期</dt><dd>{date(selected.collectedAt)}</dd></div>}</dl>{bodyKey && !detail?.post ? <p role="status">{detail?.error ? <>正文加载失败 <button onClick={()=>setRetryBody(n=>n+1)}>重试</button></> : "正在读取正文…"}</p> : <CollectionPostBody post={selected.post} itemKey={selected.key} open={open} inlineMedia={!runtimeCapabilities.mobile} savedMedia={selected.savedMedia} onInspect={inspectAttachments}/>}
         {!runtimeCapabilities.mobile&&<footer className="reading-end-actions" aria-label="读完处理">
           <button type="button" aria-pressed={readingStatus(selected)==="read"} disabled={propertyBusy} onClick={()=>void saveProperties(selected,readingStatus(selected)==="read"?"unread":"read",selected.tags||[])}><Check size={14}/>{readingStatus(selected)==="read"?"已读":"标为已读"}</button>
           <span aria-hidden="true">·</span>

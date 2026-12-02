@@ -28,6 +28,23 @@ type MarkdownResourceInfo = {
   size?: number;
 };
 
+type ResourceLocation = { provider: Provider; spaceId: string; documentId: string; source: string };
+function shareActiveResourceRead<T>(read: (location: ResourceLocation) => Promise<T>) {
+  // Attachments can change independently of the Markdown. Share only an active read.
+  const pending = new Map<string, Promise<T>>();
+  return (location: ResourceLocation) => {
+    const key = JSON.stringify([location.provider, location.spaceId, location.documentId, location.source]);
+    const active = pending.get(key);
+    if (active) return active;
+    const request = read(location).finally(() => pending.delete(key));
+    pending.set(key, request);
+    return request;
+  };
+}
+
+const readResourceInfo = shareActiveResourceRead(location => invoke<MarkdownResourceInfo>("local_markdown_resource_info", location));
+const readPreviewImage = shareActiveResourceRead(location => invoke<MarkdownMediaPreview>("local_markdown_image", location));
+
 function usePreviewNearViewport<T extends HTMLElement>() {
   const elementRef = useRef<T>(null);
   const [nearViewport, setNearViewport] = useState(false);
@@ -121,14 +138,15 @@ export function PreviewMarkdownMedia({
     };
     // The image command already validates the attachment and rejects passive video reads.
     const didaImage = provider === "dida365" && /^[a-f\d]{24}\/[^/]+\.(?:png|jpe?g|gif|webp|bmp|avif)(?:[?#].*)?$/i.test(src);
-    const metadata = didaImage ? Promise.resolve(undefined) :
-      invoke<MarkdownResourceInfo>("local_markdown_resource_info", arguments_).catch(() => undefined);
+    // Feishu's metadata command only validates the media token; the image command validates it too.
+    const metadata = didaImage || provider === "feishu" ? Promise.resolve(undefined) :
+      readResourceInfo(arguments_).catch(() => undefined);
     void metadata
       .then((resolvedInfo) => {
         if (cancelled) return;
         if (resolvedInfo) setInfo(resolvedInfo);
         if (resolvedInfo?.resourceType === "video") return;
-        return invoke<MarkdownMediaPreview>("local_markdown_image", arguments_)
+        return readPreviewImage(arguments_)
           .then((resolvedMedia) => {
             if (cancelled) return;
             if (resolvedMedia.mediaType === "video") {
@@ -250,7 +268,9 @@ export function PreviewAttachmentLink({
   useEffect(() => {
     if (!nearViewport) return;
     let cancelled = false;
-    void invoke<MarkdownResourceInfo>("local_markdown_resource_info", {
+    setInfo(undefined);
+    setOpenError("");
+    void readResourceInfo({
       provider,
       spaceId,
       documentId,

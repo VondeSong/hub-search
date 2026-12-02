@@ -3,7 +3,6 @@ import { CheckCircle2, ChevronDown, Copy, GalleryHorizontal, LayoutList, Columns
 import { collectionLayoutLabels, useCollectionViews, type CollectionColumn, type CollectionLayout, type CollectionView } from "./CollectionViews";
 import { CollectionCardConfig, cardFields, defaultCollectionCards, type CardField } from "./CollectionCardConfig";
 import { CardSizeControl } from "./CardSizeControl";
-import { useMobileViewport } from "./useMobileViewport";
 import "./CollectionViewTabs.css";
 
 const layoutIcons = { list: LayoutList, table: Table2, board: Columns3, gallery: GalleryHorizontal };
@@ -20,8 +19,6 @@ export function CollectionViewTabs({ onChange, compact = false, onNotice, advanc
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [newLayout, setNewLayout] = useState<CollectionLayout>(view.layout);
-  const { height: visibleHeight } = useMobileViewport();
-  const [visibleTop, setVisibleTop] = useState(() => window.visualViewport?.offsetTop || 0);
   const menu = useRef<HTMLDetailsElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
@@ -31,17 +28,23 @@ export function CollectionViewTabs({ onChange, compact = false, onNotice, advanc
   const cards = { ...defaultCollectionCards, ...view.cards };
   useEffect(() => setName(tabName), [view.id, tabName]);
   useLayoutEffect(() => {
-    if (!creating) return;
+    const element = dialog.current;
+    if (!creating || !element) return;
     const viewport = window.visualViewport;
     const update = () => {
       if (viewport && Math.abs(viewport.scale - 1) > 0.01) return;
-      setVisibleTop(Math.max(0, viewport?.offsetTop || 0));
+      const height = viewport?.height ?? window.innerHeight;
+      const top = Math.max(0, viewport?.offsetTop || 0);
+      element.style.setProperty("--collection-create-visible-height", `${height}px`);
+      element.style.setProperty("--collection-create-visible-top", `${top}px`);
     };
     update();
+    element.addEventListener("focusin", update);
     viewport?.addEventListener("scroll", update);
     viewport?.addEventListener("resize", update);
     window.addEventListener("resize", update);
     return () => {
+      element.removeEventListener("focusin", update);
       viewport?.removeEventListener("scroll", update);
       viewport?.removeEventListener("resize", update);
       window.removeEventListener("resize", update);
@@ -134,7 +137,7 @@ export function CollectionViewTabs({ onChange, compact = false, onNotice, advanc
       return <button type="button" className="collection-database-view-tab" key={candidate.id} aria-label={`打开视图 ${candidate.name}`} aria-pressed={false} onClick={() => { closeMenu(); navigation.selectView(candidate.id); }}><Icon size={15}/><span>{candidate.name}</span></button>;
     })())}</div>
     <button ref={createButton} type="button" className="collection-database-add-view" aria-label="新建视图" title={views.length >= 30 ? "最多保存 30 个视图" : "新建视图"} disabled={views.length >= 30} onClick={openCreate}><Plus size={16}/></button>
-    {creating && <dialog ref={dialog} className="collection-database-create-dialog" style={{ "--collection-create-visible-height": `${visibleHeight}px`, "--collection-create-visible-top": `${visibleTop}px` } as CSSProperties} aria-labelledby="collection-create-view-title" onCancel={closeCreate} onClose={() => { if (creating) closeCreate(); }}>
+    {creating && <dialog ref={dialog} className="collection-database-create-dialog" aria-labelledby="collection-create-view-title" onCancel={closeCreate} onClose={() => { if (creating) closeCreate(); }}>
       <form onSubmit={event => { event.preventDefault(); saveCreate(); }}>
         <header><h2 id="collection-create-view-title">新建视图</h2><button type="button" aria-label="关闭新建视图" onClick={closeCreate}><X size={19}/></button></header>
         <div className="collection-database-create-body">

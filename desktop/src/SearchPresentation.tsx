@@ -83,6 +83,7 @@ export function HighlightedText({
   terms: readonly string[];
   navigable?: boolean;
 }) {
+  if (!terms.length) return <>{text}</>;
   const needles = prepareHighlightTerms(terms);
   if (!needles.length) return <>{text}</>;
 
@@ -103,6 +104,7 @@ export function HighlightedText({
 }
 
 export function HighlightedChildren({ children, terms }: { children: ReactNode; terms: readonly string[] }): ReactNode {
+  if (!terms.length) return children;
   if (typeof children === "string") return <HighlightedText text={children} terms={terms} navigable />;
   if (Array.isArray(children)) {
     return children.map((child, index) => <HighlightedChildren key={index} terms={terms}>{child}</HighlightedChildren>);

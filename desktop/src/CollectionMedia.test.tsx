@@ -7,8 +7,13 @@ import { LifecycleVideo } from "./LifecycleVideo";
 import { CollectionAttachment } from "./CollectionAttachment";
 import { PreviewMarkdownMedia } from "./PreviewMarkdown";
 import { CollectionPostBody, type CollectionPost } from "./CollectionPostBody";
+import ReactMarkdown from "react-markdown";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("react-markdown", async importOriginal => {
+  const actual = await importOriginal<typeof import("react-markdown")>();
+  return { ...actual, default: vi.fn(actual.default) };
+});
 let host: HTMLDivElement;
 let root: Root;
 
@@ -147,6 +152,40 @@ it("shows the text-only body in the gallery cover without requesting media or in
 });
 
 const examplePost:CollectionPost={id:"100",text:"主帖",authorName:"主作者",authorHandle:"owner",publishedAt:"2026-10-05T02:00:00Z",url:"https://x.com/owner/status/100",quotedText:"",contentStatus:"complete",links:[],media:[]};
+it("reuses parsed reading text while its current link action and attachment availability change", async () => {
+  const url = "https://example.com/a.pdf";
+  const post = { ...examplePost, text: "[查看链接](https://example.com/page)", media: [{ kind: "file", url }] };
+  let resolve!: (states: unknown[]) => void;
+  const status = vi.fn(() => new Promise<unknown[]>(yes => { resolve = yes; }));
+  invoke.mockImplementation(command => command === "reading_attachment_status" ? status() : Promise.resolve([]));
+  const firstOpen = vi.fn(async () => {}), nextOpen = vi.fn(async () => {});
+  const show = (key: string, open: typeof firstOpen) =>
+    root.render(<StrictMode><CollectionPostBody itemKey={key} post={post} open={open} inlineMedia/></StrictMode>);
+  await act(async () => show("a", firstOpen));
+  expect(status).toHaveBeenCalledTimes(1);
+  const parsed = vi.mocked(ReactMarkdown).mock.calls.length;
+  await act(async () => resolve([{url, local: true}]));
+  expect(host.textContent).toContain("本机可用");
+  await act(async () => show("a", nextOpen));
+  await act(async () => host.querySelector<HTMLAnchorElement>(".collection-post-text a")!.click());
+  expect(firstOpen).not.toHaveBeenCalled();
+  expect(nextOpen).toHaveBeenCalledWith("https://example.com/page");
+  expect(vi.mocked(ReactMarkdown).mock.calls).toHaveLength(parsed);
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent("hub:reading-attachment-ready", { detail: "a" }));
+    window.dispatchEvent(new Event("hub:reading-cache-changed"));
+  });
+  expect(status).toHaveBeenCalledTimes(2);
+  const oldStatus = resolve;
+  await act(async () => show("b", nextOpen));
+  expect(status).toHaveBeenCalledTimes(3);
+  expect(host.textContent).not.toContain("本机可用");
+  await act(async () => oldStatus([{url, local: true}]));
+  expect(host.textContent).not.toContain("本机可用");
+  await act(async () => resolve([{url, local: true}]));
+  expect(host.textContent).toContain("本机可用");
+  expect(vi.mocked(ReactMarkdown).mock.calls).toHaveLength(parsed);
+});
 it("displays all authors chronologically with source links and reply targets instead of numbered continuation headings",async()=>{
  const open=vi.fn(async()=>{});
  const reply=(id:string,author:string,parent:string):CollectionPost=>({...examplePost,id,text:`回复 ${id}`,authorName:author,authorHandle:author,replyToId:parent,replyToHandle:"guest",url:`https://x.com/${author}/status/${id}`});

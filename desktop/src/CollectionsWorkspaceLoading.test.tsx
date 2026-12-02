@@ -82,6 +82,58 @@ it("reuses the visible article on return and reloads it after its revision chang
   expect(bodyRead).toHaveBeenCalledTimes(2);
 });
 
+it("loads a visible article when a retained list predates the body cache", async () => {
+  const bodyRead = vi.fn(async () => ({ ...item.post, text: "restored article body" }));
+  invoke.mockImplementation(async command => {
+    if (command === "list_collection_items") return { ...page, items: [{ ...item, summaryRevision: "one" }] };
+    if (command === "reading_collection_post") return bodyRead();
+    return command === "get_collection_storage" ? storage : [];
+  });
+  await mount(); await click("离开阅读");
+  delete model.pageSnapshot.current!.bodyReads;
+  await click("回到阅读");
+  expect(container.querySelector(".collection-posts")?.textContent).toContain("restored article body");
+  expect(bodyRead).toHaveBeenCalledTimes(2);
+});
+
+it("joins an in-flight article read across tab switches and retains its result while closed", async () => {
+  const request = pending();
+  const bodyRead = vi.fn(() => request.promise);
+  invoke.mockImplementation(async command => {
+    if (command === "list_collection_items") return { ...page, items: [{ ...item, summaryRevision: "one" }] };
+    if (command === "reading_collection_post") return bodyRead();
+    return command === "get_collection_storage" ? storage : [];
+  });
+  await mount();
+  await click("离开阅读"); await click("回到阅读");
+  expect(bodyRead).toHaveBeenCalledTimes(1);
+  await click("离开阅读");
+  await act(async () => request.resolve({ ...item.post, text: "离开期间返回的正文" }));
+  await click("回到阅读");
+  expect(container.querySelector(".collection-posts")?.textContent).toContain("离开期间返回的正文");
+  expect(bodyRead).toHaveBeenCalledTimes(1);
+});
+
+it("ignores a pre-invalidation article result even when the replacement uses the same summary revision", async () => {
+  const old = pending(), fresh = pending();
+  const bodyRead = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
+  invoke.mockImplementation(async command => {
+    if (command === "list_collection_items") return { ...page, items: [{ ...item, summaryRevision: "one" }] };
+    if (command === "reading_collection_post") return bodyRead();
+    return command === "get_collection_storage" ? storage : [];
+  });
+  await mount(); await click("离开阅读");
+  await act(async () => window.dispatchEvent(new Event("hub:reading-data-changed")));
+  await click("回到阅读");
+  expect(bodyRead).toHaveBeenCalledTimes(2);
+  await act(async () => fresh.resolve({ ...item.post, text: "恢复后的正文" }));
+  await act(async () => old.resolve({ ...item.post, text: "恢复前的正文" }));
+  await click("离开阅读"); await click("回到阅读");
+  expect(container.querySelector(".collection-posts")?.textContent).toContain("恢复后的正文");
+  expect(container.querySelector(".collection-posts")?.textContent).not.toContain("恢复前的正文");
+  expect(bodyRead).toHaveBeenCalledTimes(2);
+});
+
 it("restores the same reading page and scroll position immediately, then accepts the fresh local read", async () => {
   await mount();
   const database = container.querySelector<HTMLElement>(".collection-database")!;
@@ -204,9 +256,12 @@ it("keeps the selected article when an earlier full-text read finishes late", as
   await act(async()=>entries[0].click());
   await act(async()=>entries[1].click());
   await act(async()=>second.resolve({...item.post,text:"第二篇摘要\n第二篇完整正文"}));
-  await act(async()=>first.resolve({...item.post,text:"第一篇过期正文"}));
+  await act(async()=>first.resolve({...item.post,text:"第一篇延迟返回的正文"}));
   expect(container.textContent).toContain("第二篇完整正文");
-  expect(container.textContent).not.toContain("第一篇过期正文");
+  expect(container.textContent).not.toContain("第一篇延迟返回的正文");
+  await act(async () => entries[0].click());
+  expect(container.querySelector(".collection-posts")?.textContent).toContain("第一篇延迟返回的正文");
+  expect(invoke.mock.calls.filter(([command]) => command === "reading_collection_post")).toHaveLength(2);
 });
 
 it("checks the revision without rereading an unchanged page and reuses it after returning", async () => {
@@ -274,4 +329,48 @@ it("applies a single refresh for a committed batch while keeping the reader and 
   expect(container.querySelector(".collection-row.selected")?.textContent).toContain(item.post.text);
   expect(database.scrollTop).toBe(280);
   expect(invoke.mock.calls.filter(([command])=>command==="list_collection_items")).toHaveLength(2);
+});
+
+it("mounts the visible table rows first on return and preserves them when the rest become available", async () => {
+  const items = Array.from({ length: 60 }, (_, index) => ({ ...item, key: String(index), post: { ...item.post, text: "阅读条目 " + index } }));
+  const tablePage = { ...page, items };
+  invoke.mockImplementation(async command => command === "list_collection_items" ? tablePage : command === "get_collection_storage" ? storage : []);
+  const idle = vi.fn<() => void>();
+  vi.stubGlobal("innerHeight", 768);
+  vi.stubGlobal("requestIdleCallback", (callback: () => void) => { idle.mockImplementation(callback); return 1; });
+  vi.stubGlobal("cancelIdleCallback", () => {});
+  const rows = () => container.querySelectorAll<HTMLElement>(".collection-table-wrap tbody tr");
+  const revisit = async () => { await click("离开阅读"); await click("回到阅读"); };
+  try {
+    await mount();
+    await act(async () => model.selectLayout("table"));
+    await act(async () => vi.advanceTimersByTimeAsync(160));
+    expect(rows()).toHaveLength(60);
+    await revisit();
+    const first = rows()[0];
+    expect(rows()).toHaveLength(21);
+    await act(async () => idle());
+    expect(rows()).toHaveLength(60);
+    expect(rows()[0]).toBe(first);
+    expect(rows()[59].textContent).toContain("阅读条目 59");
+
+    await revisit();
+    expect(rows().length).toBeLessThan(60);
+    await act(async () => window.dispatchEvent(new Event("beforeprint")));
+    expect(rows()).toHaveLength(60);
+    await revisit();
+    await act(async () => rows()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })));
+    expect(rows()).toHaveLength(60);
+    await act(async () => rows()[59].click());
+    await revisit();
+    expect(rows()).toHaveLength(60);
+    expect(rows()[59].classList.contains("selected")).toBe(true);
+    await act(async () => rows()[0].click());
+    const database = container.querySelector<HTMLElement>(".collection-database")!;
+    database.scrollTop = 650;
+    await act(async () => database.dispatchEvent(new Event("scroll")));
+    await revisit();
+    expect(rows()).toHaveLength(60);
+    expect(container.querySelector<HTMLElement>(".collection-database")?.scrollTop).toBe(650);
+  } finally { vi.unstubAllGlobals(); }
 });
