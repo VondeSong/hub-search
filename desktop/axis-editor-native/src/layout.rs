@@ -1,0 +1,203 @@
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use serde::{Deserialize, Serialize};
+use std::ops::Range;
+
+// Compile the desktop editor's actual v4 parser, serializer and regression cases.
+#[path = "../../src-tauri/src/preview_block_edit/obsidian.rs"]
+mod obsidian;
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Block {
+    id: usize,
+    text: String,
+    group: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    soft_break_before: Option<bool>,
+    // The shared test fixtures also initialize the host's Craft-only fields.
+    #[cfg(test)]
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    move_group: Option<()>,
+    #[cfg(test)]
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    edit_kind: Option<()>,
+    #[cfg(test)]
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    rich: Option<()>,
+}
+
+fn row(id: usize, text: &str, group: Option<usize>) -> Block {
+    Block {
+        id,
+        text: text.into(),
+        group,
+        ..Block::default()
+    }
+}
+
+fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
+    let mut rows = Vec::new();
+    let mut end = 0;
+    let mut group = 0;
+    for span in obsidian::spans(body, layout_version == Some(4)) {
+        let gap = &body[end..span.start];
+        if !gap.trim().is_empty() {
+            rows.push(row(end, gap, None));
+            group += 1;
+        }
+        let mut block = row(span.start, &body[span.clone()], Some(group));
+        block.soft_break_before = (end != 0 && matches!(gap, "\n" | "\r\n")).then_some(true);
+        rows.push(block);
+        end = span.end;
+    }
+    if !body[end..].trim().is_empty() {
+        rows.push(row(end, &body[end..], None));
+    }
+    if rows.is_empty() {
+        rows.push(row(body.len(), "", Some(0)));
+    }
+    rows
+}
+
+pub(crate) fn split(content: &str) -> Result<(&str, &str), String> {
+    let plain = content.strip_prefix('\u{feff}').unwrap_or(content);
+    let bom_len = content.len() - plain.len();
+    if !plain.starts_with("---\n") && !plain.starts_with("---\r\n") {
+        return Ok(content.split_at(bom_len));
+    }
+    let mut end = bom_len;
+    for (i, line) in plain.split_inclusive('\n').enumerate() {
+        end += line.len();
+        if i > 0 && matches!(line.trim_end_matches(['\r', '\n']), "---" | "...") {
+            return Ok(content.split_at(end));
+        }
+    }
+    Err("frontmatter 缺少结束标记，请在源码模式编辑。".into())
+}
+
+fn editable_parts(content: &str) -> Result<(&str, &str), String> {
+    if content
+        .as_bytes()
+        .iter()
+        .enumerate()
+        .any(|(i, &b)| b == b'\r' && content.as_bytes().get(i + 1) != Some(&b'\n'))
+    {
+        return Err("此文档含独立 CR 换行，请在源码模式编辑。".into());
+    }
+    split(content)
+}
+
+pub fn parse(content: &str) -> Vec<Block> {
+    match editable_parts(content) {
+        Ok((_, body)) => blocks(body, Some(4)),
+        Err(_) => vec![row(0, content, None)],
+    }
+}
+
+pub fn compose(content: &str, rows: &[Block]) -> Result<String, String> {
+    let (prefix, body) = match editable_parts(content) {
+        Ok(parts) => parts,
+        Err(_) if matches!(rows, [block] if block.id == 0 && block.group.is_none() && block.text == content) =>
+        {
+            return Ok(content.into());
+        }
+        Err(message) => return Err(message),
+    };
+    let eol = if content.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let changed = obsidian::compose(body, rows, eol, true)?;
+    Ok(with_prefix(prefix, body, &changed, eol))
+}
+
+fn with_prefix(prefix: &str, body: &str, changed: &str, eol: &str) -> String {
+    let separator = if body.is_empty()
+        && !changed.is_empty()
+        && prefix.trim_start_matches('\u{feff}').starts_with("---")
+        && !prefix.ends_with('\n')
+    {
+        eol
+    } else {
+        ""
+    };
+    format!("{prefix}{separator}{changed}")
+}
+
+/// Hand an unsupported inline edit back to the source editor without rewriting any gaps.
+pub fn source_draft(content: &str, rows: &[Block]) -> Result<String, String> {
+    let error = match compose(content, rows) {
+        Ok(s) => return Ok(s),
+        Err(error) => error,
+    };
+    let (prefix, body) = editable_parts(content)?;
+    let original = blocks(body, Some(4));
+    if original.len() != rows.len() {
+        return Err(error);
+    }
+    let mut changed = String::new();
+    let mut end = 0;
+    for (old, row) in original.into_iter().zip(rows) {
+        if old.id != row.id
+            || old.group != row.group
+            || old.soft_break_before != row.soft_break_before
+            || (old.group.is_none() && old.text != row.text)
+        {
+            return Err(error);
+        }
+        changed.push_str(&body[end..old.id]);
+        changed.push_str(&row.text);
+        end = old.id + old.text.len();
+    }
+    changed.push_str(&body[end..]);
+    Ok(with_prefix(
+        prefix,
+        body,
+        &changed,
+        if content.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_transition_preserves_unrepresentable_inline_edits_and_source_gaps() {
+        let source = "正文\r\n\r\n![[asset]]\n\n尾段\n";
+        let mut rows = parse(source);
+        rows[0].text.push_str("  ");
+        assert!(compose(source, &rows).is_err());
+        assert_eq!(
+            source_draft(source, &rows).unwrap(),
+            source.replace("正文", "正文  ")
+        );
+        rows[1].text = "accidental replacement".into();
+        assert!(source_draft(source, &rows).is_err());
+    }
+
+    #[test]
+    fn preserves_frontmatter_mixed_separators_and_unknown_syntax() {
+        let original = "---\r\nfoo: bar\n---\r\nOne\r\n\r\nTwo\n\n```\nsource\r\n```\n";
+        let mut rows = parse(original);
+        assert_eq!(compose(original, &rows).unwrap(), original);
+        rows[0].text = "Changed".into();
+        assert_eq!(
+            compose(original, &rows).unwrap(),
+            original.replace("One", "Changed")
+        );
+    }
+
+    #[test]
+    fn editable_empty_body_after_unterminated_last_line() {
+        let source = "---\r\ntitle: hello\r\n---";
+        let mut rows = parse(source);
+        rows[0].text = "正文".into();
+        assert_eq!(compose(source, &rows).unwrap(), format!("{source}\r\n正文"));
+    }
+}

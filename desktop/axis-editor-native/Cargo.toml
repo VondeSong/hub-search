@@ -1,0 +1,27 @@
+[package]
+name = "axis-editor"
+version = "0.1.0"
+description = "Standalone Markdown file editor"
+authors = ["Axis"]
+edition = "2021"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.5", features = [] }
+
+[dependencies]
+dunce = "1"
+pulldown-cmark = "0.13"
+regex = "1"
+rfd = { version = "0.16", default-features = false }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tauri = { version = "=2.12.4", features = [] }
+tempfile = "3"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[profile.release]
+strip = true

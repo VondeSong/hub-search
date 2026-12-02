@@ -1,0 +1,35 @@
+# Windows x64: install Rust MSVC and Visual Studio C++ Build Tools, then run
+# npm ci in desktop. This script builds the production frontend and NSIS bundle.
+[CmdletBinding()]
+param ([switch]$TestOnly)
+
+$ErrorActionPreference = 'Stop'
+$native = $PSScriptRoot
+$desktop = Split-Path $native -Parent
+$repo = Split-Path $desktop -Parent
+$flags = @(
+    "--remap-path-prefix=$repo=workspace",
+    "--remap-path-prefix=$env:USERPROFILE=user",
+    '-C', 'link-arg=/PDBALTPATH:%_PDB%'
+)
+$previousFlags = $env:CARGO_ENCODED_RUSTFLAGS
+Push-Location -LiteralPath $native
+try {
+    $env:CARGO_ENCODED_RUSTFLAGS = ($flags -join [char]31)
+    if ($TestOnly) {
+        & cargo test --locked --release --target x86_64-pc-windows-msvc --lib
+    } else {
+        Push-Location -LiteralPath $desktop
+        try {
+            & './node_modules/.bin/vite.cmd' build --config vite.axis-editor.config.ts
+            if ($LASTEXITCODE -ne 0) { throw 'Axis Editor frontend build failed.' }
+        } finally {
+            Pop-Location
+        }
+        & '../node_modules/.bin/tauri.cmd' build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Build command failed ($LASTEXITCODE)." }
+} finally {
+    $env:CARGO_ENCODED_RUSTFLAGS = $previousFlags
+    Pop-Location
+}
