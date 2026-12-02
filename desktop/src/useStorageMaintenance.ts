@@ -1,3 +1,4 @@
+import type { CraftExportQuality } from "./CraftExportQualityPanel";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -16,7 +17,7 @@ export type CraftVaultExportProgress = {
   total: number;
   current: string;
 };
-export type CraftVaultExportSummary = {
+export type CraftVaultExportSummary = CraftExportQuality & {
   destination: string;
   vaultName: string;
   exportedDocuments: number;
@@ -239,7 +240,7 @@ export function useStorageMaintenance({ statusSpaceId, refreshStatus, settingsOp
       setLastExportPath(summary.destination);
       setLastExportSummary(summary);
       let message = formatCraftExportOutcomeMessage(summary);
-      if (summary.issues.length) setExportError(summary.issues.map(issue => issue.message).join("；"));
+      if (!summary.qualityReportPath && summary.issues.length) setExportError(summary.issues.map(issue => issue.message).join("；"));
       if (request.openAfterExport && !summary.failedAttachments) {
         try {
           message += " " + await invoke<string>("open_craft_export_in_obsidian", { path: summary.destination });
@@ -248,7 +249,7 @@ export function useStorageMaintenance({ statusSpaceId, refreshStatus, settingsOp
         }
       }
       setMaintenanceMessage(message);
-      return summary.issues.length === 0;
+      return Boolean(summary.qualityReportPath) || summary.issues.length === 0;
     } catch (reason) {
       setExportError(String(reason));
       return false;

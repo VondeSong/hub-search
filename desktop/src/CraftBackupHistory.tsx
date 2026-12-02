@@ -1,3 +1,4 @@
+import { CraftExportQualityPanel, type CraftExportQuality } from "./CraftExportQualityPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -44,6 +45,7 @@ type History = {
   reading?: {
     vaultPath: string | null;
     vaultExists: boolean;
+    qualityReportPath?: string;
     generatedAt: number | null;
     attempts: {
       id: string;
@@ -71,7 +73,7 @@ type Verification = {
   issues: { message: string }[];
 };
 
-type PartialCopyResult = {
+type PartialCopyResult = CraftExportQuality & {
   destination: string;
   backupComplete: boolean;
   exportedDocuments: number;
@@ -80,7 +82,7 @@ type PartialCopyResult = {
   conflicts: number;
 };
 
-type RestoreResult = {
+type RestoreResult = CraftExportQuality & {
   destination: string;
   vaultName?: string;
   exportedDocuments?: number;
@@ -108,7 +110,7 @@ export function CraftBackupHistory({
   const [error, setError] = useState("");
   const [attemptId, setAttemptId] = useState("");
   const [copyResult, setCopyResult] = useState<PartialCopyResult | null>(null);
-  const [restoreOutcome, setRestoreOutcome] = useState<{
+  const [restoreOutcome, setRestoreOutcome] = useState<CraftExportQuality & {
     destination: string;
     label: string;
     exportedDocuments?: number;
@@ -418,6 +420,7 @@ export function CraftBackupHistory({
                       显示文件夹
                     </button>
                   </div>
+                  <CraftExportQualityPanel result={history.reading} />
                 </>
               ) : (
                 <p>
@@ -500,6 +503,7 @@ export function CraftBackupHistory({
                 生成阅读副本（有缺项）…
               </button>
             </div>
+            {copyResult && copyPath && <CraftExportQualityPanel result={copyResult} />}
             {copyResult && copyPath && (
               <div className="craft-outcome-banner" data-kind="partial">
                 <div className="craft-outcome-head">
@@ -633,12 +637,8 @@ export function CraftBackupHistory({
                           },
                         },
                       );
-                      if (result.issues.length) {
-                        throw new Error(
-                          `Obsidian 库已生成，有项目待处理：${result.issues.map((i) => i.message).join("；")}`,
-                        );
-                      }
                       setRestoreOutcome({
+                        ...result,
                         destination: result.destination,
                         label: "正常阅读库已从本地恢复点更新",
                         exportedDocuments: result.exportedDocuments,
@@ -716,12 +716,8 @@ export function CraftBackupHistory({
                         },
                       },
                     );
-                    if (result.issues.length) {
-                      throw new Error(
-                        `副本已生成，有项目待处理：${result.issues.map((i) => i.message).join("；")}`,
-                      );
-                    }
                     setRestoreOutcome({
+                      ...result,
                       destination: result.destination,
                       label: "独立 Obsidian 副本已生成",
                       exportedDocuments: result.exportedDocuments,
@@ -739,6 +735,7 @@ export function CraftBackupHistory({
               </button>
             </div>
 
+            {restoreOutcome && <CraftExportQualityPanel result={restoreOutcome} />}
             {restoreOutcome && (
               <div className="craft-outcome-banner" data-kind="complete">
                 <div className="craft-outcome-head">

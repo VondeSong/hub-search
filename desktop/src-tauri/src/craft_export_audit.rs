@@ -54,12 +54,34 @@ pub fn audit_page(root: &Path, id: &str, page: &Path) -> Result<Vec<BackupIssue>
     );
     let mut issues = Vec::new();
     let mut seen = BTreeSet::new();
+    let content = body
+        .strip_prefix("---\n")
+        .and_then(|s| s.split_once("\n---\n"))
+        .map_or(body.as_str(), |(_, text)| text);
+    for (problem, category, detail) in [
+        (content.trim().is_empty(), "empty_body", "正文为空"),
+        (
+            content.contains('�'),
+            "replacement_character",
+            "正文含替换字符 �",
+        ),
+    ] {
+        if problem {
+            issues.push(BackupIssue {
+                object_id: id.into(),
+                category: category.into(),
+                message: format!("{}：{detail}", page.display()),
+            });
+        }
+    }
     for event in parser {
-        let Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) = event else {
-            continue;
+        let (dest_url, embedded) = match event {
+            Event::Start(Tag::Link { dest_url, .. }) => (dest_url, false),
+            Event::Start(Tag::Image { dest_url, .. }) => (dest_url, true),
+            _ => continue,
         };
         let target = dest_url.as_ref();
-        if !seen.insert(target.to_string()) {
+        if !seen.insert((target.to_string(), embedded)) {
             continue;
         }
         let reason =
@@ -67,8 +89,11 @@ pub fn audit_page(root: &Path, id: &str, page: &Path) -> Result<Vec<BackupIssue>
                 Some("Craft 目标未解析，保留原地址")
             } else if target.starts_with("https://res.craft.do/")
                 || target.starts_with("https://r.craft.do/")
+                || (embedded && (target.starts_with("https://") || target.starts_with("http://")))
             {
                 Some("远程资源尚未本地化，离线不可用")
+            } else if target.starts_with("https://") || target.starts_with("http://") {
+                Some("外部链接需要联网访问")
             } else if let Some((path, fragment)) = local_target(root, page, target) {
                 reject_links(&path)?;
                 if !path.is_file() {
@@ -89,10 +114,22 @@ pub fn audit_page(root: &Path, id: &str, page: &Path) -> Result<Vec<BackupIssue>
                 None
             };
         if let Some(reason) = reason {
+            let local_hint = if url::Url::parse(target).is_err() {
+                format!(
+                    "（{}）",
+                    target.split(['?', '#']).next().unwrap_or_default()
+                )
+            } else {
+                String::new()
+            };
             issues.push(BackupIssue {
                 object_id: id.into(),
-                category: "vault_link".into(),
-                message: format!("{}：{reason}（{target}）", page.display()),
+                category: if reason.contains("联网") || reason.contains("离线") {
+                    "online_required".into()
+                } else {
+                    "vault_link".into()
+                },
+                message: format!("{}：{reason}{local_hint}", page.display()),
             });
         }
     }
@@ -102,6 +139,23 @@ pub fn audit_page(root: &Path, id: &str, page: &Path) -> Result<Vec<BackupIssue>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn empty_body_replacement_and_network_dependency_have_separate_diagnostics() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = Path::new("正文.md");
+        fs::write(dir.path().join(page), "---\nsource: Craft\n---\n\n").unwrap();
+        let empty = audit_page(dir.path(), "doc", page).unwrap();
+        assert_eq!(empty[0].category, "empty_body");
+        fs::write(
+            dir.path().join(page),
+            "�\n![附件](https://example.test/image?signature=sensitive)",
+        )
+        .unwrap();
+        let issues = audit_page(dir.path(), "doc", page).unwrap();
+        assert!(issues.iter().any(|i| i.category == "replacement_character"));
+        assert!(issues.iter().any(|i| i.category == "online_required"));
+        assert!(issues.iter().all(|i| !i.message.contains("sensitive")));
+    }
     #[test]
     fn markdown_and_wiki_links_report_real_missing_paths_but_ignore_code() {
         let root =

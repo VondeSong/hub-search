@@ -86,6 +86,8 @@ pub struct CraftVaultExportSummary {
     pub issues: Vec<crate::craft_backup::BackupIssue>,
     pub replica_path: Option<String>,
     pub external_references: usize,
+    pub quality_report_path: String,
+    pub quality_pages: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -141,6 +143,7 @@ struct ExportManifest {
     documents: HashMap<String, ManifestDocument>,
     attachments: HashMap<String, ManifestAttachment>,
     generated_at: Option<i64>,
+    retained_files: std::collections::BTreeSet<String>,
 }
 
 impl Default for ExportManifest {
@@ -152,6 +155,7 @@ impl Default for ExportManifest {
             documents: HashMap::new(),
             attachments: HashMap::new(),
             generated_at: None,
+            retained_files: Default::default(),
         }
     }
 }
@@ -1268,13 +1272,10 @@ pub async fn export_craft_vault(
         version: MANIFEST_VERSION,
         source_library_id: options.library_id.clone(),
         source_library_name: library_name.clone(),
-        documents: previous_manifest.documents.clone(),
-        attachments: if manifest_needs_rewrite {
-            HashMap::new()
-        } else {
-            previous_manifest.attachments.clone()
-        },
+        documents: HashMap::new(),
+        attachments: HashMap::new(),
         generated_at: Some(chrono::Utc::now().timestamp()),
+        retained_files: previous_manifest.retained_files.clone(),
     };
     let mut summary = CraftVaultExportSummary {
         destination: destination.to_string_lossy().to_string(),
@@ -1291,8 +1292,21 @@ pub async fn export_craft_vault(
         issues: Vec::new(),
         replica_path: None,
         external_references: 0,
+        quality_pages: Default::default(),
+        quality_report_path: destination
+            .join(".hub-export/export-report.json")
+            .to_string_lossy()
+            .into_owned(),
     };
 
+    if destination.join("Craft 原始资料").exists() {
+        summary.issues.push(crate::craft_backup::BackupIssue {
+            object_id: "vault".into(),
+            category: "legacy_retained".into(),
+            message: "已有「Craft 原始资料」目录保留在原位；新导出仅在原始备份中保存恢复数据。"
+                .into(),
+        });
+    }
     // Export attachments first. Markdown is generated afterwards and only
     // points at files that were actually exported (or preserved locally).
     let selected_attachments = attachments
@@ -1333,6 +1347,9 @@ pub async fn export_craft_vault(
                     })
             })
         {
+            manifest
+                .attachments
+                .insert(attachment.id.clone(), previous.unwrap().clone());
             summary.skipped_attachments += 1;
             if let Some(relative) = previous_relative {
                 available_attachment_paths.insert(attachment.id.clone(), relative);
@@ -1493,6 +1510,9 @@ pub async fn export_craft_vault(
                     })
             })
         {
+            manifest
+                .documents
+                .insert(document.id.clone(), previous.unwrap().clone());
             summary.skipped_documents += 1;
             continue;
         }
@@ -1528,6 +1548,41 @@ pub async fn export_craft_vault(
         summary.exported_documents += 1;
     }
 
+    let active_paths: HashSet<_> = manifest
+        .documents
+        .values()
+        .map(|entry| &entry.path)
+        .chain(manifest.attachments.values().map(|entry| &entry.path))
+        .collect();
+    for path in previous_manifest
+        .documents
+        .values()
+        .map(|entry| &entry.path)
+        .chain(
+            previous_manifest
+                .attachments
+                .values()
+                .map(|entry| &entry.path),
+        )
+    {
+        if !active_paths.contains(path) {
+            manifest.retained_files.insert(path.clone());
+        }
+    }
+    manifest.retained_files.retain(|path| {
+        Path::new(path)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+            && !active_paths.contains(path)
+            && destination.join(path).is_file()
+    });
+    for path in &manifest.retained_files {
+        summary.issues.push(crate::craft_backup::BackupIssue {
+            object_id: "vault".into(),
+            category: "legacy_retained".into(),
+            message: format!("已保留原文件，本次阅读清单未引用：{path}"),
+        });
+    }
     if options.create_obsidian_config {
         let new_config = !destination.join(".obsidian/app.json").exists();
         merge_json_object_file(
@@ -1553,11 +1608,23 @@ pub async fn export_craft_vault(
         &manifest,
     )?;
     for (id, entry) in &manifest.documents {
-        summary.issues.extend(crate::craft_export_audit::audit_page(
-            &destination,
-            id,
-            Path::new(&entry.path),
-        )?);
+        let mut issues =
+            crate::craft_export_audit::audit_page(&destination, id, Path::new(&entry.path))?;
+        if let Some(source) = documents.iter().find(|doc| &doc.id == id) {
+            for issue in &mut issues {
+                let detail = match issue.category.as_str() {
+                    "empty_body" if source.markdown.trim().is_empty() => "；来源正文为空",
+                    "empty_body" => "；来源含内容，请核对转换结果",
+                    "replacement_character" if source.markdown.contains('�') => {
+                        "；来源正文也含替换字符"
+                    }
+                    "replacement_character" => "；来源未发现替换字符，请核对转换结果",
+                    _ => "",
+                };
+                issue.message.push_str(detail);
+            }
+        }
+        summary.issues.extend(issues);
     }
     write_json_file(
         &destination.join(".hub-export/export-report.json"),

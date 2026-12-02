@@ -11832,7 +11832,6 @@ async fn run_craft_backup(
                 message: format!("备份已保存，Hub 附件索引更新失败：{message}"),
             });
         }
-        craft_backup::export_supplements(Path::new(&summary.destination), &store, &snapshot)?;
         if let Some(destination) = options
             .replica_destination
             .as_deref()
@@ -11847,24 +11846,20 @@ async fn run_craft_backup(
                 }),
             }
         }
+        craft_reading::finalize_quality(&mut summary, &snapshot)?;
         Ok(summary)
     }
     .await;
     match &outcome {
         Ok(summary) => {
             config.last_success_at = Some(now_timestamp());
-            config.last_error = if summary.issues.is_empty() {
-                None
-            } else {
-                Some(
-                    summary
-                        .issues
-                        .iter()
-                        .map(|i| i.message.as_str())
-                        .collect::<Vec<_>>()
-                        .join("；"),
-                )
-            };
+            let backup_errors: Vec<_> = summary
+                .issues
+                .iter()
+                .filter(|issue| matches!(issue.category.as_str(), "hub_resource_index" | "replica"))
+                .map(|issue| issue.message.as_str())
+                .collect();
+            config.last_error = (!backup_errors.is_empty()).then(|| backup_errors.join("；"));
         }
         Err(error) => config.last_error = Some(error.clone()),
     }
@@ -12019,11 +12014,11 @@ async fn restore_craft_backup(
         options,
     )
     .await?;
-    craft_backup::export_supplements(Path::new(&result.destination), &store, &snapshot)?;
     result.backup_root = root.to_string_lossy().into();
-    result.snapshot_id = snapshot.id;
+    result.snapshot_id = snapshot.id.clone();
     result.backup_complete = true;
     result.external_references = snapshot.external_references.len();
+    craft_reading::finalize_quality(&mut result, &snapshot)?;
     Ok(result)
 }
 

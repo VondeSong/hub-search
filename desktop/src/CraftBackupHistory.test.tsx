@@ -4,10 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CraftBackupHistory } from "./CraftBackupHistory";
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), open: vi.fn(), openPath: vi.fn(), listeners: new Map<string, (event: { payload: unknown }) => void>() }));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), open: vi.fn(), openPath: vi.fn(), reveal: vi.fn(), listeners: new Map<string, (event: { payload: unknown }) => void>() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open }));
-vi.mock("@tauri-apps/plugin-opener", () => ({ openPath: mocks.openPath }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openPath: mocks.openPath, revealItemInDir: mocks.reveal }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => {
     mocks.listeners.set(name, handler);
@@ -32,9 +32,10 @@ it("keeps incomplete reading export separate from restore and automatic backup",
   const value = { ...history, snapshots: [], reading: { vaultPath:"D:/normal/Main", vaultExists:false, generatedAt:null,
     attempts:[{id:"attempt-1",libraryId:"space",libraryName:"Main",startedAt:1,documents:2,issues:3}] } };
   mocks.open.mockResolvedValue("E:/reading");
+  mocks.reveal.mockResolvedValue(undefined);
   mocks.invoke.mockImplementation(async (command:string) => {
     if(command==="craft_backup_history") return value;
-    if(command==="export_craft_reading_copy") return {destination:"E:/reading/独立副本",backupComplete:false,exportedDocuments:2,skippedDocuments:0,failedAttachments:1,conflicts:0};
+    if(command==="export_craft_reading_copy") return {destination:"E:/reading/独立副本",backupComplete:false,exportedDocuments:2,skippedDocuments:0,failedAttachments:1,conflicts:0,qualityReportPath:"E:/reading/独立副本/.hub-export/export-report.json",qualityPages:{"测试页面":["本地目标不存在"]}};
     if(command==="open_craft_export_in_obsidian") return "请在仓库管理器选择 E:/reading/独立副本";
     throw new Error(`unexpected command: ${command}`);
   });
@@ -46,6 +47,9 @@ it("keeps incomplete reading export separate from restore and automatic backup",
   expect(mocks.invoke).toHaveBeenCalledWith("export_craft_reading_copy",{root:"D:/backup",attemptId:"attempt-1",libraryId:"space",destination:"E:/reading"});
   expect(container.textContent).toContain("这不是完整恢复点");
   expect(container.textContent).toContain("1 件附件不可用");
+  expect(container.textContent).toContain("本地目标不存在");
+  await click("显示质量报告文件");
+  expect(mocks.reveal).toHaveBeenCalledWith("E:/reading/独立副本/.hub-export/export-report.json");
   await click("打开阅读副本（有缺项）");
   expect(container.textContent).toContain("请在仓库管理器选择 E:/reading/独立副本");
   expect(mocks.invoke).toHaveBeenCalledWith("open_craft_export_in_obsidian",{path:"E:/reading/独立副本"});

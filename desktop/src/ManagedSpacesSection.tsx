@@ -1,3 +1,4 @@
+import { CraftExportQualityPanel } from "./CraftExportQualityPanel";
 import {
   BookOpen,
   Check,
@@ -435,6 +436,7 @@ export function ManagedSpacesSection({
             <button type="button" className="maintenance-button" onClick={() => void openExportPath()}>显示文件夹</button>
           </div>
         </div>
+        {lastExportSummary && <CraftExportQualityPanel result={lastExportSummary} />}
         {lastExportSummary && <dl className="craft-outcome-metrics">
           <div><dt>写出 / 跳过页面</dt><dd>{lastExportSummary.exportedDocuments} / {lastExportSummary.skippedDocuments} 篇</dd></div>
           <div><dt>可用 / 失败附件</dt><dd>{lastExportSummary.exportedAttachments} / {lastExportSummary.failedAttachments} 件</dd></div>

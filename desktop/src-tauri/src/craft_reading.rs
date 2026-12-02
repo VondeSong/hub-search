@@ -13,6 +13,7 @@ pub struct ReadingHistory {
     pub attempts: Vec<AttemptInfo>,
     pub vault_path: Option<String>,
     pub vault_exists: bool,
+    pub quality_report_path: Option<String>,
     pub generated_at: Option<i64>,
 }
 
@@ -73,6 +74,10 @@ pub fn history(
             .ok()
             .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
             .and_then(|v| v["generatedAt"].as_i64());
+        let report = vault.join(".hub-export/export-report.json");
+        if report.is_file() && craft_backup::reject_links(&report).is_ok() {
+            result.quality_report_path = Some(report.to_string_lossy().into());
+        }
         result.vault_path = Some(vault.to_string_lossy().into());
     }
     if let Some(root) = root {
@@ -161,6 +166,11 @@ pub async fn export_attempt(
         }
     }
     let mut usable = snapshot.clone();
+    let excluded = trash_objects(&snapshot);
+    usable
+        .attachments
+        .retain(|a| !excluded.contains(a.id.as_str()));
+    usable.documents.retain(|doc| doc.location != "trash");
     let mut issues = snapshot.issues.clone();
     usable.documents.retain(|d| {
         let valid = verified_object(&store, &d.markdown_hash)
@@ -239,14 +249,12 @@ pub async fn export_attempt(
         },
     )
     .await?;
-    // Missing whiteboard assets must not prevent reading otherwise verified text.
-    usable.attachments.retain(|a| a.object_hash.is_some());
-    craft_backup::export_supplements(&vault, &store, &usable)?;
     summary.backup_root = root.to_string_lossy().into();
     summary.snapshot_id = id.into();
     summary.backup_complete = false;
     summary.external_references = snapshot.external_references.len();
     summary.issues.extend(issues);
+    finalize_quality(&mut summary, &snapshot)?;
     let report = vault.join(".hub-export/reading-report.json");
     craft_backup::reject_links(&report)?;
     let mut report_value = serde_json::to_value(&summary).map_err(|e| e.to_string())?;
@@ -259,9 +267,189 @@ pub async fn export_attempt(
     let notice = vault.join("请先阅读 - 这不是完整备份.md");
     craft_backup::reject_links(&notice)?;
     if !notice.exists() {
-        fs::write(&notice,format!("# 阅读副本（有缺项）\n\n这不是完整备份或成功恢复点。仅包含已通过哈希校验的正文和可用原件；未获取的页面、附件与元数据不保证完整。\n\n采集编号：{}；采集日期：{}。\n\n正文附近的缺项提示与 .hub-export/reading-report.json 可用于核对。来源备份、正常 Vault 和自动备份设置均未改变。\n\n集合只保留静态内容和原始资料；白板需要 Excalidraw，不能承诺完整编辑或恢复 Craft 布局。\n{}",id,chrono::DateTime::from_timestamp(snapshot.started_at,0).map(|d|d.to_rfc3339()).unwrap_or_default(),readable_gaps(&report_value))).map_err(|e|e.to_string())?;
+        fs::write(&notice,format!("# 阅读副本（有缺项）\n\n这不是完整备份或成功恢复点。仅包含已通过哈希校验的正文和可用原件；未获取的页面、附件与元数据不保证完整。\n\n采集编号：{}；采集日期：{}。\n\n正文附近的缺项提示与 .hub-export/reading-report.json 可用于核对。来源备份、正常 Vault 和自动备份设置均未改变。\n\n可用白板保存在白板目录，可用 Excalidraw 打开。原始结构保存在备份档案中。\n{}",id,chrono::DateTime::from_timestamp(snapshot.started_at,0).map(|d|d.to_rfc3339()).unwrap_or_default(),readable_gaps(&report_value))).map_err(|e|e.to_string())?;
     }
     Ok(summary)
+}
+
+fn trash_objects(snapshot: &Snapshot) -> std::collections::HashSet<&str> {
+    let mut excluded: std::collections::HashSet<_> = snapshot
+        .documents
+        .iter()
+        .filter(|d| d.location == "trash")
+        .flat_map(|d| std::iter::once(&d.id).chain(&d.block_ids))
+        .map(String::as_str)
+        .collect();
+    for asset in &snapshot.attachments {
+        if excluded.contains(asset.document_id.as_str()) {
+            excluded.insert(asset.id.as_str());
+        }
+    }
+    excluded
+}
+
+fn render_whiteboard(
+    store: &BlobStore,
+    snapshot: &Snapshot,
+    owner: &str,
+    board: &str,
+    hash: &str,
+) -> Result<Vec<u8>, String> {
+    use base64::Engine;
+    use serde_json::{json, Value};
+    let pages: Vec<Value> =
+        serde_json::from_slice(&verified_object(store, hash)?).map_err(|e| e.to_string())?;
+    let parsed = pages
+        .first()
+        .and_then(crate::parse_tool_json)
+        .ok_or("白板结构不可用")?;
+    let elements = parsed["elements"].as_array().ok_or("白板元素不可用")?;
+    let mut files = parsed
+        .get("assets")
+        .or_else(|| parsed.get("files"))
+        .cloned()
+        .unwrap_or(json!({}));
+    if let Some(assets) = files.as_object_mut() {
+        for (id, value) in assets {
+            let source_id = format!("{owner}:{board}:{id}");
+            let asset = snapshot
+                .attachments
+                .iter()
+                .find(|a| a.id == source_id)
+                .ok_or("白板素材缺失")?;
+            let bytes =
+                verified_object(store, asset.object_hash.as_deref().ok_or("白板素材缺失")?)?;
+            *value = json!({"id":id,"mimeType":asset.mime_type,"dataURL":format!("data:{};base64,{}",asset.mime_type,base64::engine::general_purpose::STANDARD.encode(bytes)),"created":snapshot.started_at * 1000});
+        }
+    }
+    serde_json::to_vec(&json!({"type":"excalidraw","version":2,"source":"Craft backup","elements":elements,"appState":parsed["appState"],"files":files})).map_err(|e|e.to_string())
+}
+
+fn save_readable_boards(
+    summary: &mut CraftVaultExportSummary,
+    snapshot: &Snapshot,
+) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    for (key, hash) in &snapshot.supplemental_objects {
+        let Some((owner, board)) = key.split_once(":whiteboard:") else {
+            continue;
+        };
+        let Some(board) = board.strip_suffix(":whiteboard") else {
+            continue;
+        };
+        let Some(page) = snapshot
+            .documents
+            .iter()
+            .find(|d| d.id == owner && d.location != "trash")
+        else {
+            continue;
+        };
+        let store = BlobStore::open_existing(&Path::new(&summary.backup_root).join("objects"))?;
+        let data = match render_whiteboard(&store, snapshot, owner, board, hash) {
+            Ok(data) => data,
+            Err(_) => {
+                summary.issues.push(BackupIssue {
+                    object_id: owner.into(),
+                    category: "whiteboard".into(),
+                    message: "白板结构或素材未通过校验。可从原始备份重新采集后再导出。".into(),
+                });
+                continue;
+            }
+        };
+        let dir = Path::new(&summary.destination).join("白板");
+        craft_backup::reject_links(&dir)?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let name = craft_export::sanitize_component(&page.title, "白板");
+        let id = format!("{:x}", Sha256::digest(key.as_bytes()));
+        let path = dir.join(format!("{name} - {}.excalidraw", &id[..12]));
+        craft_backup::reject_links(&path)?;
+        if !path.exists() {
+            let mut pending = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
+            pending
+                .write_all(&data)
+                .and_then(|_| pending.as_file().sync_all())
+                .map_err(|e| e.to_string())?;
+            match pending.persist_noclobber(&path) {
+                Ok(_) => continue,
+                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        if craft_backup::hash_file(&path)? != format!("{:x}", Sha256::digest(&data)) {
+            summary.issues.push(BackupIssue {
+                object_id: owner.into(),
+                category: "whiteboard_conflict".into(),
+                message: "已保留白板目录中的现有文件；可另存阅读库以获取备份版本。".into(),
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn finalize_quality(
+    summary: &mut CraftVaultExportSummary,
+    snapshot: &Snapshot,
+) -> Result<(), String> {
+    use std::collections::HashMap;
+    save_readable_boards(summary, snapshot)?;
+    let excluded = trash_objects(snapshot);
+    summary.issues.retain(|i| {
+        !excluded.contains(i.object_id.as_str())
+            && !i
+                .object_id
+                .split_once(':')
+                .is_some_and(|(owner, _)| excluded.contains(owner))
+    });
+    let mut owners = HashMap::new();
+    for doc in &snapshot.documents {
+        owners.insert(doc.id.as_str(), doc);
+        for block in &doc.block_ids {
+            owners.entry(block.as_str()).or_insert(doc);
+        }
+    }
+    for attachment in &snapshot.attachments {
+        if let Some(&doc) = owners.get(attachment.document_id.as_str()) {
+            owners.insert(attachment.id.as_str(), doc);
+        }
+    }
+    summary.quality_pages.clear();
+    for issue in &mut summary.issues {
+        let page = owners.get(issue.object_id.as_str());
+        if issue.message.contains("://") || issue.message.contains('?') {
+            issue.message = issue
+                .message
+                .split_whitespace()
+                .map(|word| {
+                    if word.contains("://") {
+                        "[资源地址已省略]"
+                    } else {
+                        report_text(word)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+        let label = page
+            .map(|d| format!("{} · {}", report_text(&d.title), report_text(&d.id)))
+            .unwrap_or_else(|| "其他待核对项目".into());
+        issue.object_id = report_text(&issue.object_id).to_owned();
+        let messages = summary.quality_pages.entry(label).or_default();
+        if !messages.contains(&issue.message) {
+            messages.push(issue.message.clone());
+        }
+    }
+    let report = Path::new(&summary.quality_report_path);
+    craft_backup::reject_links(report)?;
+    crate::data_portability::atomic_write(
+        report,
+        &serde_json::to_vec_pretty(summary).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn report_text(input: &str) -> &str {
+    input.split_once('?').map_or(input, |(path, _)| path)
 }
 
 fn readable_gaps(report: &serde_json::Value) -> String {
@@ -308,8 +496,8 @@ fn add_resource_gaps(snapshot: &Snapshot, report: &mut serde_json::Value) {
                 .find(|d| d.id == asset.document_id);
             resources.entry(asset.id.clone()).or_insert_with(|| {
                 serde_json::json!({
-                    "id":asset.id,"title":asset.title,"documentId":asset.document_id,
-                    "documentTitle":page.map(|d|d.title.as_str()),"offlineAvailable":false
+                    "id":report_text(&asset.id),"title":report_text(&asset.title),"documentId":report_text(&asset.document_id),
+                    "documentTitle":page.map(|d|report_text(&d.title)),"offlineAvailable":false
                 })
             });
         }
@@ -380,6 +568,46 @@ mod tests {
         .unwrap();
         fs::create_dir(root.join("exports")).unwrap();
         (root, snapshot)
+    }
+
+    #[tokio::test]
+    async fn trash_uses_source_location_and_filters_its_page_block_and_asset_diagnostics() {
+        let (root, mut snapshot) = sample();
+        snapshot.documents[0].folder_path = "回收站".into();
+        let mut discarded = snapshot.documents[0].clone();
+        discarded.id = "deleted".into();
+        discarded.location = "trash".into();
+        discarded.block_ids = vec!["deleted-block".into()];
+        snapshot.documents.push(discarded);
+        let mut asset = snapshot.attachments[0].clone();
+        asset.id = "discarded-asset".into();
+        asset.document_id = "deleted-block".into();
+        snapshot.attachments.push(asset);
+        for id in ["deleted", "deleted-block", "discarded-asset"] {
+            snapshot.issues.push(BackupIssue {
+                object_id: id.into(),
+                category: "document".into(),
+                message: "回收站专属诊断".into(),
+            });
+        }
+        let archive = root.join("archive");
+        fs::write(
+            archive.join("attempts/attempt-1.json"),
+            serde_json::to_vec(&snapshot).unwrap(),
+        )
+        .unwrap();
+        let result = export_attempt(&archive, &snapshot.id, "space", &root.join("exports"))
+            .await
+            .unwrap();
+        assert_eq!(result.exported_documents, 1);
+        assert_eq!(result.failed_attachments, 1);
+        assert!(Path::new(&result.destination)
+            .join("回收站/真实标题.md")
+            .is_file());
+        assert!(!fs::read_to_string(&result.quality_report_path)
+            .unwrap()
+            .contains("回收站专属诊断"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
@@ -526,7 +754,13 @@ mod tests {
             .await
             .unwrap();
         assert!(!first.backup_complete);
-        assert_eq!(first.exported_documents, attempt.documents);
+        let count = load_attempt(&root, &attempt.id, &library)
+            .unwrap()
+            .documents
+            .iter()
+            .filter(|d| d.location != "trash")
+            .count();
+        assert_eq!(first.exported_documents, count);
         let vault = Path::new(&first.destination);
         let manifest: serde_json::Value =
             serde_json::from_slice(&fs::read(vault.join(".hub-export/manifest.json")).unwrap())
@@ -550,7 +784,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(second.conflicts, 0);
-        assert_eq!(second.skipped_documents, attempt.documents);
+        assert_eq!(second.skipped_documents, count);
         for (p, h) in &hashes {
             assert_eq!(craft_backup::hash_file(p).unwrap(), *h);
         }
@@ -626,9 +860,16 @@ mod tests {
         )
         .await
         .unwrap();
-        craft_backup::export_supplements(Path::new(&first.destination), &store, &snapshot).unwrap();
+        assert!(!Path::new(&first.destination)
+            .join("Craft 原始资料")
+            .exists());
+        let count = snapshot
+            .documents
+            .iter()
+            .filter(|d| d.location != "trash")
+            .count();
         assert_eq!(first.failed_attachments, 0);
-        assert_eq!(first.exported_documents, snapshot.documents.len());
+        assert_eq!(first.exported_documents, count);
         let second = craft_export::export_craft_vault(
             None,
             snapshot.library_name,
@@ -640,7 +881,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(second.conflicts, 0);
-        assert_eq!(second.skipped_documents, snapshot.documents.len());
+        assert_eq!(second.skipped_documents, count);
         println!(
             "COMPLETE_READING_EVIDENCE {}",
             serde_json::to_string(&first).unwrap()

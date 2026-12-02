@@ -1637,11 +1637,11 @@ pub(crate) fn saved_source(
     let documents = snapshot
         .documents
         .iter()
+        .filter(|doc| doc.location != "trash")
         .map(|doc| {
             let markdown = fs::read_to_string(store.path_for(&doc.markdown_hash)?)
                 .map_err(|error| error.to_string())?;
             let folder_path = match doc.location.as_str() {
-                "trash" => format!("回收站/{}", doc.folder_path),
                 "templates" => format!("模板/{}", doc.folder_path),
                 _ => doc.folder_path.clone(),
             };
@@ -1667,9 +1667,17 @@ pub(crate) fn saved_source(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    let trashed: std::collections::HashSet<_> = snapshot
+        .documents
+        .iter()
+        .filter(|d| d.location == "trash")
+        .flat_map(|d| std::iter::once(&d.id).chain(&d.block_ids))
+        .map(String::as_str)
+        .collect();
     let attachments = snapshot
         .attachments
         .iter()
+        .filter(|asset| !trashed.contains(asset.document_id.as_str()))
         .map(|asset| ExportAttachment {
             id: asset.id.clone(),
             document_id: asset.document_id.clone(),
@@ -1681,103 +1689,6 @@ pub(crate) fn saved_source(
         })
         .collect();
     Ok((store, documents, attachments))
-}
-
-/// Include the original structure, metadata and supplemental data in the
-/// readable vault too. These files are derived from the verified archive only.
-pub fn export_supplements(
-    vault: &Path,
-    store: &BlobStore,
-    snapshot: &Snapshot,
-) -> Result<(), String> {
-    let directory = vault.join("Craft 原始资料").join(&snapshot.id);
-    reject_links(&directory)?;
-    fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-    let write = |name: &str, bytes: &[u8]| -> Result<(), String> {
-        let path = directory.join(name);
-        reject_links(&path)?;
-        if path.exists() {
-            if hash_file(&path)? != hash_bytes(bytes) {
-                return Err("Vault 中的原始资料已有本地修改，未覆盖；可恢复到新目录".into());
-            }
-            return Ok(());
-        }
-        let mut file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&path)
-            .map_err(|e| e.to_string())?;
-        file.write_all(bytes)
-            .and_then(|_| file.sync_all())
-            .map_err(|e| e.to_string())
-    };
-    write(
-        "snapshot.json",
-        &serde_json::to_vec_pretty(snapshot).map_err(|e| e.to_string())?,
-    )?;
-    let mut index = format!("# Craft 原始资料\n\n恢复点：{}\n\n页面正文与附件位于 Vault 中；这里保留页面结构、评论等返回的元数据，以及集合和白板原始信息。历史版本和权限未包含。\n\n", snapshot.id);
-    for doc in &snapshot.documents {
-        let name = format!("{}.json", hash_bytes(doc.id.as_bytes()));
-        write(
-            &name,
-            &fs::read(store.path_for(&doc.structure_hash)?).map_err(|e| e.to_string())?,
-        )?;
-        index.push_str(&format!(
-            "- {}： [页面原始结构]({name})\n",
-            doc.title.replace(['\n', '\r'], " ")
-        ));
-    }
-    for (key, hash) in &snapshot.supplemental_objects {
-        let stem = hash_bytes(key.as_bytes());
-        let bytes = fs::read(store.path_for(hash)?).map_err(|e| e.to_string())?;
-        write(&format!("{stem}.json"), &bytes)?;
-        index.push_str(&format!("- {key}：[原始数据]({stem}.json)"));
-        let pages: Vec<Value> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        let text = pages
-            .iter()
-            .map(tool_result_text)
-            .map(|s| without_next_page_instruction(&s))
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        write(&format!("{stem}.md"), text.as_bytes())?;
-        index.push_str(&format!(" / [阅读]({stem}.md)"));
-        if key.contains(":whiteboard:") {
-            if let Some(parsed) = pages.first().and_then(parse_tool_json) {
-                let mut files = parsed
-                    .get("assets")
-                    .or_else(|| parsed.get("files"))
-                    .cloned()
-                    .unwrap_or(json!({}));
-                if let Some(assets) = files.as_object_mut() {
-                    for (id, value) in assets.iter_mut() {
-                        if let Some(asset) = snapshot
-                            .attachments
-                            .iter()
-                            .find(|a| a.id.ends_with(&format!(":{id}")))
-                        {
-                            let bytes = fs::read(
-                                store
-                                    .path_for(asset.object_hash.as_ref().ok_or("白板素材缺失")?)?,
-                            )
-                            .map_err(|e| e.to_string())?;
-                            use base64::Engine;
-                            *value = json!({"id": id,"mimeType":asset.mime_type,"dataURL":format!("data:{};base64,{}",asset.mime_type,base64::engine::general_purpose::STANDARD.encode(bytes)),"created":snapshot.started_at * 1000});
-                        }
-                    }
-                }
-                let drawing = json!({"type":"excalidraw","version":2,"source":"Craft backup","elements":parsed["elements"],"appState":parsed["appState"],"files":files});
-                write(
-                    &format!("{stem}.excalidraw"),
-                    &serde_json::to_vec(&drawing).map_err(|e| e.to_string())?,
-                )?;
-                index.push_str(&format!(
-                    " / [白板原始文件（需 Excalidraw）]({stem}.excalidraw)"
-                ));
-            }
-        }
-        index.push('\n');
-    }
-    write("阅读说明.md", index.as_bytes())
 }
 
 fn write_report(root: &Path, snapshot: &Snapshot) -> Result<(), String> {
@@ -2591,7 +2502,7 @@ mod tests {
         )
         .await
         .unwrap();
-        export_supplements(Path::new(&result.destination), &store, &snapshot).unwrap();
+
         let vault = Path::new(&result.destination);
         let text = fs::read_to_string(vault.join("Note.md")).unwrap();
         assert!(!text.contains("https://r.craft.do/asset"));
@@ -2812,7 +2723,7 @@ mod tests {
             )
             .await
             .unwrap();
-            export_supplements(Path::new(&summary.destination), &source, &snapshot).unwrap();
+
             if !summary.issues.is_empty() {
                 config.last_error = Some("原始备份已完成，阅读副本有链接项目待处理".into());
             }
@@ -2842,87 +2753,13 @@ mod tests {
             })
             .max_by_key(|point| point.finished_at)
             .expect("No partial attempt");
-        let store = BlobStore::open(&root.join("objects")).unwrap();
-        for hash in referenced_hashes(&snapshot) {
-            assert_eq!(
-                hash_file(&store.path_for(&hash).unwrap()).unwrap(),
-                hash,
-                "Damaged saved object"
-            );
-        }
-        let mut documents = Vec::new();
-        for doc in &snapshot.documents {
-            let tree: Value = serde_json::from_slice(
-                &fs::read(store.path_for(&doc.structure_hash).unwrap()).unwrap(),
-            )
-            .unwrap();
-            let mut blocks = Vec::new();
-            reference_blocks(&tree, &mut blocks);
-            blocks.retain(|(id, _)| id != &doc.id);
-            documents.push(ExportDocument {
-                id: doc.id.clone(),
-                title: doc.title.clone(),
-                folder_path: match doc.location.as_str() {
-                    "trash" => format!("回收站/{}", doc.folder_path),
-                    "templates" => format!("模板/{}", doc.folder_path),
-                    _ => doc.folder_path.clone(),
-                },
-                markdown: fs::read_to_string(store.path_for(&doc.markdown_hash).unwrap()).unwrap(),
-                modified_at: doc.modified_at,
-                content_hash: doc.markdown_hash.clone(),
-                raw_document_id: doc.raw_document_id.clone(),
-                block_markdown: blocks,
-            });
-        }
-        let attachments = snapshot
-            .attachments
-            .iter()
-            .map(|asset| ExportAttachment {
-                id: asset.id.clone(),
-                document_id: asset.document_id.clone(),
-                title: asset.title.clone(),
-                mime_type: asset.mime_type.clone(),
-                blob_hash: asset.object_hash.clone(),
-                remote_url: Some(asset.remote_url.clone()),
-                link_kind: asset.link_kind.clone(),
-            })
-            .collect();
-        let vault_name = format!(
-            "{} - 未完成阅读副本 - {}",
-            snapshot.library_name, snapshot.id
-        );
-        let vault = destination.join(&vault_name);
-        assert!(!vault.exists(), "Refuse overwriting a review folder");
-        fs::create_dir_all(&vault).unwrap();
-        write_json_new(&vault.join("采集未完成.json"), &snapshot).unwrap();
-        fs::write(vault.join("请先阅读 - 这不是完整备份.md"), format!("# 采集未完成\n\n本库仅用于阅读已保存的内容，不能当作完整备份或成功恢复点。原始采集 {} 存在 {} 项未完成记录，详见采集未完成.json。缺失附件和未读取的页面仍需补齐。已保存的文件已逐一核验哈希。本目录没有替代正常 Vault，也没有修改原始快照。\n", snapshot.id,snapshot.issues.len())).unwrap();
-        let options = CraftVaultExportOptions {
-            library_id: snapshot.library_id.clone(),
-            destination: destination.to_string_lossy().into(),
-            vault_name: Some(vault_name),
-            include_images: true,
-            include_videos: true,
-            include_other_attachments: true,
-            export_daily_notes: true,
-            create_obsidian_config: true,
-            backup_interval_minutes: 0,
-            replica_destination: None,
-        };
-        let mut summary = tauri::async_runtime::block_on(crate::craft_export::export_craft_vault(
-            None,
-            snapshot.library_name.clone(),
-            documents,
-            attachments,
-            &store,
-            options,
+        let summary = tauri::async_runtime::block_on(crate::craft_reading::export_attempt(
+            &root,
+            &snapshot.id,
+            &snapshot.library_id,
+            &destination,
         ))
         .unwrap();
-        summary.backup_complete = false;
-        summary.snapshot_id = snapshot.id.clone();
-        summary.backup_root = root.to_string_lossy().into();
-        summary.issues.extend(snapshot.issues.clone());
-        export_supplements(&vault, &store, &snapshot).unwrap();
-        write_json_new(&vault.join("未完成阅读副本报告.json"), &summary).unwrap();
         assert!(!summary.backup_complete);
         assert!(!summary.issues.is_empty());
         println!("Partial reading copy saved; NOT a complete backup: {} / {} documents / {} saved assets / {} unavailable assets",snapshot.library_name,summary.exported_documents,summary.exported_attachments,summary.failed_attachments);
@@ -3022,6 +2859,7 @@ mod tests {
                 continue;
             }
             let (store, documents, attachments) = snapshot_source(&root, &snapshot).unwrap();
+            let expected_assets = attachments.len();
             let options = CraftVaultExportOptions {
                 library_id: library_id.into(),
                 destination: destination.to_string_lossy().into(),
@@ -3034,26 +2872,41 @@ mod tests {
                 backup_interval_minutes: 0,
                 replica_destination: None,
             };
-            let summary = tauri::async_runtime::block_on(crate::craft_export::export_craft_vault(
-                None,
-                snapshot.library_name.clone(),
-                documents,
-                attachments,
-                &store,
-                options,
-            ))
-            .unwrap();
-            export_supplements(Path::new(&summary.destination), &store, &snapshot).unwrap();
+            let mut summary =
+                tauri::async_runtime::block_on(crate::craft_export::export_craft_vault(
+                    None,
+                    snapshot.library_name.clone(),
+                    documents,
+                    attachments,
+                    &store,
+                    options,
+                ))
+                .unwrap();
+
+            summary.backup_complete = true;
+            summary.backup_root = root.to_string_lossy().into_owned();
+            summary.snapshot_id = snapshot.id.clone();
+            crate::craft_reading::finalize_quality(&mut summary, &snapshot).unwrap();
             write_json_new(
                 &Path::new(&summary.destination).join("离线恢复验收.json"),
                 &json!({"snapshot":snapshot.id,"networkUsed":false,"summary":summary}),
             )
             .unwrap();
             assert_eq!(summary.failed_attachments, 0);
-            assert_eq!(summary.exported_documents, snapshot.documents.len());
-            assert_eq!(summary.exported_attachments, snapshot.attachments.len());
+            assert_eq!(
+                summary.exported_documents,
+                snapshot
+                    .documents
+                    .iter()
+                    .filter(|doc| doc.location != "trash")
+                    .count()
+            );
+            assert_eq!(summary.exported_attachments, expected_assets);
             assert!(
-                summary.issues.is_empty(),
+                summary
+                    .issues
+                    .iter()
+                    .all(|issue| issue.category == "online_required"),
                 "Offline Vault has unresolved items"
             );
             println!(
@@ -3169,7 +3022,7 @@ mod tests {
                         options,
                     )
                     .await?;
-                    export_supplements(Path::new(&summary.destination), &store, &snapshot)?;
+
                     if !summary.issues.is_empty() {
                         return Err("原始备份已完成，但 Vault 有项目待处理".into());
                     }
