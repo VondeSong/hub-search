@@ -74,11 +74,14 @@ pub(super) fn page_body(
 // standalone custom tag from turning following Markdown into an opaque CommonMark HTML block.
 // Edits are applied to the original source, never to code, link destinations or raw HTML.
 static FORMAT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?x)
+    Regex::new(
+        r#"(?x)
         </?(?:callout|caption|small)> | </highlight> | <br(?:\x20?/)?>
         | <highlight(?:\x20color="(?:\#[0-9A-Fa-f]{3,8}|[A-Za-z0-9_-]+)"
             (?:\x20colorDark="(?:\#[0-9A-Fa-f]{3,8}|[A-Za-z0-9_-]+)")?)?>
-    "#).unwrap()
+    "#,
+    )
+    .unwrap()
 });
 
 pub(super) fn normalize(source: &str, page: &str) -> Result<String, String> {

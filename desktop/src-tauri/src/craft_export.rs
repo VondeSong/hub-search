@@ -983,12 +983,16 @@ impl ExportJournal {
 }
 
 fn load_manifest(root: &Path) -> Result<ExportManifest, String> {
+    read_manifest_with_hash(root).map(|(manifest, _)| manifest)
+}
+
+fn read_manifest_with_hash(root: &Path) -> Result<(ExportManifest, Option<String>), String> {
     let path = root.join(".hub-export").join("manifest.json");
     crate::craft_backup::reject_links(&path)?;
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ExportManifest::default());
+            return Ok((ExportManifest::default(), None));
         }
         Err(error) => {
             return Err(format!(
@@ -1008,7 +1012,7 @@ fn load_manifest(root: &Path) -> Result<ExportManifest, String> {
             manifest.version
         ));
     }
-    Ok(manifest)
+    Ok((manifest, Some(format!("{:x}", Sha256::digest(&bytes)))))
 }
 
 fn write_json_file(path: &Path, value: &impl Serialize) -> Result<(), String> {
@@ -1143,14 +1147,16 @@ pub async fn export_craft_vault(
         .map_err(|e| e.to_string())?;
     lock.try_lock()
         .map_err(|e| format!("无法独占导出目录：{e}"))?;
-    let mut previous_manifest = load_manifest(&destination)?;
+    let (mut previous_manifest, manifest_hash) = read_manifest_with_hash(&destination)?;
     let manifest_needs_rewrite = previous_manifest.version != MANIFEST_VERSION;
     if !previous_manifest.source_library_id.is_empty()
         && previous_manifest.source_library_id != options.library_id
     {
         return Err("该目录已经是另一个 Craft 资料库的导出库，请选择其他目录".to_string());
     }
-    let journal_key = serde_json::to_vec(&(&options.library_id, &previous_manifest.generation))
+    // Older manifests have no generation. Bind recovery to the exact manifest
+    // bytes we validated, keeping a missing manifest distinct from any file.
+    let journal_key = serde_json::to_vec(&("manifest-sha256", &options.library_id, manifest_hash))
         .map_err(|e| e.to_string())?;
     let journal = ExportJournal {
         directory: destination
@@ -1841,6 +1847,25 @@ mod tests {
             assert_eq!(fs::read_to_string(&note).unwrap(), "my local note");
         }
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_missing_or_replaced_legacy_manifest_has_its_own_recovery_baseline() {
+        let root = tempfile::tempdir().unwrap();
+        let baseline = || read_manifest_with_hash(root.path()).unwrap().1;
+        let path = root.path().join(".hub-export/manifest.json");
+        assert_eq!(baseline(), None);
+        let mut manifest = serde_json::json!({"version": 6, "sourceLibraryId": "space"});
+        write_json_file(&path, &manifest).unwrap();
+        let original = baseline().unwrap();
+        assert_eq!(baseline().as_ref(), Some(&original));
+        manifest["version"] = serde_json::json!(7);
+        write_json_file(&path, &manifest).unwrap();
+        let replacement = baseline().unwrap();
+        assert_ne!(original, replacement);
+        manifest["generatedAt"] = serde_json::json!(42);
+        write_json_file(&path, &manifest).unwrap();
+        assert_ne!(baseline().unwrap(), replacement);
     }
 
     #[test]
