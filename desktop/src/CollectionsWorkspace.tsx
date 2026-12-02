@@ -45,6 +45,7 @@ import { startReadingTiming } from "./ReadingPerformance";
 import { SerialRefresh } from "./SerialRefresh";
 import "./CollectionsWorkspace.css";
 import "./ReadingWorkspaceReference.css";
+import "./ReadingLoadState.css";
 
 type Source = "bookmarks" | "likes" | "telegram" | "dida";
 const readingSourceIcons = { bookmarks: Bookmark, likes: Heart, telegram: Send, dida: CircleCheck };
@@ -146,6 +147,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
   const loadedOverviewSource = useRef(pageSnapshot.current?.overviewSource);
   const lastOverviewAttempt = useRef(0);
   const [rowsState, setPage] = useState<CollectionPage | null>(() => pageSnapshot.current?.key === loadKey ? pageSnapshot.current.page : null);
+  const [failedPageKey, setFailedPageKey] = useState<string | null>(null);
   const pageState = useMemo(()=>rowsState && {...overview,...rowsState},[rowsState,overview]);
   const page = pageLoadKey.current === loadKey ? pageState : null;
   const gallery = useCollectionGalleryPage(page ? rowsState : null, view.layout === "gallery", cards.cover);
@@ -333,6 +335,7 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
     pageSnapshot.current = { key:loadKey, page:value, body, overview:overviewRef.current,
       overviewSource:loadedOverviewSource.current, compact:compactList, readMinute };
     pageLoadKey.current = loadKey;
+    setFailedPageKey(null);
     setPage(value);
   },[pageSnapshot,loadKey,compactList]);
 
@@ -384,7 +387,10 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
         if (offset>0 && offset>=next.matched) updateSession({offset:Math.max(0,Math.floor((next.matched-1)/60)*60)});
         else acceptPage(next,readMinute);
       } catch (error) {
-        if (mounted.current && dataRevision.current === revision && generation.current===current && location === loadLocation.current) setError(String(error));
+        if (mounted.current && dataRevision.current === revision && generation.current===current && location === loadLocation.current) {
+          setFailedPageKey(loadKey);
+          setError(String(error));
+        }
       }
     },fresh);
     if (auxiliary) void refreshStatus(fresh);
@@ -964,7 +970,9 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
     {syncOverview==="cloud"&&<ReadingCloudOverview onClose={()=>setSyncOverview(null)} onNotice={setNotice}/>}
         </>}
       <div ref={databaseRef} data-reading-layout={view.layout} className={`collection-database density-${view.density}`} aria-hidden={detailOpen||undefined} inert={detailOpen} onScroll={e=>{if(!detailOpen)rememberScroll(e.currentTarget.scrollTop);}}>
-        {!page&&<div className="collections-empty">正在读取本地阅读内容…</div>}
+        {!page && (failedPageKey === loadKey
+          ? <div className="collections-empty reading-list-failure" role="status">未能读取阅读列表<button type="button" onClick={() => { setFailedPageKey(null); void load(false, false); }}>重试</button></div>
+          : <div className="collections-empty reading-list-loading" role="status"><LoaderCircle size={14} aria-hidden="true"/>正在读取本地阅读内容…</div>)}
         {page?.items.length===0&&<div className="collections-empty"><Bookmark size={28}/><h2>{page.total?"没有符合筛选条件的内容":"把值得读的内容留在这里"}</h2><p>{page.total?"调整筛选，或搜索其他作者和正文。":"在右上角管理 X、Telegram 和滴答来源，把待读内容放在一起。"}</p>{page.total>0&&hasQueryFilters&&<button onClick={resetFilters}>清除筛选</button>}{view.source==="telegram"&&!sources.find(s=>s.id==="telegram")?.connected&&<button onClick={()=>{setConnectionSource("telegram");setError("");setConnecting(true);}}>连接 Telegram</button>}</div>}
         {view.attentionOnly&&attentionRows.length>0&&<div className="reading-triage">
           {["待你确认","后台可恢复","需重连与会话故障"].map(group=>{
@@ -1015,7 +1023,9 @@ export function CollectionsWorkspace({ onToggleDesktopSidebar, initialItemKey, i
       </div>
       {!runtimeCapabilities.mobile&&!detailOpen&&batchItems.length>=2&&<div className="reading-batch-bar" role="group" aria-label="批量阅读操作"><strong>已选 {batchItems.length} 篇</strong><button disabled={propertyBusy} onClick={()=>void applyBatch("read")}>已读</button><button disabled={propertyBusy} onClick={()=>void applyBatch("in_progress")}>进行中</button><button disabled={propertyBusy||batchItems.some(item=>item.lifecycle==="archived"||item.lifecycle==="deleting")} onClick={()=>void applyBatch("archived")}>归档</button><button aria-label="清除选择" onClick={()=>setCheckedKeys(new Set())}><X size={14}/></button></div>}
       {reservePreview&&<div className="reading-preview-resizer" role="separator" tabIndex={compactPreview?-1:0} aria-label="调整阅读预览宽度" aria-orientation="vertical" aria-valuemin={MIN_READING_PANEL} aria-valuemax={maximumPreviewWidth} aria-valuenow={effectivePreviewWidth} title="拖动调整预览宽度；双击恢复默认" onPointerDown={resizePreview} onKeyDown={resizePreviewWithKeyboard} onDoubleClick={resetPreviewWidth}/>}
-      {reservePreview&&!selected&&<aside className="collection-detail collections-empty" role="status">{page?"暂无可预览的条目":"正在读取阅读条目…"}</aside>}
+      {reservePreview && !selected && <aside className="collection-detail reading-preview-placeholder" aria-hidden={!page || undefined}>
+        {page && <span>暂无可预览的条目</span>}
+      </aside>}
       {selected&&showReading&&<PreviewFrame className={`collection-detail${!runtimeCapabilities.mobile&&readingWideText?" preview-wide-text":""}`} label="阅读详情">
         {runtimeCapabilities.mobile?<>
         <PreviewHeading source={<>{badge(selected)}<span className="preview-path" title={selected.post.authorName}>{selected.post.authorName}{selected.post.authorHandle&&` / @${selected.post.authorHandle}`}</span></>} actions={<PreviewToolbar

@@ -47,6 +47,8 @@ import "./MobileNavigationDesign.css";
 import "./MobilePrototype.css";
 import "./MobileV13.css";
 import "./MobileBaseWhite.css";
+import "./DesktopPaneScrollbars.css";
+import "./DesktopContextNavSpacing.css";
 import { GlobalExclusionReviewProvider } from "./GlobalExclusionReviewReminder";
 import { CollectionViewsProvider } from "./CollectionViews";
 import { JournalRecordsProvider } from "./JournalRecords";
