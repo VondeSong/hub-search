@@ -63,7 +63,7 @@ afterEach(async () => {
 });
 const render = () => act(async () => root.render(<App />));
 function click(label: string) {
-  const el = [...host.querySelectorAll("button")].find(button => button.textContent === label);
+  const el = [...host.querySelectorAll("button")].find(button => !button.disabled && button.textContent === label);
   if (!el) throw Error("missing button " + label);
   return act(async () => el.click());
 }
@@ -177,7 +177,7 @@ it.each([original, null])("recovers plain or untitled drafts without requesting 
 });
 
 it("opens a Windows launch argument, presents an aliased link as inert text and saves to the versioned file", async () => {
-  startup = { ...original, content: "[[私人笔记|别名]]" };
+  startup = { ...original, content: "参考 [[私人笔记|别名]]" };
   await render();
   expect(host.querySelector(".axis-markdown-link")?.textContent).toBe("别名");
   expect(host.querySelector("a, img")).toBeNull();
@@ -189,6 +189,87 @@ it("opens a Windows launch argument, presents an aliased link as inert text and 
   await source("再改");
   await keyboard("s");
   expect(bridge.invoke).toHaveBeenCalledWith("axis_save_document", { path, expectedVersion: "v2", content: "再改" });
+});
+
+const pageTarget = "../项目 A/目标.md";
+const linked = { path: "D:\\项目 A\\目标.md", name: "目标.md", content: "# 目标\n\n真正的第一段", version: "p1" };
+const pageChoice = { target: pageTarget, title: "目标", excerpt: "真正的第一段" };
+const pageMarkdown = "[[" + pageTarget + "|目标]]";
+
+function stubPages() {
+  const fallback = bridge.invoke.getMockImplementation()!;
+  const open = vi.fn().mockResolvedValue(linked);
+  const pick = vi.fn().mockResolvedValue(pageChoice);
+  const saveAs = vi.fn().mockImplementation(async args => ({ ...original, content: args.content }));
+  bridge.invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === "axis_choose_page") return pick(args);
+    if (cmd === "axis_resolve_page") return pageChoice;
+    if (cmd === "axis_open_page") return open(args);
+    if (cmd === "axis_save_document_as") return saveAs(args);
+    if (cmd === "axis_layout_document") return args.content.split(/\r?\n\r?\n/).map((text: string, id: number) => ({ id, text, group: 0 }));
+    if (cmd === "axis_compose_document" || cmd === "axis_source_draft") return args.rows.map((r: Row) => r.text).join("\n\n");
+    return fallback(cmd, args);
+  });
+  return { open, pick, saveAs };
+}
+
+function visitPage() {
+  return act(async () => host.querySelector<HTMLButtonElement>(".axis-md-page-link")!.click());
+}
+
+it("saves a new note before picking a local page and serializes the row as an ordinary relative wikilink", async () => {
+  startup = null;
+  const { pick, saveAs } = stubPages();
+  await render();
+  saveAs.mockResolvedValueOnce(null);
+  await click("页面");
+  expect(pick).not.toHaveBeenCalled();
+  expect(host.querySelector(".axis-md-page-link")).toBeNull();
+  pick.mockResolvedValueOnce(null);
+  await click("页面");
+  expect(saveAs).toHaveBeenCalledTimes(2);
+  expect(pick).toHaveBeenCalledWith({ source: path });
+  expect(host.querySelector(".axis-md-page-link")).toBeNull();
+  await click("页面");
+  expect(saveAs).toHaveBeenCalledTimes(2);
+  expect(host.querySelector(".axis-md-page-link strong")?.textContent).toBe("目标");
+  expect(host.querySelector(".axis-md-page-link")?.textContent).toContain("真正的第一段");
+  expect(bridge.invoke).toHaveBeenCalledWith("axis_resolve_page", { source: path, target: pageTarget });
+  await click("源码");
+  expect(host.querySelector("textarea")?.value.trim()).toBe(pageMarkdown);
+  expect(host.querySelector(".axis-md-page-link")).toBeNull();
+  await keyboard("s");
+  expect(bridge.invoke).toHaveBeenCalledWith("axis_save_document", expect.objectContaining({ path, content: expect.stringContaining(pageMarkdown) }));
+});
+
+it("keeps a dirty source through a missing target, cancelled navigation and a save conflict before opening the chosen note", async () => {
+  startup = { ...original, content: pageMarkdown };
+  const { open } = stubPages();
+  await render();
+  await click("源码");
+  await source("未保存的正文\n\n" + pageMarkdown);
+  await click("正文");
+  open.mockRejectedValueOnce("找不到这个页面。");
+  await visitPage();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("找不到这个页面");
+  expect(host.querySelector("dialog")).toBeNull();
+  await visitPage();
+  await click("取消");
+  expect(host.querySelector("footer")?.textContent).toContain("未保存");
+  expect(host.querySelector('[role="textbox"]')?.textContent).toContain("未保存的正文");
+  open.mockResolvedValueOnce(null);
+  await visitPage();
+  expect(host.querySelector("dialog")).toBeNull();
+  await visitPage();
+  saveError = "CONFLICT:外部修改";
+  await click("保存");
+  await click("继续编辑");
+  expect(host.querySelector("footer")?.textContent).toContain(path);
+  await visitPage();
+  await click("放弃更改");
+  expect(open).toHaveBeenCalledWith({ source: path, target: pageTarget });
+  expect(host.querySelector("footer")?.textContent).toContain(linked.path);
+  expect(host.querySelector('[role="textbox"]')?.textContent).toContain("真正的第一段");
 });
 it("saves a new file through Save As with no source path or version", async () => {
   startup = null;
@@ -346,4 +427,21 @@ it("opens a selected document and renders protected remote images without loadin
   expect(host.querySelector("img, iframe, video, audio, object, a")).toBeNull();
   await keyboard("n");
   expect(host.querySelector("footer")?.textContent).toContain("新文档");
+});
+
+it("asks for the location of an untitled note before following a typed wikilink", async () => {
+  startup = null;
+  const { open, saveAs } = stubPages();
+  await render();
+  await click("源码");
+  await source(pageMarkdown);
+  await click("正文");
+  saveAs.mockResolvedValueOnce(null);
+  await visitPage();
+  expect(open).not.toHaveBeenCalled();
+  expect(host.querySelector("footer")?.textContent).toContain("未保存");
+  await visitPage();
+  expect(open).toHaveBeenCalledWith({ source: path, target: pageTarget });
+  expect(host.querySelector("footer")?.textContent).toContain(linked.path);
+  expect(host.querySelector("dialog")).toBeNull();
 });

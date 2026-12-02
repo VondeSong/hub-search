@@ -3,6 +3,9 @@ import { renderableCraftMarkdown } from "./CraftDisplayMarkdown";
 import { decodeCraftCollection } from "./CraftCollectionData";
 import { CraftCollectionView } from "./CraftCollectionView";
 import { LibraryPreviewDocument } from "./LibraryPreviewDocument";
+import { useHubEditorPages } from "./HubEditorPages";
+import AxisMarkdownPageRow from "./AxisMarkdownPageRow";
+import { remarkPageLines } from "./remarkPageLines";
 export { renderableCraftMarkdown } from "./CraftDisplayMarkdown";
 import { CalendarDays, Check, Copy, FileSpreadsheet, FileSymlink, FileText, WrapText } from "lucide-react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
@@ -26,7 +29,7 @@ import { cleanCraftDisplayTitle } from "./SearchResultPresentation";
 import { formatDidaPreviewDate } from "./DidaPreviewDate";
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkBlockAnchors];
-const OBSIDIAN_REMARK_PLUGINS = [remarkGfm, remarkMath, remarkInlineTags, remarkBlockAnchors, remarkObsidianHtmlComments];
+const OBSIDIAN_REMARK_PLUGINS = [remarkGfm, remarkMath, remarkInlineTags, remarkBlockAnchors, remarkObsidianHtmlComments, remarkDidaHighlights, remarkPageLines];
 const REHYPE_PLUGINS = [rehypeKatex];
 const OBSIDIAN_BODY_PLUGINS = [...OBSIDIAN_REMARK_PLUGINS, remarkSourceLines];
 const previewUrlTransform = (url: string) => url.startsWith("feishu-media://") ? url : defaultUrlTransform(url);
@@ -542,6 +545,7 @@ function DidaMetadata({ items }: { items: DidaPreviewMetadata[] }) {
 }
 
 function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionContext, libraryLayout, onOpenLink }: PreviewRendererProps) {
+  const pages = useHubEditorPages();
   const selectedProvider = selected.provider;
   const selectedSpaceId = selected.spaceId;
   const selectedDocumentId = selected.documentId;
@@ -574,7 +578,7 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
     pre: ({ children }) => <PreviewCodeBlock terms={matchTerms} renderCollectionValue={selectedProvider === "craft" ? value =>
       <ReactMarkdown components={components} remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} urlTransform={previewUrlTransform}>{renderableCraftMarkdown(value)}</ReactMarkdown> : undefined}>{children}</PreviewCodeBlock>,
     code: ({ children, className }) => <code className={className}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></code>,
-    a: ({ href, children }) => {
+    a: ({ href, children, node }) => {
       const localAnchor = href?.startsWith("#obsidian-wikilink=")
         ? decodeURIComponent(href.slice("#obsidian-wikilink=".length))
         : href?.replace(/%5E/gi, "^") ?? "";
@@ -585,6 +589,9 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
         }}>{children}</a>;
       }
       const label = markdownNodeText(children).trim();
+      if (pages && selectedProvider === "obsidian" && node?.properties?.axisPageLine && href?.startsWith("#obsidian-wikilink=")) {
+        return <AxisMarkdownPageRow pages={pages} target={localAnchor} alias={label === localAnchor ? null : label} />;
+      }
       const extension = attachmentExtension(label) || attachmentExtension(href ?? "");
       if (href?.startsWith("#preview-highlight=")) {
         const color = decodeURIComponent(href.slice("#preview-highlight=".length)).toLowerCase();
@@ -634,7 +641,7 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
       spaceId={selectedSpaceId}
       documentId={selectedDocumentId}
     />,
-  }), [hasSectionContext, libraryLayout, matchTerms, onOpenLink, selectedDocumentId, selectedDocumentTitle, selectedProvider, selectedSpaceId]);
+  }), [pages, hasSectionContext, libraryLayout, matchTerms, onOpenLink, selectedDocumentId, selectedDocumentTitle, selectedProvider, selectedSpaceId]);
 
   const frontmatter = useMemo(() => selectedProvider === "obsidian" ? obsidianFrontmatter(markdown) : null, [markdown, selectedProvider]);
   const didaContent = useMemo(

@@ -1,23 +1,28 @@
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Pencil, Trash2 } from "lucide-react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { applyRows, changeBlock, replacement, styleSelection } from "./AxisMarkdownCommands";
-import { createMarkdownAttachments } from "./AxisMarkdownAttachments";
+import { applyRows, changeBlock, editSidebarBlock, replacement, selectedBlock, styleSelection, type AxisBlockAnchor } from "./AxisMarkdownCommands";
+import AxisMarkdownSidebar, { AxisPageTargetForm, axisToolMime, isInsertItem, type AxisSidebarAction } from "./AxisMarkdownSidebar";
+import AxisMarkdownPageRow from "./AxisMarkdownPageRow";
+import type { AxisPageChoice, AxisPageLinks } from "./AxisPageLinks";
+import { attachmentInsertionRow, createMarkdownAttachments } from "./AxisMarkdownAttachments";
 import type { AxisAttachmentOptions } from "./AxisAttachmentSource";
 import { Fragment, Slice, type Node as DocNode } from "@tiptap/pm/model";
-import { AllSelection, EditorState, Plugin, Selection, TextSelection } from "@tiptap/pm/state";
+import { AllSelection, EditorState, NodeSelection, Plugin, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, EditorView } from "@tiptap/pm/view";
 import { keymap } from "@tiptap/pm/keymap";
 import { ReplaceStep } from "@tiptap/pm/transform";
 import { baseKeymap } from "@tiptap/pm/commands";
 import { history, redo, undo } from "@tiptap/pm/history";
-import { markdownSchema, markdownNode, markdownRows, protectedMarkdown, protectRows } from "./AxisMarkdownModel";
+import { markdownSchema, markdownNode, markdownRows, parseMarkdownPageLink, protectedMarkdown, protectRows } from "./AxisMarkdownModel";
 import { blockTypes, placeBlocks, sibling, type BlockType } from "./PreviewBlockOperations";
 import type { Row } from "./PreviewEditSync";
 import "./AxisMarkdownEditor.css";
 
 export interface AxisMarkdownEditorProps {
+  pages?: AxisPageLinks;
   attachments?: AxisAttachmentOptions;
   rows: Row[];
   documentKey: string;
@@ -59,20 +64,62 @@ function matchingRow(before: Row[], after: Row[], index: number) {
   const found = after.findIndex(matches);
   return found >= 0 && !after.slice(found + 1).some(matches) ? found : -1;
 }
+// A pasted link may join text on either side of the caret. Inspect the finished
+// paragraph before promoting standalone Markdown to a block.
+function formatPastedBlocks(tr: Transaction) {
+  const blocks: { pos: number; size: number; block: DocNode }[] = [];
+  tr.steps[tr.steps.length - 1]?.getMap().forEach((_oldStart, _oldEnd, from, to) => {
+    tr.doc.nodesBetween(from, to, (node, pos) => {
+      if (!node.isTextblock || node.childCount !== 1 || node.firstChild!.marks.length) return false;
+      const text = node.attrs.prefix + node.textContent;
+      if (text !== "---" && text !== "> [!NOTE]" && !parseMarkdownPageLink(text)) return false;
+      const block = markdownNode({ ...node.attrs.row, text });
+      if (block.isAtom && block.type.name !== "protected") blocks.push({ pos, size: node.nodeSize, block });
+      return false;
+    });
+  });
+  for (const { pos, size, block } of blocks.reverse()) {
+    const selected = tr.selection.empty && tr.selection.from > pos && tr.selection.to < pos + size;
+    tr.replaceWith(pos, pos + size, block);
+    if (selected) tr.setSelection(NodeSelection.create(tr.doc, pos));
+  }
+  return tr;
+}
+
 function insertLines(view: EditorView, lines: string[]) {
   const { state } = view;
+  if (state.selection instanceof NodeSelection) {
+    const atom = state.selection.node;
+    if (!atom.isAtom || atom.type.name === "protected") return true;
+    const existing = markdownRows(state.doc);
+    const base: Row = atom.attrs.row;
+    const blocks = lines.map((text, index) => markdownNode(index ? { ...sibling(base, existing, "obsidian", ""), text } : { ...base, text }));
+    if (blocks.every(block => block.type.name !== "protected"))
+      view.dispatch(state.tr.replaceWith(state.selection.from, state.selection.to, blocks).scrollIntoView());
+    return true;
+  }
   const all = state.selection instanceof AllSelection;
   const row = all ? state.doc.firstChild : state.selection.$from.parent;
   if (!row?.isTextblock) return true;
   const existing = markdownRows(state.doc);
   const nodes = [row.copy(lines[0] ? Fragment.from(markdownSchema.text(lines[0])) : Fragment.empty)];
   let source = row.attrs.row as Row;
+  let quoteStart = state.selection.$from.index(0);
+  while (quoteStart > 0 && existing[quoteStart]?.softBreakBefore && state.doc.child(quoteStart).attrs.kind === "quote") quoteStart--;
+  const inCallout = row.attrs.kind === "quote" && state.doc.child(quoteStart).type.name === "callout";
   for (const text of lines.slice(1)) {
     source = sibling(source, existing, "obsidian", text);
-    nodes.push(markdownNode(source));
+    if (inCallout) source.softBreakBefore = true;
+    const next = markdownNode(source);
+    // An open slice can join its last paragraph to existing text. Keep these
+    // lines open until the replacement has established their actual boundaries.
+    nodes.push(["pageLink", "divider", "callout"].includes(next.type.name)
+      ? markdownSchema.nodes.row.create({ row: source, kind: "body", prefix: "" }, markdownSchema.text(source.text))
+      : next);
   }
   if (nodes.some(n => !n.isTextblock)) return true;
-  view.dispatch(state.tr.replaceSelection(new Slice(Fragment.fromArray(nodes), all ? 0 : 1, all ? 0 : 1)).scrollIntoView());
+  const tr = state.tr.replaceSelection(new Slice(Fragment.fromArray(nodes), all ? 0 : 1, all ? 0 : 1));
+  view.dispatch(formatPastedBlocks(tr).scrollIntoView());
   return true;
 }
 function handles() {
@@ -171,10 +218,16 @@ function handles() {
 
 export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
   const root = useRef<HTMLDivElement>(null);
+  const dropMarker = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   latest.current = props;
   const refresh = useRef<() => void>(() => {});
   const editor = useRef<EditorView | null>(null);
+  type ToolCommand = AxisSidebarAction | "replacePage" | "deletePage";
+  const tool = useRef<(action: ToolCommand, anchor?: AxisBlockAnchor, pos?: number) => void>(() => {});
+  const [toolsOpen, setToolsOpen] = useState(true);
+  const [targetForm, setTargetForm] = useState(false);
+  const manualChoice = useRef<(target: string | null) => void>(() => {});
   const [attachmentStatus, setAttachmentStatus] = useState("");
   const [notice, setNotice] = useState("");
   const [menu, setMenu] = useState<{ id: number; top: number } | null>(null);
@@ -184,6 +237,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
     if (container && row) setMenu({ id, top: row.getBoundingClientRect().bottom - container.getBoundingClientRect().top });
   };
   const [protectedBlocks, setProtectedBlocks] = useState<{ dom: HTMLElement; row: Row }[]>([]);
+  const [pageBlocks, setPageBlocks] = useState<{ dom: HTMLElement; node: DocNode }[]>([]);
   useLayoutEffect(() => {
     let rows = latest.current.rows;
     let version = latest.current.sourceVersion;
@@ -198,22 +252,51 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
     const attachments = createMarkdownAttachments(() => latest.current.attachments, setAttachmentStatus);
     const plugins = [protectRows, attachments.plugin, history(), handles(), keymap({
       "Mod-z": undo, "Shift-Mod-z": redo, "Mod-y": redo,
-      "Mod-b": (_, __, v) => !!v && styleSelection(v, "bold"),
-      "Mod-i": (_, __, v) => !!v && styleSelection(v, "italic"),
+      "Mod-b": (_, __, v) => { if (v) styleSelection(v, "bold"); return true; },
+      "Mod-i": (_, __, v) => { if (v) styleSelection(v, "italic"); return true; },
       "Alt-ArrowUp": (s, _, v) => !!v && changeBlock(v, s.selection.$head.parent.attrs.row?.id, -1),
       "Alt-ArrowDown": (s, _, v) => !!v && changeBlock(v, s.selection.$head.parent.attrs.row?.id, 1),
       "Alt-ArrowLeft": (s, _, v) => !!v && changeBlock(v, s.selection.$head.parent.attrs.row?.id, "outdent"),
       "Alt-ArrowRight": (s, _, v) => !!v && changeBlock(v, s.selection.$head.parent.attrs.row?.id, "indent"),
-      Enter: (_, __, view) => !!view && insertLines(view, ["", ""]),
+      Enter: (state, __, v) => {
+        if (!v) return false;
+        if (state.selection instanceof NodeSelection) {
+          const anchor = selectedBlock(state);
+          return !!anchor && editSidebarBlock(v, anchor, "text");
+        }
+        return insertLines(v, ["", ""]);
+      },
     }), keymap(baseKeymap)];
     const doc = makeDoc(rows);
     const portals = new Map<HTMLElement, Row>();
-    const updatePortals = () => setProtectedBlocks(Array.from(portals, ([dom, row]) => ({ dom, row })));
+    const pagePortals = new Map<HTMLElement, DocNode>();
+    let pagePortalsChanged = true;
+    const updatePagePortals = () => {
+      if (!pagePortalsChanged) return;
+      pagePortalsChanged = false;
+      setPageBlocks(Array.from(pagePortals, ([dom, node]) => ({ dom, node })));
+    };
+    const updatePortals = () => {
+      setProtectedBlocks(Array.from(portals, ([dom, row]) => ({ dom, row })));
+      updatePagePortals();
+    };
     const view = new EditorView(root.current!, {
       state: EditorState.create({ doc, plugins, selection: cursor(doc, latest.current.initialRowId, latest.current.initialOffset ?? 0, 0) }),
       attributes: { role: "textbox", "aria-label": "文档正文", "aria-multiline": "true", class: "axis-markdown-document" },
       nodeViews: {
         attachment: attachments.nodeView,
+        pageLink(node) {
+          const dom = document.createElement("div");
+          dom.contentEditable = "false";
+          dom.className = "axis-md-page-node";
+          dom.dataset.rowId = String(node.attrs.row.id);
+          dom.dataset.kind = "pageLink";
+          pagePortals.set(dom, node);
+          pagePortalsChanged = true;
+          return { dom, ignoreMutation: () => true,
+            stopEvent: event => event.target instanceof Element && !!event.target.closest("button"),
+            destroy() { pagePortals.delete(dom); pagePortalsChanged = true; } };
+        },
         protected(node) {
           const dom = document.createElement("div");
           dom.contentEditable = "false";
@@ -250,17 +333,21 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       handlePaste(v, event) {
         const text = event.clipboardData?.getData("text/plain");
         if (!text) return true;
-        if (!/[\r\n]/.test(text)) { v.dispatch(replacement(v.state, v.state.selection.from, v.state.selection.to, text)); return true; }
+        if (!/[\r\n]/.test(text)) {
+          v.dispatch(formatPastedBlocks(replacement(v.state, v.state.selection.from, v.state.selection.to, text)));
+          return true;
+        }
         return insertLines(v, text.split(/\r\n?|\n/));
       },
       dispatchTransaction(this: EditorView, tr) {
         const prev = this.state;
         const first = prev.doc.firstChild;
-        if (tr.docChanged && !tr.doc.childCount && first && (first.isTextblock || first.type.name === "attachment"))
+        if (tr.docChanged && !tr.doc.childCount && first && first.type.name !== "protected")
           tr.insert(0, markdownNode({ ...first.attrs.row, text: "" }));
         if (needsSelection && tr.docChanged) { this.updateState(prev); return; }
         const next = prev.apply(tr);
         this.updateState(next);
+        updatePagePortals();
         if (!prev.doc.eq(next.doc)) {
           rows = markdownRows(next.doc);
           if (!pending) latest.current.onChange(rows);
@@ -270,39 +357,155 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
     editor.current = view;
     const picker = latest.current.attachments?.picker.current;
     let choice: symbol | undefined;
+    let pickRequest: { image: boolean; pos?: number } | undefined;
+    let imageOnly = false;
+    const imageExtensions = /\.(?:png|jpe?g|webp|gif)$/i;
+    const imageAccept = ".png,.jpg,.jpeg,.gif,.webp";
     const pick = (event: Event) => {
       if (choice) attachments.release(view, choice);
-      choice = attachments.reserve(view);
+      imageOnly = !!pickRequest?.image;
+      if (picker) picker.accept = imageOnly ? imageAccept : "";
+      choice = needsSelection || view.composing ? undefined : attachments.reserve(view, pickRequest?.pos);
       if (!choice) event.preventDefault();
     };
     const selected = () => {
       const files = Array.from(picker?.files ?? []);
-      if (files.length) {
+      if (imageOnly && files.some(file => !imageExtensions.test(file.name))) {
+        if (choice) attachments.release(view, choice);
+        setAttachmentStatus("请选择 PNG、JPEG、GIF 或 WebP 图片。");
+      } else if (files.length && !needsSelection) {
         attachments.importFiles(view, files, choice ?? attachments.reserve(view));
         view.focus();
       } else if (choice) attachments.release(view, choice);
       choice = undefined;
-      if (picker) picker.value = "";
+      imageOnly = false;
+      if (picker) { picker.value = ""; picker.accept = ""; }
     };
     const cancel = () => {
       if (choice) attachments.release(view, choice);
       choice = undefined;
+      imageOnly = false;
+      if (picker) picker.accept = "";
+    };
+    let choosing: { anchor?: AxisBlockAnchor } | undefined;
+    async function choosePage(anchor: AxisBlockAnchor, replace: boolean) {
+      if (choosing) return;
+      const request: { anchor?: AxisBlockAnchor } = { anchor };
+      choosing = request;
+      try {
+        const pages = latest.current.pages;
+        const page = pages ? await pages.choose() : await new Promise<AxisPageChoice | null>(resolve => {
+          manualChoice.current = target => resolve(target ? { target, title: target } : null);
+          setTargetForm(true);
+        });
+        if (!page || editor.current !== view) return;
+        const target = page.target.trim(), title = page.title.trim();
+        const plain = "[[" + target + "]]", named = "[[" + target + "|" + title + "]]";
+        if (!parseMarkdownPageLink(plain)) {
+          setNotice("无法将这个目标保存为页面链接，请选择有效的 Markdown 页面名称。");
+          return;
+        }
+        const source = title !== target && parseMarkdownPageLink(named) ? named : plain;
+        if (!request.anchor || needsSelection || view.composing ||
+            !editSidebarBlock(view, request.anchor, replace ? "replacePage" : "page", source))
+          setNotice("原插入位置已变更，请重新选择段落。");
+      } catch (error) {
+        if (editor.current === view) setNotice(error instanceof Error ? error.message : String(error));
+      } finally {
+        choosing = undefined;
+        if (editor.current === view) { setTargetForm(false); view.focus(); }
+      }
+    }
+    tool.current = (action, at, pos) => {
+      if (needsSelection || pending || view.composing) return;
+      const anchor = at ?? selectedBlock(view.state);
+      if (!anchor) { setNotice("请在同一可编辑区域内选择正文。"); return; }
+      setNotice("");
+      setMenu(null);
+      if (action === "image" || action === "file") {
+        if (!picker) return;
+        pickRequest = { image: action === "image", pos };
+        picker.click();
+        pickRequest = undefined;
+        return;
+      }
+      if (action === "page" || action === "replacePage") { void choosePage(anchor, action === "replacePage"); return; }
+      if (action === "bold" || action === "italic" || action === "highlight") {
+        if (!styleSelection(view, action)) setNotice("请选择可应用此样式的纯文本。");
+      }
+      else if (action === "text" || action === "note" || action === "divider" || action === "deletePage")
+        editSidebarBlock(view, anchor, action);
+      else if (view.state.selection.$head.parent.isTextblock) changeBlock(view, anchor.id, action);
+      view.focus();
     };
     const paste = (event: ClipboardEvent) => {
       if (attachments.transfer(view, event.clipboardData)) { event.preventDefault(); event.stopPropagation(); }
     };
+    const dropRow = (event: DragEvent) => {
+      let dom = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-row-id]") : null;
+      if (!dom && event.target === view.dom) {
+        const hit = view.posAtCoords({ left: event.clientX, top: event.clientY });
+        if (hit) {
+          const point = view.state.doc.resolve(hit.pos);
+          const index = Math.min(point.index(0), view.state.doc.childCount - 1);
+          if (index >= 0) {
+            const element = view.nodeDOM(view.state.doc.resolve(0).posAtIndex(index));
+            if (element instanceof HTMLElement) dom = element;
+          }
+        }
+      }
+      if (!dom || dom.classList.contains("axis-markdown-protected")) return;
+      const rect = dom.getBoundingClientRect();
+      const before = event.clientY < rect.top + rect.height / 2;
+      const anchor: AxisBlockAnchor = { id: Number(dom.dataset.rowId), side: before ? "before" : "after" };
+      return { anchor, top: before ? rect.top : rect.bottom };
+    };
+    const fileDropPosition = (event: DragEvent, anchor: AxisBlockAnchor) => {
+      const index = rows.findIndex(row => row.id === anchor.id);
+      if (index < 0) return;
+      const doc = view.state.doc, node = doc.child(index), start = doc.resolve(0).posAtIndex(index);
+      if (!node.isTextblock) return start + node.nodeSize;
+      const point = view.posAtCoords({ left: event.clientX, top: event.clientY });
+      if (point) return Math.max(start + 1, Math.min(point.pos, start + node.nodeSize - 1));
+    };
+    const clearDrop = () => { if (dropMarker.current) dropMarker.current.hidden = true; };
     const dragover = (event: DragEvent) => {
+      if (Array.from(event.dataTransfer?.types ?? []).includes(axisToolMime)) {
+        event.preventDefault();
+        const hit = dropRow(event);
+        if (event.dataTransfer) event.dataTransfer.dropEffect = hit ? "copy" : "none";
+        const marker = dropMarker.current;
+        if (marker && hit && root.current) {
+          marker.hidden = false;
+          marker.style.top = hit.top - root.current.getBoundingClientRect().top + "px";
+        } else clearDrop();
+        return;
+      }
       if (latest.current.attachments && Array.from(event.dataTransfer?.types ?? []).includes("Files")) event.preventDefault();
     };
     const drop = (event: DragEvent) => {
       const data = event.dataTransfer;
+      clearDrop();
+      if (data && Array.from(data.types ?? []).includes(axisToolMime)) {
+        event.preventDefault();
+        event.stopPropagation();
+        const kind = data.getData(axisToolMime), hit = dropRow(event);
+        if (!hit) { setNotice("请将工具拖到可编辑的正文段落。"); return; }
+        if (!isInsertItem(kind)) return;
+        let pos: number | undefined;
+        if (kind === "file" || kind === "image") {
+          pos = fileDropPosition(event, hit.anchor);
+          if (pos === undefined) { setNotice("没有找到文件插入位置。"); return; }
+        }
+        tool.current(kind, hit.anchor, pos);
+        return;
+      }
       if (!latest.current.attachments || !data || !(data.files?.length || Array.from(data.types ?? []).includes("Files"))) return;
       event.preventDefault();
       event.stopPropagation();
-      const row = event.target instanceof Element && event.target.closest("[data-row-id]");
-      const point = view.posAtCoords({ left: event.clientX, top: event.clientY });
-      if (row && row.classList.contains("axis-markdown-protected")) setAttachmentStatus("请将附件拖到可编辑的正文段落。");
-      else if (point) attachments.transfer(view, data, point.pos);
+      const hit = dropRow(event);
+      const pos = hit && fileDropPosition(event, hit.anchor);
+      if (typeof pos === "number") attachments.transfer(view, data, pos);
       else setAttachmentStatus("请将附件拖到可编辑的正文段落。");
     };
     picker?.addEventListener("click", pick);
@@ -311,8 +514,10 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
     view.dom.addEventListener("paste", paste, true);
     view.dom.addEventListener("dragover", dragover, true);
     view.dom.addEventListener("drop", drop, true);
+    view.dom.addEventListener("dragleave", clearDrop);
     updatePortals();
     setMenu(null);
+    setTargetForm(false);
     if (latest.current.initialRowId !== undefined) view.focus();
     refresh.current = () => {
       let input = latest.current.rows;
@@ -348,6 +553,13 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       setMenu(null);
       const old = view.state.selection;
       const doc = makeDoc(input);
+      const sameRevision = version === latest.current.sourceVersion;
+      if (choosing?.anchor) {
+        const id = choosing.anchor.id;
+        const index = rows.findIndex(row => row.id === id);
+        const next = sameRevision ? input.findIndex(row => row.id === id) : matchingRow(rows, input, index);
+        choosing.anchor = next < 0 ? undefined : { ...choosing.anchor, id: input[next].id };
+      }
       const locate = (p: typeof old.$anchor) => {
         const sameRevision = version !== undefined && version === latest.current.sourceVersion;
         const i = p.index(0);
@@ -363,15 +575,22 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
         return cursor(doc, input[j]?.id, p.parentOffset, p.pos).head;
       };
       const anchor = locate(old.$anchor), head = locate(old.$head);
-      const selection = TextSelection.between(doc.resolve(anchor), doc.resolve(head));
+      let selection: Selection = TextSelection.between(doc.resolve(anchor), doc.resolve(head));
+      if (old instanceof NodeSelection) {
+        const index = old.$from.index(0);
+        const mapped = sameRevision ? input.findIndex(row => row.id === old.node.attrs.row.id) : matchingRow(rows, input, index);
+        if (mapped >= 0 && doc.child(mapped).type === old.node.type) selection = NodeSelection.create(doc, doc.resolve(0).posAtIndex(mapped));
+      }
       if (needsSelection) setNotice("段落位置已变更，请点击正文或使用方向键重新定位。");
-      const sameRevision = version === latest.current.sourceVersion;
       const next = attachments.rebind(view.state, EditorState.create({ doc, plugins, selection }), pos => {
         const p = view.state.doc.resolve(pos);
-        const i = p.index(0);
+        const source = attachmentInsertionRow(view.state.doc, pos);
+        if (!source) return;
+        const i = rows.findIndex(row => row.id === source.attrs.row.id);
         const j = sameRevision ? input.findIndex(row => row.id === rows[i]?.id) : matchingRow(rows, input, i);
-        if (!p.parent.isTextblock || j < 0 || input[j].text !== rows[i]?.text) return;
-        return cursor(doc, input[j].id, p.parentOffset, pos).head;
+        if (j < 0 || input[j].text !== rows[i]?.text) return;
+        return p.parent.isTextblock ? cursor(doc, input[j].id, p.parentOffset, pos).head :
+          doc.resolve(0).posAtIndex(j) + (p.nodeBefore === source ? doc.child(j).nodeSize : 0);
       });
       version = latest.current.sourceVersion;
       rows = input;
@@ -388,6 +607,9 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
     view.dom.addEventListener("compositionstart", started);
     view.dom.addEventListener("compositionend", ended);
     return () => {
+      manualChoice.current(null);
+      manualChoice.current = () => {};
+      tool.current = () => {};
       attachments.dispose();
       picker?.removeEventListener("click", pick);
       picker?.removeEventListener("change", selected);
@@ -395,6 +617,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       view.dom.removeEventListener("paste", paste, true);
       view.dom.removeEventListener("dragover", dragover, true);
       view.dom.removeEventListener("drop", drop, true);
+      view.dom.removeEventListener("dragleave", clearDrop);
       clearTimeout(timer);
       view.dom.removeEventListener("compositionstart", started);
       view.dom.removeEventListener("compositionend", ended);
@@ -408,22 +631,39 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
     {props.attachments && <input key={props.documentKey} hidden type="file" multiple ref={props.attachments.picker} aria-label="选择附件文件" />}
     {attachmentStatus && <div role="status">{attachmentStatus}</div>}
     {notice && <div role="status">{notice}</div>}
-    <div ref={root} onClick={e => {
-      const grip = (e.target as HTMLElement).closest(".axis-markdown-grip");
-      if (grip) openMenu(Number(grip.closest<HTMLElement>("[data-row-id]")?.dataset.rowId));
-      else setMenu(null);
-    }} />
-    {menu !== null && <div className="axis-markdown-menu" style={{ top: menu.top }} role="group" aria-label="段落格式" onKeyDown={e => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setMenu(null); editor.current?.focus(); }
-    }}>{(Object.keys(blockTypes) as BlockType[]).map(type =>
-      <button key={type} autoFocus={type === "body"} type="button" onClick={() => {
-        if (editor.current) changeBlock(editor.current, menu.id, type);
-        setMenu(null); editor.current?.focus();
-      }}>{blockTypes[type]}</button>)}
-      <button type="button" onClick={() => {
-        if (editor.current) changeBlock(editor.current, menu.id, "insert");
-        setMenu(null); editor.current?.focus();
-      }}>在下方插入段落</button></div>}
+    {targetForm && <AxisPageTargetForm finish={target => manualChoice.current(target)} />}
+    <div className="axis-md-layout" data-tools-open={toolsOpen}>
+      <div className="axis-md-writing">
+        <div ref={root} onClick={e => {
+          const grip = (e.target as HTMLElement).closest(".axis-markdown-grip");
+          if (grip) openMenu(Number(grip.closest<HTMLElement>("[data-row-id]")?.dataset.rowId));
+          else setMenu(null);
+        }} />
+        <div ref={dropMarker} className="axis-md-drop-marker" aria-hidden="true" hidden />
+        {menu !== null && <div className="axis-markdown-menu" style={{ top: menu.top }} role="group" aria-label="段落格式" onKeyDown={e => {
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setMenu(null); editor.current?.focus(); }
+        }}>{(Object.keys(blockTypes) as BlockType[]).map(type =>
+          <button key={type} autoFocus={type === "body"} type="button" onClick={() => {
+            if (editor.current) changeBlock(editor.current, menu.id, type);
+            setMenu(null); editor.current?.focus();
+          }}>{blockTypes[type]}</button>)}
+          <button type="button" onClick={() => {
+            if (editor.current) changeBlock(editor.current, menu.id, "insert");
+            setMenu(null); editor.current?.focus();
+          }}>在下方插入段落</button></div>}
+      </div>
+      <AxisMarkdownSidebar onAction={action => tool.current(action)} hasFiles={!!props.attachments} rows={props.rows}
+        open={toolsOpen} toggle={() => setToolsOpen(open => !open)} />
+    </div>
     <ProtectedBlocks blocks={protectedBlocks} render={props.renderProtected} />
+    {pageBlocks.map(({ dom, node }) => createPortal(<>
+      <AxisMarkdownPageRow pages={props.pages} target={node.attrs.target} alias={node.attrs.alias} />
+      <span className="axis-md-page-actions">
+        <button type="button" aria-label="更换目标页面" title="更换目标页面"
+          onClick={() => tool.current("replacePage", { id: node.attrs.row.id, side: "after" })}><Pencil /></button>
+        <button type="button" aria-label="删除页面链接" title="删除页面链接"
+          onClick={() => tool.current("deletePage", { id: node.attrs.row.id, side: "after" })}><Trash2 /></button>
+      </span>
+    </>, dom, String(node.attrs.row.id)))}
   </div>;
 }

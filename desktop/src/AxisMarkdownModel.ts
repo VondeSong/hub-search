@@ -18,9 +18,27 @@ export function protectedMarkdown(source: string, describeEmbeds = false) {
 function protectedDOM(row: Row): DOMOutputSpec {
   return ["div", { contenteditable: "false", class: "axis-markdown-protected", "data-row-id": row.id }, protectedMarkdown(row.text, true)];
 }
+
+// Both native hosts keep nested emphasis, strikethrough/subscript and math
+// protected. An underscore inside a filename or identifier remains literal.
+function hasNestedInline(text: string) {
+  return /(?:^|[^\p{L}\p{N}_])(_{1,2})[^_]+?\1(?![\p{L}\p{N}_])|~[^~]+~|\$[^$]+\$/u.test(text);
+}
+
+export function parseMarkdownPageLink(text: string) {
+  const match = /^\[\[([^|#^*\[\]\\`<>\r\n]+)(?:\|([^|*\[\]\\`<>\r\n]+))?\]\]$/u.exec(text);
+  if (!match || match[0] !== text || !match[1].trim() || (match[2] !== undefined && !match[2].trim()) ||
+      /\p{Cc}|==|%%|::|\^|\[!/u.test(text) || (match[2] && hasNestedInline(match[2]))) return null;
+  return { target: match[1], alias: match[2] ?? null };
+}
+
+function validHighlightText(text: string) {
+  return text.trim().length > 0 && !/[\r\n*\[\]\\`<>]|==|^=|=$/.test(text) && !hasNestedInline(text);
+}
+
 export const markdownSchema = new Schema({
   nodes: {
-    doc: { content: "(row | protected | attachment)*" },
+    doc: { content: "(row | protected | attachment | pageLink | divider | callout)*" },
     row: {
       content: "text*", attrs: { row: {}, prefix: {}, kind: {} },
       toDOM(node): DOMOutputSpec {
@@ -40,11 +58,24 @@ export const markdownSchema = new Schema({
       attrs: { row: {}, file: {} }, atom: true,
       toDOM: n => ["div", { contenteditable: "false", "data-row-id": n.attrs.row.id }, n.attrs.file.name],
     },
+    pageLink: {
+      attrs: { row: {}, target: {}, alias: { default: null } }, atom: true,
+      toDOM: n => ["div", { contenteditable: "false", "data-row-id": n.attrs.row.id, "data-kind": "pageLink" }, n.attrs.alias ?? n.attrs.target],
+    },
+    divider: {
+      attrs: { row: {} }, atom: true,
+      toDOM: n => ["hr", { "data-row-id": n.attrs.row.id, "data-kind": "divider" }],
+    },
+    callout: {
+      attrs: { row: {} }, atom: true,
+      toDOM: n => ["div", { contenteditable: "false", "data-row-id": n.attrs.row.id, "data-kind": "callout" }, "提示"],
+    },
     text: { group: "inline" },
   },
   marks: {
     sourceMark: {
       attrs: { open: {}, close: {}, kind: {}, target: { default: "" }, start: {} },
+      excludes: "sourceMark highlight",
       inclusive: true,
       toDOM(mark): DOMOutputSpec {
         const { kind, target } = mark.attrs;
@@ -52,23 +83,32 @@ export const markdownSchema = new Schema({
           kind === "link" ? { class: "axis-markdown-link", title: target } : {}, 0];
       },
     },
+    highlight: {
+      attrs: { kind: { default: "highlight" }, open: { default: "==" }, close: { default: "==" }, start: { default: null } },
+      excludes: "sourceMark highlight",
+      toDOM: () => ["mark", 0],
+    },
   },
 });
 
 export function markdownNode(row: Row) {
   if (row.group !== null && !row.editKind) {
+    if (row.text === "---") return markdownSchema.nodes.divider.create({ row });
+    if (row.text === "> [!NOTE]") return markdownSchema.nodes.callout.create({ row });
+    const page = parseMarkdownPageLink(row.text);
+    if (page) return markdownSchema.nodes.pageLink.create({ row, ...page });
     const file = parseAxisAttachment(row.text);
     if (file) return markdownSchema.nodes.attachment.create({ row, file });
   }
   const { body, type, indent, marker } = inspectBlock(row, "obsidian");
   const locked = () => markdownSchema.nodes.protected.create({ row });
   if (row.group === null || row.editKind || /[\r\n]|!\[|<!--|%%|^\s*\||^#{4}|^\s*(?:~~~|```)/.test(row.text)) return locked();
-  const pattern = /\[\[([^\[\]|]+)(?:\|([^\[\]|]+))?\]\]|\[([^\[\]]+)\]\(([^()\s]+)\)|(\*\*|__|\*|_)([^*_]+?)\5/g;
+  const pattern = /\[\[([^\[\]|]+)(?:\|([^\[\]|]+))?\]\]|\[([^\[\]]+)\]\(([^()\s]+)\)|(\*\*|__|\*|_)([^*_]+?)\5|==(.+?)==/g;
   const nodes: DocNode[] = [];
   let end = 0;
   let m: RegExpExecArray | null;
   while ((m = pattern.exec(body)) !== null) {
-    const [raw, wiki, alias, label, url, delimiter, styled] = m;
+    const [raw, wiki, alias, label, url, delimiter, styled, highlight] = m;
     // CommonMark treats intraword underscores in identifiers as literal text.
     if (delimiter?.startsWith("_") && (/\p{L}|\p{N}/u.test(body[m.index - 1] ?? "") ||
         /\p{L}|\p{N}/u.test(body[m.index + raw.length] ?? ""))) {
@@ -76,7 +116,16 @@ export function markdownNode(row: Row) {
       continue;
     }
     if (m.index > 0 && body[m.index - 1] === "\\") return locked();
-    if (m.index > end) nodes.push(markdownSchema.text(body.slice(end, m.index)));
+    const before = body.slice(end, m.index);
+    if (before.includes("==")) return locked();
+    if (before) nodes.push(markdownSchema.text(before));
+    if (highlight !== undefined) {
+      if (!validHighlightText(highlight)) return locked();
+      nodes.push(markdownSchema.text(highlight, [markdownSchema.marks.highlight.create({ start: m.index })]));
+      end = m.index + raw.length;
+      continue;
+    }
+    if (raw.includes("==")) return locked();
     const value = alias ?? wiki ?? label ?? styled;
     const open = delimiter ?? (wiki ? (alias ? "[[" + wiki + "|" : "[[") : "[");
     const close = delimiter ?? (wiki ? "]]" : "](" + url + ")");
@@ -86,7 +135,9 @@ export function markdownNode(row: Row) {
     nodes.push(markdownSchema.text(value, [mark]));
     end = m.index + raw.length;
   }
-  if (end < body.length) nodes.push(markdownSchema.text(body.slice(end)));
+  const tail = body.slice(end);
+  if (tail.includes("==")) return locked();
+  if (tail) nodes.push(markdownSchema.text(tail));
   return markdownSchema.nodes.row.create({ row, prefix: indent + marker, kind: type }, nodes);
 }
 
@@ -148,7 +199,8 @@ export function allowedChange(tr: Transaction) {
         const mark = inline.marks[0];
         if (!mark) return;
         const text = inline.text!;
-        if (mark.attrs.kind === "link" ? /[\[\]]/.test(text) || (mark.attrs.open.startsWith("[[") && text.includes("|"))
+        if (mark.type === markdownSchema.marks.highlight ? !validHighlightText(text) :
+            mark.attrs.kind === "link" ? /[\[\]]/.test(text) || (mark.attrs.open.startsWith("[[") && text.includes("|"))
             : text.includes(mark.attrs.open)) valid = false;
       });
     } else {

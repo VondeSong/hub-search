@@ -49,6 +49,7 @@ button:disabled { opacity: .52; cursor: default; }
 .mode-switch button[aria-pressed="true"] { color: var(--ink); background: var(--paper); border-color: var(--line); }
 main { flex: 1; min-height: 0; overflow: auto; scrollbar-color: var(--line) transparent; }
 .page { position: relative; width: min(100%, 810px); min-height: 100%; margin: auto; padding: clamp(24px, 5vh, 54px) clamp(36px, 5vw, 60px) 30px; }
+.rich-page { width: min(100%, 1040px); }
 .axis-markdown-document, .page textarea { caret-color: var(--accent); }
 .axis-markdown-document { min-height: 65vh; line-height: 1.8; tab-size: 4; }
 .axis-markdown-document:focus-visible { outline: none; }

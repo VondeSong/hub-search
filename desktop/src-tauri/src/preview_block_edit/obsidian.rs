@@ -10,6 +10,9 @@ static LINE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 fn supported_line(line: &str, rich: bool) -> bool {
+    if rich && line == "> [!NOTE]" {
+        return true;
+    }
     let Some(parts) = LINE.captures(line) else {
         return false;
     };
@@ -18,7 +21,8 @@ fn supported_line(line: &str, rich: bool) -> bool {
         && !content.chars().any(char::is_control)
         && (!rich || !content.contains("![") || image_line(line))
         && (rich || !(content.contains("[[") || content.contains("]]")))
-        && !["[!", "==", "%%", "::", "^[", "^", "<", ">"]
+        && (rich || !content.contains("=="))
+        && !["[!", "%%", "::", "^[", "^", "<", ">"]
             .iter()
             .any(|s| content.contains(s))
 }
@@ -38,39 +42,70 @@ fn image_line(line: &str) -> bool {
         && crate::editor_attachments::image_href(href)
 }
 
-// Match the literal token that the editor can reproduce and require its exact
-// extent to be a parser event. Delimiters cannot span rows or nest.
+// Match the literal token that the editor can reproduce. Delimiters cannot
+// span rows or nest. CommonMark marks must match their parser event exactly.
 static INLINE: LazyLock<Regex> = LazyLock::new(|| {
     let label = r"[^*_\[\]\\`<>\r\n]+";
-    let wiki = r"\[\[[^|#^*\[\]\\`<>\r\n]+\|[^|*\[\]\\`<>\r\n]+\]\]";
+    let wiki = r"\[\[[^|#^*\[\]\\`<>\r\n]+(?:\|[^|*\[\]\\`<>\r\n]+)?\]\]";
     let link = r"\[[^*\[\]\\`<>\r\n]+\]\((?:https?://[^\s()<>\\]+|[^:\s()<>\\]+)\)";
     Regex::new(&format!(
-        r"\*\*{label}\*\*|\*{label}\*|__{label}__|_{label}_|{wiki}|{link}"
+        r"\*\*{label}\*\*|\*{label}\*|__{label}__|_{label}_|{wiki}|{link}|==[^\r\n]+?=="
     ))
     .unwrap()
 });
+
+fn unmarked(gap: &str) -> bool {
+    !gap.contains(['*', '[', ']']) && !gap.contains("==")
+}
 
 fn inline_matches(line: &str, start: usize, parsed: &[Range<usize>]) -> bool {
     let content = LINE.captures(line).unwrap().get(1).unwrap();
     let first = parsed.partition_point(|r| r.start < start);
     let mut ranges = parsed[first..]
         .iter()
-        .take_while(|r| r.start < start + line.len());
+        .take_while(|r| r.start < start + line.len())
+        .peekable();
     if image_line(line) {
-        return ranges.next() == Some(&(start..start + line.len())) && ranges.next().is_none();
+        return !line.contains("==")
+            && ranges.next() == Some(&(start..start + line.len()))
+            && ranges.next().is_none();
     }
     let mut end = content.start();
     for token in INLINE.find_iter(content.as_str()) {
         let pos = content.start() + token.start();
         let next = content.start() + token.end();
-        if line[end..pos].contains(['*', '[', ']'])
+        if !unmarked(&line[end..pos]) {
+            return false;
+        }
+        if let Some(marked) = token.as_str().strip_prefix("==") {
+            // Obsidian highlighting is plain text to CommonMark. Any parser
+            // mark overlapping it would be nested formatting we cannot represent.
+            let text = marked.strip_suffix("==").unwrap();
+            if text.trim().is_empty()
+                || text.starts_with('=')
+                || text.ends_with('=')
+                || text.contains(['*', '[', ']', '\\', '`', '<', '>'])
+                || line[..pos].ends_with('\\')
+                || ranges.peek().is_some_and(|r| r.start < start + next)
+            {
+                return false;
+            }
+        } else if token.as_str().contains("==")
             || ranges.next() != Some(&(start + pos..start + next))
         {
             return false;
         }
         end = next;
     }
-    ranges.next().is_none() && !line[end..].contains(['*', '[', ']'])
+    ranges.next().is_none() && unmarked(&line[end..])
+}
+
+// Unaliased wiki links are page rows only when they own the physical line.
+// Elsewhere their existing protected status is retained.
+fn page_link_line(body: &str, span: &Range<usize>, target: &str) -> bool {
+    !target.trim().is_empty()
+        && (span.start == 0 || body.as_bytes()[span.start - 1] == b'\n')
+        && matches!(body.as_bytes().get(span.end), None | Some(b'\r' | b'\n'))
 }
 
 pub(super) fn comment_ranges(body: &str) -> Vec<Range<usize>> {
@@ -102,11 +137,17 @@ pub(super) fn comment_ranges(body: &str) -> Vec<Range<usize>> {
 
 pub(super) fn spans(body: &str, rich: bool) -> Vec<Range<usize>> {
     let protected = comment_ranges(body);
+    let overlaps_comment = |span: &Range<usize>| {
+        protected
+            .get(protected.partition_point(|r| r.end <= span.start))
+            .is_some_and(|r| r.start < span.end)
+    };
     let mut spans = Vec::new();
     let mut depth = 0;
     let mut list_depth = 0usize;
     let mut item_depths = Vec::new();
     let mut allowed = false;
+    let mut note = false;
     let mut inline = Vec::new();
     let mut start = 0;
     for (event, offset) in Parser::new_ext(body, Options::all()).into_offset_iter() {
@@ -116,6 +157,12 @@ pub(super) fn spans(body: &str, rich: bool) -> Vec<Range<usize>> {
                     inline.clear();
                     start = offset.start;
                     allowed = true;
+                    note =
+                        rich && matches!(
+                            tag,
+                            Tag::BlockQuote(Some(pulldown_cmark::BlockQuoteKind::Note))
+                        ) && body[start..offset.end].lines().next() == Some("> [!NOTE]")
+                            && (start == 0 || body.as_bytes()[start - 1] == b'\n');
                     item_depths.clear();
                 }
                 if matches!(tag, Tag::List(_)) {
@@ -141,29 +188,36 @@ pub(super) fn spans(body: &str, rich: bool) -> Vec<Range<usize>> {
                             ..
                         } => title.is_empty() && crate::editor_attachments::image_href(dest_url),
                         Tag::Link {
-                            link_type, title, ..
-                        } => {
-                            title.is_empty()
-                                && matches!(
-                                    link_type,
-                                    pulldown_cmark::LinkType::Inline
-                                        | pulldown_cmark::LinkType::WikiLink { has_pothole: true }
-                                )
-                        }
+                            link_type,
+                            title,
+                            dest_url,
+                            ..
+                        } if title.is_empty() => match link_type {
+                            pulldown_cmark::LinkType::Inline
+                            | pulldown_cmark::LinkType::WikiLink { has_pothole: true } => true,
+                            pulldown_cmark::LinkType::WikiLink { has_pothole: false } => {
+                                page_link_line(body, &offset, dest_url)
+                            }
+                            _ => false,
+                        },
                         _ => false,
                     };
                 if rich_token {
                     inline.push(offset.clone());
                 }
                 allowed &= rich_token
-                    || matches!(
-                        tag,
-                        Tag::Paragraph
-                            | Tag::Heading { .. }
-                            | Tag::List(_)
-                            | Tag::Item
-                            | Tag::BlockQuote(None)
-                    );
+                    || if note {
+                        depth == 1 || matches!(tag, Tag::Paragraph)
+                    } else {
+                        matches!(
+                            tag,
+                            Tag::Paragraph
+                                | Tag::Heading { .. }
+                                | Tag::List(_)
+                                | Tag::Item
+                                | Tag::BlockQuote(None)
+                        )
+                    };
             }
             Event::End(tag) => {
                 if matches!(tag, TagEnd::List(_)) {
@@ -176,10 +230,7 @@ pub(super) fn spans(body: &str, rich: bool) -> Vec<Range<usize>> {
                     if tag == TagEnd::Paragraph && raw.is_empty() {
                         continue;
                     }
-                    if protected
-                        .get(protected.partition_point(|r| r.end <= start))
-                        .is_some_and(|r| r.start < end)
-                    {
+                    if overlaps_comment(&(start..end)) {
                         continue;
                     }
                     let mut rows = Vec::new();
@@ -200,7 +251,9 @@ pub(super) fn spans(body: &str, rich: bool) -> Vec<Range<usize>> {
                             };
                             if !typed
                                 || !supported_line(line, rich)
-                                || (rich && !inline_matches(line, pos, &inline))
+                                || (rich
+                                    && !(note && pos == start)
+                                    && !inline_matches(line, pos, &inline))
                             {
                                 allowed = false;
                                 break;
@@ -233,6 +286,15 @@ pub(super) fn spans(body: &str, rich: bool) -> Vec<Range<usize>> {
                     if allowed {
                         spans.extend(rows);
                     }
+                }
+            }
+            Event::Rule if rich && depth == 0 => {
+                let line = body[offset.clone()].trim_end_matches(['\r', '\n']);
+                if line == "---"
+                    && (offset.start == 0 || body.as_bytes()[offset.start - 1] == b'\n')
+                    && !overlaps_comment(&offset)
+                {
+                    spans.push(offset.start..offset.start + line.len());
                 }
             }
             Event::Text(_) | Event::SoftBreak | Event::TaskListMarker(_) => (),
@@ -316,7 +378,8 @@ pub(super) fn compose(
                 let needs_blank = (list_line(&prev.text) || prev.text.starts_with("> "))
                     && !list_line(&row.text)
                     && !row.text.starts_with("> ")
-                    && !row.text.starts_with('#');
+                    && !row.text.starts_with('#')
+                    || (rich && (row.text == "---" || row.text == "> [!NOTE]"));
                 let numbered_after_text = !["1. ", "1) "]
                     .iter()
                     .any(|p| row.text.trim_start().starts_with(p))
@@ -357,6 +420,12 @@ pub(super) fn compose(
         return Err("段落所在分组无效".into());
     }
     result.push_str(&body[end..]);
+    // A divider newly placed at the start could be read as the opening YAML
+    // delimiter by the hosts on the next open. A leading blank line disambiguates it.
+    let starts_with_rule = |text: &str| text.starts_with("---\n") || text.starts_with("---\r\n");
+    if rich && starts_with_rule(&result) && !starts_with_rule(body) {
+        result.insert_str(0, default_eol);
+    }
     // Reparse before writing. Newly typed Markdown must remain editable and
     // must never absorb or reinterpret a protected source line.
     let parsed = super::blocks(&result, layout);
@@ -454,6 +523,125 @@ mod tests {
     }
 
     #[test]
+    fn v4_sidebar_rows_compose_edit_and_reopen_with_source_bytes_intact() {
+        let src = "\u{feff}---\r\naliases: [保留]\n---\r\n开头 **粗体**\r\n\r\n~~~text\n==代码==\n[[示例]]\n---\n~~~\r\n\r\n尾段";
+        let (prefix, body) = crate::obsidian_edit::split(src).unwrap();
+        let mut rows = super::super::blocks(body, Some(4));
+        let inserted = [
+            "---",
+            "> [!NOTE]",
+            "> 提示 ==一====二==",
+            "> 下一行",
+            "[[资料/手册]]",
+            "[[资料/手册|第一页]]",
+        ];
+        for (i, text) in inserted.iter().enumerate() {
+            let mut row = new_row(text, i, 0);
+            row.soft_break_before = matches!(i, 2 | 3).then_some(true);
+            rows.insert(1 + i, row);
+        }
+        let expected = src.replace("开头 **粗体**", "开头 **粗体**\r\n\r\n---\r\n\r\n> [!NOTE]\r\n> 提示 ==一====二==\r\n> 下一行\r\n\r\n[[资料/手册]]\r\n\r\n[[资料/手册|第一页]]");
+        let edited = compose(body, &rows, "\r\n", true).unwrap();
+        assert_eq!(format!("{prefix}{edited}"), expected);
+        let mut reopened = super::super::blocks(&edited, Some(4));
+        for (i, token) in inserted.iter().enumerate() {
+            assert_eq!(reopened[i + 1].text, *token);
+            assert_eq!(reopened[i + 1].group, Some(0));
+        }
+        assert_eq!(compose(&edited, &reopened, "\r\n", true).unwrap(), edited);
+        reopened[3].text = "> 提示 ==甲====二==".into();
+        assert_eq!(
+            compose(&edited, &reopened, "\r\n", true).unwrap(),
+            edited.replace("==一==", "==甲==")
+        );
+        let legacy = super::super::blocks(&edited, Some(3));
+        assert_eq!(compose(&edited, &legacy, "\r\n", false).unwrap(), edited);
+        assert!(inserted.iter().all(|token| legacy
+            .iter()
+            .any(|r| r.group.is_none() && r.text.contains(*token))));
+        let last = reopened.len() - 1;
+        reopened.swap(1, last);
+        assert!(compose(&edited, &reopened, "\r\n", true).is_err());
+    }
+
+    #[test]
+    fn v4_sidebar_rejects_unsupported_syntax_and_never_reinterprets_examples() {
+        for raw in [
+            "==未闭合",
+            "====",
+            "== ==",
+            "===a==",
+            "\\==a==",
+            "==**嵌套**==",
+            "**==嵌套==**",
+            "==[[a|b]]==",
+            "[标记](==url==)",
+            "==a\nb==",
+            "[[a#heading]]",
+            "[[a|b|c]]",
+            "内联 [[a]]",
+            "![[a]]",
+            "[[   ]]",
+            "> [!WARNING]\n> 原文",
+            "> [!note]\n> 原文",
+            "> [!NOTE]- 缩起\n> 原文",
+            "> [!NOTE]\n> # 标题",
+            "> [!NOTE]\n> ---",
+            "> [!NOTE]\n> - 子列表",
+            "> > [!NOTE]\n> > 内层",
+            "***",
+            "----",
+            " ---",
+            "标题\n---",
+            "~~~\n---\n==x==\n[[target]]\n~~~",
+            "%%\n\n---\n\n[[a]]\n\n%%",
+        ] {
+            assert!(spans(raw, true).is_empty(), "{raw}");
+            assert!(
+                compose("正文", &[new_row(raw, 1, 0)], "\n", true).is_err(),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn divider_does_not_turn_into_frontmatter_or_setext_after_saving() {
+        let body = "第一行\r\n第二行\r\n第三行\r\n";
+        let mut rows = super::super::blocks(body, Some(4));
+        rows[1].text = "---".into();
+        let edited = compose(body, &rows, "\r\n", true).unwrap();
+        assert_eq!(edited, "第一行\r\n\r\n---\r\n第三行\r\n");
+        rows[0].text = "---".into();
+        let edited = compose(body, &rows, "\r\n", true).unwrap();
+        assert!(edited.starts_with("\r\n---\r\n"), "{edited:?}");
+        assert_eq!(
+            crate::obsidian_edit::split(&edited).unwrap(),
+            ("", edited.as_str())
+        );
+        let reopened = super::super::blocks(&edited, Some(4));
+        assert_eq!(signature(&rows), signature(&reopened));
+        assert_eq!(compose(&edited, &reopened, "\r\n", true).unwrap(), edited);
+    }
+
+    #[test]
+    fn empty_note_body_is_editable_before_and_after_the_first_keystroke() {
+        let mut rows = super::super::blocks("> 引用", Some(4));
+        rows.push(new_row("> [!NOTE]", 1, 0));
+        let mut continuation = new_row("> ", 2, 0);
+        continuation.soft_break_before = Some(true);
+        rows.push(continuation);
+        let inserted = compose("> 引用", &rows, "\r\n", true).unwrap();
+        assert_eq!(inserted, "> 引用\r\n\r\n> [!NOTE]\r\n> ");
+        let mut reopened = super::super::blocks(&inserted, Some(4));
+        assert_eq!(reopened.last().unwrap().group, Some(0));
+        reopened.last_mut().unwrap().text.push_str("==a_b_c==");
+        assert_eq!(
+            compose(&inserted, &reopened, "\r\n", true).unwrap(),
+            format!("{inserted}==a_b_c==")
+        );
+    }
+
+    #[test]
     fn rich_rows_preserve_source_bytes_and_protected_boundaries() {
         let file = "\u{feff}---\r\nname: 示例\r\n---\r\n**旧词** 和 [[目标|别名]]\r\n第二行\r\n\r\n*斜体* [网站](https://example.org/x)\r\n\r\n| A | B |\r\n|---|---|\r\n| 1 | 2 |\r\n\r\n%% 原注释 %%\r\n\r\n尾段\n";
         let (prefix, body) = crate::obsidian_edit::split(file).unwrap();
@@ -548,7 +736,7 @@ mod tests {
         for locked in [
             "**跨\n段**",
             "_跨\n段_",
-            "[[目标]]",
+            "行内 [[目标]] 链接",
             "![[目标|别名]]",
             "[引用][id]",
             "**内 *嵌* 套**",

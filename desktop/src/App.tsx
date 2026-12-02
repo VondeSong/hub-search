@@ -1396,6 +1396,7 @@ useEffect(() => {
       canGoForward: !librariesActive && previewNavigation.index >= 0 && previewNavigation.index < previewNavigation.entries.length - 1,
       previewPinned: !librariesActive && previewPinned,
       onNavigatePreviewHistory: navigatePreviewHistory,
+      onOpenPage: librariesActive ? previewLibraryResult : previewInlinePage,
       onTogglePreviewPinned: librariesActive ? undefined : togglePreviewPinned,
       onLocateInLibrary: desktopSidebarView === "favorites" && !isMobileLayout && desktopSidebarEnabled ? locateInLibrary : undefined,
       selectedMatchTerms,

@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Code2, FilePlus2, FolderOpen, Paperclip, PencilLine, Save, SaveAll } from "lucide-react";
 import AxisMarkdownEditor from "../AxisMarkdownEditor";
+import type { AxisPageChoice, AxisPageLinks } from "../AxisPageLinks";
 import { startDraftSession, type DraftSession, type Recoverable } from "./drafts";
 import { isDirty, richDocument, sourceInput, textareaValue, type DiskFile, type WorkingDocument } from "./document";
 import { deferRecoveredAttachments, native } from "./native";
 import "./editor.css";
 
-type Action = "new" | "open" | "save" | "saveAs" | "close" | "source" | "rich" | "recover" | "retryAttachments" | "discardDraft";
+type PageAction = "choosePage" | { target: string; source: string | null };
+type Action = PageAction | "new" | "open" | "save" | "saveAs" | "close" | "source" | "rich" | "recover" | "retryAttachments" | "discardDraft";
 type Choice = { title: string; detail: string; options: { label: string; value: string }[] };
 const cancel = { label: "取消", value: "cancel" };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -49,6 +51,7 @@ export default function App() {
   const attachmentPicker = useRef<HTMLInputElement>(null);
   const importing = useRef<Promise<void> | null>(null);
   const dispatch = useRef<(action: Action) => void>(() => {});
+  const pageAction = useRef<(action: PageAction) => Promise<AxisPageChoice | null>>(async () => null);
   const dirty = !!doc && isDirty(doc);
 
   function assign(next: WorkingDocument) {
@@ -130,8 +133,8 @@ export default function App() {
       detail: "选择放弃后，本次未保存的编辑将被清除。", options: [cancel, { label: "放弃更改", value: "discard" }, { label: "保存", value: "save" }] });
     return result === "discard" || (result === "save" && await save());
   }
-  async function run(action: Action, candidate?: Recoverable) {
-    if (locked.current || composing.current) return;
+  async function run(action: Action, candidate?: Recoverable): Promise<AxisPageChoice | null> {
+    if (locked.current || composing.current) return null;
     locked.current = true;
     setBusy(true);
     setError("");
@@ -143,12 +146,27 @@ export default function App() {
       await Promise.resolve();
       await importing.current;
       const active = current.current;
-      if (action === "save" || action === "saveAs") {
+      if (action === "choosePage") {
+        if (!active || (!active.file && !await save(true))) return null;
+        const file = current.current?.file;
+        return file ? await native.choosePage(file.path) : null;
+      } else if (typeof action === "object") {
+        if (!active || (active.file?.path ?? null) !== action.source) return null;
+        if (!active.file && !await save(true)) return null;
+        const source = current.current?.file;
+        if (!source) return null;
+        // Locate the target before asking to leave, so a missing or cancelled
+        // page never consumes the current draft or triggers an unwanted save.
+        const file = await native.openPage(source.path, action.target);
+        if (!file || file.path === source.path || !await canLeave()) return null;
+        // A conflict can be saved as a copy over the destination in the meantime.
+        if (file.path !== current.current?.file?.path) await openFile(file);
+      } else if (action === "save" || action === "saveAs") {
         if (active) await save(action === "saveAs");
       } else if (action === "retryAttachments") {
         if (active) await allowRecoveredAttachments(active);
       } else if (action === "rich" || action === "source") {
-        if (!active || active.body.mode === action) return;
+        if (!active || active.body.mode === action) return null;
         const content = await native.serialize(active, true);
         edit(action === "rich" ? richDocument(active.file, content, await native.layout(content)) :
           { file: active.file, body: { mode: "source", content } });
@@ -185,7 +203,8 @@ export default function App() {
       }
     } catch (e) {
       const detail = message(e);
-      const richError = /Markdown|只读块|受保护|段落/.test(detail) && current.current?.body.mode === "rich";
+      const richError = typeof action === "string" && action !== "choosePage" &&
+        /Markdown|只读块|受保护|段落/.test(detail) && current.current?.body.mode === "rich";
       setError(richError ? detail + (action === "source" ?
         "。请先复制需要保留的文字，再撤销最近的段落调整后重试。" : "。可以切换到源码继续编辑。") : detail);
     } finally {
@@ -193,8 +212,16 @@ export default function App() {
       setBusy(false);
       requestAnimationFrame(() => workspace.current?.querySelector<HTMLElement>('[role="textbox"], textarea')?.focus({ preventScroll: true }));
     }
+    return null;
   }
   dispatch.current = action => { void run(action); };
+  pageAction.current = action => run(action);
+  const pageSource = doc?.file?.path ?? null;
+  const pages = useMemo<AxisPageLinks>(() => ({
+    choose: () => pageAction.current("choosePage"),
+    resolve: target => pageSource ? native.resolvePage(pageSource, target) : Promise.resolve(null),
+    open: async target => { await pageAction.current({ source: pageSource, target }); },
+  }), [pageSource]);
 
   useEffect(() => {
     let alive = true;
@@ -271,10 +298,11 @@ export default function App() {
       </div>)}</aside>}
     <main ref={workspace} inert={busy} onCompositionStartCapture={() => { composing.current = true; }}
       onCompositionEndCapture={() => { composing.current = false; }}>
-      {doc && <div className="page" key={generation}>
+      {doc && <div className={"page " + (mode === "rich" ? "rich-page" : "source-page")} key={generation}>
         {doc.body.mode === "rich" ? <>
           {doc.body.rows.length === 1 && doc.body.rows[0].text === "" && <span className="placeholder" aria-hidden="true">开始写作…</span>}
           <AxisMarkdownEditor documentKey={String(generation)} sourceVersion={doc.file?.version ?? "new"}
+            pages={pages}
             attachments={{
               picker: attachmentPicker, pending: importing, backend: recoveryAccess.current?.backend,
               target: () => current.current?.file ? { path: current.current.file.path } : null,

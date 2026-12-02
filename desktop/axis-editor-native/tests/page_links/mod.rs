@@ -1,0 +1,239 @@
+use super::*;
+
+struct Notes {
+    _temp: tempfile::TempDir,
+    source: PathBuf,
+    child: PathBuf,
+    outside: PathBuf,
+    grants: PathBuf,
+}
+
+impl Notes {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let source = root.join("草稿").join("起点.md");
+        let child = source.parent().unwrap().join("专题 A").join("目标.md");
+        let outside = root.join("另一目录").join("目标.md");
+        for file in [&child, &outside] {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+        }
+        fs::write(&source, "原稿").unwrap();
+        fs::write(&child, "---\ntags: [private]\n---\n# 标题\n\n%%隐藏段落%%\n\n~~~js\nignore()\n~~~\n\n第一段有**粗体**与[链接](https://example.com)。\n续行\n\n第二段").unwrap();
+        fs::write(&outside, "外部目标的第一段").unwrap();
+        Self {
+            _temp: temp,
+            source,
+            child,
+            outside,
+            grants: root.join("应用授权"),
+        }
+    }
+    fn session(&self) -> Session {
+        let session = Session::default();
+        session.open(&self.source).unwrap();
+        session
+    }
+}
+
+#[test]
+fn chooses_precise_relative_markdown_and_reopens_the_saved_wikilink() {
+    let n = Notes::new();
+    let session = n.session();
+    assert!(session
+        .resolve_page(&n.grants, &n.source, "./专题 A/目标.md")
+        .is_none());
+    let choice = session.choose_page(&n.grants, &n.source, &n.child).unwrap();
+    assert_eq!(choice.target, "./专题 A/目标.md");
+    assert_eq!(choice.title, "目标");
+    assert_eq!(choice.excerpt.as_deref(), Some("第一段有粗体与链接。 续行"));
+    let old = session.open(&n.source).unwrap();
+    session
+        .save(
+            &n.source,
+            &format!("[[{}|{}]]", choice.target, choice.title),
+            &old.version,
+        )
+        .unwrap();
+    let fresh = Session::default();
+    assert_eq!(
+        fresh.open(&n.source).unwrap().content,
+        "[[./专题 A/目标.md|目标]]"
+    );
+    let file = fresh
+        .open_page(&n.grants, &n.source, &choice.target, &|| {
+            panic!("explicit permission persisted")
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(file.path, n.child);
+    assert!(file.content.contains("第二段"));
+    let other_source = n.source.with_file_name("另一篇.md");
+    fs::write(&other_source, "[[./专题 A/目标.md]]").unwrap();
+    fresh.open(&other_source).unwrap();
+    assert!(fresh
+        .resolve_page(&n.grants, &other_source, &choice.target)
+        .is_none());
+}
+
+#[test]
+fn cross_folder_consent_survives_reopening_only_for_the_selected_pair() {
+    let n = Notes::new();
+    let session = n.session();
+    let target = "../另一目录/目标.md";
+    assert!(session.resolve_page(&n.grants, &n.source, target).is_none());
+    assert!(session
+        .open_page(&n.grants, &n.source, target, &|| None)
+        .unwrap()
+        .is_none());
+    assert!(session
+        .open_page(&n.grants, &n.source, target, &|| Some(n.child.clone()))
+        .is_err());
+    let choice = session
+        .choose_page(&n.grants, &n.source, &n.outside)
+        .unwrap();
+    assert_eq!(choice.target, target);
+    assert_eq!(choice.excerpt.as_deref(), Some("外部目标的第一段"));
+    let fresh = n.session();
+    let file = fresh
+        .open_page(&n.grants, &n.source, target, &|| {
+            panic!("permission persisted")
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(file.path, n.outside);
+    let other_source = n.source.with_file_name("其他笔记.md");
+    fs::write(&other_source, "[[../另一目录/目标.md]]").unwrap();
+    fresh.open(&other_source).unwrap();
+    assert!(fresh
+        .resolve_page(&n.grants, &other_source, target)
+        .is_none());
+    let other_target = n.outside.with_file_name("相邻.md");
+    fs::write(&other_target, "未授权").unwrap();
+    assert!(fresh
+        .resolve_page(&n.grants, &n.source, "../另一目录/相邻.md")
+        .is_none());
+    fs::rename(&n.outside, n.outside.with_extension("old")).unwrap();
+    fs::write(&n.outside, "替换的文件").unwrap();
+    assert!(fresh.resolve_page(&n.grants, &n.source, target).is_none());
+    let rebound = fresh
+        .open_page(&n.grants, &n.source, target, &|| Some(n.outside.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(rebound.content, "替换的文件");
+    fs::rename(&n.source, n.source.with_extension("old")).unwrap();
+    fs::write(&n.source, "[[../另一目录/目标.md]]").unwrap();
+    assert!(n
+        .session()
+        .resolve_page(&n.grants, &n.source, target)
+        .is_none());
+}
+
+#[test]
+fn unresolved_and_ambiguous_names_cannot_open_or_preview_an_unrelated_note() {
+    let n = Notes::new();
+    let session = n.session();
+    assert!(session.resolve_page(&n.grants, &n.source, "目标").is_none());
+    let sibling = n.source.with_file_name("目标.md");
+    fs::write(&sibling, "同目录笔记").unwrap();
+    let target = "./目标";
+    assert_eq!(
+        session
+            .resolve_page(&n.grants, &n.source, target)
+            .unwrap()
+            .title,
+        "目标"
+    );
+    let other = sibling.with_extension("markdown");
+    fs::write(&other, "# 只有标题").unwrap();
+    assert!(session.resolve_page(&n.grants, &n.source, target).is_none());
+    assert!(session
+        .open_page(&n.grants, &n.source, target, &|| panic!())
+        .unwrap_err()
+        .contains("同名"));
+    let choice = session.choose_page(&n.grants, &n.source, &other).unwrap();
+    assert!(choice.excerpt.is_none());
+    assert_eq!(choice.target, "./目标.markdown");
+    assert!(!n.grants.exists());
+    assert_eq!(
+        session
+            .open_page(&n.grants, &n.source, &choice.target, &|| panic!())
+            .unwrap()
+            .unwrap()
+            .path,
+        other
+    );
+    for target in [
+        r"C:\untrusted.md",
+        "C:/untrusted",
+        "//server/share/note",
+        r"\\server\share",
+        "file:///C:/test",
+        "https://example.com/a",
+        "a//b",
+        "./NUL.md",
+        "COM¹.txt",
+        "a/../../secret",
+        "a:stream.md",
+        "a /x",
+        "x./a",
+        "a.md:stream",
+        "foo|alias",
+        "a#section",
+        "../",
+    ] {
+        assert!(
+            session.resolve_page(&n.grants, &n.source, target).is_none(),
+            "{target}"
+        );
+        assert!(
+            session
+                .open_page(&n.grants, &n.source, target, &|| panic!(
+                    "invalid: {target}"
+                ))
+                .is_err(),
+            "{target}"
+        );
+    }
+    assert!(Session::default()
+        .resolve_page(&n.grants, &n.source, &choice.target)
+        .is_none());
+    assert!(session
+        .choose_page(&n.grants, &n.source, Path::new(r"\\server\share\note.md"))
+        .is_err());
+    assert!(session
+        .choose_page(&n.grants, &n.source, &other.with_extension("txt"))
+        .is_err());
+    assert!(relative_target(Path::new(r"C:\notes\a.md"), Path::new(r"D:\notes\b.md")).is_err());
+}
+
+#[test]
+fn hardlinks_and_directory_junctions_cannot_escape_the_note_folder() {
+    let n = Notes::new();
+    let session = n.session();
+    let dir = n.source.parent().unwrap();
+    fs::hard_link(&n.outside, dir.join("hard.md")).unwrap();
+    assert!(session
+        .resolve_page(&n.grants, &n.source, "hard.md")
+        .is_none());
+    assert!(session
+        .open_page(&n.grants, &n.source, "hard.md", &|| panic!())
+        .is_err());
+    let junction = dir.join("junction");
+    let status = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command",
+            "$ErrorActionPreference='Stop'\nNew-Item -ItemType Junction -Path $env:AXIS_TEST_LINK -Target $env:AXIS_TEST_DESTINATION | Out-Null"])
+        .env("AXIS_TEST_LINK", &junction).env("AXIS_TEST_DESTINATION", n.outside.parent().unwrap()).status().unwrap();
+    assert!(status.success());
+    assert!(session
+        .resolve_page(&n.grants, &n.source, "junction/目标.md")
+        .is_none());
+    assert!(session
+        .open_page(&n.grants, &n.source, "junction/目标.md", &|| Some(
+            junction.join("目标.md")
+        ))
+        .is_err());
+    assert!(session
+        .choose_page(&n.grants, &n.source, &junction.join("目标.md"))
+        .is_err());
+}

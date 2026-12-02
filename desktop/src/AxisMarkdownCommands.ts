@@ -1,7 +1,8 @@
 ﻿import { Fragment } from "@tiptap/pm/model";
-import { TextSelection, type EditorState } from "@tiptap/pm/state";
+import { closeHistory } from "@tiptap/pm/history";
+import { AllSelection, NodeSelection, TextSelection, type EditorState } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
-import { changeDepth, convertBlock, sibling, stepBlocks, type BlockType } from "./PreviewBlockOperations";
+import { allocateId, changeDepth, convertBlock, sibling, stepBlocks, type BlockType } from "./PreviewBlockOperations";
 import type { Row } from "./PreviewEditSync";
 import { markdownNode, markdownRows, markdownSchema } from "./AxisMarkdownModel";
 
@@ -16,7 +17,7 @@ export function applyRows(view: EditorView, before: Row[], after: Row[] | null) 
   view.state.doc.forEach((_, pos) => { positions.push(pos); });
   positions.push(view.state.doc.content.size);
   const sel = view.state.selection.$head;
-  const tr = view.state.tr.replaceWith(positions[first], positions[end],
+  const tr = closeHistory(view.state.tr).replaceWith(positions[first], positions[end],
     Fragment.fromArray(after.slice(first,end).map(markdownNode)));
   tr.doc.forEach((node, pos) => {
     if (node.isTextblock && node.attrs.row.id === sel.parent.attrs.row?.id)
@@ -48,34 +49,97 @@ export function changeBlock(view: EditorView, id: number, action: BlockType | -1
   return applyRows(view, rows, typeof action === "number" ? stepBlocks(draft,index,action,"obsidian")
     : convertBlock(draft,index,"obsidian",action));
 }
-export function styleSelection(view: EditorView, kind: "bold" | "italic") {
+export function styleSelection(view: EditorView, kind: "bold" | "italic" | "highlight") {
   const { state } = view;
   const { from, to, $from, empty } = state.selection;
-  if (!$from.parent.isTextblock) return true;
-  const type = markdownSchema.marks.sourceMark;
+  const first = state.selection instanceof AllSelection ? state.doc.firstChild : $from.parent;
+  if (!first?.isTextblock) return false;
+  const type = kind === "highlight" ? markdownSchema.marks.highlight : markdownSchema.marks.sourceMark;
   let any = false, allSelected = true, blocked = false;
   state.doc.nodesBetween(from, to, node => {
-    if (node.type.name === "protected" || (node.isTextblock && node.attrs.row.group !== $from.parent.attrs.row.group)) blocked = true;
+    if (node.isBlock && (!node.isTextblock || node.attrs.row.group !== first.attrs.row.group)) blocked = true;
     if (!node.isText) return;
     const mark = type.isInSet(node.marks);
     any = true;
-    if (mark && mark.attrs.kind !== kind) blocked = true;
+    if (node.marks.some(existing => existing.type !== type || existing.attrs.kind !== kind)) blocked = true;
     if (!mark) allSelected = false;
   });
-  const current = type.isInSet(state.storedMarks ?? $from.marks());
-  if (blocked || (empty && current && current.attrs.kind !== kind)) return true;
-  const token = kind === "bold" ? "**" : "*";
-  const mark = type.create({ kind, open: token, close: token, start: from });
-  const tr = state.tr;
+  const marks = state.storedMarks ?? $from.marks();
+  const current = type.isInSet(marks);
+  if (blocked || (empty && marks.some(m => m.type !== type || m.attrs.kind !== kind))) return false;
+  const token = kind === "bold" ? "**" : kind === "highlight" ? "==" : "*";
+  const mark = kind === "highlight" ? type.create() : type.create({ kind, open: token, close: token, start: from });
+  const tr = closeHistory(state.tr);
   if (empty) {
     if (current) tr.removeStoredMark(type);
     else tr.addStoredMark(mark);
   } else if (any && allSelected) tr.removeMark(from, to, type);
   else tr.addMark(from, to, mark);
   view.dispatch(tr);
-  return true;
+  return view.state.doc === tr.doc;
 }
+export interface AxisBlockAnchor { id: number; side: "before" | "after" }
+
+export function selectedBlock(state: EditorState): AxisBlockAnchor | undefined {
+  const selection = state.selection;
+  const node = selection instanceof AllSelection ? state.doc.lastChild :
+    selection instanceof NodeSelection ? selection.node : selection.$head.parent;
+  if (!node) return;
+  const row: Row | undefined = node.attrs.row;
+  if (!row || row.group === null || node.type.name === "protected") return;
+  let safe = true;
+  state.doc.nodesBetween(selection.from, selection.to, other => {
+    if (other.type.name === "protected" || other.attrs.row?.group !== row.group) safe = false;
+    return false;
+  });
+  if (safe) return { id: row.id, side: node.isTextblock && !node.content.size ? "before" : "after" };
+}
+
+export function editSidebarBlock(view: EditorView, anchor: AxisBlockAnchor,
+  kind: "text" | "page" | "divider" | "note" | "replacePage" | "deletePage", pageSource?: string) {
+  const { state } = view;
+  const rows = markdownRows(state.doc);
+  const index = rows.findIndex(row => row.id === anchor.id);
+  if (index < 0) return false;
+  const base = rows[index], node = state.doc.child(index);
+  if (base.group === null || node.type.name === "protected") return false;
+  const from = state.doc.resolve(0).posAtIndex(index);
+  const tr = closeHistory(state.tr);
+  if (kind === "replacePage" || kind === "deletePage") {
+    if (node.type.name !== "pageLink") return false;
+    if (kind === "deletePage") tr.delete(from, from + node.nodeSize);
+    else {
+      if (!pageSource) return false;
+      const replacement = markdownNode({ ...base, text: pageSource });
+      if (replacement.type.name !== "pageLink") return false;
+      tr.replaceWith(from, from + node.nodeSize, replacement);
+    }
+  } else {
+    const at = anchor.side === "before" ? from : from + node.nodeSize;
+    const newRow = (text: string): Row => ({
+      id: allocateId(rows), text, group: base.group,
+      ...(base.moveGroup === undefined ? {} : { moveGroup: base.moveGroup }),
+    });
+    const block = markdownNode(newRow(kind === "note" ? "> [!NOTE]" : kind === "divider" ? "---" : pageSource ?? ""));
+    if (kind === "page" && block.type.name !== "pageLink") return false;
+    if (kind === "note") {
+      const body = markdownNode({ ...newRow("> "), softBreakBefore: true });
+      tr.insert(at, [block, body]);
+      tr.setSelection(TextSelection.create(tr.doc, at + block.nodeSize + 1));
+    } else {
+      tr.insert(at, block);
+      tr.setSelection(block.isTextblock ? TextSelection.create(tr.doc, at + 1) : NodeSelection.create(tr.doc, at));
+    }
+  }
+  view.dispatch(tr.scrollIntoView());
+  return view.state.doc.eq(tr.doc);
+}
+
 export function replacement(state: EditorState, from: number, to: number, text: string) {
+  const selection = state.selection;
+  if (selection instanceof NodeSelection && selection.from === from && selection.to === to &&
+      selection.node.isAtom && selection.node.type.name !== "protected")
+    return closeHistory(state.tr).replaceWith(from, to, markdownNode({ ...selection.node.attrs.row, text }));
   if (from === 0 && to === state.doc.content.size && state.doc.firstChild?.isTextblock) {
     const first = state.doc.firstChild;
     return state.tr.replaceWith(from, to, first.copy(Fragment.from(markdownSchema.text(text))));

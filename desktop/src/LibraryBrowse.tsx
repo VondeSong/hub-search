@@ -29,8 +29,8 @@ export function browseSubpage(result: SearchResult | undefined, href?: string, t
 }
 
 type FolderNode = { id: string; name: string; parentId?: string };
-type DocumentNode = { id: string; title: string; path: string; folderId?: string; modifiedAt?: number; contentType?: string; nodeId?: string; documentId?: string; pageId?: string };
-type LibraryContents = { folders: FolderNode[]; documents: DocumentNode[]; craftLocationsSynced: boolean; notice?: string; pageFolders?: Record<string, string>; folderNotices?: Record<string, string> };
+export type DocumentNode = { id: string; title: string; path: string; folderId?: string; modifiedAt?: number; contentType?: string; nodeId?: string; documentId?: string; pageId?: string };
+export type LibraryContents = { folders: FolderNode[]; documents: DocumentNode[]; craftLocationsSynced: boolean; notice?: string; pageFolders?: Record<string, string>; folderNotices?: Record<string, string> };
 
 export type LibraryPosition = { libraryId: string; folderId: string; documentId?: string };
 

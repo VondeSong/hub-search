@@ -26,3 +26,7 @@
   margin-inline: auto;
 }
 .axis-markdown-host .preview-edit-document:has(.axis-editor-input) { padding-inline: 0; }
+.axis-markdown-host[data-expanded="true"] .preview-block-editor:has(.axis-editor-input),
+.axis-markdown-host[data-expanded="true"]:has(.axis-editor-input) .axis-markdown-title {
+  max-width: 1020px;
+}

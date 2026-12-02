@@ -1,13 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use axis_editor::{
-    document::{Document, Session},
+    document::{Document, PageChoice, Session},
     editor_attachments::{Imported, Upload},
     layout::{self, Block},
 };
 use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult};
 use std::path::{Path, PathBuf};
-use tauri::{State, WebviewWindow};
+use tauri::{Manager, State, WebviewWindow};
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +69,62 @@ async fn axis_open_document(
         .await
         .map_err(|e| e.to_string())?;
     chosen.map(|path| state.open(&path)).transpose()
+}
+
+fn page_grants(window: &WebviewWindow) -> Result<PathBuf, String> {
+    window
+        .path()
+        .app_local_data_dir()
+        .map(|dir| dir.join("page-grants-v1"))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn axis_choose_page(
+    window: WebviewWindow,
+    state: State<'_, Session>,
+    source: PathBuf,
+) -> Result<Option<PageChoice>, String> {
+    let store = page_grants(&window)?;
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        picker(&window)
+            .set_title("选择要链接的 Markdown 页面")
+            .pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    selected
+        .map(|path| state.choose_page(&store, &source, &path))
+        .transpose()
+}
+
+#[tauri::command]
+async fn axis_resolve_page(
+    window: WebviewWindow,
+    state: State<'_, Session>,
+    source: PathBuf,
+    target: String,
+) -> Result<Option<PageChoice>, String> {
+    Ok(state.resolve_page(&page_grants(&window)?, &source, &target))
+}
+
+#[tauri::command]
+async fn axis_open_page(
+    window: WebviewWindow,
+    source: PathBuf,
+    target: String,
+) -> Result<Option<Document>, String> {
+    let store = page_grants(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = window.state::<Session>();
+        state.open_page(&store, &source, &target, &|| {
+            picker(&window)
+                .set_title(format!("定位并允许读取页面 · {target}"))
+                .pick_file()
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -205,6 +261,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             axis_startup_document,
             axis_open_document,
+            axis_choose_page,
+            axis_resolve_page,
+            axis_open_page,
             axis_recover_attachment_access,
             axis_save_document,
             axis_save_document_as,

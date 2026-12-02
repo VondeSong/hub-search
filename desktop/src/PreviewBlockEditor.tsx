@@ -1,4 +1,5 @@
 import AxisMarkdownEditor from "./AxisMarkdownEditor";
+import { useHubEditorPages } from "./HubEditorPages";
 import { runtimeCapabilities } from "./RuntimePlatform";
 import Document from "@tiptap/extension-document";
 import Paragraph from "@tiptap/extension-paragraph";
@@ -203,6 +204,7 @@ function ObsidianBlockEditor({
     JSON.stringify([provider, libraryId, documentId, pageId]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const attachmentPicker = useRef<HTMLInputElement>(null);
+  const pages = useHubEditorPages();
   const allowAttachments = runtimeCapabilities.localVault && provider === "obsidian" && draft?.layoutVersion === 4 &&
     !draft.structureConflict && !Object.keys(draft.conflicts ?? {}).length;
   const labels=useMemo(()=>blockLabels(draft?.rows ?? [],provider),[draft?.rows,provider]);
@@ -891,6 +893,7 @@ function ObsidianBlockEditor({
         <div className="preview-edit-document">
         {draft?.layoutVersion === 4 && !draft.structureConflict && !Object.keys(draft.conflicts ?? {}).length ?
           <div className="axis-editor-input"><AxisMarkdownEditor rows={draft.rows} onChange={apply}
+            pages={pages}
             renderProtected={renderProtected}
             attachments={allowAttachments ? { picker: attachmentPicker, target: () => ({ libraryId, documentId }) } : undefined}
             documentKey={JSON.stringify([key, draft.identity])} sourceVersion={draft.version} initialRowId={draft.identity === initialSource?.identity && draft.version === initialSource.version &&

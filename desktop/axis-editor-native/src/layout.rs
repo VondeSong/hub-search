@@ -113,6 +113,44 @@ pub(crate) fn attachment_references(content: &str) -> std::collections::BTreeSet
         .collect()
 }
 
+pub(crate) fn page_excerpt(content: &str) -> Option<String> {
+    let (_, body) = split(content).ok()?;
+    // Remove Obsidian comments before collecting visible paragraph text.
+    let mut visible = String::with_capacity(body.len());
+    let mut end = 0;
+    for span in obsidian::comment_ranges(body) {
+        visible.push_str(&body[end..span.start]);
+        visible.push(' ');
+        end = span.end;
+    }
+    visible.push_str(&body[end..]);
+    let mut paragraph = None;
+    for event in Parser::new_ext(&visible, Options::all()) {
+        match event {
+            Event::Start(Tag::Paragraph) => paragraph = Some(String::new()),
+            Event::Text(s) | Event::Code(s) if paragraph.is_some() => {
+                paragraph.as_mut()?.push_str(&s);
+            }
+            Event::SoftBreak | Event::HardBreak if paragraph.is_some() => {
+                paragraph.as_mut()?.push(' ')
+            }
+            Event::End(TagEnd::Paragraph) => {
+                let value = paragraph
+                    .take()
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !value.is_empty() {
+                    return Some(value.chars().take(180).collect());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 pub fn compose(content: &str, rows: &[Block]) -> Result<String, String> {
     let (prefix, body) = match editable_parts(content) {
         Ok(parts) => parts,
@@ -185,6 +223,46 @@ pub fn source_draft(content: &str, rows: &[Block]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_rows_save_and_reopen_through_a_new_document_session() {
+        use crate::document::Session;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("笔记.md");
+        let original = "\u{feff}---\r\ntitle: 保留\n---\r\n旧文\r\n\r\n<!-- 原文 -->\n";
+        std::fs::write(&path, original).unwrap();
+        let session = Session::default();
+        let before = session.open(&path).unwrap();
+        let mut rows = parse(&before.content);
+        let added = [
+            "---",
+            "> [!NOTE]",
+            "> ==正文==",
+            "[[资料/笔记]]",
+            "[[资料/笔记|别名]]",
+        ];
+        for (i, text) in added.iter().enumerate() {
+            let mut added = row(1_000_000_000 + i, text, rows[0].group);
+            added.soft_break_before = (i == 2).then_some(true);
+            rows.insert(i + 1, added);
+        }
+        let content = compose(&before.content, &rows).unwrap();
+        let written = session.save(&path, &content, &before.version).unwrap();
+        let expected = original.replace("旧文", "旧文\r\n\r\n---\r\n\r\n> [!NOTE]\r\n> ==正文==\r\n\r\n[[资料/笔记]]\r\n\r\n[[资料/笔记|别名]]");
+        assert_eq!(std::fs::read(&path).unwrap(), expected.as_bytes());
+        let after = Session::default().open(&path).unwrap();
+        assert_eq!(after.version, written.version);
+        let reopened = parse(&after.content);
+        for (i, text) in added.iter().enumerate() {
+            assert_eq!(reopened[i + 1].text, *text);
+            assert_eq!(reopened[i + 1].group, Some(0));
+        }
+        assert_eq!(compose(&after.content, &reopened).unwrap(), content);
+        assert!(session
+            .save(&path, &before.content, &before.version)
+            .is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), expected.as_bytes());
+    }
 
     #[test]
     fn raw_transition_preserves_unrepresentable_inline_edits_and_source_gaps() {

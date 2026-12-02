@@ -24,6 +24,20 @@
 .axis-markdown-protected :is(th, td) { border: 1px solid var(--hub-hairline, #ddd); padding: .25em .6em; text-align: start; }
 .axis-markdown-document input[type="checkbox"] { margin-inline: 0 .5em; }
 .axis-markdown-editor { position: relative; }
+.axis-md-drop-marker:not([hidden]) { position: absolute; z-index: 1; inset-inline: 0; height: 2px; pointer-events: none; background: var(--hub-accent, #2563eb); }
+.axis-markdown-document .ProseMirror-selectednode { outline: 1px solid var(--hub-accent, #2563eb); outline-offset: 2px; }
+.axis-markdown-document mark { background: var(--hub-highlight, #ffec98); color: #272317; border-radius: 2px; }
+.axis-markdown-document > [data-kind="divider"] { height: 0; margin-block: 18px; border: 0; border-top: 1px solid var(--hub-hairline, #ccc); }
+.axis-markdown-document > [data-kind="callout"] {
+  margin-bottom: 0; padding: 8px 14px; border-inline-start: 3px solid var(--hub-accent, #2563eb);
+  border-radius: 4px; color: var(--hub-accent, #2563eb); background: var(--hub-control-fill, #f4f5f7);
+  font-size: .9em; font-weight: 650;
+}
+.axis-markdown-document > [data-kind="callout"]:has(+ blockquote) { border-end-start-radius: 0; border-end-end-radius: 0; padding-bottom: 2px; }
+.axis-markdown-document > [data-kind="callout"] + blockquote {
+  margin-top: 0; padding: 2px 14px 10px; border: 0; border-inline-start: 3px solid var(--hub-accent, #2563eb);
+  border-radius: 0 0 4px 4px; background: var(--hub-control-fill, #f4f5f7);
+}
 .axis-markdown-attachment > button { max-width: 100%; padding: 0; border: 0; background: transparent; color: var(--hub-accent,#2563eb); text-align: start; text-decoration: underline; overflow-wrap: anywhere; white-space: normal; cursor: pointer; }
 .axis-markdown-attachment img { display: block; max-width: 100%; max-height: 65vh; object-fit: contain; }
 .axis-markdown-menu { position: absolute; z-index: 2; inset-inline-start: 1rem; max-width: min(32rem, 95%); display: flex; flex-wrap: wrap; gap: .25rem; background: var(--hub-content-surface,#fff); border: 1px solid var(--hub-hairline,#ddd); padding: .4rem; border-radius: 6px; }

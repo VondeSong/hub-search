@@ -22,6 +22,9 @@ const CONFLICT: &str = "CONFLICT: 原文件已变更、移动或被占用。草�
 const ATTACHMENT_CONFLICT: &str =
     "无法复制草稿附件。请确认原笔记仍在原位置，且与恢复前的版本一致。";
 
+mod pages;
+pub use pages::PageChoice;
+
 #[derive(Debug, Serialize)]
 pub struct Document {
     pub path: PathBuf,

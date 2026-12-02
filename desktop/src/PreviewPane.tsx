@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
 import { previewSourceTarget, PreviewEditableBody } from "./PreviewEditableBody";
+import { HubEditorPages } from "./HubEditorPages";
 import { AgentCitationPreview, type CitationLocation } from "./AgentCitationPreview";
 import { PreviewFrame, PreviewHeading, PreviewTitle, PreviewToolbar } from "./PreviewFrame";
 import { canOpenResultSource } from "./ResultOpening";
@@ -65,6 +66,7 @@ export type PreviewPaneProps = {
   favoritesLayout?: boolean;
   sourceIcon?: ReactNode;
   onLocateInLibrary?: (result: SearchResult) => void;
+  onOpenPage?: (result: SearchResult) => void;
   className?: string;
   label?: string;
   onClose?: () => void;
@@ -119,6 +121,7 @@ export const PreviewPane = memo(function PreviewPane({
   favoritesLayout = false,
   sourceIcon,
   onLocateInLibrary,
+  onOpenPage,
   className,
   label,
   onClose,
@@ -232,6 +235,13 @@ export const PreviewPane = memo(function PreviewPane({
   const sharedTasks = useUnifiedTasks({ enabled: possibleTask && indexedSection });
   const taskPreview = possibleTask && (!indexedSection || !!findTaskForResult(sharedTasks.dashboard.tasks, selected));
   const previewTarget = selected && runtimeCapabilities.desktop && !taskPreview && !ocrImagePreview && !pdfPreview ? previewSourceTarget(selected) : undefined;
+  const pageLibrary = previewTarget?.provider === "obsidian" && spaces.find(space => space.id === previewTarget.libraryId);
+  function withPageLinks(body: ReactNode) {
+    return selected && onOpenPage && pageLibrary
+      ? <HubEditorPages key={JSON.stringify([pageLibrary.id, selected.documentId])} source={selected}
+          library={pageLibrary} navigate={onOpenPage}>{body}</HubEditorPages>
+      : body;
+  }
   const themedDocument = runtimeCapabilities.platform !== "android" && !isPdfContent(selected?.contentType) && !pdfPreview && !ocrImagePreview && !taskPreview && !!renderedPreviewMarkdown;
   const canOpenSource = canOpenResultSource(selected, spaces, runtimeCapabilities.platform);
   const supportsFavorites = Boolean(selected && selected.provider !== "hub");
@@ -420,9 +430,9 @@ export const PreviewPane = memo(function PreviewPane({
                 {libraryUpdated && <span>更新于 {libraryUpdated}</span>}
               </div>}
               {libraryPaper ? !previewTarget && libraryHeader() : contentBefore}
-              {previewTarget ? <PreviewEditableBody key={JSON.stringify(previewTarget)} target={previewTarget} result={selected} readingMarkdown={previewMarkdown ?? undefined} previewTitle={displayTitle} onSourceTitle={showSourceTitle} renderHeader={libraryPaper ? libraryHeader : action => editHost && createPortal(action, editHost)} onOpenOriginal={result => openSelectedResult(result, "preview")}>
+              {previewTarget ? withPageLinks(<PreviewEditableBody key={JSON.stringify(previewTarget)} target={previewTarget} result={selected} readingMarkdown={previewMarkdown ?? undefined} previewTitle={displayTitle} onSourceTitle={showSourceTitle} renderHeader={libraryPaper ? libraryHeader : action => editHost && createPortal(action, editHost)} onOpenOriginal={result => openSelectedResult(result, "preview")}>
                 {previewLoading ? <div className="preview-loading"><LoaderCircle className="spin" />正在加载预览…</div> : renderedPreviewMarkdown}
-              </PreviewEditableBody> : isPdfContent(selected.contentType) ? <PdfPreviewPanel key={selected.sourceItemId ?? selected.id} selected={selected} query={pdfQuery} page={pdfPreviewPage ?? pdfPreview?.pageNumber ?? selected.pageNumber ?? 1} preview={pdfPreview} loading={previewLoading} error={previewMarkdown} terms={selectedMatchTerms} onPageChange={setPdfPreviewPage}/> : previewLoading ? (
+              </PreviewEditableBody>) : isPdfContent(selected.contentType) ? <PdfPreviewPanel key={selected.sourceItemId ?? selected.id} selected={selected} query={pdfQuery} page={pdfPreviewPage ?? pdfPreview?.pageNumber ?? selected.pageNumber ?? 1} preview={pdfPreview} loading={previewLoading} error={previewMarkdown} terms={selectedMatchTerms} onPageChange={setPdfPreviewPage}/> : previewLoading ? (
                 <div className="preview-loading"><LoaderCircle className="spin" />正在加载预览…</div>
               ) : ocrImagePreview ? (
                 <div className="ocr-image-preview">

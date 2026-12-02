@@ -23,17 +23,21 @@ function transferredFiles(data: DataTransfer | null) {
   });
 }
 
-function insertionRow(doc: DocNode, pos: number) {
+function writableAtom(node: DocNode | null) {
+  return node?.isAtom && node.attrs.row?.group != null && node.type.name !== "protected";
+}
+
+export function attachmentInsertionRow(doc: DocNode, pos: number) {
   const point = doc.resolve(pos);
   if (point.parent.isTextblock) return point.parent;
-  if (point.nodeBefore?.type.name === "attachment") return point.nodeBefore;
-  if (point.nodeAfter?.type.name === "attachment") return point.nodeAfter;
+  if (writableAtom(point.nodeBefore)) return point.nodeBefore;
+  if (writableAtom(point.nodeAfter)) return point.nodeAfter;
 }
 
 function insertAttachments(view: EditorView, pos: number, files: AxisAttachment[]) {
   const { state } = view;
   const point = state.doc.resolve(pos);
-  const row = insertionRow(state.doc, pos)?.attrs.row as Row | undefined;
+  const row = attachmentInsertionRow(state.doc, pos)?.attrs.row as Row | undefined;
   if (!row || row.group === null) return false;
   const rows = markdownRows(state.doc);
   const nodes = files.map(file => markdownNode({
@@ -90,7 +94,7 @@ export function createMarkdownAttachments(options: () => AxisAttachmentOptions |
           const block = tr.getMeta(inserted);
           if (block?.pos === pos) { mapped.set(id, block.following); return; }
           const next = tr.mapping.mapResult(pos, -1);
-          if (!next.deleted && insertionRow(tr.doc, next.pos)) mapped.set(id, next.pos);
+          if (!next.deleted && attachmentInsertionRow(tr.doc, next.pos)) mapped.set(id, next.pos);
           else if (next.deleted) {
             const previousPoint = tr.before.resolve(pos);
             if (!previousPoint.parent.isTextblock) return;
@@ -109,9 +113,11 @@ export function createMarkdownAttachments(options: () => AxisAttachmentOptions |
     if (!options()) return;
     const point = view.state.doc.resolve(pos);
     // Drops on the document padding can resolve to the gap beside a paragraph.
-    if (!point.depth && point.nodeAfter?.isTextblock) pos++;
-    else if (!point.depth && point.nodeBefore?.isTextblock) pos--;
-    const node = insertionRow(view.state.doc, pos);
+    if (!point.depth && !attachmentInsertionRow(view.state.doc, pos)) {
+      if (point.nodeAfter?.isTextblock) pos++;
+      else if (point.nodeBefore?.isTextblock) pos--;
+    }
+    const node = attachmentInsertionRow(view.state.doc, pos);
     if (!node) { report("请在可编辑的正文段落中选择插入位置。"); return; }
     const id = Symbol();
     const map = new Map(positions.getState(view.state));
