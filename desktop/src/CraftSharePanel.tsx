@@ -2,7 +2,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 
-type Preview = { html: string; digest: string; external: number; excluded: number; attachments: string[]; omitted: string[] };
+type Preview = { html: string; digest: string; external: number; excluded: number; attachments: string[]; omitted: string[]; title_only: string[]; repeated_title: string[] };
 export function CraftSharePanel() {
   const [root, setRoot] = useState("");
   const [catalog, setCatalog] = useState<string[]>([]);
@@ -60,8 +60,18 @@ export function CraftSharePanel() {
           setPreview(undefined); setAllowed([]); setReviewed(false); setMessage("");
         }} /> {page}</label></div>)}</fieldset>}
       <button disabled={!pages.length} onClick={() => void run(() => refresh([]))}>检查所选内容</button>
+      {message && pages.length > 0 && !preview && <p>可以取消勾选提示中的页面，再检查其余页面。需要交付该页时，请先核对 Craft 原文：将私有跳转、邮件地址或本机路径换成可交付的说明，更新备份并生成新的阅读库，再重新选页。</p>}
       {preview && <>
         <p>已移除 {preview.external} 个外链地址，已省略 {preview.excluded} 个未选页面引用。</p>
+        {Boolean(preview.title_only?.length) && <div role="note">
+          <p>{pages.length} 个所选页面中，{preview.title_only.length} 个只有标题。</p>
+          <p>仅在客户需要标题清单时保留这些页面。需要正文时，请取消勾选或从备份重新生成阅读库后再选。</p>
+          <ul>{preview.title_only.map(page => <li key={page}>{page}</li>)}</ul>
+        </div>}
+        {Boolean(preview.repeated_title?.length) && <details><summary>{preview.repeated_title.length} 页正文仅有与标题相同的一行文字或日期</summary>
+          <p>分享包保留这一行原文。若客户需要其他内容，请核对阅读库。</p>
+          <ul>{preview.repeated_title.map(page => <li key={page}>{page}</li>)}</ul>
+        </details>}
         {preview.omitted.length > 0 && <details><summary>已省略 {preview.omitted.length} 个附件（仅支持静态 PNG）</summary>
           <ul>{preview.omitted.map(file => <li key={file}>{file}</li>)}</ul></details>}
         {preview.attachments.length > 0 && <fieldset><legend>允许分享的引用图片</legend>{preview.attachments.map(file =>

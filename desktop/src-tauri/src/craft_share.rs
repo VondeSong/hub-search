@@ -1,7 +1,9 @@
 use super::{load_manifest, ExportManifest};
+#[path = "craft_share_markup.rs"]
+mod markup;
 use crate::craft_backup::reject_links;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use pulldown_cmark::{html, Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{html, Event, LinkType, Parser, Tag, TagEnd};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -10,6 +12,8 @@ use std::{
     io::{Cursor, Write},
     path::{Path, PathBuf},
 };
+
+const REBUILD_READING_COPY: &str = "在「备份与恢复」选择原备份，使用「生成 Obsidian 库（另存为）」；有缺项的备份可用「生成阅读副本（有缺项）」。再选择新目录并核对该页。";
 
 fn local_dir(raw: &str) -> Result<PathBuf, String> {
     #[cfg(windows)]
@@ -98,6 +102,8 @@ pub(crate) struct Preview {
     omitted: BTreeSet<String>,
     external: usize,
     excluded: usize,
+    title_only: Vec<String>,
+    repeated_title: Vec<String>,
     digest: String,
 }
 
@@ -222,24 +228,50 @@ fn build(raw: &str, pages: &[String], allowed: &BTreeSet<String>) -> Result<Prev
         omitted: BTreeSet::new(),
         external: 0,
         excluded: 0,
+        title_only: Vec::new(),
+        repeated_title: Vec::new(),
         digest: String::new(),
     };
     for (index, page) in pages.iter().enumerate() {
-        let entry = m
+        let (identity, entry) = m
             .documents
-            .values()
-            .find(|d| d.path == *page && eligible(page))
+            .iter()
+            .find(|(_, d)| d.path == *page && eligible(page))
             .ok_or("页面不属于可分享清单")?;
         let bytes = read_entry(&root, page, &entry.exported_hash, 2_000_000)?;
         let source = body(std::str::from_utf8(&bytes).map_err(|_| "页面编码不支持")?)?;
         let title = Path::new(page).file_stem().unwrap().to_string_lossy();
+        let (source, title_shell) =
+            markup::page_body(source, identity, entry.raw_document_id.as_deref(), &title);
+        let normalized = markup::normalize(&source, page)
+            .map_err(|reason| format!("{page}：{reason}。{REBUILD_READING_COPY}"))?;
+        let source = if title_shell && normalized.trim() == title {
+            ""
+        } else {
+            &normalized
+        };
+        let repeats_title = markup::repeats_title(source, &title);
+        if title_shell || source.trim().is_empty() {
+            out.title_only.push(page.clone());
+        } else if repeats_title {
+            out.repeated_title.push(page.clone());
+        }
         let mut visible = format!("{title}\n");
-        out.html.push_str(&format!("<article id=p{index}><h1>"));
-        html::push_html(
-            &mut out.html,
-            std::iter::once(Event::Text(title.as_ref().into())),
-        );
-        out.html.push_str("</h1>");
+        out.html.push_str(&format!("<article id=p{index}>"));
+        let has_heading = source
+            .trim_start()
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("# "))
+            .is_some_and(|heading| markup::repeats_title(heading, &title));
+        if !repeats_title && !has_heading {
+            out.html.push_str("<h1>");
+            html::push_html(
+                &mut out.html,
+                std::iter::once(Event::Text(title.as_ref().into())),
+            );
+            out.html.push_str("</h1>");
+        }
         let mut events = Vec::new();
         let mut image_bytes = 0;
         let mut label = None;
@@ -250,11 +282,9 @@ fn build(raw: &str, pages: &[String], allowed: &BTreeSet<String>) -> Result<Prev
             }
             None
         };
-        for event in Parser::new_with_broken_link_callback(
-            source,
-            Options::ENABLE_WIKILINKS | Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH,
-            Some(check_reference),
-        ) {
+        for event in
+            Parser::new_with_broken_link_callback(source, markup::OPTIONS, Some(check_reference))
+        {
             match event {
                 Event::Start(Tag::Link { .. } | Tag::Image { .. }) if label.is_some() => {
                     return Err(format!("{page} 含嵌套链接或图片，请核对引用范围"))
@@ -291,7 +321,25 @@ fn build(raw: &str, pages: &[String], allowed: &BTreeSet<String>) -> Result<Prev
                         let rel = if target.is_empty() {
                             page.clone()
                         } else {
-                            resolve(page, target)?
+                            resolve(page, target).map_err(|reason| {
+                                let scheme =
+                                    target.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
+                                let detail = match scheme.as_deref() {
+                                    Some("block" | "craftdocs" | "obsidian") => {
+                                        "私有笔记引用缺少可核对的本地目标"
+                                    }
+                                    Some("javascript" | "data") => "引用包含主动内容",
+                                    Some("mailto") => "引用包含邮件地址",
+                                    Some(s)
+                                        if s.len() == 1
+                                            && s.as_bytes()[0].is_ascii_alphabetic() =>
+                                    {
+                                        "引用包含本机盘符路径"
+                                    }
+                                    _ => reason.as_str(),
+                                };
+                                format!("{page}：{detail}")
+                            })?
                         };
                         if let Some(n) = pages
                             .iter()
@@ -337,8 +385,16 @@ fn build(raw: &str, pages: &[String], allowed: &BTreeSet<String>) -> Result<Prev
                     }
                     events.push(Event::InlineHtml(replacement.into()));
                 }
+                Event::InlineHtml(ref tag)
+                    if matches!(tag.as_ref(), "<br>" | "<br/>" | "<br />") =>
+                {
+                    visible.push('\n');
+                    events.push(Event::HardBreak);
+                }
                 Event::Html(_) | Event::InlineHtml(_) => {
-                    return Err(format!("{page} 含原始 HTML，请核对后再分享"))
+                    return Err(format!(
+                        "{page} 含无法确认来源或范围的标记。{REBUILD_READING_COPY}"
+                    ))
                 }
                 Event::Text(ref t) | Event::Code(ref t) => {
                     visible.push_str(t);
@@ -557,6 +613,88 @@ mod tests {
             r"\\server\share",
         ] {
             assert!(local_dir(path).is_err());
+        }
+    }
+
+    #[test]
+    fn verifies_page_identity_and_distinguishes_title_only_from_body() {
+        for (source, title_only) in [
+            ("<page id=\"private-doc-one\">\n<pageTitle>One</pageTitle>\n</page>", true),
+            ("<page id=\"private-doc-one\">\n<pageTitle>One</pageTitle>\n<content>\n正文\n</content>\n</page>",false),
+        ] {
+            let dir=fixture(source);
+            let p=build(dir.path().to_str().unwrap(),&["One.md".into()],&Default::default()).unwrap();
+            assert_eq!(!p.title_only.is_empty(),title_only);
+            assert!(!p.html.contains("private-doc-one"));
+            if !title_only { assert!(p.html.contains("正文")); }
+        }
+        assert!(markup::repeats_title(
+            "2024-11-01",
+            "Friday, November 1, 2024"
+        ));
+        assert!(!markup::repeats_title(
+            "2024-11-02",
+            "Friday, November 1, 2024"
+        ));
+        let dir = fixture("One");
+        let p = build(
+            dir.path().to_str().unwrap(),
+            &["One.md".into()],
+            &Default::default(),
+        )
+        .unwrap();
+        assert!(p.title_only.is_empty());
+        assert_eq!(p.repeated_title, ["One.md"]);
+        assert!(p.html.contains("<article id=p0><p>One</p>"));
+        for source in ["<page id=\"private-doc-two\">\n<pageTitle>One</pageTitle>\n</page>",
+            "<highlight onclick=\"alert(1)\">文字</highlight>", "<callout><img src=\"https://tracker.invalid\"></callout>",
+            "<small>token=private</small>", "<caption>未闭合", "<page id=\"private-doc-one\">\n<pageTitle>One</pageTitle>\n<content>\n<page id=\"foreign\">内容</page>\n</content>\n</page>"] {
+            let dir=fixture(source);
+            assert!(build(dir.path().to_str().unwrap(),&["One.md".into()],&Default::default()).is_err());
+        }
+    }
+
+    #[test]
+    fn inert_formatting_preserves_examples_and_only_verified_anchor_is_removed() {
+        let table = fixture("| 标题 |\n| --- |\n| 上<br>下 |");
+        let table = build(
+            table.path().to_str().unwrap(),
+            &["One.md".into()],
+            &Default::default(),
+        )
+        .unwrap();
+        assert!(table.html.contains("<td>上<br />\n下</td>"));
+        let id = "12345678-1234-1234-1234-123456789abc";
+        let source=format!("<callout>第一行\n\n<highlight color=\"red\" colorDark=\"blue\">保留**加粗**</highlight><br>第二行</callout>\n\n行内 `<small>原样</small>` 和比较 x < 10\n\n~~~html\n<caption>代码</caption>\n~~~\n\n[[One#^{id}|引用]]\n\n^{id}\n");
+        let dir = fixture(&source);
+        let p = build(
+            dir.path().to_str().unwrap(),
+            &["One.md".into()],
+            &Default::default(),
+        )
+        .unwrap();
+        for text in [
+            "第一行",
+            "第二行",
+            "保留<strong>加粗",
+            "&lt;small&gt;原样",
+            "&lt;caption&gt;代码",
+            "x &lt; 10",
+        ] {
+            assert!(p.html.contains(text), "{text}");
+        }
+        assert!(!p.html.contains(id));
+        for text in [
+            format!("^{id}"),
+            format!("~~~text\n^{id}\n~~~\n\n[[One#^{id}|引用]]"),
+        ] {
+            let dir = fixture(&text);
+            assert!(build(
+                dir.path().to_str().unwrap(),
+                &["One.md".into()],
+                &Default::default()
+            )
+            .is_err());
         }
     }
 
