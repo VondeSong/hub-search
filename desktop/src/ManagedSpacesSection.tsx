@@ -18,6 +18,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { CraftBackupHistory } from "./CraftBackupHistory";
+import { CraftSharePanel } from "./CraftSharePanel";
 import {
   CRAFT_EXPORT_PHASES,
   craftExportPhaseIndex,
@@ -419,6 +420,7 @@ export function ManagedSpacesSection({
         </Fragment>;
       })}</div>}
       {allowVaultExport && <div ref={offlineBackupRef}><CraftBackupHistory /></div>}
+      {allowVaultExport && <CraftSharePanel />}
       {lastExportPath && maintenanceMessage && <div className="craft-outcome-banner vault-export-result settings-category libraries" data-kind={lastExportSummary && (!lastExportSummary.backupComplete || lastExportSummary.failedAttachments > 0) ? "partial" : "complete"} role="status">
         <div className="craft-outcome-head">
           <div className="craft-outcome-copy">

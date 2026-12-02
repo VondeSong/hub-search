@@ -1,4 +1,6 @@
 use crate::blob_store::BlobStore;
+#[path = "craft_share.rs"]
+pub(crate) mod share;
 use chrono::NaiveDate;
 use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
 use serde::{Deserialize, Serialize};
