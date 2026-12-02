@@ -31,6 +31,7 @@ import {
   type SampleSpaceId,
   type TargetPresetId,
 } from "./craft-reading-export-model";
+import { CraftSharePackage } from "./CraftSharePackage";
 import "./craft-reading-export.css";
 
 interface CraftReadingExportProps {
@@ -57,6 +58,7 @@ export function CraftReadingExport({
         SAMPLE_CRAFT_SPACES[0],
     ),
   );
+  const [purpose, setPurpose] = useState("个人阅读");
   const [presetId, setPresetId] = useState<TargetPresetId>("independent-vault");
   const [customPath, setCustomPath] = useState("示例位置 / 个人归档 / 阅读库");
   const [selectedSnapshotId, setSelectedSnapshotId] = useState(
@@ -220,6 +222,14 @@ export function CraftReadingExport({
         ))}
       </div>
 
+      <div className="craft-export-modes" role="group" aria-label="导出用途">
+        {["个人阅读", "原始恢复", "对外分享"].map(name =>
+          <button type="button" className="craft-export-mode-btn" disabled={running} key={name}
+            aria-pressed={purpose === name} onClick={() => {setPurpose(name); setStatusMessage(""); setOutcome(null); setVerification(null);}}>
+            {name}
+          </button>)}
+      </div>
+      {purpose === "对外分享" ? <CraftSharePackage key={space.id} space={space.name}/> : <>
       <div
         className="craft-export-split"
         aria-label="Craft 原始备份与 Obsidian Markdown 副本对照"
@@ -254,6 +264,9 @@ export function CraftReadingExport({
               {space.lastError}
             </p>
           )}
+          {purpose === "原始恢复" && <label>选择原始恢复点 <select value={selectedSnapshotId} onChange={e => {setSelectedSnapshotId(e.target.value); setVerification(null); setStatusMessage("");}}>
+            {space.snapshots.map(point => <option key={point.id} value={point.id}>{point.startedLabel}</option>)}
+          </select></label>}
           <div className="craft-export-inline-actions">
             <button
               type="button"
@@ -265,6 +278,10 @@ export function CraftReadingExport({
               核验原始备份
             </button>
           </div>
+          {purpose === "原始恢复" && verification?.valid && <button type="button" className="ce-btn ce-primary"
+            onClick={() => setStatusMessage(`演示恢复完成 · 已将所选快照的正文、附件和原始清单另存至独立恢复目录。原快照与阅读库均保留。`)}>
+            演示另存原始恢复包
+          </button>}
           {verification && verification.spaceId === space.id && (
             <p
               role={verification.valid ? "status" : "alert"}
@@ -279,7 +296,7 @@ export function CraftReadingExport({
           )}
         </section>
 
-        <section className="craft-export-artifact">
+        {purpose === "个人阅读" && <section className="craft-export-artifact">
           <div className="craft-export-artifact-head">
             <span className="craft-export-artifact-title">
               <BookOpen size={16} aria-hidden="true" />
@@ -331,9 +348,14 @@ export function CraftReadingExport({
               显示文件夹
             </button>
           </div>
-        </section>
+        </section>}
       </div>
 
+      {purpose === "个人阅读" && <>
+      <details className="craft-export-section"><summary>阅读目录与旧库升级</summary>
+        <p>阅读导航和检索仅收录可读正文。内部材料、回收站及原始清单保留在恢复资料中。</p>
+        <p>旧库首次升级时先核对上次清单。保留手工笔记和已修改文件，冲突版本另存为“Craft 更新”。无法识别的目录请选择新位置。</p>
+      </details>
       <section className="craft-export-section" aria-label="选择导出方式与目标位置">
         <div className="craft-export-section-head">
           <h4>导出方式与目标位置（防误写保护）</h4>
@@ -714,6 +736,7 @@ export function CraftReadingExport({
                     <li key={idx}>
                       <strong>{issue.page}</strong>
                       <span>{issue.detail}</span>
+                      <span>{issue.kind === "unresolved-link" ? "按原页面核对目标，再重新生成副本。" : issue.kind === "missing-attachment" ? "从原页补取附件，重新采集后核验。" : "检查原件并重新采集，保留上次完整恢复点。"}</span>
                     </li>
                   ))}
                 </ul>
@@ -722,6 +745,8 @@ export function CraftReadingExport({
         </section>
       )}
 
+      </>}
+      </>}
       {statusMessage && (
         <p className="craft-export-status-line" role="status">
           {statusMessage}
