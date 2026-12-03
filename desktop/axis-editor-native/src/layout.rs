@@ -36,14 +36,18 @@ fn row(id: usize, text: &str, group: Option<usize>) -> Block {
 }
 
 fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
-    let mut rows = Vec::new();
-    let mut end = 0;
-    let mut group = 0;
     let spans = if layout_version == Some(5) {
         obsidian::spans_for_layout(body, 5)
     } else {
         obsidian::spans(body, layout_version == Some(4))
     };
+    rows_from_spans(body, spans)
+}
+
+fn rows_from_spans(body: &str, spans: Vec<Range<usize>>) -> Vec<Block> {
+    let mut rows = Vec::new();
+    let mut end = 0;
+    let mut group = 0;
     for span in spans {
         let gap = &body[end..span.start];
         if !gap.trim().is_empty() {
@@ -211,6 +215,15 @@ pub fn compose(content: &str, rows: &[Block]) -> Result<String, String> {
 }
 
 pub fn compose_version(content: &str, rows: &[Block], version: u8) -> Result<String, String> {
+    serialize(content, rows, version, false)
+}
+
+fn serialize(
+    content: &str,
+    rows: &[Block],
+    version: u8,
+    for_source: bool,
+) -> Result<String, String> {
     check_version(version)?;
     let (prefix, body) = match editable_parts(content) {
         Ok(parts) => parts,
@@ -225,11 +238,13 @@ pub fn compose_version(content: &str, rows: &[Block], version: u8) -> Result<Str
     } else {
         "\n"
     };
-    let changed = if version == 4 {
-        obsidian::compose(body, rows, eol, true)?
-    } else {
-        obsidian::compose_for_layout(body, rows, eol, version)?
-    };
+    let changed =
+        obsidian::compose_rows(body, rows, eol, version, for_source, |text, locked_tabs| {
+            rows_from_spans(
+                text,
+                obsidian::spans_with_locked_tabs(text, version, locked_tabs),
+            )
+        })?;
     Ok(with_prefix(prefix, body, &changed, eol))
 }
 
@@ -246,51 +261,13 @@ fn with_prefix(prefix: &str, body: &str, changed: &str, eol: &str) -> String {
     format!("{prefix}{separator}{changed}")
 }
 
-/// Hand an unsupported inline edit back to the source editor without rewriting any gaps.
+/// Preserve unfinished inline Markdown when switching to the source or reading view.
 pub fn source_draft(content: &str, rows: &[Block]) -> Result<String, String> {
     source_draft_version(content, rows, 5)
 }
 
 pub fn source_draft_version(content: &str, rows: &[Block], version: u8) -> Result<String, String> {
-    check_version(version)?;
-    let error = match compose_version(content, rows, version) {
-        Ok(s) => return Ok(s),
-        Err(error) => error,
-    };
-    let (prefix, body) = editable_parts(content)?;
-    let original = blocks(body, Some(version));
-    if original.len() != rows.len() {
-        return Err(error);
-    }
-    let mut changed = String::new();
-    let mut end = 0;
-    for (old, row) in original.into_iter().zip(rows) {
-        if old.id != row.id
-            || old.group != row.group
-            || old.soft_break_before != row.soft_break_before
-            || (old.group.is_none() && old.text != row.text)
-            || (version == 5
-                && old.text != row.text
-                && row.text.contains(['\r', '\n'])
-                && !obsidian::structured_row(&row.text))
-        {
-            return Err(error);
-        }
-        changed.push_str(&body[end..old.id]);
-        changed.push_str(&row.text);
-        end = old.id + old.text.len();
-    }
-    changed.push_str(&body[end..]);
-    Ok(with_prefix(
-        prefix,
-        body,
-        &changed,
-        if content.contains("\r\n") {
-            "\r\n"
-        } else {
-            "\n"
-        },
-    ))
+    compose_version(content, rows, version).or_else(|_| serialize(content, rows, version, true))
 }
 
 #[cfg(test)]

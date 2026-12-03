@@ -20,7 +20,7 @@ import { Decoration, DecorationSet, EditorView } from "@tiptap/pm/view";
 import { keymap } from "@tiptap/pm/keymap";
 import { ReplaceStep } from "@tiptap/pm/transform";
 import { baseKeymap } from "@tiptap/pm/commands";
-import { history, redo, undo } from "@tiptap/pm/history";
+import { closeHistory, history, redo, undo } from "@tiptap/pm/history";
 import { markdownSchema, markdownNode, markdownNodeForVersion, markdownRows, parseMarkdownPageLink, protectedMarkdown, protectRows } from "./AxisMarkdownModel";
 import { blockTypes, sibling, type BlockType } from "./PreviewBlockOperations";
 import type { Row } from "./PreviewEditSync";
@@ -302,7 +302,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
           dom.contentEditable = "false"; dom.dataset.rowId = String(node.attrs.row.id); dom.dataset.kind = node.attrs.kind;
           pagePortals.set(dom, node); pagePortalsChanged = true;
           return { dom, ignoreMutation: () => true,
-            stopEvent: event => event.target instanceof Element && !!event.target.closest("button, input, textarea"),
+            stopEvent: event => event.target instanceof Element && !!event.target.closest(".axis-md-edit-grid, button, input, textarea"),
             update(next) {
               if (next.type !== node.type || next.attrs.row.id !== node.attrs.row.id || next.attrs.kind !== node.attrs.kind) return false;
               pagePortals.set(dom, next); pagePortalsChanged = true;
@@ -457,7 +457,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
         const isCode = action === "codeBlock" || action === "math" || action === "mermaid";
         const source = action === "kanban" ? "| 待处理 | 进行中 | 已完成 |\n| --- | --- | --- |\n|  |  |  |" :
           action === "math" ? "```math\nx^2\n```" : action === "mermaid" ? "```mermaid\nflowchart LR\n  A --> B\n```" :
-          isCode ? "```\n\n```" : typeof action === "object" ? blankTable(action.rows, action.columns) : blankTable(2, 3);
+          isCode ? "```\n\n```" : typeof action === "object" ? blankTable(action.rows, action.columns) : blankTable(3, 4);
         if (!source || !editSidebarBlock(view, anchor, isCode ? "codeBlock" : "table", source)) setNotice("请选择可插入的位置。");
         view.focus();
         return;
@@ -751,7 +751,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       <AxisStructuredBlock source={node.attrs.row.text} history={forward => {
         const view = editor.current;
         return !!view && (forward ? redo : undo)(view.state, view.dispatch);
-      }} write={source => {
+      }} write={(source, separateHistory) => {
         const view = editor.current;
         if (!view || view.composing) return false;
         const current = view.state.doc.nodeAt(view.posAtDOM(dom, 0));
@@ -760,7 +760,8 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
         const next = markdownNode({ ...row, text: source });
         if (next.type !== node.type || next.attrs.kind !== node.attrs.kind) return false;
         const pos = view.posAtDOM(dom, 0);
-        const tr = view.state.tr.replaceWith(pos, pos + node.nodeSize, next);
+        const tr = separateHistory ? closeHistory(view.state.tr) : view.state.tr;
+        tr.replaceWith(pos, pos + node.nodeSize, next);
         view.dispatch(tr);
         return view.state.doc === tr.doc;
       }} /> : <>

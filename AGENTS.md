@@ -15,6 +15,7 @@
 ## Git / GitHub 项目配置
 
 - 仓库：`VondeSong/hub-search`，保持私有；远程 `origin`，地址 `https://github.com/VondeSong/hub-search.git`。
+- Axis Editor 修正的公开同步例外（2026-12-03）：用户已授权本次及今后的 Axis Editor 修正在检查通过后同步到当前公开的 `VondeSong/hub-search`。按任务范围选择源码、测试和相关文档，沿用既有分支及发布约定。
 - 默认分支 `main`，当前上游 `origin/main`；在其他分支工作时沿用该分支明确配置的上游，推送前核对实际目标。
 - 提交身份沿用本项目 `.git/config` 的有效配置，不修改全局 Git 配置；保留现有 `.gitignore`，不提交本机资料、凭据、运行数据库、依赖缓存、日志或构建产物。
 

@@ -816,3 +816,22 @@ it("returns to the same unsaved source and selection after reading", async () =>
   expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([7, 11, "backward"]);
   expect(host.querySelector("footer")?.textContent).toContain("未保存");
 });
+
+it.each(["阅读", "源码"])("keeps the rich editor when a genuine boundary error prevents opening %s", async mode => {
+  await render();
+  const editor = host.querySelector(".ProseMirror");
+  const fallback = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === "axis_source_draft") throw Error("只读块顺序发生变化");
+    return fallback(cmd, args);
+  });
+  // An untouched document can switch from its cached bytes; make this one dirty.
+  const paste = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, "clipboardData", { value: { getData: () => "未保存" } });
+  await act(async () => { editor!.dispatchEvent(paste); });
+  await click(mode);
+  expect(host.querySelector(".ProseMirror")).toBe(editor);
+  expect(editor?.textContent).toBe("未保存甲");
+  expect(host.textContent).toContain("只读块顺序发生变化。当前编辑已保留");
+  expect(host.textContent).not.toContain("可以切换到源码继续编辑");
+});

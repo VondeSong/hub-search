@@ -129,6 +129,7 @@ it("writes portable Markdown for the line samples, page break, code templates an
   await render();
   const expected: [string, string[]][] = [
     ["卡片", ["> [!NOTE]", "> "]],
+    ["表格", ["|  |  |  |  |\n| --- | --- | --- | --- |\n|  |  |  |  |\n|  |  |  |  |"]],
     ["公式（TeX）", ["```math\nx^2\n```"]],
     ["Mermaid 图表", ["```mermaid\nflowchart LR\n  A --> B\n```"]],
     ["Kanban", ["| 待处理 | 进行中 | 已完成 |\n| --- | --- | --- |\n|  |  |  |"]],

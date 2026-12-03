@@ -32,7 +32,11 @@ fn supported_line(line: &str, rich: bool, extended: bool) -> bool {
     let Some(content) = line_content(line, extended) else {
         return false;
     };
-    if content.trim() != content || content.chars().any(char::is_control) {
+    if content.trim() != content
+        || content
+            .chars()
+            .any(|c| c.is_control() && !(extended && c == '\t'))
+    {
         return false;
     }
     // A code span can quote otherwise protected syntax literally. Its exact
@@ -245,6 +249,14 @@ pub(super) fn structured_row(source: &str) -> bool {
 }
 
 pub(super) fn spans_for_layout(body: &str, version: u8) -> Vec<Range<usize>> {
+    spans_with_locked_tabs(body, version, &[])
+}
+
+pub(super) fn spans_with_locked_tabs(
+    body: &str,
+    version: u8,
+    locked_tabs: &[Range<usize>],
+) -> Vec<Range<usize>> {
     let rich = matches!(version, 4 | 5);
     let extended = version == 5;
     let protected = comment_ranges(body);
@@ -391,6 +403,8 @@ pub(super) fn spans_for_layout(body: &str, version: u8) -> Vec<Range<usize>> {
                             };
                             if !typed
                                 || !supported_line(line, rich, extended)
+                                || (line.contains('\t')
+                                    && locked_tabs.iter().any(|r| r.contains(&pos)))
                                 || (rich
                                     && !(note && pos == start)
                                     && !inline_matches(line, pos, &inline, extended))
@@ -462,10 +476,37 @@ pub(super) fn compose_for_layout(
     default_eol: &str,
     version: u8,
 ) -> Result<String, String> {
+    compose_rows(body, rows, default_eol, version, false, |text, _| {
+        super::blocks(text, Some(version))
+    })
+}
+
+pub(super) fn compose_rows(
+    body: &str,
+    rows: &[Block],
+    default_eol: &str,
+    version: u8,
+    for_source: bool,
+    read: impl Fn(&str, &[Range<usize>]) -> Vec<Block>,
+) -> Result<String, String> {
     let extended = version == 5;
     let rich = matches!(version, 4 | 5);
-    let layout = Some(version);
-    let original = super::blocks(body, layout);
+    // 0.4.3 considered prose with tabs read-only. A restored draft retains
+    // those original slots, including their group boundaries and literal text.
+    let mut locked_tabs: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            extended
+                && row.group.is_none()
+                && row.text.contains('\t')
+                && body
+                    .get(row.id..)
+                    .is_some_and(|rest| rest.starts_with(&row.text))
+        })
+        .map(|row| row.id..row.id + row.text.len())
+        .collect();
+    let original = read(body, &locked_tabs);
+    locked_tabs.clear();
     let by_id: HashMap<_, _> = original.iter().map(|row| (row.id, row)).collect();
     let mut used = HashSet::new();
     for row in rows {
@@ -481,7 +522,8 @@ pub(super) fn compose_for_layout(
         }
         if row.group.is_some()
             && !(supported_line(&row.text, rich, extended)
-                || (extended && structured_row(&row.text)))
+                || (extended && structured_row(&row.text))
+                || (for_source && !row.text.contains(['\r', '\n'])))
         {
             return Err("段落包含不支持的 Markdown 内容".into());
         }
@@ -496,6 +538,9 @@ pub(super) fn compose_for_layout(
         if first.group.is_none() {
             if rows.get(next).map(|r| r.id) != Some(first.id) {
                 return Err("只读块顺序发生变化".into());
+            }
+            if extended && first.text.contains('\t') {
+                locked_tabs.push(result.len()..result.len() + first.text.len());
             }
             result.push_str(&first.text);
             next += 1;
@@ -557,7 +602,8 @@ pub(super) fn compose_for_layout(
                                     .iter().any(|p| current.text.starts_with(p) && old.text.starts_with(p)))
                         })
                     };
-                    same_boundary(prev) && same_boundary(row)
+                    for_source
+                        || same_boundary(prev) && same_boundary(row)
                         || !(needs_blank || numbered_after_text)
                         || gap.bytes().filter(|&b| b == b'\n').count() >= 2
                 }) {
@@ -582,15 +628,24 @@ pub(super) fn compose_for_layout(
         return Err("段落所在分组无效".into());
     }
     result.push_str(&body[end..]);
+    // Source mode can represent unfinished Markdown. Identity, protected bytes
+    // and group ordering have already been checked on the same path as a save.
+    if for_source {
+        return Ok(result);
+    }
     // A divider newly placed at the start could be read as the opening YAML
     // delimiter by the hosts on the next open. A leading blank line disambiguates it.
     let starts_with_rule = |text: &str| text.starts_with("---\n") || text.starts_with("---\r\n");
     if rich && starts_with_rule(&result) && !starts_with_rule(body) {
         result.insert_str(0, default_eol);
+        for range in &mut locked_tabs {
+            range.start += default_eol.len();
+            range.end += default_eol.len();
+        }
     }
     // Reparse before writing. Newly typed Markdown must remain editable and
     // must never absorb or reinterpret a protected source line.
-    let parsed = super::blocks(&result, layout);
+    let parsed = read(&result, &locked_tabs);
     let stable = if extended {
         structured_signature(rows).eq(structured_signature(&parsed))
     } else {

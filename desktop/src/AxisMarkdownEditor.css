@@ -132,9 +132,13 @@
   max-width: 100%;
   margin-block: .87em;
   overflow: auto;
+  scrollbar-width: none;
   border: 1px solid var(--axis-md-rule);
   border-radius: 3px;
   background: var(--axis-doc-paper);
+}
+@media (forced-colors: active) {
+  .axis-markdown-document .axis-md-table { scrollbar-width: auto; }
 }
 .axis-markdown-document .axis-md-table table {
   display: table;
@@ -148,6 +152,8 @@
   font: inherit;
 }
 .axis-markdown-document .axis-md-table :is(td, th) {
+  box-sizing: border-box;
+  height: 2.07em;
   padding: .27em .4em;
   border: 0;
   border-inline-end: 1px solid var(--axis-md-rule);
@@ -160,7 +166,7 @@
   line-height: inherit;
 }
 .axis-markdown-document .axis-md-table :is(td, th):not([align]) { text-align: start; }
-.axis-markdown-document .axis-md-table th { font-weight: 700; }
+.axis-markdown-document .axis-md-table th { font-weight: inherit; }
 .axis-markdown-document .axis-md-table tr > :last-child { border-inline-end: 0; }
 .axis-markdown-document .axis-md-table :last-child > tr:last-child > :is(td, th) { border-block-end: 0; }
 .axis-markdown-document .axis-md-cell-input {

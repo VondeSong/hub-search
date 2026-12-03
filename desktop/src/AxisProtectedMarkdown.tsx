@@ -120,7 +120,7 @@ export function axisMarkdownBlocks(highlight?: (value: string) => ReactNode): Co
       const row = head?.type === "element" && head.children.find(child => child.type === "element" && child.tagName === "tr");
       const columns = row && row.type === "element" ? row.children.filter(child => child.type === "element").length : 1;
       return <div className="axis-md-table" role="region" aria-label="表格，可横向滚动" tabIndex={0}>
-        <table style={{ minWidth: columns * 6 + "em" }}>{children}</table>
+        <table style={{ minWidth: columns * 11.2 + "em" }}>{children}</table>
       </div>;
     },
   };
@@ -132,7 +132,7 @@ const protectedElements: Components = {
   img: ({ alt }) => <span>{alt ? "附件：" + alt : "附件"}</span>,
 };
 
-export default function AxisProtectedMarkdown({ source }: { source: string }) {
+export default function AxisProtectedMarkdown({ source, cells }: { source: string; cells?: Pick<Components, "th" | "td"> }) {
   return <Markdown skipHtml remarkPlugins={[remarkGfm, remarkAxisNotes]} rehypePlugins={[protectedHighlights, rehypeKatex]}
-    components={protectedElements}>{source}</Markdown>;
+    components={cells ? { ...protectedElements, ...cells } : protectedElements}>{source}</Markdown>;
 }

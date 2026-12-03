@@ -39,3 +39,35 @@ export function changeTableCell(source: string, table: Extract<StructuredMarkdow
   lines[index] = cells.join("|");
   return sourceInput(source, lines.join("\n"), source);
 }
+
+export type TableEdit = "addRow" | "addColumn" | "removeRow" | "removeColumn";
+
+/** Keep each untouched cell and line ending when changing the GFM grid. */
+export function editTableGrid(source: string, table: Extract<StructuredMarkdown, { kind: "table" }>,
+  row: number, column: number, edit: TableEdit) {
+  const { cells } = table;
+  if (row < 0 || row >= cells.length || column < 0 || column >= cells[0].length) return null;
+  const parts = source.split(/(\r\n|\r|\n)/);
+  if (edit === "addColumn" || edit === "removeColumn") {
+    if (edit === "removeColumn" && cells[0].length === 1) return null;
+    for (let i = 0; i < parts.length; i += 2) {
+      const line = parts[i].split("|");
+      if (edit === "addColumn") line.splice(column + 2, 0, i === 2 ? " --- " : "  ");
+      else line.splice(column + 1, 1);
+      parts[i] = line.join("|");
+    }
+  } else {
+    // Markdown's alignment row stays between the heading and the body.
+    const index = 2 * (row + 1);
+    if (edit === "addRow") {
+      parts.splice(index + 1, 0, parts[index + 1] ?? parts[index - 1], "|" + "  |".repeat(cells[0].length));
+    } else {
+      if (cells.length === 1) return null;
+      if (row === 0) parts[0] = parts[4];
+      const remove = row === 0 ? 4 : index;
+      if (remove + 1 < parts.length) parts.splice(remove, 2);
+      else parts.splice(remove - 1, 2);
+    }
+  }
+  return parts.join("");
+}

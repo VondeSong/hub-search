@@ -391,8 +391,8 @@ export default function App() {
       const detail = message(e);
       const richError = typeof action === "string" && action !== "choosePage" &&
         /Markdown|只读块|受保护|段落/.test(detail) && current.current?.body.mode === "rich";
-      setError(richError ? detail + (action === "source" ?
-        "。请先复制需要保留的文字，再撤销最近的段落调整后重试。" : "。可以切换到源码继续编辑。") : detail);
+      setError(richError ? detail + (action === "source" || action === "read" ?
+        "。当前编辑已保留，可撤销最近的段落调整后重试。" : "。可以切换到源码继续编辑。") : detail);
     } finally {
       locked.current = false;
       setBusy(false);
@@ -593,6 +593,7 @@ export default function App() {
       inert={busy || (compact && !!drawer)} onCompositionStartCapture={() => { composing.current = true; }}
       onCompositionEndCapture={() => { composing.current = false; }}>
       {doc && <div className={"page " + (doc.body.mode === "rich" ? "rich-page" : "source-page")} key={generation} hidden={reading !== null}
+        data-child-page={doc.body.mode === "rich" && doc.body.title !== undefined || undefined}
         data-empty={doc.body.mode === "rich" && doc.body.rows.length === 1 && !doc.body.rows[0].text}>
         {doc.body.mode === "rich" ? <>
           {doc.body.title !== undefined && <input className="axis-child-title" type="text" aria-label="页面标题" placeholder="页面标题"

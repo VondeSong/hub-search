@@ -179,3 +179,91 @@ fn structured_edits_save_reopen_and_undo_exact_file_bytes() {
     assert_eq!(std::fs::read(&path).unwrap(), original.as_bytes());
     assert_eq!(Session::default().open(&path).unwrap().version, doc.version);
 }
+
+#[test]
+fn pasted_columns_keep_literal_tabs_with_inserted_blocks_in_all_modes() {
+    let original = "\u{feff}---\r\nkey: value\n---\r\n父页\n\n%% 只读 %%\r\n\r\n尾段\r\n";
+    let mut rows = parse(original);
+    let group = rows[0].group;
+    let image = format!("![截图.png](axis-attachments/{}.png)", "7".repeat(64));
+    let page = "[[./axis-pages/00000000-0000-4000-8000-000000000001.md]]";
+    let table = "| 甲 | 乙 |\r\n| --- | --- |\n| 一 | 二 |";
+    let inserted = [
+        page,
+        "项目\t尺寸\t说明",
+        image.as_str(),
+        "条件\t保留原值",
+        table,
+    ];
+    rows.splice(
+        1..1,
+        inserted
+            .iter()
+            .enumerate()
+            .map(|(i, s)| row(1_000_000_000 + i, s, group)),
+    );
+    let saved = compose(original, &rows).unwrap();
+    assert_eq!(source_draft(original, &rows).unwrap(), saved);
+    assert!(saved.starts_with("\u{feff}---\r\nkey: value\n---\r\n父页"));
+    assert!(saved.ends_with("\n\n%% 只读 %%\r\n\r\n尾段\r\n"));
+    assert_eq!(
+        editable(&parse(&saved)),
+        [
+            "父页",
+            page,
+            inserted[1],
+            &image,
+            inserted[3],
+            table,
+            "尾段"
+        ]
+    );
+    assert_eq!(compose(&saved, &parse(&saved)).unwrap(), saved);
+    assert!(editable(&parse_version("甲\t乙", 4).unwrap()).is_empty());
+    for invalid in ["\t缩进代码", "结尾\t", "甲\u{000b}乙", "甲\0乙"] {
+        assert!(
+            compose("", &[row(0, invalid, Some(0))]).is_err(),
+            "{invalid:?}"
+        );
+    }
+}
+
+#[test]
+fn restored_v5_protected_tab_slot_keeps_its_group_next_to_new_tabbed_prose() {
+    let original = "前文\r\n\n列\t值\r\n\r\n后文\n";
+    // Captured wire layout from the previous grammar, with byte offsets relative to the body.
+    let mut rows = vec![
+        row(0, "前文", Some(0)),
+        row("前文".len(), "\r\n\n列\t值\r\n\r\n", None),
+        row(original.find("后文").unwrap(), "后文", Some(1)),
+    ];
+    assert_eq!(editable(&parse(original)), ["前文", "列\t值", "后文"]);
+    rows[0].text = "新前文".into();
+    rows.push(row(1_000_000_000, "新列\t新值", Some(1)));
+    let expected = original
+        .replace("前文", "新前文")
+        .replace("后文", "后文\n\n新列\t新值");
+    assert_eq!(compose(original, &rows).unwrap(), expected);
+    assert_eq!(source_draft(original, &rows).unwrap(), expected);
+    rows.swap(0, 2);
+    assert!(source_draft(original, &rows).is_err());
+    rows.swap(0, 2);
+    rows[1].text = rows[1].text.replace('\t', " ");
+    assert!(compose(original, &rows).is_err());
+    assert!(source_draft(original, &rows).is_err());
+}
+
+#[test]
+fn source_handoff_keeps_inserted_rows_and_unknown_bytes_while_typing_unfinished_markdown() {
+    let original = "\u{feff}---\r\ntitle: exact\n---\r\n之前\r\n\n%% 保留 %%\r\n\n之后\n";
+    let mut rows = parse(original);
+    rows.insert(1, row(1_000_000_000, "末尾两个空格  ", Some(0)));
+    assert!(compose(original, &rows).is_err());
+    let expected = original.replace("之前", "之前\r\n\r\n末尾两个空格  ");
+    assert_eq!(source_draft(original, &rows).unwrap(), expected);
+    rows[1].text = "未完成\n拆成多行".into();
+    assert!(source_draft(original, &rows).is_err());
+    rows[1].text = "末尾两个空格  ".into();
+    rows.swap(1, 2);
+    assert!(source_draft(original, &rows).is_err());
+}
