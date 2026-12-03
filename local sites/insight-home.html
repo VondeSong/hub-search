@@ -1,0 +1,3127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Axis 洞察</title>
+  <style>
+    :root {
+      --bg-paper: #FFFFFF;
+      --bg-well: #F7F8FA;
+      --bg-soft: rgba(15, 23, 42, 0.038);
+      --bg-hover: rgba(15, 23, 42, 0.062);
+
+      --ink-primary: #18181B;
+      --ink-body: #27272A;
+      --ink-secondary: #52525B;
+      --ink-tertiary: #71717A;
+
+      --accent: #0A66D6;
+      --accent-hover: #0854B3;
+      --accent-soft: #F2F7FF;
+      --accent-border: rgba(10, 102, 214, 0.24);
+
+      --green: #156E44;
+      --green-soft: #F1FAF5;
+      --green-border: rgba(21, 110, 68, 0.24);
+
+      --amber: #9A5506;
+      --amber-soft: #FEF8EE;
+      --amber-border: rgba(180, 108, 12, 0.28);
+
+      --red: #B82E28;
+      --red-soft: #FEF4F4;
+      --red-border: rgba(184, 46, 40, 0.24);
+
+      --hairline: rgba(15, 23, 42, 0.085);
+      --hairline-strong: rgba(15, 23, 42, 0.15);
+
+      --shadow-paper: 0 1px 2px rgba(15, 23, 42, 0.035), 0 8px 24px -14px rgba(15, 23, 42, 0.08);
+      --shadow-capsule: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px -4px rgba(15, 23, 42, 0.11);
+      --shadow-capsule-hover: 0 2px 5px rgba(15, 23, 42, 0.07), 0 6px 16px -6px rgba(15, 23, 42, 0.15);
+      --shadow-capsule-active: 0 2px 6px rgba(24, 24, 27, 0.22), 0 8px 18px -8px rgba(24, 24, 27, 0.34);
+      --shadow-sheet: 0 12px 30px -12px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(10, 102, 214, 0.20);
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", sans-serif;
+      --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      background: transparent;
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.6;
+    }
+
+    button, input, textarea {
+      font-family: inherit;
+      color: inherit;
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible,
+    summary:focus-visible,
+    [tabindex]:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* =========================================================================
+       STAGE: Transparent Root, Natural Content Height, Centered Editorial Column
+       ========================================================================= */
+    .stage {
+      width: 100%;
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 12px 12px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      background: transparent;
+    }
+
+    .paper {
+      background: var(--bg-paper);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-paper);
+    }
+
+    /* =========================================================================
+       QUIET TOP BAR
+       ========================================================================= */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 4px 2px 2px;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: var(--ink-primary);
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .page-title {
+      margin: 0;
+      font-size: 16.5px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      color: var(--ink-primary);
+    }
+
+    .demo-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--bg-paper);
+      border: 1px solid var(--hairline);
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+    }
+
+    .demo-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* =========================================================================
+       SHARED BUTTONS & BADGES
+       ========================================================================= */
+    .btn {
+      min-height: 32px;
+      padding: 5px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--hairline-strong);
+      background: var(--bg-paper);
+      color: var(--ink-body);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--bg-well);
+      border-color: rgba(15, 23, 42, 0.24);
+      color: var(--ink-primary);
+    }
+
+    .btn:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--ink-primary);
+      border-color: var(--ink-primary);
+      color: #FFFFFF;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: #2D2D32;
+      border-color: #2D2D32;
+      color: #FFFFFF;
+    }
+
+    .btn-accent {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+
+    .btn-accent:hover:not(:disabled) {
+      background: #E6F0FF;
+      border-color: rgba(10, 102, 214, 0.36);
+      color: var(--accent-hover);
+    }
+
+    .btn-amber {
+      background: var(--amber-soft);
+      border-color: var(--amber-border);
+      color: var(--amber);
+    }
+
+    .btn-amber:hover:not(:disabled) {
+      background: #FDEFD7;
+      color: #7D4304;
+    }
+
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--ink-secondary);
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--bg-soft);
+      border-color: transparent;
+      color: var(--ink-primary);
+    }
+
+    .btn-sm {
+      min-height: 28px;
+      padding: 3px 9px;
+      font-size: 12px;
+      border-radius: 7px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 500;
+      line-height: 1.45;
+      white-space: nowrap;
+    }
+
+    .badge-amber {
+      background: var(--amber-soft);
+      color: var(--amber);
+      border: 1px solid rgba(180, 108, 12, 0.16);
+    }
+
+    .badge-blue {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid rgba(10, 102, 214, 0.16);
+    }
+
+    .badge-green {
+      background: var(--green-soft);
+      color: var(--green);
+      border: 1px solid rgba(21, 110, 68, 0.16);
+    }
+
+    .badge-neutral {
+      background: var(--bg-soft);
+      color: var(--ink-secondary);
+      border: 1px solid rgba(15, 23, 42, 0.05);
+    }
+
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .dot-amber { background: #C47A16; }
+    .dot-blue { background: var(--accent); }
+    .dot-green { background: var(--green); }
+    .dot-gray { background: #8A93A2; }
+
+    /* =========================================================================
+       INQUIRY COMPOSER + 4 GENTLY FLOATING PERSPECTIVE CAPSULES
+       ========================================================================= */
+    .ask-zone {
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .ask-card {
+      padding: 10px 10px 10px 15px;
+      border-radius: var(--radius-lg);
+      background: var(--bg-paper);
+      border: 1px solid var(--hairline-strong);
+      box-shadow: var(--shadow-paper);
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+
+    .ask-card:focus-within {
+      border-color: var(--accent-border);
+      box-shadow: 0 2px 10px -4px rgba(10, 102, 214, 0.14), 0 0 0 3px rgba(10, 102, 214, 0.08);
+    }
+
+    .ask-form {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .ask-input {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      background: transparent;
+      font-size: 14px;
+      line-height: 1.5;
+      padding: 5px 0;
+      color: var(--ink-primary);
+      outline: none;
+    }
+
+    .ask-input::placeholder {
+      color: var(--ink-tertiary);
+    }
+
+    .ask-form-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    /* Gently floating capsules directly in open air — clear foreground/background depth, fixed positions */
+    .capsule-deck {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 2px 2px 0;
+    }
+
+    .capsule-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 9px;
+    }
+
+    .capsule {
+      position: relative;
+      min-height: 36px;
+      padding: 7px 15px;
+      border-radius: 999px;
+      border: 1px solid rgba(15, 23, 42, 0.09);
+      background: var(--bg-paper);
+      color: var(--ink-body);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.045), 0 6px 16px -6px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    }
+
+    .capsule:hover {
+      border-color: rgba(15, 23, 42, 0.20);
+      color: var(--ink-primary);
+      box-shadow: 0 2px 5px rgba(15, 23, 42, 0.06), 0 10px 22px -8px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    }
+
+    .capsule[aria-pressed="true"] {
+      background: var(--ink-primary);
+      border-color: var(--ink-primary);
+      color: #FFFFFF;
+      box-shadow: 0 3px 8px rgba(24, 24, 27, 0.22), 0 10px 22px -8px rgba(24, 24, 27, 0.36);
+    }
+
+    .capsule-pip {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    .pip-change { background: #C47A16; }
+    .pip-experience { background: #2D7A56; }
+    .pip-pattern { background: #4B63A6; }
+    .pip-tradeoff { background: #0A66D6; }
+
+    .capsule[aria-pressed="true"] .capsule-pip {
+      background: rgba(255, 255, 255, 0.85);
+    }
+
+    .capsule-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      font-size: 12px;
+      color: var(--ink-secondary);
+      padding: 0 2px;
+    }
+
+    .link-btn {
+      border: none;
+      background: none;
+      padding: 0;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: none;
+    }
+
+    .link-btn:hover {
+      color: var(--accent-hover);
+      text-decoration: underline;
+    }
+
+    /* =========================================================================
+       NOTICES, SAMPLE SCOPE DRAWER & INVESTIGATION ANSWER PANEL
+       ========================================================================= */
+    .notice-bar {
+      padding: 10px 14px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--hairline-strong);
+      background: var(--bg-paper);
+      color: var(--ink-body);
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+    }
+
+    .notice-bar.is-green {
+      background: var(--green-soft);
+      border-color: var(--green-border);
+      color: #135A37;
+    }
+
+    .notice-bar.is-amber {
+      background: var(--amber-soft);
+      border-color: var(--amber-border);
+      color: #7D4404;
+    }
+
+    .notice-bar.is-blue {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: #094A9B;
+    }
+
+    .notice-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .scope-drawer {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .scope-drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .scope-drawer-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .scope-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .scope-doc-btn {
+      text-align: left;
+      padding: 9px 11px;
+      border-radius: 10px;
+      border: 1px solid var(--hairline);
+      background: var(--bg-well);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      transition: border-color 120ms ease, background-color 120ms ease;
+    }
+
+    .scope-doc-btn:hover {
+      border-color: var(--accent-border);
+      background: var(--bg-paper);
+    }
+
+    .scope-doc-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .scope-doc-meta {
+      font-size: 11.5px;
+      color: var(--ink-tertiary);
+    }
+
+    /* Investigation reply box */
+    .investigation-card {
+      padding: 16px 18px;
+      border-color: var(--accent-border);
+      background: #FCFDFF;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .investigation-card.is-empty {
+      border-color: var(--hairline-strong);
+      background: var(--bg-paper);
+    }
+
+    .investigation-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .investigation-query {
+      font-size: 12px;
+      color: var(--ink-tertiary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .investigation-headline {
+      margin: 2px 0 0;
+      font-size: 16px;
+      font-weight: 650;
+      line-height: 1.42;
+      color: var(--ink-primary);
+    }
+
+    .investigation-body {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.66;
+      color: var(--ink-body);
+    }
+
+    /* =========================================================================
+       INLINE ORIGINAL SOURCE VIEWER
+       ========================================================================= */
+    .source-sheet {
+      background: var(--bg-paper);
+      border: 1px solid var(--accent-border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sheet);
+      overflow: hidden;
+    }
+
+    .source-sheet-head {
+      padding: 11px 16px;
+      background: #F8FAFF;
+      border-bottom: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .source-sheet-title {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .source-sheet-body {
+      padding: 15px 16px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .source-sheet-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      font-size: 12px;
+      color: var(--ink-secondary);
+    }
+
+    .source-text {
+      margin: 0;
+      padding: 13px 15px;
+      border-radius: 10px;
+      background: var(--bg-well);
+      border: 1px solid var(--hairline);
+      font-size: 13.5px;
+      line-height: 1.75;
+      color: var(--ink-body);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .source-mark {
+      background: rgba(10, 102, 214, 0.14);
+      color: var(--ink-primary);
+      padding: 1px 3px;
+      border-radius: 4px;
+      font-weight: 500;
+    }
+
+    /* =========================================================================
+       FEED HEADER + DISCREET SIMULATOR CONTROL
+       ========================================================================= */
+    .feed-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      padding: 2px 2px 0;
+    }
+
+    .feed-heading-group {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .feed-heading {
+      margin: 0;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .feed-count {
+      font-size: 12px;
+      color: var(--ink-tertiary);
+    }
+
+    .sim-drawer {
+      padding: 12px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      background: #FAFBFD;
+    }
+
+    .sim-drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--ink-secondary);
+    }
+
+    .sim-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .sim-btn {
+      min-height: 30px;
+      padding: 4px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--hairline-strong);
+      background: var(--bg-paper);
+      color: var(--ink-body);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+    }
+
+    .sim-btn:hover {
+      border-color: var(--accent-border);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .sim-btn.is-warn:hover {
+      border-color: var(--amber-border);
+      color: var(--amber);
+      background: var(--amber-soft);
+    }
+
+    /* =========================================================================
+       FINDING CARDS (Editorial Reading Order: Conclusion -> Evidence -> Follow-up)
+       ========================================================================= */
+    .findings-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .finding-card {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+
+    .finding-card.is-urgent {
+      border-color: rgba(180, 108, 12, 0.24);
+    }
+
+    .finding-card.is-updated {
+      border-color: rgba(10, 102, 214, 0.28);
+    }
+
+    .finding-card.is-resolved {
+      background: #FCFDFC;
+      border-color: rgba(21, 110, 68, 0.20);
+    }
+
+    .finding-card.is-paused {
+      border-style: dashed;
+      border-color: rgba(15, 23, 42, 0.18);
+    }
+
+    .finding-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+    }
+
+    .finding-badges {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .finding-time {
+      font-size: 11.5px;
+      color: var(--ink-tertiary);
+    }
+
+    .finding-headline-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .finding-title-btn {
+      font: inherit;
+      color: inherit;
+      padding: 0;
+      margin: 0;
+      border: none;
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .finding-title {
+      margin: 0;
+      min-width: 0;
+      font-size: 17px;
+      font-weight: 650;
+      line-height: 1.4;
+      letter-spacing: -0.015em;
+      color: var(--ink-primary);
+    }
+
+    .finding-title-btn:hover {
+      color: var(--accent);
+    }
+
+    .finding-lens-note {
+      font-size: 12px;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-radius: 8px;
+      padding: 6px 10px;
+      line-height: 1.5;
+    }
+
+    .finding-lead {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 14px;
+      line-height: 1.68;
+      color: var(--ink-body);
+    }
+
+    .finding-lead p {
+      margin: 0;
+    }
+
+    .finding-relevance {
+      color: var(--ink-primary);
+    }
+
+    .boundary-note {
+      font-size: 12.5px;
+      line-height: 1.58;
+      color: var(--ink-secondary);
+      padding: 8px 11px;
+      border-radius: 9px;
+      background: var(--bg-well);
+      border: 1px solid rgba(15, 23, 42, 0.055);
+    }
+
+    /* Before / After comparison */
+    .diff-box {
+      padding: 11px 13px;
+      border-radius: 10px;
+      border: 1px solid var(--amber-border);
+      background: #FFFDF8;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 12.5px;
+    }
+
+    .diff-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .diff-title {
+      font-weight: 600;
+      color: var(--amber);
+      font-size: 12px;
+    }
+
+    .diff-row {
+      padding: 6px 9px;
+      border-radius: 7px;
+      line-height: 1.55;
+      overflow-wrap: anywhere;
+    }
+
+    .diff-old {
+      background: var(--red-soft);
+      color: #8F221D;
+      text-decoration: line-through;
+    }
+
+    .diff-new {
+      background: var(--green-soft);
+      color: #135A37;
+      font-weight: 500;
+    }
+
+    /* Compact source strip (visible even when collapsed) */
+    .cite-strip {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .cite-chip {
+      min-height: 28px;
+      padding: 3px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--hairline-strong);
+      background: var(--bg-paper);
+      color: var(--ink-body);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+      transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+    }
+
+    .cite-chip:hover {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .cite-chip-date {
+      font-size: 11px;
+      color: var(--ink-tertiary);
+    }
+
+    /* Expanded detail body: Evidence -> Trace -> Follow-up -> Actions */
+    .finding-expanded {
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+      padding-top: 12px;
+      border-top: 1px solid var(--hairline);
+    }
+
+    .sub-heading {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-tertiary);
+      letter-spacing: 0.01em;
+    }
+
+    .evidence-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .evidence-item {
+      padding: 11px 13px;
+      border-radius: 10px;
+      background: var(--bg-well);
+      border: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .evidence-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+      font-size: 12px;
+      color: var(--ink-secondary);
+    }
+
+    .evidence-quote {
+      margin: 0;
+      padding: 7px 11px;
+      border-radius: 7px;
+      background: var(--bg-paper);
+      border-left: 2.5px solid var(--accent);
+      font-size: 13px;
+      line-height: 1.62;
+      color: var(--ink-body);
+      overflow-wrap: anywhere;
+    }
+
+    /* Collapsible checked-records list */
+    .disclosure {
+      border: 1px solid var(--hairline);
+      border-radius: 10px;
+      background: var(--bg-well);
+      overflow: hidden;
+    }
+
+    .disclosure summary {
+      list-style: none;
+      padding: 9px 12px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      user-select: none;
+    }
+
+    .disclosure summary::-webkit-details-marker { display: none; }
+    .disclosure summary:hover { color: var(--ink-primary); }
+
+    .disclosure-arrow {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-tertiary);
+      transition: transform 140ms ease;
+      flex-shrink: 0;
+    }
+
+    .disclosure[open] .disclosure-arrow {
+      transform: rotate(180deg);
+    }
+
+    .disclosure-body {
+      padding: 10px 12px 12px;
+      border-top: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .trace-row {
+      display: grid;
+      grid-template-columns: 82px minmax(0, 1fr);
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: var(--bg-paper);
+      border: 1px solid var(--hairline);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--ink-body);
+    }
+
+    .trace-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+    }
+
+    /* Inline Follow-up & Conversation */
+    .followup-box {
+      padding: 12px 13px;
+      border-radius: 11px;
+      background: #FAFAFC;
+      border: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .convo-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .convo-item {
+      padding: 8px 11px;
+      border-radius: 9px;
+      font-size: 13px;
+      line-height: 1.58;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .convo-item.is-user {
+      background: var(--bg-paper);
+      border: 1px solid var(--hairline-strong);
+      color: var(--ink-primary);
+    }
+
+    .convo-item.is-assistant {
+      background: #F4F8FF;
+      border: 1px solid rgba(10, 102, 214, 0.16);
+      color: var(--ink-body);
+    }
+
+    .convo-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--ink-tertiary);
+    }
+
+    .quick-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .quick-chip {
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--hairline-strong);
+      background: var(--bg-paper);
+      color: var(--ink-secondary);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+    }
+
+    .quick-chip:hover {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .followup-form {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .text-input {
+      flex: 1;
+      min-width: 0;
+      min-height: 34px;
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--hairline-strong);
+      background: var(--bg-paper);
+      font-size: 13px;
+      color: var(--ink-primary);
+    }
+
+    .text-input:focus {
+      outline: none;
+      border-color: var(--accent-border);
+      box-shadow: 0 0 0 3px rgba(10, 102, 214, 0.09);
+    }
+
+    .finding-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 2px;
+    }
+
+    .finding-footer-left,
+    .finding-footer-right {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    /* =========================================================================
+       QUIET RECORDS FOOTER
+       ========================================================================= */
+    .quiet-log-item {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--bg-paper);
+      border: 1px solid var(--hairline);
+      font-size: 12.5px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .quiet-log-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-weight: 500;
+      color: var(--ink-primary);
+    }
+
+    .quiet-log-desc {
+      color: var(--ink-secondary);
+      font-size: 12px;
+    }
+
+    /* =========================================================================
+       RESPONSIVE: 728px & 360px
+       ========================================================================= */
+    @media (max-width: 720px) {
+      .scope-list {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    @media (max-width: 520px) {
+      .stage {
+        padding: 8px 8px 24px;
+        gap: 11px;
+      }
+
+      .ask-card {
+        padding: 10px 11px;
+      }
+
+      .ask-form {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+      }
+
+      .ask-form-actions {
+        width: 100%;
+        justify-content: flex-end;
+      }
+
+      .ask-form-actions .btn {
+        flex: 1;
+      }
+
+      .capsule-deck {
+        padding: 0;
+      }
+
+      .capsule-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 7px;
+      }
+
+      .capsule {
+        width: 100%;
+        justify-content: center;
+        padding: 8px 10px;
+        font-size: 12.5px;
+      }
+
+      .finding-card {
+        padding: 14px 14px;
+        gap: 11px;
+      }
+
+      .finding-title {
+        font-size: 15.5px;
+      }
+
+      .trace-row {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2px;
+      }
+
+      .followup-form {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .followup-form .btn {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="stage"></div>
+  <div id="sr-live" class="sr-only" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* =======================================================================
+         PERSPECTIVES (Optional browsing lenses — NOT rigid categories)
+         ======================================================================= */
+      const PERSPECTIVES = [
+        {
+          key: 'change',
+          label: '有什么变化',
+          pipClass: 'pip-change',
+          hint: '看看最近新进来的通知或更新，动到了你原本的哪件事。'
+        },
+        {
+          key: 'experience',
+          label: '以前怎么做的',
+          pipClass: 'pip-experience',
+          hint: '从以前记下的具体做法里，挑出眼下直接用得上的一条。'
+        },
+        {
+          key: 'pattern',
+          label: '有没有规律',
+          pipClass: 'pip-pattern',
+          hint: '把几次可比的记录放在一起看，顺带看看有没有例外。'
+        },
+        {
+          key: 'tradeoff',
+          label: '该怎么选',
+          pipClass: 'pip-tradeoff',
+          hint: '理清眼下哪个条件还没落定、什么新消息会让你改主意。'
+        }
+      ];
+
+      const PERSPECTIVE_MAP = {};
+      PERSPECTIVES.forEach(function (p) { PERSPECTIVE_MAP[p.key] = p; });
+
+      /* =======================================================================
+         OFFLINE SAMPLE SOURCES (Library Closure + Handcraft Class)
+         ======================================================================= */
+      const SOURCES = {
+        'lib-notice': {
+          id: 'lib-notice',
+          channel: 'Craft · 社区信息库',
+          title: '《周末开放调整》',
+          revisions: {
+            v1: {
+              label: '12 月 3 日公告',
+              date: '12 月 3 日',
+              updatedAt: '2026-12-03 09:10',
+              status: '馆方公告',
+              highlight: '12 月 5 日（周六），小桥图书馆东馆闭馆一天，西馆正常开放。自助还书箱当日暂停使用。',
+              body:
+                '【小桥社区图书馆开放通知】\n' +
+                '发布日期：2026-12-03 09:10\n\n' +
+                '因东馆配电室年度检修，12 月 5 日（周六），小桥图书馆东馆闭馆一天，西馆正常开放。自助还书箱当日暂停使用。\n\n' +
+                '请计划周六到东馆借还图书的读者提前改期，或前往西馆服务台办理。'
+            },
+            v2: {
+              label: '12 月 4 日补充公告',
+              date: '12 月 4 日',
+              updatedAt: '2026-12-04 08:30',
+              status: '补充公告',
+              highlight: '东馆 12 月 5 日闭馆安排不变，但增设 12 月 6 日（周日）09:00–17:00 临时加开窗口，并免除原定周六到期图书 2 天逾期费。',
+              body:
+                '【小桥社区图书馆开放通知 · 修订版】\n' +
+                '更新日期：2026-12-04 08:30\n\n' +
+                '因东馆配电室年度检修，东馆 12 月 5 日闭馆安排不变，但增设 12 月 6 日（周日）09:00–17:00 临时加开窗口，并免除原定周六到期图书 2 天逾期费。\n\n' +
+                '自助还书箱于 12 月 5 日仍暂停使用，12 月 6 日早 9 点起恢复。'
+            }
+          }
+        },
+        'lib-todo': {
+          id: 'lib-todo',
+          channel: '滴答清单 · 个人待办',
+          title: '《周六还书计划》',
+          revisions: {
+            active: {
+              label: '原来的待办',
+              date: '12 月 1 日',
+              updatedAt: '2026-12-01 20:15',
+              status: '进行中',
+              highlight: '12 月 5 日去小桥图书馆东馆还书（《设计心理学》《系统之美》，借阅到期日 12 月 5 日）。',
+              body:
+                '待办标题：周六还书计划\n' +
+                '计划日期：2026-12-05（周六）上午\n' +
+                '当前状态：进行中\n\n' +
+                '备注：12 月 5 日去小桥图书馆东馆还书（《设计心理学》《系统之美》，借阅到期日 12 月 5 日）。顺便带借书证。'
+            },
+            cancelled: {
+              label: '取消后的待办',
+              date: '12 月 4 日',
+              updatedAt: '2026-12-04 10:06',
+              status: '已取消',
+              highlight: '已改线上续借，取消 12 月 5 日东馆还书行程。',
+              body:
+                '待办标题：周六还书计划\n' +
+                '计划日期：2026-12-05（周六）\n' +
+                '当前状态：已取消（2026-12-04 10:06）\n\n' +
+                '备注：已改线上续借，取消 12 月 5 日东馆还书行程。'
+            }
+          }
+        },
+        'lib-renew': {
+          id: 'lib-renew',
+          channel: 'Obsidian · 日常记录',
+          title: '《12 月借阅处理记录》',
+          revisions: {
+            v1: {
+              label: '12 月 4 日记录',
+              date: '12 月 4 日',
+              updatedAt: '2026-12-04 10:05',
+              status: '借阅记录',
+              highlight: '《设计心理学》《系统之美》已在线上完成续借至 12 月 19 日，周六不用去东馆了。',
+              body:
+                '# 12 月借阅处理记录\n' +
+                '记录时间：2026-12-04 10:05\n\n' +
+                '- 《设计心理学》《系统之美》已在线上完成续借至 12 月 19 日，周六不用去东馆了。\n' +
+                '- 下下周末顺路再去归还。'
+            }
+          }
+        },
+        'lib-old-note': {
+          id: 'lib-old-note',
+          channel: 'Obsidian · 随记',
+          title: '《去年借书游记》',
+          revisions: {
+            v1: {
+              label: '去年 11 月记录',
+              date: '2025 年 11 月',
+              updatedAt: '2025-11-18 16:40',
+              status: '旧游记',
+              highlight: '上次在小桥图书馆西馆借了两本建筑画册，窗边座位很安静。',
+              body:
+                '# 去年借书游记\n' +
+                '日期：2025-11-18\n\n' +
+                '上次在小桥图书馆西馆借了两本建筑画册，窗边座位很安静。'
+            }
+          }
+        },
+        'craft-schedule': {
+          id: 'craft-schedule',
+          channel: 'Craft & 滴答 · 活动筹备',
+          title: '《本周手工课排期与物料》',
+          revisions: {
+            v1: {
+              label: '12 月 2 日排期',
+              date: '12 月 2 日',
+              updatedAt: '2026-12-02 16:10',
+              status: '筹备中',
+              highlight: '周日（12/6）14:00–16:00 二楼活动室已确认；周六场地申请仍待回复；彩纸物流预计周五（12/4）送达。',
+              body:
+                '# 本周手工课排期备忘\n' +
+                '更新时间：2026-12-02 16:10\n\n' +
+                '- 场地：周日（12/6）14:00–16:00 二楼活动室已确认；周六场地申请仍待回复；彩纸物流预计周五（12/4）送达。\n' +
+                '- 预计人数：目前已报名 12 组家庭。\n' +
+                '- 备注：若周六场地获批且彩纸提前签收，再看要不要提前一天。'
+            },
+            v2: {
+              label: '12 月 4 日更新',
+              date: '12 月 4 日',
+              updatedAt: '2026-12-04 11:20',
+              status: '场地与物流已更新',
+              highlight: '物业刚回信确认周六（12/5）14:00–16:00 二楼活动室也可使用；彩纸已于今早 10:40 在门卫室签收。',
+              body:
+                '# 本周手工课排期备忘\n' +
+                '更新时间：2026-12-04 11:20\n\n' +
+                '- 场地与物料：物业刚回信确认周六（12/5）14:00–16:00 二楼活动室也可使用；彩纸已于今早 10:40 在门卫室签收。\n' +
+                '- 周日（12/6）的原预约仍保留，可最晚在周五下午前取消其中一天。\n' +
+                '- 预计人数：目前已报名 12 组家庭。'
+            }
+          }
+        },
+        'craft-reviews': {
+          id: 'craft-reviews',
+          channel: 'Obsidian · 活动复盘',
+          title: '《手工课复盘合集（6 次完整记录）》',
+          revisions: {
+            v1: {
+              label: '11 月 28 日整理',
+              date: '11 月 28 日',
+              updatedAt: '2026-11-28 21:10',
+              status: '活动复盘',
+              highlight: '第 2、4、6 次在签到时才开始分材料，开场均推迟 10–15 分钟；第 1、3、5 次提前分好材料，均准时开场。第 5 次临时换了两位义工，因材料包提前摆好仍按点开始。',
+              body:
+                '# 社区手工课复盘摘要（2026-09 至 2026-11）\n' +
+                '完整记录次数：6 次（另有 2 次只记了签到人数，没记开场经过，未纳入比较）\n\n' +
+                '- 开场情况：第 2、4、6 次在签到时才开始分材料，开场均推迟 10–15 分钟；第 1、3、5 次提前分好材料，均准时开场。第 5 次临时换了两位义工，因材料包提前摆好仍按点开始。\n' +
+                '- 第 3 次复盘（二楼活动室）：有三位家长按旧习惯走到了旧楼；当时记下的改法是，报名通知里加上「从东门进，上二楼」。\n' +
+                '- 第 4 次复盘（临时改周六）：那次把周日的课提前到周六，因提前两天才发通知，14 组家庭里有 4 组临时来不了；当时记着「以后要改周六，最好周四晚前敲定」。'
+            }
+          }
+        },
+        'craft-notice-draft': {
+          id: 'craft-notice-draft',
+          channel: 'Craft · 活动草稿',
+          title: '《本周手工课报名通知（草稿）》',
+          revisions: {
+            v1: {
+              label: '12 月 3 日草稿',
+              date: '12 月 3 日',
+              updatedAt: '2026-12-03 14:20',
+              status: '草稿',
+              highlight: '地点：社区中心二楼活动室。剪刀由现场统一准备，家长带孩子按时签到即可。',
+              body:
+                '# 本周社区手工课报名通知（草稿）\n' +
+                '编辑时间：2026-12-03 14:20\n\n' +
+                '时间：暂定 12 月 6 日（周日）14:00–16:00\n' +
+                '地点：社区中心二楼活动室。剪刀由现场统一准备，家长带孩子按时签到即可。\n\n' +
+                '（待确认时间后发到家长群）'
+            }
+          }
+        },
+        'craft-supplies': {
+          id: 'craft-supplies',
+          channel: 'Obsidian · 活动备品',
+          title: '《手工课备品清单》',
+          revisions: {
+            v1: {
+              label: '11 月 29 日盘点',
+              date: '11 月 29 日',
+              updatedAt: '2026-11-29 19:05',
+              status: '备品记录',
+              highlight: '儿童安全剪刀：完好 9 把，另有 3 把在第 6 次课后卡顿待换。',
+              body:
+                '# 手工课备品清单\n' +
+                '盘点时间：2026-11-29 19:05\n\n' +
+                '- 儿童安全剪刀：完好 9 把，另有 3 把在第 6 次课后卡顿待换。\n' +
+                '- 固体胶：18 支，充足。\n' +
+                '- 彩色卡纸：余量较少，已网购新一批，预计 12 月 4 日送达。'
+            }
+          }
+        }
+      };
+
+      /* =======================================================================
+         SINGLE RECORD MODEL — INITIAL STATE
+         ======================================================================= */
+      function createInitialState() {
+        return {
+          activePerspective: null, // null = 全部 | 'change' | 'experience' | 'pattern' | 'tradeoff'
+          draftQuery: '',
+          showScope: false,
+          showSim: false,
+          openSource: null, // { docId, rev }
+          toast: null, // { tone, text, undoFindingId? }
+          investigation: null, // { query, headline, detail, boundary?, sources?, trace?, relatedFindingId?, isEmpty? }
+          quietLogs: [
+            {
+              time: '12 月 3 日 09:13',
+              title: '《去年借书游记》写的是西馆',
+              detail: '记的是去年在西馆借建筑画册的事，和这次周六去东馆还书无关，没有放到首页。',
+              docRef: { docId: 'lib-old-note', rev: 'v1' }
+            }
+          ],
+          findings: [
+            {
+              id: 'lib',
+              summary: '东馆周六闭馆，还书箱也停用。你原打算那天去还两本书，两本都在当天到期。',
+              perspectives: ['change'],
+              perspectiveNotes: {
+                change: '东馆刚发了周六闭馆公告，正好撞上你记在周六的还书待办。'
+              },
+              urgency: 'high',
+              status: 'active', // active | updated | resolved
+              watchState: 'watching', // off | watching | paused
+              pendingWhilePaused: null,
+              incomplete: null,
+              revisionCount: 0,
+              updatedAt: '12 月 3 日 09:12',
+              title: '周六去东馆还书可能会扑空',
+              whatHappened: '12 月 5 日（周六），小桥图书馆东馆检修电路全天闭馆，门口的自助还书箱也暂停使用。西馆当天照常开放。',
+              whyItMatters: '你在滴答清单里记了周六去东馆还《设计心理学》和《系统之美》，两本书正好那天到期。如果还按原计划走，到了也还不了。',
+              boundary: '目前能看到的记录里，还没有这两本书的续借或改期消息。',
+              sources: [
+                { docId: 'lib-notice', rev: 'v1' },
+                { docId: 'lib-todo', rev: 'active' }
+              ],
+              trace: [
+                { label: '馆方公告', text: '《周末开放调整》写着 12 月 5 日东馆闭馆一天，自助还书箱也暂停。', docRef: { docId: 'lib-notice', rev: 'v1' } },
+                { label: '相关记录', text: '找到一条《周六还书计划》，还有一篇去年的《去年借书游记》。', docRef: { docId: 'lib-todo', rev: 'active' } },
+                { label: '核对馆名', text: '游记写的是西馆，不用管；待办写的是 12 月 5 日东馆，和闭馆正好撞上。', docRef: { docId: 'lib-old-note', rev: 'v1' } },
+                { label: '后续变更', text: '手头能看到的记录里还没有续借或取消，所以先按原计划提醒。' }
+              ],
+              prevSnapshot: null,
+              showDiff: false,
+              expanded: false,
+              draftFollowup: '',
+              conversation: [],
+              quickPrompts: [
+                '我已在线上续借，周六不用去了',
+                '改去西馆还书行吗？',
+                '馆方是不是周日加开了？'
+              ]
+            },
+            {
+              id: 'craft-tradeoff',
+              summary: '周日的活动室已经订好。周六的场地还没回音，彩纸也在路上，先不用催家长改时间。',
+              perspectives: ['tradeoff', 'change'],
+              perspectiveNotes: {
+                tradeoff: '对比周六和周日：除了场地和彩纸，还参考了第 4 次临时改期导致 4 组家庭没来成的经历。',
+                change: '周日二楼活动室已经确认，周六申请还没回音；一旦收到场地回信或彩纸签收，会直接更新这条。'
+              },
+              urgency: 'normal',
+              status: 'active',
+              watchState: 'watching',
+              pendingWhilePaused: null,
+              incomplete: null,
+              revisionCount: 0,
+              updatedAt: '12 月 2 日 16:18',
+              title: '这周的手工课，先按周日定下来更稳',
+              whatHappened: '周日（12 月 6 日）的二楼活动室已经确认；周六的场地申请还在等回复，彩纸物流预计周五送到。另外第 4 次复盘记过，临时提前两天改到周六时，14 组家庭里有 4 组没来成。',
+              whyItMatters: '眼下周六的场地和彩纸都还没落定，越晚改期越容易耽误家长安排。等场地有回音、彩纸签收，且来得及早点通知时，再考虑提前一天。',
+              boundary: '这是按「尽量不临时出岔子」来权衡的；如果你更看重周六能来的家庭更多，可以告诉我你最在意什么。',
+              sources: [
+                { docId: 'craft-schedule', rev: 'v1' },
+                { docId: 'craft-reviews', rev: 'v1' }
+              ],
+              trace: [
+                { label: '本周排期', text: '《本周手工课排期与物料》里周日活动室已确认，周六申请待回复，彩纸预计周五到。', docRef: { docId: 'craft-schedule', rev: 'v1' } },
+                { label: '以往改期', text: '顺手翻了《手工课复盘合集》，第 4 次临时改周六因通知太晚少了 4 组家庭，当时记着改期最好周四晚前定。', docRef: { docId: 'craft-reviews', rev: 'v1' } },
+                { label: '权衡条件', text: '现在有两个条件未落定，加上通知窗口偏紧，所以先保留周日更稳。' }
+              ],
+              prevSnapshot: null,
+              showDiff: false,
+              expanded: false,
+              draftFollowup: '',
+              conversation: [],
+              quickPrompts: [
+                '周六场地刚批了，彩纸也签收了',
+                '这次更看重周六家长能不能来',
+                '那就先定周日吧'
+              ]
+            },
+            {
+              id: 'craft-experience',
+              summary: '上次在同一间活动室办课，有三位家长走到了旧楼。这次的报名通知也只写了「二楼活动室」。',
+              perspectives: ['experience'],
+              perspectiveNotes: {
+                experience: '这条只借用上一次在二楼活动室办课的教训，直接对照你现在正在写的通知草稿。'
+              },
+              urgency: 'normal',
+              status: 'active',
+              watchState: 'off',
+              pendingWhilePaused: null,
+              incomplete: null,
+              revisionCount: 0,
+              updatedAt: '12 月 3 日 14:25',
+              title: '发报名通知前，顺手加上「从东门进」',
+              whatHappened: '你刚起草的《本周手工课报名通知》写了地点是「二楼活动室」，还没写入口怎么走。第 3 次复盘记着，上次在同一个活动室办课，有三位家长按旧习惯走到了旧楼。',
+              whyItMatters: '当时记下的改法就是在通知里加一句「从东门进，上二楼」。现在还在草稿阶段，补上这一句就能少走弯路。',
+              boundary: '这是从上次同场地的那一次经历里带回来的提醒；如果这次来的都是熟门熟路的老家长，也可以不加。',
+              sources: [
+                { docId: 'craft-notice-draft', rev: 'v1' },
+                { docId: 'craft-reviews', rev: 'v1' }
+              ],
+              trace: [
+                { label: '正在写的稿', text: '《本周手工课报名通知（草稿）》里写了「社区中心二楼活动室」，没写从哪扇门进。', docRef: { docId: 'craft-notice-draft', rev: 'v1' } },
+                { label: '同场地旧记', text: '《手工课复盘合集》第 3 次同样在二楼活动室，记有三位家长走到旧楼及下次补入口提示的改法。', docRef: { docId: 'craft-reviews', rev: 'v1' } }
+              ],
+              prevSnapshot: null,
+              showDiff: false,
+              expanded: false,
+              draftFollowup: '',
+              conversation: [],
+              quickPrompts: [
+                '已经在草稿里加上东门提示了',
+                '第 3 次复盘还有别要注意的吗？'
+              ]
+            },
+            {
+              id: 'craft-pattern',
+              summary: '提前分好材料的三堂课都准时开场，包括临时换义工的那一堂。另外两堂记录不全，没有算在里面。',
+              perspectives: ['pattern'],
+              perspectiveNotes: {
+                pattern: '把 6 次过程完整的手工课放在一起比较，并特意看了一次临时换义工的例外情况。'
+              },
+              urgency: 'normal',
+              status: 'active',
+              watchState: 'off',
+              pendingWhilePaused: null,
+              incomplete: null,
+              revisionCount: 0,
+              updatedAt: '11 月 29 日 18:20',
+              title: '有完整记录的 6 次手工课里，晚开场的 3 次都是签到时才分材料',
+              whatHappened: '9 到 11 月有 6 次手工课留下了完整过程：第 2、4、6 次到签到时才开始分材料，开场都晚了 10 到 15 分钟；第 1、3、5 次提前分好了材料包，三次都准时开场。',
+              whyItMatters: '连第 5 次临时换了两位义工，因为材料包提前摆好了，也没耽误开场。这周备课时把分材料挪到签到前，开场会从容很多。',
+              boundary: '另外 2 次课只记了签到人数，没记开场经过，没有算进来。单看这 6 次，还不能断定晚开场全是因为分材料。',
+              sources: [
+                { docId: 'craft-reviews', rev: 'v1' }
+              ],
+              trace: [
+                { label: '挑可比记录', text: '从 8 次手工课里筛出 6 次有完整经过的记录，排除只记签到人数的 2 次。', docRef: { docId: 'craft-reviews', rev: 'v1' } },
+                { label: '对比与例外', text: '3 次晚开场都在签到时分材料；第 5 次虽临时换了义工，但提前分好材料仍准时开场。' }
+              ],
+              prevSnapshot: null,
+              showDiff: false,
+              expanded: false,
+              draftFollowup: '',
+              conversation: [],
+              quickPrompts: [
+                '另外两次课为什么没算进来？',
+                '第 5 次临时换义工怎么没迟到？'
+              ]
+            },
+            {
+              id: 'craft-scissors',
+              summary: '报名通知说现场会备好剪刀。这次预计来 12 组家庭，上次清点时能用的儿童剪刀有 9 把。',
+              perspectives: [], // Intentionally uncategorized: proves the 4 capsules are NOT rigid partitions
+              perspectiveNotes: {},
+              urgency: 'normal',
+              status: 'active',
+              watchState: 'off',
+              pendingWhilePaused: null,
+              incomplete: null,
+              revisionCount: 0,
+              updatedAt: '12 月 3 日 14:26',
+              title: '通知里写现场备剪刀，但顺手的儿童剪刀还差 3 把',
+              whatHappened: '报名通知草稿写着「剪刀由现场统一准备」，不过备品清单里记着：第 6 次课后有 3 把儿童安全剪刀卡顿待换，现在完好的只有 9 把。',
+              whyItMatters: '本周预计来 12 组家庭，开课前如果来不及补新，现场可能会有几位小朋友需要轮着用。',
+              boundary: '备品清单是 11 月 29 日盘点的；如果你这两天已经补买过，告诉我一声就好。',
+              sources: [
+                { docId: 'craft-notice-draft', rev: 'v1' },
+                { docId: 'craft-supplies', rev: 'v1' }
+              ],
+              trace: [
+                { label: '通知草稿', text: '《本周手工课报名通知（草稿）》写着剪刀由现场统一准备。', docRef: { docId: 'craft-notice-draft', rev: 'v1' } },
+                { label: '备品清单', text: '《手工课备品清单》记着完好儿童剪刀 9 把，本周排期里已报名 12 组家庭。', docRef: { docId: 'craft-supplies', rev: 'v1' } }
+              ],
+              prevSnapshot: null,
+              showDiff: false,
+              expanded: false,
+              draftFollowup: '',
+              conversation: [],
+              quickPrompts: [
+                '昨天已经补买了 4 把新剪刀',
+                '这次改让家长自带剪刀'
+              ]
+            }
+          ]
+        };
+      }
+
+      /* =======================================================================
+         PERSISTENCE (Keep progress across reloads; never re-run on reopen)
+         ======================================================================= */
+      const STORAGE_KEY = 'axis-insight-home.offline-demo.v1';
+
+      function loadState() {
+        const fresh = createInitialState();
+        try {
+          const raw = sessionStorage.getItem(STORAGE_KEY) || localStorage.getItem(STORAGE_KEY);
+          if (!raw) return fresh;
+          const saved = JSON.parse(raw);
+          if (saved && Array.isArray(saved.findings) && saved.findings.length >= 4) {
+            return Object.assign(fresh, saved, { openSource: null });
+          }
+        } catch (_) {}
+        return fresh;
+      }
+
+      function saveState() {
+        try {
+          const payload = JSON.stringify(state);
+          sessionStorage.setItem(STORAGE_KEY, payload);
+          localStorage.setItem(STORAGE_KEY, payload);
+        } catch (_) {}
+      }
+
+      function clearSavedState() {
+        try {
+          sessionStorage.removeItem(STORAGE_KEY);
+          localStorage.removeItem(STORAGE_KEY);
+        } catch (_) {}
+      }
+
+      let state = loadState();
+      let lastSourceTriggerSelector = null;
+      let lastSourceTriggerIndex = 0;
+
+      function closeSource() {
+        state.openSource = null;
+        render();
+        if (lastSourceTriggerSelector) {
+          const trigger = document.querySelectorAll(lastSourceTriggerSelector)[lastSourceTriggerIndex];
+          if (trigger) trigger.focus();
+        }
+      }
+
+      /* =======================================================================
+         UTILITIES
+         ======================================================================= */
+      function esc(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function nowLabel() {
+        return '12 月 4 日 11:25';
+      }
+
+      function announce(msg) {
+        const el = document.getElementById('sr-live');
+        if (el) el.textContent = msg;
+      }
+
+      function getFinding(id) {
+        return state.findings.find(function (f) { return f.id === id; }) || null;
+      }
+
+      function getVisibleFindings() {
+        if (!state.activePerspective) return state.findings;
+        return state.findings.filter(function (f) {
+          return Array.isArray(f.perspectives) && f.perspectives.indexOf(state.activePerspective) !== -1;
+        });
+      }
+
+      function snapshotFinding(f) {
+        return {
+          title: f.title,
+          whatHappened: f.whatHappened,
+          whyItMatters: f.whyItMatters,
+          boundary: f.boundary,
+          status: f.status,
+          updatedAt: f.updatedAt,
+          trace: f.trace,
+          perspectiveNotes: f.perspectiveNotes,
+          prevSnapshot: f.prevSnapshot,
+          sources: f.sources.map(function (s) { return { docId: s.docId, rev: s.rev }; })
+        };
+      }
+
+      function restoreSnapshot(f) {
+        if (!f || !f.prevSnapshot) return false;
+        const p = f.prevSnapshot;
+        f.title = p.title;
+        f.whatHappened = p.whatHappened;
+        f.whyItMatters = p.whyItMatters;
+        f.boundary = p.boundary;
+        f.status = p.status;
+        f.updatedAt = p.updatedAt;
+        f.sources = p.sources;
+        if (p.trace) f.trace = p.trace;
+        if (p.perspectiveNotes) f.perspectiveNotes = p.perspectiveNotes;
+        f.prevSnapshot = p.prevSnapshot || null;
+        f.showDiff = false;
+        f.revisionCount = Math.max(0, f.revisionCount - 1);
+        return true;
+      }
+
+      function hasSourceRev(f, docId, rev) {
+        return f.sources.some(function (s) { return s.docId === docId && s.rev === rev; });
+      }
+
+      /* =======================================================================
+         SIMULATED DATA UPDATES (Respects pause, deduplication & non-resurrection)
+         ======================================================================= */
+      // The renewal is dated later than the opening notice. Its cancelled trip
+      // still takes precedence when a forwarded notice arrives out of order.
+      function latestPending(previous, next) {
+        return previous === 'lib-renew' || next === 'lib-renew' ? 'lib-renew' : next;
+      }
+
+      function applyDataEvent(kind, originNote) {
+        const finding = getFinding(kind === 'craft-confirm' ? 'craft-tradeoff' : 'lib');
+        if (!finding) return;
+        const changesFinding = kind === 'lib-sunday' || kind === 'lib-renew' || kind === 'craft-confirm';
+        if (!originNote && finding.watchState !== 'watching') {
+          if (finding.watchState === 'paused' && changesFinding) {
+            finding.pendingWhilePaused = latestPending(finding.pendingWhilePaused, kind);
+          }
+          state.toast = { tone: 'is-neutral', text: finding.watchState === 'paused'
+            ? '这件事已暂停留意，这次没有自动跟进。' : '你已取消留意，这次没有自动跟进。' };
+          render();
+          return;
+        }
+        if (changesFinding && finding.incomplete) {
+          finding.incomplete.pendingEvent = latestPending(finding.incomplete.pendingEvent, kind);
+          const text = '有新记录，但滴答清单还没连上。等能读到还书待办，再看要不要改提醒。';
+          if (originNote) finding.conversation.push({ role: 'assistant', time: nowLabel(), text: text, sources: [] });
+          state.toast = { tone: 'is-amber', text: text };
+          render();
+          return;
+        }
+        if (changesFinding && finding.pendingWhilePaused) {
+          kind = latestPending(finding.pendingWhilePaused, kind);
+          finding.pendingWhilePaused = null;
+        }
+        function alreadyChecked(text, sources) {
+          if (originNote) finding.conversation.push({ role: 'assistant', time: nowLabel(), text: text, sources: sources || finding.sources.slice() });
+          state.toast = { tone: 'is-neutral', text: text };
+          render();
+        }
+        if (kind === 'lib-sunday') {
+          const lib = getFinding('lib');
+          if (!lib) return;
+          if (lib.status === 'resolved' || hasSourceRev(lib, 'lib-todo', 'cancelled')) {
+            state.quietLogs.unshift({
+              time: nowLabel(),
+              title: '馆方说周日加开，但你已经不用周六去东馆了',
+              detail: '这份公告没有改变你现在的安排。',
+              docRef: { docId: 'lib-notice', rev: 'v2' }
+            });
+            alreadyChecked('馆方确实说周日加开。不过你已经不用周六去东馆，原来的提醒还收着。', [{ docId: 'lib-notice', rev: 'v2' }].concat(lib.sources.filter(function (s) { return s.docId !== 'lib-notice'; })));
+            return;
+          }
+          if (hasSourceRev(lib, 'lib-notice', 'v2')) {
+            alreadyChecked('这份补充公告已经看过了。周日 9 点到 17 点可以去东馆还书。');
+            return;
+          }
+          lib.prevSnapshot = snapshotFinding(lib);
+          lib.revisionCount += 1;
+          lib.status = 'updated';
+          lib.incomplete = null;
+          lib.pendingWhilePaused = null;
+          lib.updatedAt = nowLabel();
+          lib.title = '东馆周日加开，晚一天还书也免逾期费';
+          lib.whatHappened = '馆方 12 月 4 日补发了通知：东馆周六仍闭馆，但周日（12 月 6 日）09:00–17:00 临时加开窗口，原定周六到期的书免 2 天逾期费。';
+          lib.whyItMatters = '你的两本书正好周六到期，现在可以改到周日去东馆还，不用赶在周五跑一趟。';
+          lib.boundary = '滴答清单里还记着周六还书；如果你已经线上续借，直接在下面说一声就行。';
+          lib.sources = [
+            { docId: 'lib-notice', rev: 'v2' },
+            { docId: 'lib-todo', rev: 'active' }
+          ];
+          lib.perspectiveNotes = { change: '东馆周日多开一天，你有了新的还书时间。' };
+          lib.trace = [
+            { label: '补充公告', text: '原定周六到期的书可晚两天归还，东馆星期日开门。', docRef: lib.sources[0] },
+            { label: '你的安排', text: '待办还写着星期六，正好可以用上周日的窗口。', docRef: lib.sources[1] }
+          ];
+          lib.showDiff = true;
+          lib.expanded = true;
+          if (originNote) {
+            lib.conversation.push({
+              id: 'c-' + Date.now(),
+              role: 'assistant',
+              time: nowLabel(),
+              text: '看到了 12 月 4 日的补充公告，已经顺着原来这条更新了：周日 9 点到 17 点可以去东馆还书。',
+              sources: [{ docId: 'lib-notice', rev: 'v2' }]
+            });
+          }
+          state.toast = {
+            tone: 'is-green',
+            text: '东馆周日也能还书了。你可以看看这次多了什么。',
+            undoFindingId: 'lib'
+          };
+          announce(state.toast.text);
+          render();
+          return;
+        }
+
+        if (kind === 'lib-renew') {
+          const lib = getFinding('lib');
+          if (!lib) return;
+          if (hasSourceRev(lib, 'lib-todo', 'cancelled') && lib.status === 'resolved') {
+            alreadyChecked('两本书都续借到了 12 月 19 日，周六的还书待办也已经取消了。');
+            return;
+          }
+          lib.prevSnapshot = snapshotFinding(lib);
+          lib.revisionCount += 1;
+          lib.status = 'resolved';
+          lib.incomplete = null;
+          lib.pendingWhilePaused = null;
+          lib.updatedAt = nowLabel();
+          lib.title = '书已续借到 12 月 19 日，周六不用跑一趟了';
+          lib.whatHappened = '12 月 4 日的借阅记录写着，《设计心理学》和《系统之美》都已在线续借到 12 月 19 日；滴答清单里的周六还书待办也已取消。';
+          lib.whyItMatters = '这两本书可以下下周末再还。东馆周六闭馆的事已经不再影响你。';
+          lib.boundary = '这份续借记录只涉及这两本书。之后就算再收到同一份东馆闭馆公告，也不会再重新提醒。';
+          lib.sources = [
+            { docId: 'lib-renew', rev: 'v1' },
+            { docId: 'lib-todo', rev: 'cancelled' }
+          ];
+          lib.perspectiveNotes = { change: '两本书都续借了，东馆周六闭馆已经不影响你。' };
+          lib.trace = [
+            { label: '续借记录', text: '两本书新的到期日都是 12 月 19 日。', docRef: lib.sources[0] },
+            { label: '周六待办', text: '原来的还书行程已经取消。', docRef: lib.sources[1] }
+          ];
+          lib.showDiff = true;
+          lib.expanded = true;
+          state.quietLogs.unshift({
+            time: nowLabel(),
+            title: '两本书已续借，周六还书待办已取消',
+            detail: '新到期日是 12 月 19 日，周六不用跑一趟。',
+            docRef: { docId: 'lib-renew', rev: 'v1' }
+          });
+          if (originNote) {
+            lib.conversation.push({
+              id: 'c-' + Date.now(),
+              role: 'assistant',
+              time: nowLabel(),
+              text: '记下了，两本书已经续借到 12 月 19 日，周六去东馆的提醒已经收起。',
+              sources: [{ docId: 'lib-renew', rev: 'v1' }, { docId: 'lib-todo', rev: 'cancelled' }]
+            });
+          }
+          state.toast = {
+            tone: 'is-green',
+            text: '两本书都续借了，周六还书的提醒已经收起。',
+            undoFindingId: 'lib'
+          };
+          announce(state.toast.text);
+          render();
+          return;
+        }
+
+        if (kind === 'lib-dup') {
+          const lib = getFinding('lib');
+          const cancelled = lib && (lib.status === 'resolved' || hasSourceRev(lib, 'lib-todo', 'cancelled'));
+          state.quietLogs.unshift({
+            time: nowLabel(),
+            title: cancelled ? '又收到 12 月 3 日闭馆公告（计划已取消）' : '又收到 12 月 3 日闭馆公告（内容相同）',
+            detail: cancelled
+              ? '还书计划已经取消，同一份公告不会让原来的提醒重新弹出。'
+              : '转发的内容和 12 月 3 日那份一样。',
+            docRef: { docId: 'lib-notice', rev: 'v1' }
+          });
+          state.toast = {
+            tone: 'is-neutral',
+            text: cancelled
+              ? '还是那份闭馆公告，你已经不用周六去东馆了。'
+              : '还是 12 月 3 日那份公告，你的安排没变。'
+          };
+          announce(state.toast.text);
+          render();
+          return;
+        }
+
+        if (kind === 'lib-fail') {
+          const lib = getFinding('lib');
+          if (!lib) return;
+          lib.incomplete = lib.incomplete || {
+            sourceName: '滴答清单',
+            reason: '暂时打不开滴答清单，看不到你最新的还书待办，没法确认原计划有没有改动。上面保留的是上次看过的说法。'
+          };
+          lib.expanded = true;
+          state.toast = {
+            tone: 'is-amber',
+            text: '滴答清单暂时打不开，还没查清周六的安排。'
+          };
+          announce(state.toast.text);
+          render();
+          return;
+        }
+
+        if (kind === 'craft-confirm') {
+          const craft = getFinding('craft-tradeoff');
+          if (!craft) return;
+          if (craft.status === 'resolved') {
+            alreadyChecked('你已经定好周日开课，周六的场地确认不会改变这个安排。', [{ docId: 'craft-schedule', rev: 'v2' }]);
+            return;
+          }
+          if (hasSourceRev(craft, 'craft-schedule', 'v2')) {
+            alreadyChecked('场地和彩纸都确认了，接下来要看家长来不来得及改时间。');
+            return;
+          }
+          craft.prevSnapshot = snapshotFinding(craft);
+          craft.revisionCount += 1;
+          craft.status = 'updated';
+          craft.pendingWhilePaused = null;
+          craft.updatedAt = nowLabel();
+          craft.title = '周六场地和彩纸都齐了，但临时改期通知偏紧';
+          craft.whatHappened = '物业刚确认周六（12 月 5 日）下午二楼活动室也能用，彩纸也在门卫室签收了。不过离周六只剩一天，第 4 次复盘里提前两天改周六曾让 14 组家庭里的 4 组没来成。';
+          craft.whyItMatters = '现在要看家长能不能临时改时间。想稳妥可以留在周日；要改到周六，可以先在群里问问大家。';
+          craft.boundary = '周日的预约还留着，最晚周五下午前取消哪一天都可以。';
+          craft.sources = [
+            { docId: 'craft-schedule', rev: 'v2' },
+            { docId: 'craft-reviews', rev: 'v1' }
+          ];
+          craft.perspectiveNotes = {
+            change: '周六场地和彩纸都有了消息，现在只剩通知家长的时间要考虑。',
+            tradeoff: '可以提前到周六。要是想少打乱家长的安排，仍可保留周日。'
+          };
+          craft.trace = [
+            { label: '本周安排', text: '周六场地已获批，彩纸也已签收。', docRef: craft.sources[0] },
+            { label: '上次改期', text: '上次提前两天通知时，14 组家庭里有 4 组没能到场。', docRef: craft.sources[1] }
+          ];
+          craft.showDiff = true;
+          craft.expanded = true;
+          if (originNote) {
+            craft.conversation.push({
+              id: 'c-' + Date.now(),
+              role: 'assistant',
+              time: nowLabel(),
+              text: '周六的场地定下来了，彩纸也到了。提前一天开课的话，还得问问家长来不来得及。',
+              sources: [{ docId: 'craft-schedule', rev: 'v2' }]
+            });
+          }
+          state.toast = {
+            tone: 'is-green',
+            text: '周六有场地了，彩纸也到了。现在主要看家长的时间。',
+            undoFindingId: 'craft-tradeoff'
+          };
+          announce(state.toast.text);
+          render();
+        }
+      }
+
+      /* =======================================================================
+         FINDING-LEVEL FOLLOW-UP / CORRECTION HANDLER
+         ======================================================================= */
+      function currentAnswer(f) {
+        if (f.incomplete) {
+          return {
+            headline: '这次还没查清。',
+            detail: f.incomplete.reason,
+            boundary: '上次看到的是「' + f.title + '」。等清单能打开后再确认。',
+            sources: f.sources.filter(function (s) { return s.docId !== 'lib-todo'; })
+          };
+        }
+        return { headline: f.title, detail: f.whatHappened + ' ' + f.whyItMatters, boundary: f.boundary, sources: f.sources, trace: f.trace };
+      }
+
+      // The offline examples accept a small set of explicit corrections. A question,
+      // a hypothetical, or a reference to an unrelated topic cannot change a finding.
+      function explicitStatement(text) {
+        return !/[?？]|吗|是不是|是否|有没有|能否|能不能|可不可以|要不要|行不行|行吗|什么|怎么|哪天|会不会|可否|如果|假如|假设|要是|万一|可能|没|未|并非|不是|不确定|不打算|不想|听说/.test(text);
+      }
+
+      function noteCorrection(f, title, detail, outcome, status) {
+        if (f.title !== title || f.whatHappened !== detail) {
+          f.prevSnapshot = snapshotFinding(f);
+          f.revisionCount += 1;
+          f.updatedAt = nowLabel();
+          f.title = title;
+          f.whatHappened = detail;
+          f.whyItMatters = outcome;
+          f.boundary = '这次变化来自你刚才的补充。下面的原文保留了此前的记录。';
+          f.trace = [{ label: '你的补充', text: detail }];
+          if (f.perspectiveNotes.change) f.perspectiveNotes = Object.assign({}, f.perspectiveNotes, {change:title});
+          f.status = status;
+          f.showDiff = true;
+          state.toast = { tone: 'is-green', text: '已记在这条发现里。', undoFindingId: f.id };
+        }
+        return currentAnswer(f);
+      }
+
+      function questionTopic(text) {
+        if (/还书|续借|小桥图书馆|东馆|西馆|闭馆|借书证/.test(text)) return 'lib';
+        if (/剪刀|备品清单|固体胶/.test(text)) return 'craft-scissors';
+        if (/报名通知|东门|旧楼|手工课.*通知|通知.*手工课/.test(text)) return 'craft-experience';
+        if (/分材料|手工课.*(晚|准时|迟到|规律|开场)|开场.*手工课|第\s*[1-6]\s*次.*(义工|材料)/.test(text)) return 'craft-pattern';
+        if (/(手工课|二楼活动室|彩纸|周六场地)/.test(text) && /改|周六|周日|彩纸|场地|排期|哪天|怎么选|提前|稳不稳/.test(text)) return 'craft-tradeoff';
+        return null;
+      }
+
+      function asksAboutLastTwoClasses(text) {
+        return /^(?:那|那么)?(?:最近|近|最后)(?:的)?(?:两|2)(?:次|堂|节)(?:手工课|课)?(?:也(?:都)?是这样|也一样|也是如此|也有这种情况|是什么情况|呢)(?:吗|么|呢)?[？?。\s]*$/.test(text);
+      }
+
+      function replyToFinding(f, text) {
+        const topic = questionTopic(text);
+        if (topic && topic !== f.id) return null;
+        const confirmed = explicitStatement(text);
+        if (f.id === 'lib') {
+          if (/游记/.test(text)) {
+            return { headline: '游记写的是去年在西馆借书。', detail: '它没有提到今年 12 月东馆的安排。', sources: [{docId:'lib-old-note',rev:'v1'}] };
+          }
+          if (/西馆/.test(text)) {
+            if (confirmed && !f.incomplete && /(?:我|现在|决定|那就|已经).*改(去|到)西馆/.test(text) && !hasSourceRev(f, 'lib-todo', 'cancelled')) {
+              return noteCorrection(f, '你打算改去西馆还书，周六那里照常开放', '你说准备改去西馆。馆方 12 月 3 日的公告写着，12 月 5 日西馆仍开放。', '东馆检修不会耽误这趟行程。', 'resolved');
+            }
+            if (!/开不开|开门|开放|还书|借书|闭馆|行吗|能去|去不去/.test(text)) return null;
+            return { headline: '西馆周六照常开放。', detail: '12 月 3 日的馆方公告说，可以去西馆服务台借还书。', sources: [{docId:'lib-notice',rev:'v1'}] };
+          }
+          if (/周日|加开/.test(text)) {
+            const sunday = hasSourceRev(f,'lib-notice','v2') || hasSourceRev({sources:f.prevSnapshot?.sources || []},'lib-notice','v2');
+            return { headline: sunday ? '东馆周日会加开还书窗口。' : '目前看到的公告只说了周六闭馆。', detail: sunday ? '12 月 6 日 09:00–17:00 可以办理，原定周六到期的图书免两天逾期费。' : '12 月 3 日这份公告没提到周日是否加开。', sources: [{docId:'lib-notice',rev:sunday?'v2':'v1'}] };
+          }
+          if (f.incomplete) return currentAnswer(f);
+          if (confirmed && /(?:已(?:经)?|刚刚?|办好)(?:在)?(?:网上|在线上|线上|在线)?(?:成功)?续借|续借(?:好了|成功了|办好了)/.test(text)) {
+            applyDataEvent('lib-renew', true);
+            return currentAnswer(f);
+          }
+          if (/续借/.test(text)) {
+            if (hasSourceRev(f,'lib-todo','cancelled')) return currentAnswer(f);
+            return { headline: '目前还没看到这两本书续借成功的记录。', detail: '现在能看到的待办仍是 12 月 5 日去还书。示例里没有借阅规则，暂时不能确认能不能续借。', sources: f.sources.filter(function (s) { return s.docId==='lib-todo'; }) };
+          }
+          if (/还书|闭馆|到期|开门|开不开|待办|原计划|还不了|开放/.test(text)) return currentAnswer(f);
+        }
+        if (f.id === 'craft-tradeoff') {
+          const venueConfirmed = /场地.{0,6}(批了|获批|通过了|已批|确认了)/.test(text);
+          const paperDelivered = /彩纸.{0,7}(签收了|到了|已签收)/.test(text);
+          if (confirmed && venueConfirmed && paperDelivered) {
+            applyDataEvent('craft-confirm', true);
+            return currentAnswer(f);
+          }
+          if ((confirmed || text === '这次更看重周六家长能不能来') && /更看重|最在意|最在乎/.test(text) && /家长|家庭/.test(text)) {
+            return noteCorrection(f, '这次排期，想先看家长哪天方便', '你更在意哪一天能来的家庭多。现有资料只记了 12 组家庭报名，还没有这次的时间投票。', '先问问家长。上次临时改去周六，14 组里有 4 组没来成。', 'updated');
+          }
+          if (confirmed && /(?:先定|确定|决定|照常安排在|就选)(?:在|为|放在)?周日/.test(text)) {
+            return noteCorrection(f, '手工课已定在周日（12 月 6 日）', '你刚刚选定了周日，二楼活动室原有的周日预约也已确认。', '接下来可以按周日准备通知。', 'resolved');
+          }
+          if (/彩纸|场地|活动室|签收/.test(text)) {
+            const ready = hasSourceRev(f,'craft-schedule','v2');
+            const detail = ready ? '物业已确认周六下午可以用二楼活动室，彩纸也在 12 月 4 日 10:40 签收了。' : '周日的活动室已经订好；周六的场地还在等回复，彩纸预计周五送到，记录里还没有签收消息。';
+            return {headline: ready ? '场地和彩纸都有回音了。' : '排期记录里还有两件事待确认。', detail: detail, sources: [{docId:'craft-schedule',rev:ready?'v2':'v1'}]};
+          }
+          if (/家长|周六|周日|改期|取舍|提前|哪天/.test(text)) return currentAnswer(f);
+        }
+        if (f.id === 'craft-experience') {
+          if (confirmed && /加上|补上|加了|补了|写好/.test(text) && /东门|入口/.test(text)) {
+            return noteCorrection(f, '你已在通知里补上东门提示', '按你的补充，通知里已经写明入口。', '之后发通知时可以沿用这句指路。', 'resolved');
+          }
+          if (/第\s*3\s*次|旧楼|走错/.test(text)) return {headline:'上次有三位家长走到了旧楼。',detail:'第 3 次复盘记下的办法，是在通知里写「从东门进，上二楼」。',sources:[{docId:'craft-reviews',rev:'v1'}]};
+          if (/通知|入口|东门|草稿|怎么做|经验/.test(text)) return currentAnswer(f);
+        }
+        if (f.id === 'craft-pattern') {
+          if (asksAboutLastTwoClasses(text)) return {
+            headline:'第 5 次准时，第 6 次晚了 10 到 15 分钟。',
+            detail:'六次有完整经过的课里，第 5 次提前摆好了材料，临时换了两位义工也准时开场；第 6 次到签到时才分材料。另有两次只记了人数，无法判断那两次有没有晚开场。',
+            sources:f.sources
+          };
+          if (/义工|第\s*5\s*次|例外/.test(text)) return {headline:'第 5 次临时换了两位义工，还是准点开了场。',detail:'那次材料包在签到前已经摆好。单凭这一例，还不能断定换人对其他活动也没影响。',sources:f.sources};
+          if (/没算|两次|记录不全/.test(text)) return {headline:'还有两次只记了人数。',detail:'那两次没记什么时候分材料、什么时候开场，所以没有和这六次一起比较。',sources:f.sources};
+          if (/手工课|开场|材料|规律/.test(text)) return currentAnswer(f);
+        }
+        if (f.id === 'craft-scissors') {
+          const bought = text.match(/(?:补买了|新买了|买到了|买了)\s*(\d{1,2})\s*把(?:新)?剪刀/);
+          if (confirmed && bought && Number(bought[1]) > 0) {
+            const added=Number(bought[1]), total=9+added, enough=total>=12;
+            return noteCorrection(f, enough ? '新买的剪刀算上，每组都能分到一把' : '算上新买的剪刀，还差 '+(12-total)+' 把', '原清单里有 9 把能用，你补充说又买到了 '+added+' 把。', '按本周 12 组家庭、一组一把计算，现在共有 '+total+' 把。', enough?'resolved':'updated');
+          }
+          if (confirmed && /(?:改让|改由|决定让)家长自带/.test(text)) return noteCorrection(f,'这次请家长自带剪刀','你刚决定请家长带剪刀。','原通知还写着现场准备，发给家长前可以把这句换掉。','resolved');
+          if (/固体胶/.test(text)) return {headline:'清单上记着 18 支固体胶。',detail:'这是 11 月 29 日盘点时的数量。',sources:[{docId:'craft-supplies',rev:'v1'}]};
+          if (/剪刀|备品|数量|够不够/.test(text)) return currentAnswer(f);
+        }
+        return null;
+      }
+
+      function askAboutFinding(f, q) {
+        const user = {role:'user', text:q, time:nowLabel()};
+        f.conversation.push(user);
+        const answer = replyToFinding(f, q);
+        // An explicit update may already have appended its own receipt.
+        if (f.conversation[f.conversation.length-1] === user) {
+          const text = answer ? [answer.headline, answer.detail].filter(Boolean).join(' ') : '这个问题在这条发现的示例资料里还答不了。你的话已经留在这里。';
+          f.conversation.push({role:'assistant',time:nowLabel(),text:text,sources:answer?.sources || []});
+        }
+        return answer;
+      }
+
+      function handleFindingFollowup(findingId, rawText) {
+        const f=getFinding(findingId), q=(rawText || '').trim();
+        if (!f || !q) return;
+        f.draftFollowup='';
+        f.expanded=true;
+        askAboutFinding(f,q);
+        render();
+      }
+
+      function runRecentScan() {
+        const lens = state.activePerspective;
+        const found = getVisibleFindings();
+        const query = lens ? '从最近的记录找找 · '+PERSPECTIVE_MAP[lens].label : '从最近的记录找找';
+        if (found.length === 1) {
+          const f = found[0];
+          state.investigation = Object.assign({query:query, relatedFindingId:f.id}, currentAnswer(f));
+        } else {
+          const refs = new Map();
+          const trace = found.map(function (f) {
+            const answer = currentAnswer(f);
+            answer.sources.forEach(function (s) { refs.set(s.docId+'/'+s.rev,s); });
+            return {label:answer.headline,text:answer.detail};
+          });
+          state.investigation = {
+            query:query, headline:lens ? '周末的安排有这几条记录' : '最近有这些发现',
+            detail:found.map(function (f) { return f.incomplete ? '还书待办这次没能查清。' : f.title+'。'; }).join(' '),
+            sources:[...refs.values()],trace:trace,relatedFindingId:found[0]?.id,isEmpty:!found.length
+          };
+        }
+        announce('已查看最近的示例记录');
+        render();
+      }
+
+      function runQuestionInvestigation(rawText) {
+        const q=(rawText || '').trim();
+        if (!q) return;
+        state.draftQuery='';
+        const topic = questionTopic(q) || (state.activePerspective === 'pattern' && asksAboutLastTwoClasses(q) ? 'craft-pattern' : null);
+        const f=getFinding(topic);
+        const answer=f ? askAboutFinding(f,q) : null;
+        state.investigation = answer
+          ? Object.assign({query:q,relatedFindingId:f.id},answer)
+          : {query:q,headline:'这件事在示例里还找不到答案。',detail:'这里有小桥图书馆的借阅记录，也有社区手工课的排期、通知和复盘。可以换个问题试试。',sources:[],isEmpty:true};
+        announce(state.investigation.headline);
+        render();
+      }
+
+      /* =======================================================================
+         RENDER HELPERS
+         ======================================================================= */
+      const CHEVRON_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+      function renderCiteChip(ref) {
+        const doc = SOURCES[ref.docId];
+        if (!doc) return '';
+        const revObj = doc.revisions[ref.rev] || Object.values(doc.revisions)[0];
+        return (
+          '<button type="button" class="cite-chip" data-action="open-source" data-doc="' +
+          esc(ref.docId) + '" data-rev="' + esc(ref.rev) + '">' +
+          '<span>' + esc(doc.title) + '</span>' +
+          '<span class="cite-chip-date">' + esc(revObj.date) + '</span>' +
+          '</button>'
+        );
+      }
+
+      function renderSourceSheet() {
+        if (!state.openSource) return '';
+        const doc = SOURCES[state.openSource.docId];
+        if (!doc) return '';
+        const revKeys = Object.keys(doc.revisions);
+        const curKey = doc.revisions[state.openSource.rev] ? state.openSource.rev : revKeys[0];
+        const revObj = doc.revisions[curKey];
+
+        const escapedBody = esc(revObj.body);
+        const escapedQuote = esc(revObj.highlight);
+        const bodyHtml = escapedQuote && escapedBody.indexOf(escapedQuote) !== -1
+          ? escapedBody.replace(escapedQuote, '<mark class="source-mark">' + escapedQuote + '</mark>')
+          : escapedBody;
+
+        const switcherHtml = revKeys.length > 1
+          ? revKeys.map(function (rk) {
+              const r = doc.revisions[rk];
+              const cls = rk === curKey ? 'btn-accent' : '';
+              return (
+                '<button type="button" class="btn btn-sm ' + cls +
+                '" data-action="switch-source-rev" data-doc="' + esc(doc.id) +
+                '" data-rev="' + esc(rk) + '">' + esc(r.label) + '</button>'
+              );
+            }).join('')
+          : '';
+
+        return (
+          '<section class="source-sheet" id="source-sheet" aria-label="原文阅读">' +
+          '  <div class="source-sheet-head">' +
+          '    <div class="source-sheet-title">' +
+          '      <span>' + esc(doc.title) + '</span>' +
+          '      <span class="badge badge-neutral">' + esc(revObj.status) + '</span>' +
+          '    </div>' +
+          '    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+                 switcherHtml +
+          '      <button type="button" class="btn btn-sm" data-action="close-source">关闭原文 (Esc)</button>' +
+          '    </div>' +
+          '  </div>' +
+          '  <div class="source-sheet-body">' +
+          '    <div class="source-sheet-meta">' +
+          '      <span>来源：<strong>' + esc(doc.channel) + '</strong></span>' +
+          '      <span>记录时间：<span class="mono">' + esc(revObj.updatedAt) + '</span></span>' +
+          '    </div>' +
+          '    <div class="source-text">' + bodyHtml + '</div>' +
+          '    <div style="font-size:12px;color:var(--ink-tertiary);">浅蓝标出的是发现里提到的那一段。</div>' +
+          '  </div>' +
+          '</section>'
+        );
+      }
+
+      function renderScopeDrawer() {
+        if (!state.showScope) return '';
+        const itemsHtml = Object.keys(SOURCES).map(function (docId) {
+          const doc = SOURCES[docId];
+          const firstRevKey = Object.keys(doc.revisions)[0];
+          const firstRev = doc.revisions[firstRevKey];
+          return (
+            '<button type="button" class="scope-doc-btn" data-action="open-source" data-doc="' +
+            esc(docId) + '" data-rev="' + esc(firstRevKey) + '">' +
+            '  <span class="scope-doc-title">' + esc(doc.title) + '</span>' +
+            '  <span class="scope-doc-meta">' + esc(doc.channel) + ' · ' + esc(firstRev.date) + '</span>' +
+            '</button>'
+          );
+        }).join('');
+
+        return (
+          '<section class="paper scope-drawer" aria-label="本页自带的示例资料">' +
+          '  <div class="scope-drawer-head">' +
+          '    <div>' +
+          '      <div class="scope-drawer-title">这页离线示例用到的 8 份记录</div>' +
+          '      <div style="font-size:12px;color:var(--ink-secondary);">不连接你的真实笔记或线上模型；点任意一份就能直接看原文。</div>' +
+          '    </div>' +
+          '    <button type="button" class="btn btn-sm" data-action="toggle-scope">收起</button>' +
+          '  </div>' +
+          '  <div class="scope-list">' + itemsHtml + '</div>' +
+          '</section>'
+        );
+      }
+
+      function renderInvestigationCard() {
+        const inv = state.investigation;
+        if (!inv || (state.investigationPerspective || null) !== state.activePerspective) return '';
+
+        const citesHtml = inv.sources && inv.sources.length
+          ? '<div class="cite-strip">' + inv.sources.map(renderCiteChip).join('') + '</div>'
+          : '';
+
+        const traceHtml = inv.trace && inv.trace.length
+          ? '<details class="disclosure">' +
+            '  <summary><span>查了哪些记录</span><span class="disclosure-arrow">' + CHEVRON_SVG + '</span></summary>' +
+            '  <div class="disclosure-body">' +
+            inv.trace.map(function (t) {
+              return (
+                '<div class="trace-row">' +
+                '  <span class="trace-label">' + esc(t.label) + '</span>' +
+                '  <span>' + esc(t.text) + '</span>' +
+                '</div>'
+              );
+            }).join('') +
+            '  </div>' +
+            '</details>'
+          : '';
+
+        const emptyPromptsHtml = inv.isEmpty
+          ? '<div class="quick-chips">' +
+            '  <button type="button" class="quick-chip" data-action="ask-preset" data-q="我周六还能去东馆还书吗？">我周六还能去东馆还书吗？</button>' +
+            '  <button type="button" class="quick-chip" data-action="ask-preset" data-q="这周手工课改到周六稳不稳？">这周手工课改到周六稳不稳？</button>' +
+            '  <button type="button" class="quick-chip" data-action="ask-preset" data-q="最近手工课为什么总晚开场？">最近手工课为什么总晚开场？</button>' +
+            '  <button type="button" class="quick-chip" data-action="ask-preset" data-q="写报名通知容易漏掉什么？">写报名通知容易漏掉什么？</button>' +
+            '</div>'
+          : '';
+
+        const jumpBtn = inv.relatedFindingId
+          ? '<button type="button" class="btn btn-sm btn-accent" data-action="jump-finding" data-id="' + esc(inv.relatedFindingId) + '">展开下面对应这条</button>'
+          : '';
+
+        return (
+          '<section class="paper investigation-card ' + (inv.isEmpty ? 'is-empty' : '') + '" aria-label="本次查找结果">' +
+          '  <div class="investigation-head">' +
+          '    <div>' +
+          '      <div class="investigation-query">' +
+          '        <span class="badge ' + (inv.isEmpty ? 'badge-neutral' : 'badge-blue') + '">' + (inv.isEmpty ? '示例里没找到' : '离线示例回答') + '</span>' +
+          '        <span>' + esc(inv.query) + '</span>' +
+          '      </div>' +
+          '      <h2 class="investigation-headline">' + esc(inv.headline) + '</h2>' +
+          '    </div>' +
+          '    <button type="button" class="btn btn-sm btn-ghost" data-action="dismiss-investigation">收起</button>' +
+          '  </div>' +
+          '  <p class="investigation-body">' + esc(inv.detail) + '</p>' +
+             (inv.boundary ? '<div class="boundary-note">' + esc(inv.boundary) + '</div>' : '') +
+             citesHtml +
+             emptyPromptsHtml +
+             traceHtml +
+             (jumpBtn ? '<div style="display:flex;justify-content:flex-end;">' + jumpBtn + '</div>' : '') +
+          '</section>'
+        );
+      }
+
+      function renderFindingCard(f) {
+        const cardClasses = ['paper', 'finding-card'];
+        if (f.status === 'resolved') cardClasses.push('is-resolved');
+        else if (f.status === 'updated') cardClasses.push('is-updated');
+        else if (f.urgency === 'high') cardClasses.push('is-urgent');
+        if (f.watchState === 'paused') cardClasses.push('is-paused');
+
+        // Primary human status badge
+        let statusBadge = '';
+        if (f.incomplete) {
+          statusBadge = '<span class="badge badge-amber"><span class="dot dot-amber"></span>还没查清</span>';
+        } else if (f.status === 'resolved') {
+          statusBadge = '<span class="badge badge-green"><span class="dot dot-green"></span>不用再跑一趟</span>';
+          if (f.id !== 'lib') {
+            statusBadge = '<span class="badge badge-green"><span class="dot dot-green"></span>已处理好</span>';
+          }
+        } else if (f.status === 'updated') {
+          statusBadge = '<span class="badge badge-blue"><span class="dot dot-blue"></span>刚刚更新</span>';
+        } else if (f.urgency === 'high') {
+          statusBadge = '<span class="badge badge-amber"><span class="dot dot-amber"></span>可能影响周末安排</span>';
+        }
+
+        // Watch state badge
+        let watchBadge = '';
+        if (f.watchState === 'watching') {
+          watchBadge = '<span class="badge badge-green">正在留意</span>';
+        } else if (f.watchState === 'paused') {
+          watchBadge = '<span class="badge badge-neutral">已暂停留意</span>';
+        }
+
+        // Optional perspective pills (ONLY if the finding has perspectives — uncategorized stays clean)
+        const perspPills = (f.perspectives || []).map(function (pk) {
+          const p = PERSPECTIVE_MAP[pk];
+          return p ? '<span class="badge badge-neutral">' + esc(p.label) + '</span>' : '';
+        }).join('');
+
+        // Lens note when filtered by a specific perspective capsule
+        const lensNote = state.activePerspective && f.perspectiveNotes && f.perspectiveNotes[state.activePerspective]
+          ? '<div class="finding-lens-note">' + esc(f.perspectiveNotes[state.activePerspective]) + '</div>'
+          : '';
+
+        // Incomplete source banner (with Retry)
+        const incompleteBanner = f.incomplete
+          ? '<div class="notice-bar is-amber" role="alert">' +
+            '  <span><strong>' + esc(f.incomplete.sourceName) + '暂时不可读：</strong>' + esc(f.incomplete.reason) + '</span>' +
+            '  <div class="notice-actions">' +
+            '    <button type="button" class="btn btn-sm btn-amber" data-action="retry-incomplete" data-id="' + esc(f.id) + '">再试一次</button>' +
+            '  </div>' +
+            '</div>'
+          : '';
+
+        // Paused banner (shows deferred update if one arrived while paused)
+        const pausedBanner = f.watchState === 'paused'
+          ? '<div class="notice-bar">' +
+            '  <span>' +
+                 (f.pendingWhilePaused
+                   ? '已暂停留意。刚才有新资料进来，没有自动改写这条；恢复后可以决定要不要看。'
+                   : '已暂停留意，新资料进来时不会自动改写这条，之前的记录和对话都在。') +
+            '  </span>' +
+            '  <div class="notice-actions">' +
+            '    <button type="button" class="btn btn-sm btn-primary" data-action="resume-watch" data-id="' + esc(f.id) + '">继续留意</button>' +
+            '  </div>' +
+            '</div>'
+          : (f.pendingWhilePaused
+            ? '<div class="notice-bar is-blue">' +
+              '  <span>刚才暂停期间有一条新资料进来，现在要顺着这条更新吗？</span>' +
+              '  <div class="notice-actions">' +
+              '    <button type="button" class="btn btn-sm btn-accent" data-action="apply-pending" data-id="' + esc(f.id) + '">查看并更新</button>' +
+              '    <button type="button" class="btn btn-sm btn-ghost" data-action="dismiss-pending" data-id="' + esc(f.id) + '">先不用</button>' +
+              '  </div>' +
+              '</div>'
+            : '');
+
+        // Before / After diff block
+        const diffHtml = f.prevSnapshot && f.showDiff
+          ? '<div class="diff-box">' +
+            '  <div class="diff-head">' +
+            '    <span class="diff-title">和之前的说法对比</span>' +
+            '    <div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+            '      <button type="button" class="btn btn-sm" data-action="undo-finding" data-id="' + esc(f.id) + '">撤销这次更新</button>' +
+            '      <button type="button" class="btn btn-sm btn-ghost" data-action="toggle-diff" data-id="' + esc(f.id) + '">收起对比</button>' +
+            '    </div>' +
+            '  </div>' +
+            '  <div class="diff-row diff-old">之前：' + esc(f.prevSnapshot.title) + '</div>' +
+            '  <div class="diff-row diff-new">现在：' + esc(f.title) + '</div>' +
+            '</div>'
+          : '';
+
+        // Compact citation chips (always clickable right under the summary)
+        const compactCites = !f.expanded
+          ? '<div class="cite-strip">' +
+            f.sources.map(renderCiteChip).join('') +
+            (f.conversation.length ? '<span class="badge badge-blue">已有 ' + Math.ceil(f.conversation.length / 2) + ' 轮追问</span>' : '') +
+            '</div>'
+          : '';
+
+        // Expanded reading body: Evidence -> Trace -> Follow-up -> Controls
+        let expandedHtml = '';
+        if (f.expanded) {
+          const evidenceItems = f.sources.map(function (ref) {
+            const doc = SOURCES[ref.docId];
+            if (!doc) return '';
+            const revObj = doc.revisions[ref.rev] || Object.values(doc.revisions)[0];
+            return (
+              '<div class="evidence-item">' +
+              '  <div class="evidence-head">' +
+              '    <span><strong>' + esc(doc.title) + '</strong> · ' + esc(doc.channel) + ' · ' + esc(revObj.date) + '</span>' +
+              '    <button type="button" class="btn btn-sm btn-accent" data-action="open-source" data-doc="' +
+                   esc(ref.docId) + '" data-rev="' + esc(ref.rev) + '">查看原文</button>' +
+              '  </div>' +
+              '  <blockquote class="evidence-quote">“' + esc(revObj.highlight) + '”</blockquote>' +
+              '</div>'
+            );
+          }).join('');
+
+          const traceHtml = f.trace && f.trace.length
+            ? '<details class="disclosure">' +
+              '  <summary><span>这是从哪几份记录看出来的？</span><span class="disclosure-arrow">' + CHEVRON_SVG + '</span></summary>' +
+              '  <div class="disclosure-body">' +
+              f.trace.map(function (t) {
+                return (
+                  '<div class="trace-row">' +
+                  '  <span class="trace-label">' + esc(t.label) + '</span>' +
+                  '  <span>' + esc(t.text) + '</span>' +
+                  '</div>'
+                );
+              }).join('') +
+              '  </div>' +
+              '</details>'
+            : '';
+
+          const convoHtml = f.conversation.length
+            ? '<div class="convo-list">' +
+              f.conversation.map(function (m) {
+                const isUser = m.role === 'user';
+                return (
+                  '<div class="convo-item ' + (isUser ? 'is-user' : 'is-assistant') + '">' +
+                  '  <div class="convo-meta">' +
+                  '    <span>' + (isUser ? '你的补充 / 追问' : 'Axis') + '</span>' +
+                  '    <span>' + esc(m.time) + '</span>' +
+                  '  </div>' +
+                  '  <div>' + esc(m.text) + '</div>' +
+                     (m.sources && m.sources.length
+                       ? '<div class="cite-strip">' + m.sources.map(renderCiteChip).join('') + '</div>'
+                       : '') +
+                  '</div>'
+                );
+              }).join('') +
+              '</div>'
+            : '';
+
+          const quickChipsHtml = f.quickPrompts && f.quickPrompts.length
+            ? '<div class="quick-chips">' +
+              f.quickPrompts.map(function (qp) {
+                return (
+                  '<button type="button" class="quick-chip" data-action="quick-followup" data-id="' +
+                  esc(f.id) + '" data-text="' + esc(qp) + '">' + esc(qp) + '</button>'
+                );
+              }).join('') +
+              '</div>'
+            : '';
+
+          expandedHtml =
+            '<div class="finding-expanded">' +
+            '  <div style="display:flex;flex-direction:column;gap:8px;">' +
+            '    <div class="sub-heading">相关原文</div>' +
+            '    <div class="evidence-stack">' + evidenceItems + '</div>' +
+            '  </div>' +
+               traceHtml +
+            '  <div class="followup-box">' +
+            '    <div class="sub-heading">继续问这条，或者补充新情况</div>' +
+                 convoHtml +
+                 quickChipsHtml +
+            '    <form class="followup-form" data-form="finding-followup" data-id="' + esc(f.id) + '">' +
+            '      <input type="text" class="text-input" data-followup-input="' + esc(f.id) +
+                   '" value="' + esc(f.draftFollowup || '') +
+                   '" aria-label="针对「' + esc(f.title) + '」继续提问或补充" placeholder="有哪里不对，或者后来有了新情况？" />' +
+            '      <button type="submit" class="btn btn-primary">发送</button>' +
+            '    </form>' +
+            '  </div>' +
+            '</div>';
+        }
+
+        // Watch / Pause / Resume buttons
+        let watchControls = '';
+        if (f.watchState === 'off') {
+          watchControls =
+            '<button type="button" class="btn btn-sm" data-action="start-watch" data-id="' + esc(f.id) + '">帮我留意</button>';
+        } else if (f.watchState === 'watching') {
+          watchControls =
+            '<button type="button" class="btn btn-sm" data-action="pause-watch" data-id="' + esc(f.id) + '">暂停留意</button>' +
+            '<button type="button" class="btn btn-sm btn-ghost" data-action="stop-watch" data-id="' + esc(f.id) + '">取消留意</button>';
+        } else {
+          watchControls =
+            '<button type="button" class="btn btn-sm btn-primary" data-action="resume-watch" data-id="' + esc(f.id) + '">继续留意</button>' +
+            '<button type="button" class="btn btn-sm btn-ghost" data-action="stop-watch" data-id="' + esc(f.id) + '">取消留意</button>';
+        }
+
+        const diffToggleBtn = f.prevSnapshot && !f.showDiff
+          ? '<button type="button" class="btn btn-sm btn-ghost" data-action="toggle-diff" data-id="' + esc(f.id) + '">看看之前怎么说</button>'
+          : '';
+
+        return (
+          '<article class="' + cardClasses.join(' ') + '" id="finding-' + esc(f.id) + '">' +
+          '  <div class="finding-top">' +
+          '    <div class="finding-badges">' +
+                 statusBadge +
+                 watchBadge +
+                 (f.expanded && !state.activePerspective ? perspPills : '') +
+          '    </div>' +
+          '    <span class="finding-time">' + esc(f.updatedAt) + '</span>' +
+          '  </div>' +
+          '  <div class="finding-headline-row">' +
+          '    <h2 class="finding-title"><button type="button" class="finding-title-btn" data-action="toggle-expand" data-id="' + esc(f.id) + '" aria-expanded="' + f.expanded + '">' + esc(f.title) + '</button></h2>' +
+          '  </div>' +
+             lensNote +
+             incompleteBanner +
+             pausedBanner +
+             diffHtml +
+          '  <div class="finding-lead">' +
+                (f.expanded ? '<p>' + esc(f.whatHappened) + '</p>' : '') +
+          '    <p class="finding-relevance">' + esc(f.expanded ? f.whyItMatters : f.revisionCount ? f.whatHappened : f.summary || f.whyItMatters) + '</p>' +
+          '  </div>' +
+                (f.expanded ? '<div class="boundary-note">' + esc(f.boundary) + '</div>' : '') +
+             compactCites +
+             expandedHtml +
+          '  <div class="finding-footer">' +
+          '    <div class="finding-footer-left">' +
+                 watchControls +
+                 diffToggleBtn +
+          '    </div>' +
+          '    <div class="finding-footer-right">' +
+          '      <button type="button" class="btn btn-sm btn-ghost" data-action="toggle-expand" data-id="' + esc(f.id) + '" aria-expanded="' + f.expanded + '">' + (f.expanded ? '收起' : '展开，接着问') + '</button>' +
+          '    </div>' +
+          '  </div>' +
+          '</article>'
+        );
+      }
+
+      /* =======================================================================
+         MAIN RENDER
+         ======================================================================= */
+      function render() {
+        const visible = getVisibleFindings();
+        const activeP = state.activePerspective ? PERSPECTIVE_MAP[state.activePerspective] : null;
+
+        const capsulesHtml = PERSPECTIVES.map(function (p) {
+          const isSelected = state.activePerspective === p.key;
+          return (
+            '<button type="button" class="capsule" data-action="toggle-perspective" data-key="' +
+            esc(p.key) + '" aria-pressed="' + (isSelected ? 'true' : 'false') + '">' +
+            '  <span class="capsule-pip ' + esc(p.pipClass) + '" aria-hidden="true"></span>' +
+            '  <span>' + esc(p.label) + '</span>' +
+            '</button>'
+          );
+        }).join('');
+
+        const capsuleMetaHtml = activeP
+          ? '<div class="capsule-meta-row">' +
+            '  <span>' + esc(activeP.hint) + '</span>' +
+            '  <button type="button" class="link-btn" data-action="clear-perspective">看全部发现</button>' +
+            '</div>'
+          : '';
+
+        const toastHtml = state.toast
+          ? '<div class="notice-bar ' + esc(state.toast.tone || '') + '" role="status">' +
+            '  <span>' + esc(state.toast.text) + '</span>' +
+            '  <div class="notice-actions">' +
+               (state.toast.undoFindingId
+                 ? '<button type="button" class="btn btn-sm" data-action="undo-finding" data-id="' + esc(state.toast.undoFindingId) + '">撤销</button>'
+                 : '') +
+            '    <button type="button" class="btn btn-sm btn-ghost" data-action="dismiss-toast">知道了</button>' +
+            '  </div>' +
+            '</div>'
+          : '';
+
+        const simDrawerHtml = state.showSim
+          ? '<section class="paper sim-drawer" aria-label="试试资料有变化">' +
+            '  <div class="sim-drawer-head">' +
+            '    <span>点下面任意一条，看看新资料进来、重复收到或来源暂时打不开时，原发现会怎么变：</span>' +
+            '    <button type="button" class="btn btn-sm btn-ghost" data-action="toggle-sim">收起</button>' +
+            '  </div>' +
+            '  <div class="sim-grid">' +
+            '    <button type="button" class="sim-btn" data-action="sim-event" data-kind="lib-sunday">馆方宣布周日加开</button>' +
+            '    <button type="button" class="sim-btn" data-action="sim-event" data-kind="lib-renew">两本书已在线续借</button>' +
+            '    <button type="button" class="sim-btn" data-action="sim-event" data-kind="lib-dup">再收到同一份闭馆公告</button>' +
+            '    <button type="button" class="sim-btn is-warn" data-action="sim-event" data-kind="lib-fail">滴答清单暂时打不开</button>' +
+            '    <button type="button" class="sim-btn" data-action="sim-event" data-kind="craft-confirm">周六场地获批、彩纸签收</button>' +
+            '  </div>' +
+            '</section>'
+          : '';
+
+        const feedHeading = activeP
+          ? '从「' + activeP.label + '」看到的'
+          : '最近值得留意的几件事';
+
+        const quietDrawerHtml =
+          '<details class="disclosure">' +
+          '  <summary><span>还有 ' + state.quietLogs.length + ' 条看过但没放上首页的记录</span><span class="disclosure-arrow">' + CHEVRON_SVG + '</span></summary>' +
+          '  <div class="disclosure-body">' +
+          state.quietLogs.map(function (q) {
+            return (
+              '<div class="quiet-log-item">' +
+              '  <div class="quiet-log-head">' +
+              '    <span>' + esc(q.title) + '</span>' +
+              '    <span style="font-size:11.5px;color:var(--ink-tertiary);font-weight:400;">' + esc(q.time) + '</span>' +
+              '  </div>' +
+              '  <div class="quiet-log-desc">' + esc(q.detail) + '</div>' +
+                 (q.docRef ? '<div class="cite-strip">' + renderCiteChip(q.docRef) + '</div>' : '') +
+              '</div>'
+            );
+          }).join('') +
+          '  </div>' +
+          '</details>';
+
+        const app = document.getElementById('app');
+        app.innerHTML =
+          '<header class="topbar">' +
+          '  <div class="topbar-left">' +
+          '    <span class="brand-mark" aria-hidden="true">A</span>' +
+          '    <h1 class="page-title">洞察</h1>' +
+          '    <span class="demo-tag" title="离线交互示例，使用本页自带的几份记录"><span class="demo-dot" aria-hidden="true"></span>离线示例</span>' +
+          '  </div>' +
+          '  <div class="topbar-actions">' +
+          '    <button type="button" class="btn btn-sm btn-ghost" data-action="toggle-scope">' + (state.showScope ? '收起示例资料' : '示例资料') + '</button>' +
+          '    <button type="button" class="btn btn-sm" data-action="reset-demo">重新体验</button>' +
+          '  </div>' +
+          '</header>' +
+
+             renderScopeDrawer() +
+
+          '<section class="ask-zone" aria-label="提问与浏览角度">' +
+          '  <div class="ask-card">' +
+          '    <form class="ask-form" data-form="ask-main">' +
+          '      <input type="text" class="ask-input" id="ask-input" value="' + esc(state.draftQuery) +
+                 '" aria-label="问问手头的记录" placeholder="问问手头的记录，比如：周六还能去东馆还书吗？" />' +
+          '      <div class="ask-form-actions">' +
+          '        <button type="button" class="btn btn-sm" data-action="scan-recent">从最近的记录找找</button>' +
+          '        <button type="submit" class="btn btn-sm btn-primary">问问看</button>' +
+          '      </div>' +
+          '    </form>' +
+          '  </div>' +
+          '  <div class="capsule-deck" role="group" aria-label="切换查看角度">' +
+          '    <div class="capsule-row">' + capsulesHtml + '</div>' +
+               capsuleMetaHtml +
+          '  </div>' +
+          '</section>' +
+
+             toastHtml +
+             renderInvestigationCard() +
+             renderSourceSheet() +
+
+          '<div class="feed-bar">' +
+          '  <div class="feed-heading-group">' +
+          '    <h2 class="feed-heading">' + esc(feedHeading) + '</h2>' +
+          '    <span class="feed-count">共 ' + visible.length + ' 条</span>' +
+          '  </div>' +
+          '  <button type="button" class="btn btn-sm ' + (state.showSim ? 'btn-accent' : 'btn-ghost') + '" data-action="toggle-sim">' +
+               (state.showSim ? '收起变化示例' : '试试资料有变化') +
+               '<span class="disclosure-arrow" style="' + (state.showSim ? 'transform:rotate(180deg);' : '') + '">' + CHEVRON_SVG + '</span>' +
+          '  </button>' +
+          '</div>' +
+
+             simDrawerHtml +
+
+          '<main class="findings-stack" aria-label="发现列表">' +
+             visible.map(renderFindingCard).join('') +
+          '</main>' +
+
+             quietDrawerHtml;
+
+        saveState();
+      }
+
+      /* =======================================================================
+         EVENT DELEGATION
+         ======================================================================= */
+      document.addEventListener('click', function (e) {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        const action = btn.dataset.action;
+        if (!action) return;
+
+        if (action === 'toggle-perspective') {
+          const key = btn.dataset.key;
+          state.openSource = null;
+          if (state.activePerspective === key) {
+            state.activePerspective = null;
+            announce('已取消角度筛选，显示全部发现');
+          } else {
+            state.activePerspective = key;
+            // Expand matching findings so the user sees the angle's full conclusion & evidence right away
+            const matched = getVisibleFindings();
+            if (matched.length === 1) matched[0].expanded = true;
+            announce('正在看「' + PERSPECTIVE_MAP[key].label + '」');
+          }
+          render();
+          document.querySelector('[data-action="toggle-perspective"][data-key="' + key + '"]').focus({ preventScroll: true });
+          return;
+        }
+
+        if (action === 'clear-perspective') {
+          const previousKey = state.activePerspective;
+          state.activePerspective = null;
+          state.openSource = null;
+          announce('显示全部发现');
+          render();
+          if (previousKey) document.querySelector('[data-action="toggle-perspective"][data-key="' + previousKey + '"]').focus({ preventScroll: true });
+          return;
+        }
+
+        if (action === 'scan-recent') {
+          state.investigationPerspective = state.activePerspective;
+          runRecentScan();
+          return;
+        }
+
+        if (action === 'ask-preset') {
+          state.investigationPerspective = state.activePerspective;
+          runQuestionInvestigation(btn.dataset.q || '');
+          return;
+        }
+
+        if (action === 'dismiss-investigation') {
+          state.investigation = null;
+          render();
+          return;
+        }
+
+        if (action === 'jump-finding') {
+          const id = btn.dataset.id;
+          const f = getFinding(id);
+          if (f) {
+            // If current perspective hides it, clear filter so it becomes visible
+            if (state.activePerspective && f.perspectives.indexOf(state.activePerspective) === -1) {
+              state.activePerspective = null;
+            }
+            f.expanded = true;
+            render();
+            const card = document.getElementById('finding-' + id);
+            if (card && typeof card.scrollIntoView === 'function') {
+              card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+          }
+          return;
+        }
+
+        if (action === 'toggle-scope') {
+          state.showScope = !state.showScope;
+          render();
+          return;
+        }
+
+        if (action === 'toggle-sim') {
+          state.showSim = !state.showSim;
+          render();
+          return;
+        }
+
+        if (action === 'sim-event') {
+          applyDataEvent(btn.dataset.kind, false);
+          return;
+        }
+
+        if (action === 'open-source') {
+          const docId = btn.dataset.doc;
+          const rev = btn.dataset.rev;
+          lastSourceTriggerSelector = '[data-action="open-source"][data-doc="' + docId + '"][data-rev="' + rev + '"]';
+          lastSourceTriggerIndex = Array.from(document.querySelectorAll(lastSourceTriggerSelector)).indexOf(btn);
+          state.openSource = { docId: docId, rev: rev };
+          render();
+          const sheet = document.getElementById('source-sheet');
+          if (sheet) {
+            if (typeof sheet.scrollIntoView === 'function') {
+              sheet.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+            const closeBtn = sheet.querySelector('[data-action="close-source"]');
+            if (closeBtn) closeBtn.focus({ preventScroll: true });
+          }
+          return;
+        }
+
+        if (action === 'switch-source-rev') {
+          state.openSource = { docId: btn.dataset.doc, rev: btn.dataset.rev };
+          render();
+          document.querySelector('[data-action="switch-source-rev"][data-rev="' + state.openSource.rev + '"]').focus({ preventScroll: true });
+          return;
+        }
+
+        if (action === 'close-source') {
+          closeSource();
+          return;
+        }
+
+        if (action === 'toggle-expand') {
+          const f = getFinding(btn.dataset.id);
+          if (f) {
+            f.expanded = !f.expanded;
+            render();
+            document.querySelector('#finding-' + f.id + ' .finding-title-btn').focus({ preventScroll: true });
+          }
+          return;
+        }
+
+        if (action === 'toggle-diff') {
+          const f = getFinding(btn.dataset.id);
+          if (f) {
+            f.showDiff = !f.showDiff;
+            render();
+          }
+          return;
+        }
+
+        if (action === 'undo-finding') {
+          const f = getFinding(btn.dataset.id);
+          if (restoreSnapshot(f)) {
+            state.toast = { tone: 'is-neutral', text: '已撤销，回到之前的说法。' };
+            render();
+          }
+          return;
+        }
+
+        if (action === 'start-watch') {
+          const f = getFinding(btn.dataset.id);
+          if (f) {
+            f.watchState = 'watching';
+            state.toast = { tone: 'is-green', text: '已开始留意「' + f.title + '」，之后有新资料会顺着这条更新。' };
+            render();
+          }
+          return;
+        }
+
+        if (action === 'pause-watch') {
+          const f = getFinding(btn.dataset.id);
+          if (f) {
+            f.watchState = 'paused';
+            state.toast = { tone: 'is-neutral', text: '已暂停留意，新资料进来时不会自动改写这条。' };
+            render();
+          }
+          return;
+        }
+
+        if (action === 'resume-watch') {
+          const f = getFinding(btn.dataset.id);
+          if (f) {
+            f.watchState = 'watching';
+            state.toast = {
+              tone: 'is-green',
+              text: f.pendingWhilePaused
+                ? '已恢复留意。暂停期间有新资料进来，可以在这条里选择是否更新。'
+                : '已恢复留意「' + f.title + '」。'
+            };
+            render();
+          }
+          return;
+        }
+
+        if (action === 'stop-watch') {
+          const f = getFinding(btn.dataset.id);
+          if (f) {
+            f.watchState = 'off';
+            f.pendingWhilePaused = null;
+            state.toast = { tone: 'is-neutral', text: '已取消留意，这条发现本身还留在这里。' };
+            render();
+          }
+          return;
+        }
+
+        if (action === 'apply-pending') {
+          const f = getFinding(btn.dataset.id);
+          if (f && f.watchState === 'watching' && f.pendingWhilePaused) {
+            const pendingKind = f.pendingWhilePaused;
+            f.pendingWhilePaused = null;
+            applyDataEvent(pendingKind, false);
+          }
+          return;
+        }
+
+        if (action === 'dismiss-pending') {
+          const f = getFinding(btn.dataset.id);
+          if (f) {
+            f.pendingWhilePaused = null;
+            render();
+          }
+          return;
+        }
+
+        if (action === 'retry-incomplete') {
+          const f = getFinding(btn.dataset.id);
+          if (f && f.incomplete) {
+            const srcName = f.incomplete.sourceName;
+            const pending = f.incomplete.pendingEvent;
+            f.incomplete = null;
+            if (pending) {
+              applyDataEvent(pending, true);
+              return;
+            }
+            state.toast = { tone: 'is-green', text: '重新连上' + srcName + '了，看过最新记录，和刚才的说法一致。' };
+            announce(state.toast.text);
+            render();
+          }
+          return;
+        }
+
+        if (action === 'quick-followup') {
+          handleFindingFollowup(btn.dataset.id, btn.dataset.text || '');
+          return;
+        }
+
+        if (action === 'dismiss-toast') {
+          state.toast = null;
+          render();
+          return;
+        }
+
+        if (action === 'reset-demo') {
+          clearSavedState();
+          state = createInitialState();
+          state.toast = { tone: 'is-neutral', text: '已回到初始示例状态。' };
+          announce('已回到初始示例状态');
+          render();
+          return;
+        }
+      });
+
+      // Keep draft input text intact across re-renders
+      document.addEventListener('input', function (e) {
+        const el = e.target;
+        if (el.id === 'ask-input') {
+          state.draftQuery = el.value;
+          saveState();
+        } else if (el.dataset && el.dataset.followupInput) {
+          const f = getFinding(el.dataset.followupInput);
+          if (f) {
+            f.draftFollowup = el.value;
+            saveState();
+          }
+        }
+      });
+
+      // Form submissions
+      document.addEventListener('submit', function (e) {
+        const form = e.target;
+        const kind = form.dataset ? form.dataset.form : '';
+        if (!kind) return;
+        e.preventDefault();
+
+        if (kind === 'ask-main') {
+          const input = document.getElementById('ask-input');
+          state.investigationPerspective = state.activePerspective;
+          runQuestionInvestigation(input ? input.value : state.draftQuery);
+          return;
+        }
+
+        if (kind === 'finding-followup') {
+          const id = form.dataset.id;
+          const input = form.querySelector('[data-followup-input]');
+          handleFindingFollowup(id, input ? input.value : '');
+        }
+      });
+
+      // Keyboard: Escape closes source viewer or scope drawer
+      document.addEventListener('keydown', function (e) {
+        if (e.key !== 'Escape') return;
+        if (state.openSource) {
+          closeSource();
+          return;
+        }
+        if (state.showScope) {
+          state.showScope = false;
+          render();
+          document.querySelector('[data-action="toggle-scope"]').focus();
+        }
+      });
+
+      // Initial render (does NOT re-run any investigation)
+      render();
+    })();
+  </script>
+</body>
+</html>
