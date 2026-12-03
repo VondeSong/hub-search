@@ -4,6 +4,7 @@ import { Sparkles, Layers,MessageSquare } from "lucide-react";
 import "./StandaloneAgentLauncher.css";
 import { runtimeCapabilities } from "./RuntimePlatform";
 import type { SearchResult } from "./SearchTypes";
+import type { FindingRef } from "./InsightGalleryContext";
 import { AgentCitationPreview, type CitationLocation } from "./AgentCitationPreview";
 export const AgentCitationContext=createContext<{value:CitationLocation|null;show:(value:CitationLocation|null)=>void}|null>(null);
 export function AgentCitationBody(){
@@ -16,8 +17,9 @@ const Reading = lazy(() => import("./AgentInvestigation").then(m => ({ default:m
 const Existing = lazy(() => import("./AgentInvestigation").then(m => ({ default:m.ExistingWorkInvestigation })));
 const Extra = lazy(() => import("./AgentInvestigation").then(m => ({default:m.ExtraInvestigation})));
 export type Entry = { result:SearchResult } | { itemKey:string; title?:string } | null;
-export type AgentQuestion={id:string;text:string};
-type PanelEntry=Entry|{workId:string;question?:AgentQuestion};
+export type AgentQuestion={id:string;text:string;finding?:FindingRef};
+type WorkEntry={workId:string;question?:AgentQuestion;gallery?:boolean};
+type PanelEntry=Entry|WorkEntry;
 export type TextMaterial={kind:"text"|"flashcard"|"conversation";title:string;text:string;file?:boolean;conversationId?:string;selectedFromChat?:true};
 export type ExtraAgentControls = {add: (entry: TextMaterial) => boolean; focus: () => void};
 export type ExtraAgentEntry = {open: boolean; firstQuote?: TextMaterial; controls: RefObject<ExtraAgentControls | null>};
@@ -35,6 +37,8 @@ export function AgentPanelProvider({children}:{children:ReactNode}) {
  const [citation,setCitation]=useState<CitationLocation|null>(null);
  const [owner,setOwner]=useState("initial");
  const [entries,setEntries]=useState<Record<string,PanelEntry|undefined>>({});
+ const [galleryEntries,setGalleryEntries]=useState<Record<string,WorkEntry>>({});
+ const [galleryOwner,setGalleryOwner]=useState<string|null>(null);
  const [extraEntries,setExtraEntries] = useState<Record<string, ExtraAgentEntry>>({});
  const routes=useRef(new Map<string,string>());
  const freshOwners=useRef(new Set<string>());
@@ -69,7 +73,16 @@ export function AgentPanelProvider({children}:{children:ReactNode}) {
   window.addEventListener("hub:agent-account-changed",change);
   return()=>window.removeEventListener("hub:agent-account-changed",change);
  },[owner,entry]);
- const open=(next:PanelEntry)=>{setEntries(values=>{const current=values[owner];return {...values,[owner]:next&&'workId' in next?next:current===undefined?next:current&&next&&'result' in current&&'result' in next?next:current};});setRequest(n=>n+1);};
+ const open=(next:PanelEntry)=>{
+  if(next && 'workId' in next && next.gallery){
+   setGalleryEntries(values=>({...values,[owner]:next}));
+   setGalleryOwner(owner);
+  }else{
+   setGalleryOwner(null);
+   setEntries(values=>{const current=values[owner];return {...values,[owner]:next&&'workId' in next?next:current===undefined?next:current&&next&&'result' in current&&'result' in next?next:current};});
+  }
+  setRequest(n=>n+1);
+ };
  const openExtra=(quote?: TextMaterial) => {
   const entry = extraEntries[owner];
   const accepted = quote ? (entry?.controls.current?.add(quote) ?? true) : true;
@@ -115,9 +128,12 @@ export function AgentPanelProvider({children}:{children:ReactNode}) {
  return <AgentTagRequestContext.Provider value={{pending:tagRequest,setPending:setTagRequest}}><AgentCitationContext.Provider value={{value:citation,show:setCitation}}><AgentTextMaterialContext.Provider value={{selection,clearSelection:()=>setSelection(null),pending,setPending}}><AgentBrowsingContext.Provider value={{entry:browsing,setEntry:setBrowsing}}><AgentPanelContext.Provider value={open}>
   <AgentExtraPanelContext.Provider value={extraPanelApi}>
   {children}
-  {runtimeCapabilities.desktop && entry===undefined && createPortal(<button type="button" className="agent-floating-launcher" aria-label="打开助手" aria-expanded={false} title="打开 Hub 助手" onClick={()=>open(null)}><Sparkles size={14} aria-hidden="true"/>助手</button>,document.body)}
-  {runtimeCapabilities.desktop && Object.entries(entries).map(([key,value])=>value===undefined?null:<AgentAccountVisibleContext.Provider key={key} value={key===owner}><div hidden={key!==owner} className="agent-global-owner"><Suspense fallback={<p role="status">正在打开助手…</p>}>
+  {runtimeCapabilities.desktop && entry===undefined && galleryOwner!==owner && createPortal(<button type="button" className="agent-floating-launcher" aria-label="打开助手" aria-expanded={false} title="打开 Hub 助手" onClick={()=>open(null)}><Sparkles size={14} aria-hidden="true"/>助手</button>,document.body)}
+  {runtimeCapabilities.desktop && Object.entries(entries).map(([key,value])=>value===undefined?null:<AgentAccountVisibleContext.Provider key={key} value={key===owner && galleryOwner!==key}><div hidden={key!==owner || galleryOwner===key} className="agent-global-owner"><Suspense fallback={<p role="status">正在打开助手…</p>}>
    {value&&'result' in value?<Source result={value.result} initiallyOpen startFresh={freshOwners.current.has(key)}/>:value&&'itemKey' in value?<Reading itemKey={value.itemKey} initiallyOpen startFresh={freshOwners.current.has(key)}/>:value&&'workId' in value?<Existing key={value.workId} workId={value.workId} question={value.question}/>:<Standalone initiallyOpen startFresh={freshOwners.current.has(key)}/>}
+  </Suspense></div></AgentAccountVisibleContext.Provider>)}
+  {runtimeCapabilities.desktop && Object.entries(galleryEntries).map(([key,value])=><AgentAccountVisibleContext.Provider key={key} value={key===owner && galleryOwner===key}><div hidden={key!==owner || galleryOwner!==key} className="agent-global-owner"><Suspense fallback={<p role="status">正在打开助手…</p>}>
+    <Existing key={value.workId} workId={value.workId} question={value.question} onDismiss={()=>setGalleryOwner(null)}/>
   </Suspense></div></AgentAccountVisibleContext.Provider>)}
   {runtimeCapabilities.desktop && Object.entries(extraEntries).map(([key,value]) =>
     <AgentAccountVisibleContext.Provider key={key} value={key===owner}><AgentCitationContext.Provider value={null}>

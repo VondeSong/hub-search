@@ -24,6 +24,7 @@ import { AgentTopics, type TopicWorkSource } from "./AgentTopics";
 import { useAgentPopover } from "./useAgentPopover";
 import { useAgentPanelResize } from "./useAgentPanelResize";
 import {useInsightWork} from "./useInsights";
+import {questionWithFinding,readGalleryFinding,readGalleryScope,useGalleryFinding} from "./InsightGalleryContext";
 import { CodexAccountBadge, CodexAccountContext, CodexAccountDialog } from "./CodexAccountsSettings";
 import { authorizeCodexConversation, getCodexAccountSnapshot, refreshCodexAccounts } from "./CodexAccounts";
 import { isInsideKeyboardDialog } from "./AppKeyboardScope";
@@ -143,9 +144,9 @@ export function StandaloneInvestigation({ initiallyOpen=false, startFresh=false,
   const [generation,setGeneration]=useState(0);
   return runtimeCapabilities.desktop ? <Investigation key={generation} anchor={null} libraryName="" initialOpen={initiallyOpen || generation>0} startNew={startFresh||generation>0} onDismiss={onDismiss} onNewConversation={()=>setGeneration(value=>value+1)}/> : null;
 }
-export function ExistingWorkInvestigation({workId,question}:{workId:string;question?:AgentQuestion}){
+export function ExistingWorkInvestigation({workId,question,onDismiss}:{workId:string;question?:AgentQuestion;onDismiss?:()=>void}){
  const {source,error}=useInsightWork(workId);
- return error?<p role="alert">{error}</p>:source?<Investigation key={source.id} anchor={source.anchor} libraryName="" initialOpen initialWorkId={source.id} suggestedQuestion={question}/>:<p role="status">正在打开原事项…</p>;
+ return error?<p role="alert">{error}</p>:source?<Investigation key={source.id} anchor={source.anchor} libraryName="" initialOpen initialWorkId={source.id} suggestedQuestion={question} onDismiss={onDismiss}/>:<p role="status">正在打开原事项…</p>;
 }
 export function ReadingInvestigation({itemKey,title}:{itemKey:string;title?:string}) {
  const open=useContext(AgentPanelContext);
@@ -235,6 +236,8 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
   const [goal, setGoal] = useState(initialDraft||"");
   const [completionCriteria, setCompletionCriteria] = useState("");
   const [usedQuestion,setUsedQuestion]=useState("");
+  const galleryRef=open && suggestedQuestion?.id!==usedQuestion && suggestedQuestion?.finding?.workId===view?.work.id ? suggestedQuestion?.finding : undefined;
+  const galleryFinding=useGalleryFinding(galleryRef);
   const skillPrefix = goal.match(/^(?:\$[a-z0-9]+(?:-[a-z0-9]+)*(?:\s+|$))+/)?.[0] || "";
   const selectedSkills = [...new Set(skillPrefix.match(/\$[a-z0-9]+(?:-[a-z0-9]+)*/g) || [])];
   const questionText = goal.slice(skillPrefix.length);
@@ -463,8 +466,12 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
   const currentObjectLabel = !anchor ? "未添加资料" : isReading ? "这一阅读条目" : anchor?.kind === "task" ? "当前任务" : anchor?.kind === "attachment" ? "当前附件文字片段" : "当前笔记页面";
   const entryLabel = !anchor ? "Hub 助手" : isReading ? "调查这篇阅读材料" : anchor?.kind === "task" ? "调查这项任务" : anchor?.kind === "attachment" ? "调查这个附件片段" : "调查这篇笔记";
   const closePanel = () => {
-    if (onDismiss) { onDismiss(); return; }
-    clearSourcePreview(); setSourceVisible(false); setOpen(false);
+    if (!extra) {
+      clearSourcePreview();
+      setSourceVisible(false);
+      setOpen(false);
+    }
+    onDismiss?.();
   };
   useEffect(() => {
     if (!open || extra) return;
@@ -972,7 +979,17 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
     if(requestedSkills.length && !questionText.trim() && !tagMode && !effectiveGrant.notes.length && !effectiveGrant.sources?.length && !effectiveGrant.readingItemKeys.length && !selectedImages.length && !snippets.length){
       setError("请添加要处理的资料，或输入本轮需要处理的内容。");goalInput.current?.focus();return;
     }
-    const submittedText=research?[...requestedSkills.map(s=>"$"+s),questionText.trim()].join(" "):goal.trim();
+    let submittedText=research?[...requestedSkills.map(s=>"$"+s),questionText.trim()].join(" "):goal.trim();
+    if(galleryRef){
+      const selection=selectionScope.current;
+      setBusy(true);
+      try {
+        const finding=await readGalleryFinding(galleryRef,await readGalleryScope());
+        if(!alive.current || selectionScope.current!==selection) return;
+        submittedText=questionWithFinding(submittedText,finding);
+      } catch(reason){setError(String(reason));return;}
+      finally {if(alive.current)setBusy(false);}
+    }
     let tagIntent:Record<string,unknown>|null=null;
     if(!active&&(tagMode||tagPreparation.references.length)){
       if(tagMode&&!tagPreparation.tag){setError("请先选择目标标签");return;}
@@ -1022,6 +1039,7 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
       const submittedGoal=goal;
       setBusy(true);setError("");
       try{const value=await call<View>({action:"followup",id:view.work.id,...(deliveryMode==="steer"?{expectedRunId:steerable&&steerable.runId}:{}),expectedAuthorizationVersion:view.work.authorizationVersion,clientMessageId:messageIdentity.current.id,...payload});
+        if(galleryRef && suggestedQuestion) setUsedQuestion(suggestedQuestion.id);
         if(alive.current){setView(current=>acceptLifecycleSnapshot(current,value));setGoal(current=>current===submittedGoal?"":current);setMaterials([]);setDropped([]);if(includeManual){setSnippets([]);resetImageDraft();}messageIdentity.current=null;}
       }catch(reason){if(alive.current)setError(String(reason));}finally{if(alive.current)setBusy(false);}return;
     }
@@ -1036,6 +1054,7 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
       try {
         const value=await call<View>(steerable ? {action:"steer",id:view.work.id,runId:steerable.runId,text,clientMessageId:messageIdentity.current.id} : confirmMessage ? {action:"decision",id:view.work.id,text} : {action:"message",id:view.work.id,text,clientMessageId:messageIdentity.current.id,...(sendLibraryDraft!==null?{setLibraryIds:sendLibraryDraft.map(l=>l.id)}:{}),...sendImages,...(materials.length?{addNotes:sendMaterials.map(m=>m.locator)}:{}),...(dropped.length?{addSources:sendDropped.map(m=>m.locator)}:{}),...(view.work.revision!==undefined?{expectedRevision:view.work.revision}:{})});
         if(!alive.current) return;
+        if(galleryRef && suggestedQuestion) setUsedQuestion(suggestedQuestion.id);
         await configureTags(value); if(research)setResearch({...research,manual,includeManual:false}); setView(value); setLibraryDraft(null); setGoal(research?skillPrefix:""); setMaterials([]);setDropped([]);if(includeManual){setSnippets([]);resetImageDraft();} setRemovals([]); messageIdentity.current=null; setConfirmMessage(false);
         if(!steerable && !value.lifecycle?.requiresExplicitResume && canRunMode(value.lifecycle,mode)) void run(value.work.id,undefined,value.lifecycle);
       } catch(reason) {if(alive.current) setError(String(reason));}
@@ -1694,7 +1713,11 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
             <AgentTagRelated tags={[...tagPreparation.references,...(tagMode&&tagPreparation.tag?[tagPreparation.tag]:[])]} grant={researchGrant(manualResearchGrant(),research?.topic.grant,research?.includeManual)} disabled={busy||!!active} onAdd={item=>setMaterials(items=>items.some(m=>materialKey(m.locator)===materialKey(item.locator))?items:[...items,item])}/>
           </div>
 
-          {suggestedQuestion&&usedQuestion!==suggestedQuestion.id&&view?.work.id===initialWorkId&&<div className="agent-note"><p>关联核对提问已准备，不会自动发送。{goal.trim()?"先保留当前输入，再使用这条提问。":"可先检查资料范围，再开始核对。"}</p><button type="button" disabled={busy||!!active||!!goal.trim()} onClick={()=>{setGoal(suggestedQuestion.text);setUsedQuestion(suggestedQuestion.id);goalInput.current?.focus();}}>使用关联核对提问</button><button type="button" onClick={()=>setUsedQuestion(suggestedQuestion.id)}>忽略这条提问</button></div>}
+          {galleryRef && suggestedQuestion && <section className="agent-note" aria-label="正在聊的发现">
+            {galleryFinding?.value ? <><p>{galleryFinding.value.text}</p>{galleryFinding.value.sources.map((source,sourceIndex)=><button key={sourceIndex} type="button" onClick={()=>void openSource({action:"insightSource",insightId:galleryRef.id,revision:galleryRef.revision,sourceIndex},source.quote??"")}>{source.excerpt.title}</button>)}</> : <p role="status">{galleryFinding?.error??"正在读取这条发现…"}</p>}
+            <button type="button" onClick={()=>setUsedQuestion(suggestedQuestion.id)}>聊点别的</button>
+          </section>}
+          {suggestedQuestion&&!suggestedQuestion.finding&&usedQuestion!==suggestedQuestion.id&&view?.work.id===initialWorkId&&<div className="agent-note"><p>关联核对提问已准备，不会自动发送。{goal.trim()?"先保留当前输入，再使用这条提问。":"可先检查资料范围，再开始核对。"}</p><button type="button" disabled={busy||!!active||!!goal.trim()} onClick={()=>{setGoal(suggestedQuestion.text);setUsedQuestion(suggestedQuestion.id);goalInput.current?.focus();}}>使用关联核对提问</button><button type="button" onClick={()=>setUsedQuestion(suggestedQuestion.id)}>忽略这条提问</button></div>}
           {relatedMatches.length>0&&<section className="agent-related-conversations" aria-label="相关旧对话">
             <span className="agent-related-heading" role="status">找到 {relatedMatches.length} 条相关对话</span>
             {relatedMatches.map(work=><div className="agent-related-conversation" key={work.id}>

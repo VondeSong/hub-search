@@ -212,6 +212,16 @@ html:not([data-runtime-platform="android"]) .insights-workspace.insights-v4 > .i
   overflow: hidden;
 }
 .insights-panel-slot[hidden] { display: none !important; }
+.insights-v4 > .insights-page.insights-gallery-page {
+  grid-row: 1 / -1;
+  overflow: auto;
+  background: var(--hub-content-surface);
+}
+.insights-workspace .insights-home-link {
+  flex-shrink: 0;
+  white-space: nowrap;
+  color: var(--hub-text-secondary);
+}
 .insights-v4 .insights-breadcrumb {
   gap: 8px;
   flex: 0 0 auto;

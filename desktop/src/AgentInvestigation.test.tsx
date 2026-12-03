@@ -2561,6 +2561,20 @@ it("keeps file-only followup and typed draft through a send failure, then sends 
  read.mockRestore();
 });
 
+it("closes the existing assistant over the gallery and reopens it with its unsent draft",async()=>{
+ const dismiss=vi.fn();
+ await act(async()=>root.render(<ExistingWorkInvestigation workId="work-1" onDismiss={dismiss}/>));
+ await fill("investigationGoal","再看看这条发现");
+ const panel=document.querySelector<HTMLElement>(".agent-panel:not([hidden])")!;
+ await act(async()=>panel.querySelector<HTMLButtonElement>('button[aria-label="关闭助手"]')!.click());
+ expect(dismiss).toHaveBeenCalledOnce();
+ expect(panel.hidden).toBe(true);
+ await act(async()=>{window.dispatchEvent(new Event("hub:show-agent"));});
+ expect(panel.hidden).toBe(false);
+ expect(panel.querySelector<HTMLTextAreaElement>('textarea[name="investigationGoal"]')!.value).toBe("再看看这条发现");
+ expect(invoke.mock.calls.some(([,v])=>["create","message","respond","resume"].includes(v?.args?.action))).toBe(false);
+});
+
 it.each([null,{kind:"note",libraryId:"notes",documentId:"doc",pageId:null},{kind:"reading",itemKey:"reading-item"},{kind:"task",libraryId:"notes",sourceId:"task"},{kind:"attachment",libraryId:"notes",documentId:"doc",sourceItemId:"pdf",chunkId:"chunk",pageNumber:1}])("association handoff preserves an unsent draft for the original Work anchor %j",async anchor=>{
  Object.assign(current.work,{anchor});
  const question={id:"recall-1",text:"请核对孔位验证与旧知识的适用条件；验证是否完成需要原文依据。"};

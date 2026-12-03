@@ -4,6 +4,8 @@ import ReactMarkdown from "react-markdown";
 import {useInsights} from "./useInsights";
 import {InsightNotebookWorkspace} from "./InsightNotebookWorkspace";
 import {InsightHistory} from "./InsightHistory";
+import {InsightGalleryHome} from "./InsightGalleryHome";
+import {useInsightGalleryAssistant} from "./InsightGalleryAssistant";
 import {InsightCases} from "./InsightCases";
 import {StageReview} from "./StageReview";
 import {InsightRecall} from "./InsightRecall";
@@ -348,13 +350,14 @@ export type InsightsWorkspaceProps = {
 
 export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
  const { libraries, initialInsightId, onInitialInsightHandled, onOpenTask, initialLaunch, onLaunchHandled } = props;
- const [section,setSection]=useState<"ask"|"discoveries"|"stageReview"|"cases"|"topic"|"draft"|"decision"|"history">(
-  initialLaunch ? "ask" : "discoveries"
+ const desktop=document.documentElement.dataset.runtimePlatform!=="android";
+ const [section,setSection]=useState<"home"|"ask"|"discoveries"|"stageReview"|"cases"|"topic"|"draft"|"decision"|"history">(
+  initialLaunch ? "ask" : desktop && !initialInsightId ? "home" : "discoveries"
  );
  const [session,setSession]=useState<QuestionSession>(()=>({key:0,intent:initialLaunch??{}}));
  const handledLaunch=useRef(initialLaunch?.launchKey);
  const data=useInsights(),openAgent=useContext(AgentPanelContext),chrome=useContext(WorkspaceHeaderContext);
- const desktop=document.documentElement.dataset.runtimePlatform!=="android";
+ const galleryAssistant=useInsightGalleryAssistant();
  const [filter,setFilter]=useState<Insight["processingState"]|"all">(desktop?"all":"attention"),[query,setQuery]=useState(""),[days,setDays]=useState(0),[picker,setPicker]=useState<{target?:Insight}|null>(null);
  const [discovery,setDiscovery]=useState<{target?:Insight}|null>(null);
  const [recall,setRecall]=useState(false),[decisions,setDecisions]=useState(false),[snooze,setSnooze]=useState<Insight|null>(null),[snoozeDate,setSnoozeDate]=useState("");
@@ -395,6 +398,20 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
  const hasActiveFilter=filtered||filter!=="all"||scope!=="all"||!!perspectiveFilter||!!query.trim();
  const reset=()=>{setFilter("all");setQuery("");setDays(0);setValidity("all");setScope("all");setPerspectiveFilter("");setWorkFilter("");};
  const openFinding=(item:Insight)=>{initialPreviewOpened.current=true;void data.open(item.id).catch(()=>undefined);};
+ const galleryFindings=useMemo(()=>data.items
+  .filter(item=>item.validity==="available"&&!item.checking&&item.snapshot?.text.trim()&&item.processingState!=="done"&&!(item.processingState==="later"&&item.snoozeUntil&&item.snoozeUntil>Date.now()))
+  .sort((a,b)=>b.updatedAt-a.updatedAt)
+  .slice(0,5)
+  .map(item=>{
+   const {title,body}=findingPreview(item.snapshot!.text);
+   return {id:item.id,title,summary:body};
+  }),[data.items]);
+ const askAboutFinding=(id:string)=>{
+  const item=data.items.find(row=>row.id===id);
+  if(item?.snapshot&&!item.checking&&item.validity==="available"){
+   void galleryAssistant.ask("",item);
+  }
+ };
  const ask=(target?:Insight, materials?:AgentMaterial[], question?:string)=>{
   setSection("ask");setFocus(false);
   setSession(last=>({key:last.key+1,target,intent:{materials,
@@ -510,6 +527,7 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
   <div className="insights-breadcrumb" onMouseDown={chrome?.onMouseDown}>
    {!desktop&&<button type="button" ref={navigationTrigger} className="insights-nav-trigger icon-button" aria-label="展开洞察侧边栏" title="展开洞察侧边栏" onClick={()=>setNavigation(navigation==="open"||(navigation==="auto"&&!!navPane.current?.offsetWidth)?"closed":"open")}><PanelLeft size={16}/></button>}
    {!desktop&&<><span>我的 Hub</span><ChevronRight size={14}/><span>洞察</span></>}
+   {desktop&&<button type="button" className="insights-home-link" onClick={()=>navigate("home")}>洞察首页</button>}
    {desktop&&modeSwitch}
    {desktop&&secondarySectionNames[section]&&<span className="insights-secondary-badge">{secondarySectionNames[section]}</span>}
   </div>
@@ -540,7 +558,7 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
    }
   }}>
   {desktop&&data.loading&&data.items.length>0&&<div className="insights-sweep-bar" aria-hidden="true"/>}
-  {desktop&&topbar}
+  {desktop&&section!=="home"&&topbar}
   {!desktop&&<aside ref={navPane} className="insights-navigation" aria-label="洞察导航" onKeyDown={e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();setNavigation("closed");}}}>
    <header><strong>洞察</strong><button type="button" ref={navigationClose} className="icon-button" aria-label="收起洞察侧边栏" onClick={()=>setNavigation("closed")}><PanelLeft size={17}/></button></header>
    <nav aria-label="我的洞察"><p>我的洞察</p><button type="button" className={section==="discoveries"&&scope==="all"?"selected":""} aria-current={section==="discoveries"&&scope==="all"?"page":undefined} onClick={()=>chooseScope("all")}><Sparkles size={18}/><span>发现</span><small>{data.items.length}{data.more?"+":""}</small></button>
@@ -552,8 +570,14 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
     <p>探索示例</p><button type="button" onClick={()=>navigate("cases")}><Layers3 size={18}/><span>更多发现示例</span></button>
    </nav><footer><BookOpen size={16}/><p>每条发现都保留依据。<br/>先理解，再决定下一步。</p></footer>
   </aside>}
-  <div className="insights-page">
+  <div className={`insights-page${section==="home"?" insights-gallery-page":""}`}>
    {!desktop&&topbar}
+   {section==="home"&&
+    <InsightGalleryHome findings={galleryFindings} loading={data.loading} disabled={galleryAssistant.busy}
+     onAsk={text=>galleryAssistant.ask(text)} onFinding={askAboutFinding} onLens={lens=>{void galleryAssistant.ask(lens.prompt);}}
+     onResume={galleryAssistant.resume} onTitleMouseDown={chrome?.onMouseDown}
+     assistantError={galleryAssistant.error} findingsError={data.error} onRetryFindings={()=>void data.refresh()}
+     headerActions={<><button type="button" className="insights-home-link" onClick={()=>navigate("discoveries")}>全部发现</button>{mainActions}</>}/>}
    {desktop?<>
     {visitedSections.current.has("stageReview")&&<div className="insights-panel-slot" hidden={section!=="stageReview"}><StageReview onOpenWork={openWork}/></div>}
     {visitedSections.current.has("topic")&&<div className="insights-panel-slot" hidden={section!=="topic"}><InsightNotebookWorkspace generation={data.generation} kind="topic" query="" onOpenWork={openWork}/></div>}

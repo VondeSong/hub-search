@@ -10,7 +10,7 @@ import type {Insight} from "./InsightTypes";
 
 const {invoke,listeners,store}=vi.hoisted(()=>({invoke:vi.fn(),listeners:new Map<string,(event:unknown)=>void>(),store:{items:[] as Insight[],lostReply:false}}));
 vi.mock("@tauri-apps/api/core",()=>({invoke}));
-vi.mock("./CodexAccounts",()=>({getCodexAccountSnapshot:()=>({loaded:true,loading:false,current:{scopeId:"a".repeat(64)}}),refreshCodexAccounts:vi.fn(async()=>undefined)}));
+vi.mock("./CodexAccounts",()=>({getCodexAccountSnapshot:()=>({loaded:true,loading:false,selected:"desktop",current:{scopeId:"a".repeat(64)}}),refreshCodexAccounts:vi.fn(async()=>undefined),useCodexAccounts:vi.fn()}));
 vi.mock("@tauri-apps/api/event",()=>({listen:vi.fn(async(name:string,handler:(e:unknown)=>void)=>{listeners.set(name,handler);return()=>listeners.delete(name);})}));
 let root:Root,host:HTMLDivElement;
 const openWork=vi.fn();
@@ -31,9 +31,10 @@ async function clickDesktopMore(text:string){
  await act(async()=>more.click());
  await click(text);
 }
-async function mount(view:"discoveries"|"ask"="discoveries"){
+async function mount(view:"home"|"discoveries"|"ask"="discoveries"){
  host=document.createElement("div");document.body.append(host);root=createRoot(host);
  await act(async()=>root.render(<AgentPanelContext.Provider value={openWork}><InsightsWorkspace/></AgentPanelContext.Provider>));
+ if(view!=="home" && document.documentElement.dataset.runtimePlatform!=="android")await click("全部发现");
  if(view==="ask") {
   const tab=[...host.querySelectorAll<HTMLButtonElement>('.insights-mode-switch [role="tab"]')].find(node=>node.textContent==="提问");
   if(tab)await act(async()=>tab.click());
@@ -68,6 +69,27 @@ beforeEach(()=>{
  });
 });
 afterEach(async()=>{await act(async()=>root?.unmount());host?.remove();vi.useRealTimers();});
+
+it("opens on the gallery and keeps browsing separate from starting an assistant conversation",async()=>{
+ const hidden=item("restricted");
+ hidden.validity="unavailable";
+ hidden.snapshot!.text="撤回的发现不应出现";
+ store.items.push(hidden);
+ await mount("home");
+ expect(host.querySelector(".insight-gallery-home textarea")).not.toBeNull();
+ expect(host.querySelector(".gallery-capsules")?.textContent).toContain("本周已完成原型验证");
+ expect(host.textContent).not.toContain(hidden.snapshot!.text);
+ const decision=host.querySelector<HTMLButtonElement>('.insight-gallery-home [role="tab"][aria-selected="false"]');
+ expect(decision).not.toBeNull();
+ await act(async()=>decision!.click());
+ expect(decision!.getAttribute("aria-selected")).toBe("true");
+ expect(openWork).not.toHaveBeenCalled();
+ expect(invoke.mock.calls.every(([,v])=>v.args.action==="insightList")).toBe(true);
+ await click("全部发现");
+ expect(host.querySelector(".insights-mode-switch")).not.toBeNull();
+ await click("洞察首页");
+ expect(host.querySelector(".insight-gallery-home")).not.toBeNull();
+});
 
 it("reads and filters stored findings without invoking a model",async()=>{
  await mount();expect(host.textContent).toContain("本周已完成原型验证。");
@@ -482,7 +504,7 @@ it("aligns desktop single-row 3-mode topbar, list-header filters, stable split d
  store.items.push(second);
  const normal=invoke.getMockImplementation()!;
  invoke.mockImplementation(async(command,request)=>{
-  if(request.args.action==="insightWorkspace")return {entries:[],hasMore:false,nextBefore:null};
+  if(request.args.action==="insightWorkspace")return {items:[],drafts:[],nextBefore:null};
   return normal(command,request);
  });
  await mount();
@@ -590,7 +612,9 @@ it("switches to discoveries when typing in topbar search from stageReview, topic
  // 2) From 关注主题: typing switches to discoveries while preserving open topic draft
  await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="清除搜索"]')!.click());
  await act(async()=>modeTabs()[2].click());
- await click("关注一个问题");
+ const newTopic=[...host.querySelectorAll<HTMLButtonElement>(".insight-notebook button")].find(node=>node.textContent?.endsWith("一个问题"));
+ expect(newTopic).toBeDefined();
+ await act(async()=>newTopic!.click());
  const topicTitle=host.querySelector<HTMLInputElement>('.insight-notebook input[required]')!;
  await act(async()=>{
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(topicTitle,"持续观察同步稳定性");
