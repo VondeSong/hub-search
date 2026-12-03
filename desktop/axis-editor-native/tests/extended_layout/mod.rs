@@ -9,6 +9,35 @@ fn editable(rows: &[Block]) -> Vec<&str> {
 }
 
 #[test]
+fn standalone_web_links_keep_exact_markdown_in_new_and_restored_drafts() {
+    for source in [
+        "https://platform.openai.com/home",
+        "https://example.org/search?q=a%20b&item[]=2#part",
+        "<https://example.org/path_(name)>",
+        "[手册](https://example.org/path_(name))",
+        r"[手册\[新版\]](<https://example.org/path_(name)>)",
+        r#"[文档](https://example.org "提示")"#,
+    ] {
+        let file = format!("\u{feff}之前\r\n\r\n{source}\n\n之后\r\n");
+        assert_eq!(editable(&parse(&file)), ["之前", source, "之后"]);
+        let mut rows = parse("");
+        rows[0].text = source.into();
+        assert_eq!(compose("", &rows).unwrap(), source);
+        assert_eq!(compose(&file, &parse(&file)).unwrap(), file);
+    }
+    let file = "正文\n\n<https://example.org>\n";
+    let rows = [
+        row(0, "更新", Some(0)),
+        row("正文".len(), "\n\n<https://example.org>\n", None),
+        row(file.len(), "", Some(1)),
+    ];
+    assert_eq!(compose(file, &rows).unwrap(), file.replace("正文", "更新"));
+    assert!(editable(&parse("~~~\nhttps://example.org\n~~~"))
+        .iter()
+        .all(|s| *s != "https://example.org"));
+}
+
+#[test]
 fn standalone_v5_exposes_whole_structures_and_exact_inline_marks() {
     let table = "| A |  | C |\r\n| :--- | ---: | :---: |\n|  | x |  |";
     let code = "```c++\n\r\nif (a < b) {\r\n\t// %%literal%%\n}\r\n```";

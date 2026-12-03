@@ -24,7 +24,7 @@ const RESOURCE_CONFLICT: &str =
 
 mod pages;
 pub(crate) use pages::child_leaf;
-pub use pages::{DirectoryNote, PageChoice, PageOwner};
+pub use pages::{DirectoryNote, PageChoice, PageOwner, Workspace, WorkspaceEntry, WorkspaceFolder};
 
 #[derive(Debug, Serialize)]
 pub struct Document {
@@ -42,6 +42,7 @@ pub struct Session(Mutex<HashMap<PathBuf, Grant>>);
 struct Grant {
     version: String,
     attachments_only: bool,
+    checked_path: bool,
 }
 
 fn io_message(error: io::Error) -> String {
@@ -318,6 +319,7 @@ impl Session {
         let grant = grants.entry(path.to_owned()).or_insert_with(|| Grant {
             version: expected.to_owned(),
             attachments_only: true,
+            checked_path: false,
         });
         if grant.version != expected {
             return Err(CONFLICT.into());
@@ -396,11 +398,18 @@ impl Session {
     }
 
     fn remember(&self, doc: Document) -> Result<Document, String> {
-        self.0.lock().map_err(|_| "文件会话异常。")?.insert(
+        self.remember_path(doc, false)
+    }
+
+    fn remember_path(&self, doc: Document, checked_path: bool) -> Result<Document, String> {
+        let mut grants = self.0.lock().map_err(|_| "文件会话异常。")?;
+        let checked_path = checked_path || grants.get(&doc.path).is_some_and(|g| g.checked_path);
+        grants.insert(
             doc.path.clone(),
             Grant {
                 version: doc.version.clone(),
                 attachments_only: false,
+                checked_path,
             },
         );
         Ok(doc)
@@ -421,7 +430,8 @@ impl Session {
         expected: &str,
         confirm: Option<&dyn Fn(&Path) -> bool>,
     ) -> Result<Document, String> {
-        match self.grant(path)? {
+        let grant = self.grant(path)?;
+        match &grant {
             Some(grant) if grant.version != expected => return Err(CONFLICT.into()),
             Some(grant) if !grant.attachments_only => {}
             _ => confirm_recovery(path, expected, confirm, "已取消恢复保存，草稿仍保留。")?,
@@ -430,7 +440,7 @@ impl Session {
         // and bytes in overwrite's exclusive handle even after native confirmation.
         // For managed pages, overwrite checks the caller's exact pinned path.
         // Canonicalization here would follow a replacement junction first.
-        let protected = pages::managed_note(path);
+        let protected = pages::managed_note(path) || grant.is_some_and(|g| g.checked_path);
         let real = if protected {
             path.to_owned()
         } else {

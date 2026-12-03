@@ -65,6 +65,8 @@ mod flashcard_models;
 mod flashcard_object_store;
 mod flashcard_profiles;
 mod http_body;
+mod public_web_net;
+mod web_link_preview;
 mod partial_download;
 mod pdf_preview;
 mod upload_intents;
@@ -34994,6 +34996,7 @@ pub fn run() {
                 open_result,
                 open_craft_url,
                 open_external_url,
+                web_link_preview::axis_web_link_preview,
                 get_craft_bridge_status,
                 result_link,
                 reveal_result_in_file_manager,

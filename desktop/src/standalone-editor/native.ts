@@ -7,6 +7,8 @@ import type { DiskFile, WorkingDocument } from "./document";
 import { rowsChanged, splitPageTitle, withPageTitle } from "./document";
 
 export type PageOwner = { path: string; expectedVersion: string } | { draftId: string };
+export type WorkspaceFolder = { path: string; name: string };
+export type FolderEntry = { name: string; relative: string; directory: boolean };
 
 export function pageOwner(doc: WorkingDocument | null): PageOwner | null {
   if (doc?.file) return { path: doc.file.path, expectedVersion: doc.file.version };
@@ -52,6 +54,9 @@ export function deferRecoveredAttachments() {
 export const native = {
   startup: () => invoke<DiskFile | null>("axis_startup_document"),
   open: () => invoke<DiskFile | null>("axis_open_document"),
+  chooseFolder: () => invoke<WorkspaceFolder | null>("axis_choose_workspace_folder"),
+  folderEntries: (root: string, relative: string) => invoke<FolderEntry[]>("axis_list_workspace_folder", { root, relative }),
+  openFolderDocument: (root: string, relative: string) => invoke<DiskFile>("axis_open_workspace_document", { root, relative }),
   directory: (source: string) => invoke<{ name: string; target: string }[]>("axis_list_document_directory", { source }),
   choosePage: (source: string) => invoke<AxisPageChoice | null>("axis_choose_page", { source }),
   resolvePage: (source: string, target: string) => invoke<AxisPageChoice | null>("axis_resolve_page", { source, target }),

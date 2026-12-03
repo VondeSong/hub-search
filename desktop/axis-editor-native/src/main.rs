@@ -1,7 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use axis_editor::{
-    document::{DirectoryNote, Document, PageChoice, PageOwner, Session},
+    document::{
+        DirectoryNote, Document, PageChoice, PageOwner, Session, Workspace, WorkspaceEntry,
+        WorkspaceFolder,
+    },
     draft_attachments,
     editor_attachments::{Imported, Store, Upload},
     layout::{self, Block},
@@ -140,6 +143,49 @@ fn page_grants(window: &WebviewWindow) -> Result<PathBuf, String> {
         .app_local_data_dir()
         .map(|dir| dir.join("page-grants-v1"))
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn axis_choose_workspace_folder(
+    window: WebviewWindow,
+) -> Result<Option<WorkspaceFolder>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let chosen = FileDialog::new()
+            .set_parent(&window)
+            .set_title("打开 Markdown 文件夹")
+            .pick_folder();
+        chosen
+            .map(|path| window.state::<Workspace>().select(&path))
+            .transpose()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn axis_list_workspace_folder(
+    window: WebviewWindow,
+    root: PathBuf,
+    relative: String,
+) -> Result<Vec<WorkspaceEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || window.state::<Workspace>().list(&root, &relative))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn axis_open_workspace_document(
+    window: WebviewWindow,
+    root: PathBuf,
+    relative: String,
+) -> Result<Document, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        window
+            .state::<Workspace>()
+            .open_document(&window.state::<Session>(), &root, &relative)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -378,9 +424,16 @@ async fn axis_source_draft(
     layout::source_draft_version(&content, &rows, layout_version.unwrap_or(5))
 }
 
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let url = axis_editor::web_link_preview::browser_url(&url)?;
+    open::that_detached(url.as_str()).map_err(|_| "无法用系统浏览器打开此链接。".into())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Session::default())
+        .manage(Workspace::default())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("navigation")
                 .on_navigation(|_, url| {
@@ -392,10 +445,15 @@ fn main() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
+            axis_editor::web_link_preview::axis_web_link_preview,
+            open_external_url,
             axis_editor::clipboard_files::axis_editor_clipboard_snapshot,
             axis_editor::clipboard_files::axis_editor_clipboard_file,
             axis_startup_document,
             axis_open_document,
+            axis_choose_workspace_folder,
+            axis_list_workspace_folder,
+            axis_open_workspace_document,
             axis_choose_page,
             axis_list_document_directory,
             axis_resolve_page,

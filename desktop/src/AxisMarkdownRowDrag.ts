@@ -2,18 +2,20 @@ import type { Node as DocNode } from "@tiptap/pm/model";
 import type { EditorView } from "@tiptap/pm/view";
 import { applyRows } from "./AxisMarkdownCommands";
 import { markdownRows } from "./AxisMarkdownModel";
-import { placeBlocks, stepBlocks, subtreeEnd } from "./PreviewBlockOperations";
-import type { Row } from "./PreviewEditSync";
+import { inspectBlock, placeBlocks, stepBlocks, subtreeEnd } from "./PreviewBlockOperations";
+import type { Draft, Row } from "./PreviewEditSync";
 
-export function rowGrip(label = "段落") {
+export function rowGrip(label = "段落", selectBlocks = false) {
   const grip = document.createElement("button");
   grip.type = "button";
   grip.className = "axis-markdown-grip";
   grip.draggable = true;
   grip.contentEditable = "false";
-  grip.title = "拖动" + label + "（Alt + ↑ / ↓ 移动）";
+  grip.title = "拖动" + label + "（Alt + ↑ / ↓ 移动）" +
+    (selectBlocks ? "。单击选中，Shift 连选，Ctrl / ⌘ 多选。再次单击已选文字块可打开格式。" : "");
   grip.setAttribute("aria-label", grip.title);
   grip.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
+  if (selectBlocks) grip.setAttribute("aria-pressed", "false");
   return grip;
 }
 
@@ -21,7 +23,7 @@ function canPass(doc: DocNode, index: number, source: DocNode) {
   const node = doc.maybeChild(index), row: Row | undefined = node?.attrs.row;
   if (!node || !row || row.group === null || row.group !== source.attrs.row.group || row.moveGroup !== source.attrs.row.moveGroup)
     return false;
-  return node.isTextblock || node.type.name === "attachment" || node.type.name === "pageLink" ||
+  return node.isTextblock || node.type.name === "attachment" || node.type.name === "pageLink" || node.type.name === "webLink" ||
     node.attrs.kind === "table" || (source.attrs.kind === "table" && node.type.name === "divider");
 }
 
@@ -37,6 +39,25 @@ function allowedOrder(doc: DocNode, rows: Row[], next: Row[] | null, source: Doc
     if (!canPass(doc, i, source)) return null;
   }
   return next;
+}
+
+// Carry list children with each selected parent. A multi-block move keeps the
+// original indentation and atom boundaries, even for a disjoint selection.
+function placeSelection(draft: Draft, selected: Set<number>, to: number, side: "before" | "after") {
+  const { rows } = draft;
+  const target = rows[to], depth = inspectBlock(target, "obsidian").depth;
+  const moving = new Set<number>();
+  for (let i = 0; i < rows.length; i++) {
+    if (!selected.has(rows[i].id) || moving.has(rows[i].id)) continue;
+    if (inspectBlock(rows[i], "obsidian").depth !== depth || rows[i].group !== target.group ||
+        rows[i].moveGroup !== target.moveGroup) return null;
+    const end = subtreeEnd(draft, i, "obsidian");
+    for (let j = i; j < end; j++) moving.add(rows[j].id);
+  }
+  if (moving.has(target.id)) return null;
+  const at = side === "before" ? to : subtreeEnd(draft, to, "obsidian");
+  const kept = (r: Row) => !moving.has(r.id);
+  return [...rows.slice(0, at).filter(kept), ...rows.filter(r => moving.has(r.id)), ...rows.slice(at).filter(kept)];
 }
 
 export function stepRow(view: EditorView, id: number | undefined, direction: -1 | 1) {
@@ -79,7 +100,7 @@ export function installRowDrag(view: EditorView, canMove: () => boolean) {
   const listeners = new AbortController();
   const capture = { capture: true, signal: listeners.signal };
   let active: {
-    doc: DocNode; rows: Row[]; from: number; source: HTMLElement;
+    doc: DocNode; rows: Row[]; from: number; source: HTMLElement; selected: Set<number>;
     preview: HTMLElement; line: HTMLElement; offsetX: number; offsetY: number;
     target?: number; side?: "before" | "after"; next?: Row[] | null; edge?: Element | null;
   } | undefined;
@@ -105,6 +126,10 @@ export function installRowDrag(view: EditorView, canMove: () => boolean) {
     const doc = view.state.doc, rows = markdownRows(doc);
     const from = rows.findIndex(row => row.id === Number(source.dataset.rowId));
     if (from < 0) { event.preventDefault(); return; }
+    const selected = new Set<number>();
+    if (source.hasAttribute("data-axis-block-selected")) {
+      view.dom.querySelectorAll<HTMLElement>(":scope > [data-axis-block-selected]").forEach(el => selected.add(Number(el.dataset.rowId)));
+    }
     const rect = source.getBoundingClientRect();
     const preview = document.createElement("div"), line = document.createElement("div");
     preview.className = "axis-markdown-document axis-md-drag-preview";
@@ -119,6 +144,7 @@ export function installRowDrag(view: EditorView, canMove: () => boolean) {
     // The floating preview contains only one tile, so freeze its rendered height.
     if (canvas) canvas.style.height = rect.height + "px";
     preview.append(copy);
+    if (selected.size > 1) preview.dataset.count = String(selected.size);
     line.className = "axis-md-row-drop-line";
     line.hidden = true;
     line.setAttribute("aria-hidden", "true");
@@ -126,7 +152,7 @@ export function installRowDrag(view: EditorView, canMove: () => boolean) {
     const table = source.querySelector(".axis-md-table"), tableCopy = copy.querySelector(".axis-md-table");
     if (table && tableCopy) tableCopy.scrollLeft = table.scrollLeft;
     source.classList.add("axis-md-drag-source");
-    active = { doc, rows, from, source, preview, line,
+    active = { doc, rows, from, source, selected, preview, line,
       offsetX: rect.left - event.clientX, offsetY: rect.top - event.clientY };
     positionPreview(event);
     if (event.dataTransfer) {
@@ -156,9 +182,11 @@ export function installRowDrag(view: EditorView, canMove: () => boolean) {
       const to = drag.rows.findIndex(row => row.id === id);
       const draft = { rows: drag.rows, identity: "", version: "", layoutVersion: 4 };
       const source = drag.doc.child(drag.from);
-      const next = to >= 0 && canPass(drag.doc, to, source)
-        ? placeBlocks(draft, drag.from, to, side, "obsidian")
-        : null;
+      let next = null;
+      if (to >= 0 && canPass(drag.doc, to, source)) {
+        next = drag.selected.size > 1 ? placeSelection(draft, drag.selected, to, side)
+          : placeBlocks(draft, drag.from, to, side, "obsidian");
+      }
       drag.next = allowedOrder(drag.doc, drag.rows, next, source);
       drag.edge = target;
       if (drag.next && side === "after") {

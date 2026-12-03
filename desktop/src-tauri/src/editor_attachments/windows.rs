@@ -157,13 +157,15 @@ pub struct NoteFolder {
 
 impl NoteFolder {
     pub fn for_note(note: &Path) -> Result<Self, String> {
-        let path = note
-            .parent()
-            .filter(|p| p.is_absolute())
-            .ok_or("无法确定笔记的绝对目录。")?;
-        if path
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
+        let path = note.parent().ok_or("无法确定笔记的绝对目录。")?;
+        Self::for_directory(path)
+    }
+
+    pub fn for_directory(path: &Path) -> Result<Self, String> {
+        if !path.is_absolute()
+            || path
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
         {
             return Err("笔记路径无效。".into());
         }
@@ -177,6 +179,11 @@ impl NoteFolder {
             path: path.into(),
             pins,
         })
+    }
+
+    pub fn directory_handle(&self) -> &File {
+        // An absolute path always has at least the pinned drive root.
+        self.pins.last().expect("pinned directory")
     }
 
     pub fn store(mut self, create: bool) -> Result<Store, String> {

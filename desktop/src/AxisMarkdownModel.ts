@@ -5,6 +5,7 @@ import { protectedMarkdown } from "./AxisProtectedSource";
 export { protectedMarkdown } from "./AxisProtectedSource";
 import { inspectBlock } from "./PreviewBlockOperations";
 import { parseAxisAttachment } from "./AxisAttachmentSource";
+import { parseAxisWebLink } from "./AxisWebLink";
 import { parseStructuredMarkdown } from "./AxisMarkdownStructure";
 import type { Row } from "./PreviewEditSync";
 
@@ -32,7 +33,7 @@ function validHighlightText(text: string) {
 
 export const markdownSchema = new Schema({
   nodes: {
-    doc: { content: "(row | protected | attachment | pageLink | divider | callout | structuredBlock)*" },
+    doc: { content: "(row | protected | attachment | pageLink | webLink | divider | callout | structuredBlock)*" },
     row: {
       content: "text*", attrs: { row: {}, prefix: {}, kind: {} },
       toDOM(node): DOMOutputSpec {
@@ -60,6 +61,11 @@ export const markdownSchema = new Schema({
     pageLink: {
       attrs: { row: {}, target: {}, alias: { default: null } }, atom: true,
       toDOM: n => ["div", { contenteditable: "false", "data-row-id": n.attrs.row.id, "data-kind": "pageLink" }, n.attrs.alias ?? n.attrs.target],
+    },
+    webLink: {
+      attrs: { row: {}, href: {}, label: { default: null } }, atom: true,
+      leafText: n => n.attrs.row.text,
+      toDOM: n => ["div", { contenteditable: "false", "data-row-id": n.attrs.row.id, "data-kind": "webLink" }, n.attrs.row.text],
     },
     divider: {
       attrs: { row: {} }, atom: true,
@@ -108,6 +114,8 @@ export function markdownNodeForVersion(row: Row, extended: boolean) {
     if (page) return markdownSchema.nodes.pageLink.create({ row, ...page });
     const file = parseAxisAttachment(row.text);
     if (file) return markdownSchema.nodes.attachment.create({ row, file });
+    const link = parseAxisWebLink(row.text);
+    if (link) return markdownSchema.nodes.webLink.create({ row, ...link });
   }
   const { body, type, indent, marker } = inspectBlock(row, "obsidian");
   const locked = () => markdownSchema.nodes.protected.create({ row });
@@ -166,15 +174,16 @@ function markedText(text: string, mark?: Mark) {
   const { open, close, target } = mark.attrs;
   return (open === "[[" && text !== target ? "[[" + target + "|" : open) + text + close;
 }
+export function markdownRow(node: DocNode): Row {
+  const row: Row = node.attrs.row;
+  if (!node.isTextblock) return row;
+  let text = String(node.attrs.prefix);
+  node.forEach(inline => { text += markedText(inline.text!, inline.marks[0]); });
+  return text === row.text ? row : { ...row, text };
+}
 export function markdownRows(doc: DocNode): Row[] {
   const rows: Row[] = [];
-  doc.forEach(node => {
-    const row: Row = node.attrs.row;
-    if (!node.isTextblock) { rows.push(row); return; }
-    let text = String(node.attrs.prefix);
-    node.forEach(inline => { text += markedText(inline.text!, inline.marks[0]); });
-    rows.push(text === row.text ? row : { ...row, text });
-  });
+  doc.forEach(node => rows.push(markdownRow(node)));
   return rows;
 }
 

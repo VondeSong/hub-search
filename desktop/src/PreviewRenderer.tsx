@@ -5,6 +5,7 @@ import { CraftCollectionView } from "./CraftCollectionView";
 import { LibraryPreviewDocument } from "./LibraryPreviewDocument";
 import { useHubEditorPages } from "./HubEditorPages";
 import AxisMarkdownPageRow from "./AxisMarkdownPageRow";
+import AxisWebLinkCard from "./AxisWebLinkCard";
 import { axisMarkdownBlocks, protectedHighlights, remarkAxisNotes } from "./AxisProtectedMarkdown";
 import { protectedMarkdown } from "./AxisProtectedSource";
 import type { AxisReadingHost } from "./AxisMarkdownReading";
@@ -572,6 +573,10 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
     selectedProvider === "obsidian" ? (readingHost ? AXIS_REMARK_PLUGINS : OBSIDIAN_REMARK_PLUGINS) : REMARK_PLUGINS;
   const components = useMemo<Components>(() => ({
     p: ({ children, node, className }) => {
+      const webHref = node?.properties.axisWebHref, label = node?.properties.axisWebLabel;
+      if (typeof webHref === "string") return <div className="axis-web-reading-row" {...sourceLineProps(node)}><AxisWebLinkCard
+        href={webHref} label={typeof label === "string" ? label : undefined} matchTerms={matchTerms}
+        onOpen={readingHost?.standalone ? undefined : onOpenLink} /></div>;
       const attachment = node?.properties.axisAttachmentRow;
       if (attachment) return <div className={attachment === "image" ? "axis-attachment-image-row" : "axis-attachment-file-row"}
         {...sourceLineProps(node)}>{children}</div>;

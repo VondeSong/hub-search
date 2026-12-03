@@ -22,8 +22,72 @@ fn line_content(line: &str, extended: bool) -> Option<&str> {
 
 const PAGE_BREAK: &str = r#"<div class="page-break"></div>"#;
 
+static NAMED_WEB_LINK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"^\[((?:\\.|[^\[\]\\])*)\]\((?:<([^<>]+)>|([^\s<>]+))(?:[ \t]+(?:"[^"]*"|'[^']*'))?\)$"#,
+    )
+    .unwrap()
+});
+
+// A bookmark is a presentation of the original Markdown line. URL syntax
+// such as a query string or balanced parentheses is literal inside it.
+fn web_link_line(line: &str) -> bool {
+    if line.starts_with("    ")
+        || line.trim_start_matches(' ').starts_with('\t')
+        || line.contains(['\r', '\n'])
+    {
+        return false;
+    }
+    let line = line.trim();
+    let destination = if let Some(inner) = line.strip_prefix('<').and_then(|s| s.strip_suffix('>'))
+    {
+        inner
+    } else if line.starts_with('[') {
+        let Some(captures) = NAMED_WEB_LINK.captures(line) else {
+            return false;
+        };
+        let label = &captures[1];
+        if label.contains(['*', '_', '`', '<', '>'])
+            || ["~~", "==", "%%"].iter().any(|s| label.contains(s))
+        {
+            return false;
+        }
+        if let Some(angle) = captures.get(2) {
+            angle.as_str()
+        } else {
+            let url = captures.get(3).unwrap().as_str();
+            let mut depth = 0;
+            for byte in url.bytes() {
+                match byte {
+                    b'(' => depth += 1,
+                    b')' if depth == 0 => return false,
+                    b')' => depth -= 1,
+                    _ => (),
+                }
+            }
+            if depth != 0 {
+                return false;
+            }
+            url
+        }
+    } else {
+        line
+    };
+    let Some((scheme, rest)) = destination.split_once("://") else {
+        return false;
+    };
+    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        && !rest.starts_with('/')
+        && !destination.contains(['<', '>', '\\', '"', '\'', '`'])
+        && !destination
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+        && tauri::Url::parse(destination)
+            .is_ok_and(|u| u.has_host() && u.username().is_empty() && u.password().is_none())
+}
+
 fn supported_line(line: &str, rich: bool, extended: bool) -> bool {
-    if extended && line == PAGE_BREAK {
+    if extended && (line == PAGE_BREAK || web_link_line(line)) {
         return true;
     }
     if rich && line == "> [!NOTE]" {
@@ -101,6 +165,9 @@ fn unmarked(gap: &str, extended: bool) -> bool {
 }
 
 fn inline_matches(line: &str, start: usize, parsed: &[Range<usize>], extended: bool) -> bool {
+    if extended && web_link_line(line) {
+        return true;
+    }
     let content = line_content(line, extended).unwrap();
     let prefix_len = line.len() - content.len();
     let first = parsed.partition_point(|r| r.start < start);
@@ -340,14 +407,21 @@ pub(super) fn spans_with_locked_tabs(
                             title,
                             dest_url,
                             ..
-                        } if title.is_empty() => match link_type {
-                            pulldown_cmark::LinkType::Inline
-                            | pulldown_cmark::LinkType::WikiLink { has_pothole: true } => true,
-                            pulldown_cmark::LinkType::WikiLink { has_pothole: false } => {
-                                page_link_line(body, &offset, dest_url)
+                        } if title.is_empty()
+                            || (extended && web_link_line(&body[offset.clone()])) =>
+                        {
+                            match link_type {
+                                pulldown_cmark::LinkType::Autolink => {
+                                    extended && web_link_line(&body[offset.clone()])
+                                }
+                                pulldown_cmark::LinkType::Inline
+                                | pulldown_cmark::LinkType::WikiLink { has_pothole: true } => true,
+                                pulldown_cmark::LinkType::WikiLink { has_pothole: false } => {
+                                    page_link_line(body, &offset, dest_url)
+                                }
+                                _ => false,
                             }
-                            _ => false,
-                        },
+                        }
                         _ => false,
                     };
                 if rich_token {
@@ -403,7 +477,7 @@ pub(super) fn spans_with_locked_tabs(
                             };
                             if !typed
                                 || !supported_line(line, rich, extended)
-                                || (line.contains('\t')
+                                || ((line.contains('\t') || web_link_line(line))
                                     && locked_tabs.iter().any(|r| r.contains(&pos)))
                                 || (rich
                                     && !(note && pos == start)
@@ -491,14 +565,14 @@ pub(super) fn compose_rows(
 ) -> Result<String, String> {
     let extended = version == 5;
     let rich = matches!(version, 4 | 5);
-    // 0.4.3 considered prose with tabs read-only. A restored draft retains
-    // those original slots, including their group boundaries and literal text.
+    // Older drafts can retain locked prose containing tabs or bookmark syntax.
+    // Preserve their original slots and boundaries when reconstructing the file.
     let mut locked_tabs: Vec<_> = rows
         .iter()
         .filter(|row| {
             extended
                 && row.group.is_none()
-                && row.text.contains('\t')
+                && (row.text.contains('\t') || row.text.lines().any(web_link_line))
                 && body
                     .get(row.id..)
                     .is_some_and(|rest| rest.starts_with(&row.text))
@@ -539,7 +613,7 @@ pub(super) fn compose_rows(
             if rows.get(next).map(|r| r.id) != Some(first.id) {
                 return Err("只读块顺序发生变化".into());
             }
-            if extended && first.text.contains('\t') {
+            if extended && (first.text.contains('\t') || first.text.lines().any(web_link_line)) {
                 locked_tabs.push(result.len()..result.len() + first.text.len());
             }
             result.push_str(&first.text);

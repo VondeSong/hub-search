@@ -5,7 +5,6 @@
 .axis-markdown-document > [data-kind="table"].ProseMirror-selectednode { outline: none; }
 .axis-markdown-document > [data-kind="table"] > .axis-markdown-grip {
   width: 26px; height: 18px;
-  color: color-mix(in srgb, var(--axis-doc-ink) 47%, var(--axis-doc-paper));
 }
 .axis-md-edit-grid :is(th, td) { cursor: text; position: relative; }
 .axis-md-edit-grid :is(th, td)[data-editing]::after {

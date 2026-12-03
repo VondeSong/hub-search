@@ -24,6 +24,10 @@ export function remarkAxisNotes() {
     function visit(node: Nodes) {
       if (!("children" in node)) return;
       const first = node.children[0];
+      // Only the task's caption is finished. Nested tasks keep their own state.
+      if (node.type === "listItem" && node.checked && first?.type === "paragraph") {
+        first.children = [{ type: "delete", children: first.children, data: { hProperties: { className: ["axis-md-task-finished"] } } }];
+      }
       if (node.type === "blockquote" && first?.type === "paragraph" && first.children[0]?.type === "text") {
         const marker = /^\[!([\w-]+)\][+-]?[ \t]*/.exec(first.children[0].value);
         if (marker) {
@@ -104,8 +108,10 @@ function NumberedCode({ value, language, highlight }: { value: string; language?
   </div>;
 }
 
-export function axisMarkdownBlocks(highlight?: (value: string) => ReactNode): Components {
+export function axisMarkdownBlocks(highlight?: (value: ReactNode) => ReactNode): Components {
   return {
+    del: ({ className, children }) => <del className={className}>{highlight ? highlight(children) : children}</del>,
+    input: ({ checked }) => <input type="checkbox" checked={checked} disabled aria-label={checked ? "已完成" : "待办"} />,
     pre({ node, children }) {
       const code = node?.children[0];
       const literal = code?.type === "element" && code.tagName === "code" ? code.children[0] : null;
@@ -120,7 +126,7 @@ export function axisMarkdownBlocks(highlight?: (value: string) => ReactNode): Co
       const row = head?.type === "element" && head.children.find(child => child.type === "element" && child.tagName === "tr");
       const columns = row && row.type === "element" ? row.children.filter(child => child.type === "element").length : 1;
       return <div className="axis-md-table" role="region" aria-label="表格，可横向滚动" tabIndex={0}>
-        <table style={{ minWidth: columns * 11.2 + "em" }}>{children}</table>
+        <table style={{ minWidth: columns * 6 + "em" }}>{children}</table>
       </div>;
     },
   };

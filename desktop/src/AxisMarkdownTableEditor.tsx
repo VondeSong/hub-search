@@ -62,13 +62,22 @@ export default function AxisMarkdownTableEditor({ source, data, write, history }
   const leave = () => { setMenu(null); setActive(null); setError(""); };
   const table = () => root.current?.querySelector("table");
   const viewport = () => root.current?.querySelector<HTMLElement>(".axis-md-table");
+  function revealAndSelect(cell: Cell) {
+    const port = viewport();
+    if (port) {
+      const bounds = port.getBoundingClientRect(), rect = cell.getBoundingClientRect();
+      if (rect.right > bounds.right) port.scrollLeft += rect.right - bounds.right;
+      else if (rect.left < bounds.left) port.scrollLeft += rect.left - bounds.left;
+    }
+    select(cell);
+  }
 
   useLayoutEffect(() => {
     const next = pending.current;
     if (next) {
       pending.current = null;
       const cell = table()?.rows[next.row]?.cells[next.col];
-      if (cell) select(cell);
+      if (cell) revealAndSelect(cell);
     } else if (active && !root.current?.contains(active)) leave();
   }, [source, active]);
 
@@ -77,9 +86,6 @@ export default function AxisMarkdownTableEditor({ source, data, write, history }
     input.current.focus({ preventScroll: true });
     const port = viewport(), shell = root.current;
     if (!port || !shell) return;
-    const bounds = port.getBoundingClientRect(), rect = active.getBoundingClientRect();
-    if (rect.right > bounds.right) port.scrollLeft += rect.right - bounds.right;
-    else if (rect.left < bounds.left) port.scrollLeft += rect.left - bounds.left;
     function position() {
       const cell = active!.getBoundingClientRect(), box = shell!.getBoundingClientRect();
       const x = cell.left - box.left + cell.width / 2, y = cell.top - box.top + cell.height / 2;
@@ -129,7 +135,7 @@ export default function AxisMarkdownTableEditor({ source, data, write, history }
       }
     } else return;
     const cell = table()?.rows[r]?.cells[c];
-    if (cell) { e.preventDefault(); e.stopPropagation(); select(cell); }
+    if (cell) { e.preventDefault(); e.stopPropagation(); revealAndSelect(cell); }
   }
 
   return <div ref={root} className="axis-md-edit-grid" data-active={active ? "true" : undefined}
@@ -144,7 +150,7 @@ export default function AxisMarkdownTableEditor({ source, data, write, history }
         else { leave(); viewport()?.focus({ preventScroll: true }); }
       } else if (e.target === viewport() && (e.key === "Enter" || e.key === "F2")) {
         const first = table()?.rows[0]?.cells[0];
-        if (first) { e.preventDefault(); e.stopPropagation(); select(first); }
+        if (first) { e.preventDefault(); e.stopPropagation(); revealAndSelect(first); }
       }
     }}>
     <Editing.Provider value={{ active, select, data, input, menu: setMenu, keys,

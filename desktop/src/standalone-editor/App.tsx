@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowLeft, ChevronDown, ClipboardPaste, FilePlus2, Folder, FolderOpen, PanelLeft, PanelRight, Paperclip, Save, SaveAll } from "lucide-react";
+import { ArrowLeft, ChevronDown, ClipboardPaste, FilePlus2, Folder, FolderOpen, PanelLeft, PanelRight, Paperclip, Save, SaveAll, Search } from "lucide-react";
 import AxisMarkdownEditor, { type AxisEditorHistorySlot } from "../AxisMarkdownEditor";
 import { isAttachmentPasteSurface, listenForAttachmentPaste, type AttachmentPaste, type ClipboardFiles } from "../AxisAttachmentClipboard";
 import { readClipboardFiles } from "./clipboardFiles";
@@ -11,12 +11,14 @@ import axisIcon from "../../axis-editor-native/icons/icon.ico?url";
 import { isAxisChildPageTarget, newAxisChildPageTarget, type AxisPageChoice, type AxisPageLinks } from "../AxisPageLinks";
 import { startDraftSession, type DraftSession, type JournalDocument, type Recoverable } from "./drafts";
 import { attachmentTarget, documentName, isChildFile, isDirty, layoutDocument, sourceInput, textareaValue, type DiskFile, type WorkingDocument } from "./document";
-import { deferRecoveredAttachments, native, pageOwner } from "./native";
+import { deferRecoveredAttachments, native, pageOwner, type WorkspaceFolder } from "./native";
 import { folderName, NoteNavigator, noteTitle } from "./NoteNavigator";
+import { containingDirectory, WorkspaceDirectory, type FolderView } from "./WorkspaceDirectory";
 import "./editor.css";
+import "./folderNavigation.css";
 
 type PageAction = "choosePage" | { target: string; generation: number };
-type Action = PageAction | "back" | "new" | "open" | "save" | "saveAs" | "close" | "source" | "rich" | "read" | "recover" | "retryAttachments" | "discardDraft";
+type Action = PageAction | { folder: string; relative: string } | "chooseFolder" | "back" | "new" | "open" | "save" | "saveAs" | "close" | "source" | "rich" | "read" | "recover" | "retryAttachments" | "discardDraft";
 type Choice = { title: string; detail: string; options: { label: string; value: string }[] };
 const cancel = { label: "取消", value: "cancel" };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -73,6 +75,14 @@ export default function App() {
   const [appearance, setAppearance] = useMarkdownAppearance();
   const [compact, setCompact] = useState(() => window.matchMedia?.("(max-width: 860px)").matches ?? false);
   const [drawer, setDrawer] = useState<"left" | "right" | null>(null);
+  const [folderRoot, setFolderRoot] = useState<WorkspaceFolder | null>(null);
+  const crumbTrail = useRef<HTMLSpanElement>(null);
+  const [folderView, setFolderView] = useState<FolderView | null>(null);
+  function browseFolder(relative: string | null, search = false) {
+    setFolderView({ relative, search });
+    if (compact) setDrawer("left");
+    else setLeftOpen(true);
+  }
   const [reader, setReader] = useState<Reader | null>(null);
   const reading = reader?.markdown ?? null;
   const positions = useRef(initialPositions());
@@ -305,7 +315,17 @@ export default function App() {
       await readingPaste.pending.current;
       await importing.current;
       const active = current.current;
-      if (action === "choosePage") {
+      if (action === "chooseFolder") {
+        const chosen = await native.chooseFolder();
+        if (chosen) {
+          setFolderRoot(chosen);
+          browseFolder("");
+        }
+      } else if (typeof action === "object" && "folder" in action) {
+        if (action.folder !== folderRoot?.path) return null;
+        const file = await native.openFolderDocument(action.folder, action.relative);
+        if (file.path !== active?.file?.path && await canLeave() && file.path !== current.current?.file?.path) await openFile(file);
+      } else if (action === "choosePage") {
         if (!active || (!active.file && !await save(true))) return null;
         const file = current.current?.file;
         return file ? await native.choosePage(file.path) : null;
@@ -536,8 +556,31 @@ export default function App() {
   useEffect(() => {
     if (!busy) focusWorkspace();
   }, [generation, busy]);
-  const folder = folderName(doc?.file?.path);
   const parent = parents.current[parents.current.length - 1];
+  const owner = parents.current[0]?.doc ?? doc;
+  const ownerPath = owner?.file?.path;
+  const currentDir = containingDirectory(folderRoot, ownerPath);
+  const rootCrumb = folderRoot && (currentDir !== null || !ownerPath) ? folderRoot : null;
+  const crumbs = rootCrumb ? [rootCrumb.name, ...(currentDir ? currentDir.split("/") : [])] :
+    ownerPath && !parent ? [folderName(ownerPath)].filter(Boolean) : [];
+  useLayoutEffect(() => {
+    const trail = crumbTrail.current;
+    if (!trail) return;
+    const revealCurrent = () => {
+      const focused = trail.querySelector<HTMLButtonElement>("button:focus-visible");
+      if (focused) focused.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: "instant" });
+      else trail.scrollLeft = trail.scrollWidth;
+    };
+    revealCurrent();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(revealCurrent);
+    observer.observe(trail);
+    return () => observer.disconnect();
+  }, [ownerPath, rootCrumb?.path, name]);
+  function openBreadcrumbSearch() {
+    if (!ownerPath && !folderRoot) { void run("chooseFolder"); return; }
+    browseFolder(rootCrumb ? currentDir ?? "" : null, true);
+  }
   return <div className="window axis-editor-window" data-left={showLeft} data-right={showRight}>
     <header className="toolbar" aria-label="文件操作">
       <div className="axis-top-left">
@@ -546,6 +589,7 @@ export default function App() {
           <div className="file-actions" onClick={() => { if (fileMenu.current) fileMenu.current.open = false; }}>
             <button title="新建 (Ctrl+N)" disabled={busy} onClick={() => void run("new")}><FilePlus2 />新建</button>
             <button title="打开 (Ctrl+O)" disabled={busy} onClick={() => void run("open")}><FolderOpen />打开</button>
+            <button disabled={busy} onClick={() => void run("chooseFolder")}><Folder />打开文件夹</button>
             <button title="另存为 (Ctrl+Shift+S)" disabled={busy || !doc} onClick={() => void run("saveAs")}><SaveAll />另存为</button>
             {mode === "rich" && <button disabled={busy || !!attachmentError} onClick={() => attachmentPicker.current?.click()}><Paperclip />从文件选择附件</button>}
           </div>
@@ -556,13 +600,23 @@ export default function App() {
           title={mode === "read" ? "切换到编辑，在文末粘贴剪贴板中的图片或文件" : "在光标处粘贴剪贴板中的图片或文件"}
           onMouseDown={event => event.preventDefault()} onClick={pasteButton}><ClipboardPaste /><span>粘贴附件</span></button>}
       </div>
-      <div className="axis-breadcrumb" title={doc?.file?.path ?? name} aria-label={doc?.file?.path ?? name}>
-        {parent ? <><button type="button" className="axis-parent-link" aria-label="返回父页"
-          title={"返回「" + noteTitle(documentName(parent.doc)) + "」"} disabled={busy}
-          onClick={() => void run("back")}><ArrowLeft /><span>{noteTitle(documentName(parent.doc))}</span></button><i aria-hidden="true">/</i></> :
-          folder && <><Folder aria-hidden="true" /><span>{folder}</span><i aria-hidden="true">/</i></>}
-        <strong>{noteTitle(name)}</strong>
-      </div>
+      <nav className="axis-breadcrumb" aria-label="文档路径">
+        <button className="axis-crumb-find" type="button" aria-label="搜索文件夹" title="搜索文件夹" disabled={busy} onClick={openBreadcrumbSearch}><Search /></button>
+        <span ref={crumbTrail} className="axis-crumb-trail" onFocus={event => {
+          if (event.target.matches("button:focus-visible")) {
+            event.target.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: "instant" });
+          }
+        }}>
+          {crumbs.map((label, i) => <span key={i} className="axis-crumb">
+            <button type="button" title={label} disabled={busy} onClick={() => browseFolder(rootCrumb ? crumbs.slice(1, i + 1).join("/") : null)}>
+              {i === 0 && <Folder aria-hidden="true" />}<span>{label}</span></button><i aria-hidden="true">/</i></span>)}
+          {parent && <><button type="button" className="axis-parent-link" aria-label="返回父页"
+            title={"返回「" + noteTitle(documentName(parent.doc)) + "」"} disabled={busy}
+            onClick={() => void run("back")}><ArrowLeft /><span>{noteTitle(documentName(parent.doc))}</span></button><i aria-hidden="true">/</i></>}
+          <button className="axis-crumb-current" type="button" title={doc?.file?.path ?? name} aria-current="page" disabled={busy}
+            onClick={openBreadcrumbSearch}><strong>{noteTitle(name)}</strong></button>
+        </span>
+      </nav>
       <div className="axis-top-right">
         <div className="mode-switch" role="group" aria-label="编辑模式">
           <button aria-pressed={mode === "read"} disabled={busy || !doc} onClick={() => void run("read")}>阅读</button>
@@ -586,15 +640,18 @@ export default function App() {
       </div>)}</aside>}
     <div className="axis-editor-workspace">
     <NoteNavigator doc={doc} reading={reading} dirty={dirty} busy={busy} hidden={!showLeft} workspace={workspace}
-      browse={() => void run("open")} openSibling={target => void run({ generation, target })}
+      directory={folderView && <WorkspaceDirectory root={folderRoot} view={folderView} path={doc?.file?.path}
+        choose={() => void run("chooseFolder")} navigate={relative => browseFolder(relative)}
+        open={target => { if (folderRoot && folderView.relative !== null) void run({ folder: folderRoot.path, relative: target });
+          else void run({ generation, target }); }} />}
+      showDirectory={() => browseFolder(folderRoot ? currentDir ?? "" : null)} showOutline={() => setFolderView(null)}
       onJump={() => { if (compact) { setDrawer(null); requestAnimationFrame(focusWorkspace); } }} />
     {compact && drawer && <button className="axis-drawer-shade" aria-label="收起侧栏" onClick={() => setDrawer(null)} />}
     <main className="axis-scroll" ref={workspace} style={appearanceStyle(appearance)} data-wide={appearance.wide}
       inert={busy || (compact && !!drawer)} onCompositionStartCapture={() => { composing.current = true; }}
       onCompositionEndCapture={() => { composing.current = false; }}>
       {doc && <div className={"page " + (doc.body.mode === "rich" ? "rich-page" : "source-page")} key={generation} hidden={reading !== null}
-        data-child-page={doc.body.mode === "rich" && doc.body.title !== undefined || undefined}
-        data-empty={doc.body.mode === "rich" && doc.body.rows.length === 1 && !doc.body.rows[0].text}>
+        data-child-page={doc.body.mode === "rich" && doc.body.title !== undefined || undefined}>
         {doc.body.mode === "rich" ? <>
           {doc.body.title !== undefined && <input className="axis-child-title" type="text" aria-label="页面标题" placeholder="页面标题"
             value={doc.body.title} onKeyDown={event => {
@@ -603,7 +660,8 @@ export default function App() {
               const active = current.current;
               if (active?.body.mode === "rich") edit({ ...active, body: { ...active.body, title: event.target.value } });
             }} />}
-          <AxisMarkdownEditor appendOnPaperClick documentKey={String(generation)} sourceVersion={doc.file?.version ?? "new"} historySlot={history.current}
+          <AxisMarkdownEditor appendOnPaperClick blockSelection clipboardSource={doc.body.content}
+            documentKey={String(generation)} sourceVersion={doc.file?.version ?? "new"} historySlot={history.current}
             attachmentPaste={pasteIntoEditor} onPasteClipboard={attachmentError ? undefined : pasteButton}
             sidebarHost={inspectorHost} documentTitle={noteTitle(name)} layoutVersion={doc.body.layoutVersion ?? 4} pages={pages}
             appearance={appearance} onAppearanceChange={setAppearance}

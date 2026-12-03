@@ -1,7 +1,6 @@
-import { useDeferredValue, useEffect, useMemo, useState, type RefObject } from "react";
-import { CircleCheck, File, FileText, Folder, FolderOpen, List, Paperclip, Search, Square, SquareCheck } from "lucide-react";
+import { useDeferredValue, useMemo, useState, type ReactNode, type RefObject } from "react";
+import { CircleCheck, File, FileText, Folder, List, Paperclip, Search, Square, SquareCheck } from "lucide-react";
 import { documentName, type Body, type WorkingDocument } from "./document";
-import { native } from "./native";
 import { noteEntries, revealNoteEntry, searchNote, type NoteEntry } from "./noteNavigation";
 
 const sections = [
@@ -15,35 +14,11 @@ type Section = typeof sections[number]["id"];
 export function noteTitle(name: string) { return name.replace(/\.(?:md|markdown)$/i, "") || name; }
 export function folderName(path?: string) { return path?.split(/[\\/]/).slice(-2, -1)[0] ?? ""; }
 
-function Directory({ path, fileName, open, browse }: {
-  path?: string; fileName: string; open: (name: string) => void; browse: () => void;
-}) {
-  const [files, setFiles] = useState<Awaited<ReturnType<typeof native.directory>>>([]);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let alive = true;
-    setFiles([]);
-    setError("");
-    if (path) native.directory(path).then(items => { if (alive) setFiles(items); },
-      reason => { if (alive) setError(String(reason)); });
-    return () => { alive = false; };
-  }, [path]);
-  if (!path) return <div className="axis-nav-empty">打开本地 Markdown 文件以浏览所在目录。
-    <button type="button" className="axis-nav-browse" onClick={browse}><FolderOpen />打开文件</button></div>;
-  return <>
-    <div className="axis-nav-root" title={path.slice(0, -fileName.length)}><FolderOpen />{folderName(path)}</div>
-    {error && <p className="axis-nav-empty">无法读取此目录。{error}</p>}
-    {files.map(file => <button type="button" key={file.target} className="axis-nav-line" title={file.name}
-      aria-current={file.name === fileName ? "page" : undefined} onClick={() => { if (file.name !== fileName) open(file.target); }}>
-      <FileText /><span>{file.name}</span></button>)}
-  </>;
-}
-
-export function NoteNavigator({ doc, reading, dirty, busy, workspace, openSibling, browse, onJump, hidden }: {
+export function NoteNavigator({ doc, reading, dirty, busy, workspace, directory, showDirectory, showOutline, onJump, hidden }: {
   doc: WorkingDocument | null; reading: string | null; dirty: boolean; busy: boolean; hidden: boolean;
-  workspace: RefObject<HTMLElement | null>; openSibling: (target: string) => void; browse: () => void; onJump: () => void;
+  workspace: RefObject<HTMLElement | null>; directory: ReactNode; showDirectory: () => void; showOutline: () => void; onJump: () => void;
 }) {
-  const [files, setFiles] = useState(false);
+  const files = Boolean(directory);
   const [section, setSection] = useState<Section>("outline");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState("");
@@ -84,7 +59,7 @@ export function NoteNavigator({ doc, reading, dirty, busy, workspace, openSiblin
     </div>}
     <div className="axis-nav-scroll">
       <h2>{files ? "文件目录" : sections.find(item => item.id === section)!.label}</h2>
-      {files ? <Directory key={doc?.file?.path} path={doc?.file?.path} fileName={doc?.file?.name ?? name} open={openSibling} browse={browse} /> : <>
+      {files ? directory : <>
         {section === "outline" && <button type="button" className="axis-nav-root" onClick={() => jump()}>{title}</button>}
         {section === "search" && <label className="axis-nav-find"><Search /><input type="search" aria-label="搜索当前笔记"
           placeholder="搜索当前笔记" value={search} onChange={event => { setSearch(event.target.value); setLimit(100); }} /></label>}
@@ -103,8 +78,8 @@ export function NoteNavigator({ doc, reading, dirty, busy, workspace, openSiblin
       </>}
     </div>
     <div className="axis-nav-dock" role="group" aria-label="导航范围">
-      <button type="button" aria-label="浏览文件目录" title="浏览文件目录" aria-pressed={files} onClick={() => setFiles(true)}><Folder /></button>
-      <button type="button" aria-label="浏览当前笔记" title="浏览当前笔记" aria-pressed={!files} onClick={() => setFiles(false)}><File /></button>
+      <button type="button" aria-label="浏览文件目录" title="浏览文件目录" aria-pressed={files} onClick={showDirectory}><Folder /></button>
+      <button type="button" aria-label="浏览当前笔记" title="浏览当前笔记" aria-pressed={!files} onClick={showOutline}><File /></button>
     </div>
   </aside>;
 }

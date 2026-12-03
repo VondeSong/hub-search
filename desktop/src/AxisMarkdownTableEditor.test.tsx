@@ -71,6 +71,31 @@ it("edits the clicked cell directly, navigates, changes dimensions and undoes in
   }
 });
 
+it("preserves horizontal scroll on a pointer click and reveals an offscreen keyboard destination", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
+  try {
+    await act(async () => root.render(<AxisMarkdownEditor rows={[{ id: 0, text: source, group: 0 }]}
+      documentKey="partially-visible-cell" onChange={() => {}} />));
+    const port = host.querySelector<HTMLElement>(".axis-md-table")!;
+    const [first, last] = Array.from(port.querySelectorAll("th"));
+    vi.spyOn(port, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 160, 64));
+    vi.spyOn(first, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 90, 32));
+    vi.spyOn(last, "getBoundingClientRect").mockReturnValue(new DOMRect(90, 0, 90, 32));
+    await act(async () => last.click());
+    expect(port.scrollLeft).toBe(0);
+    expect(last.querySelector("input")).toBe(document.activeElement);
+    await act(async () => first.click());
+    await act(async () => {
+      first.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    });
+    expect(port.scrollLeft).toBe(20);
+    expect(last.querySelector("input")).toBe(document.activeElement);
+  } finally {
+    await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals();
+  }
+});
+
 it("moves a whole table past a divider by its grip while preserving cells, history and protected boundaries", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   // jsdom has no caret rectangles for ProseMirror's scroll after undo.

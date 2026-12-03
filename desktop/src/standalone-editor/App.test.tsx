@@ -771,6 +771,81 @@ it("lists only the native directory entries and opens one through the existing u
   expect(host.querySelector(".file-path")?.textContent).toBe(linked.path);
 });
 
+it("browses a selected folder one level at a time and keeps the note when a picker or dirty navigation is cancelled", async () => {
+  const chosen = { name: "资料库", path: "D:\\资料库" };
+  const target = { ...original, name: "分析.md", path: chosen.path + "\\管理\\分析.md" };
+  const pick = vi.fn().mockResolvedValueOnce(chosen).mockResolvedValueOnce(null);
+  const fallback = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === "axis_choose_workspace_folder") return pick();
+    if (cmd === "axis_list_workspace_folder") return args.relative === "" ?
+      [{ name: "管理", relative: "管理", directory: true }] :
+      [{ name: target.name, relative: "管理/分析.md", directory: false }];
+    if (cmd === "axis_open_workspace_document") return target;
+    return fallback(cmd, args);
+  });
+  await render();
+  await click("源码");
+  await source("编辑中的原稿");
+  await click("打开文件夹");
+  const nav = host.querySelector("#axis-note-nav")!;
+  const from = (scope: Element, name: string) => act(async () => [...scope.querySelectorAll("button")].find(b => b.textContent === name)!.click());
+  expect(host.querySelector("dialog")).toBeNull();
+  expect(bridge.invoke).toHaveBeenCalledWith("axis_list_workspace_folder", { root: chosen.path, relative: "" });
+  expect(bridge.invoke).not.toHaveBeenCalledWith("axis_list_workspace_folder", { root: chosen.path, relative: "管理" });
+  await from(nav, "管理");
+  await from(nav, "打开文件夹");
+  expect(nav.textContent).toContain("分析.md");
+  await from(nav, "分析.md");
+  await click("取消");
+  expect(host.querySelector("textarea")?.value).toBe("编辑中的原稿");
+  await from(nav, "分析.md");
+  await click("放弃更改");
+  expect(bridge.invoke).toHaveBeenCalledWith("axis_open_workspace_document", { root: chosen.path, relative: "管理/分析.md" });
+  expect(host.querySelector(".file-path")?.textContent).toBe(target.path);
+  const crumb = host.querySelector('nav[aria-label="文档路径"]')!;
+  expect(crumb.textContent).toBe("资料库/管理/分析");
+  const ancestor = crumb.querySelector<HTMLButtonElement>('[title="管理"]')!;
+  ancestor.scrollIntoView = vi.fn();
+  await act(async () => ancestor.focus());
+  expect(ancestor.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest", behavior: "instant" });
+  await from(crumb, "资料库");
+  expect(nav.querySelector(".axis-nav-scroll")?.textContent).not.toContain("分析.md");
+  await from(crumb, "管理");
+  expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe("分析.md");
+  await act(async () => crumb.querySelector<HTMLButtonElement>('[aria-label="搜索文件夹"]')!.click());
+  const filter = nav.querySelector<HTMLInputElement>('[aria-label="筛选当前文件夹"]')!;
+  expect(document.activeElement).toBe(filter);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filter, "不存在");
+    filter.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(nav.querySelectorAll(".axis-nav-line")).toHaveLength(0);
+  await act(async () => nav.querySelector<HTMLButtonElement>('[aria-label="上一级文件夹"]')!.click());
+  expect(nav.textContent).toContain("管理");
+  expect(nav.querySelector("input")).toBeNull();
+});
+
+it("retains folder browsing and the current draft if a target disappears or cannot be opened", async () => {
+  startup = null;
+  const fallback = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === "axis_choose_workspace_folder") return { name: "文件夹", path: "D:\\文件夹" };
+    if (cmd === "axis_list_workspace_folder") return [{ name: "原文.md", relative: "原文.md", directory: false }];
+    if (cmd === "axis_open_workspace_document") throw Error("文件已移动");
+    return fallback(cmd, args);
+  });
+  await render();
+  await click("源码");
+  await source("还没保存");
+  await click("打开文件夹");
+  await click("原文.md");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("文件已移动");
+  expect(host.querySelector("textarea")?.value).toBe("还没保存");
+  expect(host.querySelector("#axis-note-nav")?.textContent).toContain("原文.md");
+  expect(host.querySelector("dialog")).toBeNull();
+});
+
 it("navigates headings in mixed-EOL source without changing the textarea range or Markdown", async () => {
   startup = { ...original, content: "# 甲\r\n\n正文\r\n\r\n## 第 2 节" };
   await render();

@@ -1,7 +1,8 @@
 import type { Paragraph, PhrasingContent, Root, RootContent } from "mdast";
 import { parseAxisAttachment } from "./AxisAttachmentSource";
+import { parseAxisWebLink } from "./AxisWebLink";
 
-/** Soft breaks may put an entire run of physical attachment lines in one paragraph. */
+/** Soft breaks may put several card lines and adjacent prose in one paragraph. */
 export function remarkAxisAttachmentRows() {
   return (tree: Root, file: { value: unknown }) => {
     const source = String(file.value);
@@ -31,15 +32,25 @@ export function remarkAxisAttachmentRows() {
       }
       for (const child of block.children) {
         const start = child.position?.start.offset, end = child.position?.end.offset;
-        const attachment = (child.type === "image" || child.type === "link") &&
-          start !== undefined && end !== undefined && (start === 0 || /[\r\n]/.test(source[start - 1])) &&
-          (end === source.length || /[\r\n]/.test(source[end])) && parseAxisAttachment(source.slice(start, end));
-        if (!attachment) { prose.push(child); continue; }
+        if ((child.type !== "image" && child.type !== "link") || start === undefined || end === undefined) { prose.push(child); continue; }
+        const literal = source.slice(start, end);
+        const wholeLine = (start === 0 || /[\r\n]/.test(source[start - 1])) && (end === source.length || /[\r\n]/.test(source[end]));
+        const attachment = wholeLine ? parseAxisAttachment(literal) : null;
+        let webLink = child.type === "link" && parseAxisWebLink(literal);
+        if (webLink && !wholeLine) {
+          let left = start, right = end;
+          while (left > 0 && source[left - 1] === " ") left--;
+          while (right < source.length && /[ \t]/.test(source[right])) right++;
+          if (start - left > 3 || (left > 0 && !/[\r\n]/.test(source[left - 1])) ||
+              (right < source.length && !/[\r\n]/.test(source[right]))) webLink = null;
+        }
+        if (!attachment && !webLink) { prose.push(child); continue; }
         flush();
         separated = true;
-        child.data = { ...child.data, hProperties: { ...child.data?.hProperties, axisAttachmentName: attachment.name } };
+        if (attachment) child.data = { ...child.data, hProperties: { ...child.data?.hProperties, axisAttachmentName: attachment.name } };
         const row: Paragraph = { type: "paragraph", children: [child], position: child.position,
-          data: { hProperties: { axisAttachmentRow: attachment.image ? "image" : "file" } } };
+          data: { hProperties: webLink ? { axisWebHref: webLink.href, axisWebLabel: webLink.label } :
+            { axisAttachmentRow: attachment!.image ? "image" : "file" } } };
         blocks.push(row);
       }
       if (separated) flush();

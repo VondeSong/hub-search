@@ -10,8 +10,10 @@ const AMBIGUOUS: &str = "同一位置有多个同名 Markdown 页面，请在双
 const INVALID: &str = "页面双链需要本地 Markdown 文件的相对路径。";
 
 mod children;
+mod workspace;
 pub use children::PageOwner;
 pub(crate) use children::{child_leaf, copy_children, managed_note};
+pub use workspace::{Workspace, WorkspaceEntry, WorkspaceFolder};
 
 #[derive(Debug, Serialize)]
 pub struct DirectoryNote {

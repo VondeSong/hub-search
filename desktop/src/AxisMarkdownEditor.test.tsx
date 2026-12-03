@@ -217,6 +217,35 @@ it("retains the Chinese composition when two external row updates arrive", async
   }
 });
 
+it("moves disjoint selected blocks together with their list children, as a single undo step", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host), change = vi.fn<(rows: Row[]) => void>();
+  const rows = [row(1, "- 父"), row(2, "  - 子"), row(3, "留下"), row(4, "另选"), row(5, "落点"),
+    row(6, "<!--界线-->", null), row(7, "另一组")];
+  try {
+    await act(async () => root.render(<AxisMarkdownEditor documentKey="multi-drag" rows={rows} onChange={change} />));
+    const node = (id: number) => host.querySelector<HTMLElement>(`[data-row-id="${id}"]`)!;
+    const drag = (target: number) => act(async () => {
+      for (const id of [1, 4]) node(id).setAttribute("data-axis-block-selected", "true");
+      node(1).querySelector(".axis-markdown-grip")!.dispatchEvent(new Event("dragstart", { bubbles: true }));
+      expect(host.querySelector(".axis-md-drag-preview")?.getAttribute("data-count")).toBe("2");
+      node(target).dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+    });
+    await drag(7);
+    expect(change).not.toHaveBeenCalled();
+    await drag(5);
+    expect(change.mock.lastCall?.[0].map(r => r.id)).toEqual([3, 5, 1, 2, 4, 6, 7]);
+    await act(async () => { host.querySelector(".ProseMirror")!.dispatchEvent(new KeyboardEvent("keydown",
+      { key: "z", keyCode: 90, ctrlKey: true, bubbles: true, cancelable: true })); });
+    expect(change.mock.lastCall?.[0]).toEqual(rows);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("allows native grip dragging, preserves Markdown on drop and undo, and rejects crossing a protected atom", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");

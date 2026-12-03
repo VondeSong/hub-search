@@ -5,11 +5,14 @@ import { insertDividers } from "./AxisMarkdownDivider";
 import AxisProtectedMarkdown from "./AxisProtectedMarkdown";
 import { changeBlock, editSidebarBlock, formatSelectedBlocks, replacement, selectedBlock, sidebarFormat, styleSelection, type AxisBlockAnchor } from "./AxisMarkdownCommands";
 import { installRowDrag, rowGrip, stepRow } from "./AxisMarkdownRowDrag";
+import { blockSelectionPlugin } from "./AxisMarkdownBlockSelection";
 import AxisMarkdownSidebar, { AxisPageTargetForm, axisToolMime, parseAxisToolPayload, type AxisSidebarAction } from "./AxisMarkdownSidebar";
 import { appearanceStyle, useMarkdownAppearance, type MarkdownAppearance } from "./AxisMarkdownAppearance";
 import { blankTable } from "./AxisMarkdownStructure";
 import AxisStructuredBlock from "./AxisStructuredBlock";
 import AxisMarkdownPageRow from "./AxisMarkdownPageRow";
+import AxisWebLinkCard from "./AxisWebLinkCard";
+import { parseAxisWebLink } from "./AxisWebLink";
 import type { AxisPageChoice, AxisPageLinks } from "./AxisPageLinks";
 import { attachmentInsertionRow, createMarkdownAttachments } from "./AxisMarkdownAttachments";
 import { isAttachmentPasteSurface, type AttachmentPaste, type AttachmentPasteRef } from "./AxisAttachmentClipboard";
@@ -21,7 +24,7 @@ import { keymap } from "@tiptap/pm/keymap";
 import { ReplaceStep } from "@tiptap/pm/transform";
 import { baseKeymap } from "@tiptap/pm/commands";
 import { closeHistory, history, redo, undo } from "@tiptap/pm/history";
-import { markdownSchema, markdownNode, markdownNodeForVersion, markdownRows, parseMarkdownPageLink, protectedMarkdown, protectRows } from "./AxisMarkdownModel";
+import { markdownSchema, markdownNode, markdownNodeForVersion, markdownRow, markdownRows, parseMarkdownPageLink, protectedMarkdown, protectRows } from "./AxisMarkdownModel";
 import { blockTypes, sibling, type BlockType } from "./PreviewBlockOperations";
 import type { Row } from "./PreviewEditSync";
 import "./AxisMarkdownEditor.css";
@@ -29,6 +32,8 @@ import "./AxisMarkdownEditor.css";
 export interface AxisEditorHistorySlot { state?: EditorState }
 export interface AxisMarkdownEditorProps {
   appendOnPaperClick?: boolean;
+  blockSelection?: boolean;
+  clipboardSource?: string;
   historySlot?: AxisEditorHistorySlot;
   layoutVersion?: number;
   appearance?: MarkdownAppearance;
@@ -84,10 +89,10 @@ function formatPastedBlocks(tr: Transaction) {
   const blocks: { pos: number; size: number; block: DocNode }[] = [];
   tr.steps[tr.steps.length - 1]?.getMap().forEach((_oldStart, _oldEnd, from, to) => {
     tr.doc.nodesBetween(from, to, (node, pos) => {
-      if (!node.isTextblock || node.childCount !== 1 || node.firstChild!.marks.length) return false;
-      const text = node.attrs.prefix + node.textContent;
-      if (text !== "---" && text !== "> [!NOTE]" && !parseMarkdownPageLink(text)) return false;
-      const block = markdownNode({ ...node.attrs.row, text });
+      if (!node.isTextblock || node.childCount !== 1) return false;
+      const row = markdownRow(node);
+      if (row.text !== "---" && row.text !== "> [!NOTE]" && !parseMarkdownPageLink(row.text) && !parseAxisWebLink(row.text)) return false;
+      const block = markdownNode(row);
       if (block.isAtom && block.type.name !== "protected") blocks.push({ pos, size: node.nodeSize, block });
       return false;
     });
@@ -98,6 +103,19 @@ function formatPastedBlocks(tr: Transaction) {
     if (selected) tr.setSelection(NodeSelection.create(tr.doc, pos));
   }
   return tr;
+}
+
+// Keep a URL editable while it is being typed. Finish it when the writer
+// leaves that paragraph, without normalizing its Markdown spelling.
+function finishWebLink(tr: Transaction, pos: number) {
+  const node = tr.doc.nodeAt(pos);
+  if (!node?.isTextblock || node.attrs.kind !== "body" || node.childCount !== 1) return;
+  const row = markdownRow(node);
+  const link = parseAxisWebLink(row.text);
+  if (!link) return;
+  const selected = tr.selection.empty && tr.selection.from > pos && tr.selection.to < pos + node.nodeSize;
+  tr.replaceWith(pos, pos + node.nodeSize, markdownSchema.nodes.webLink.create({ row, ...link }));
+  if (selected) tr.setSelection(NodeSelection.create(tr.doc, pos));
 }
 
 function insertLines(view: EditorView, lines: string[]) {
@@ -127,7 +145,7 @@ function insertLines(view: EditorView, lines: string[]) {
     const next = markdownNode(source);
     // An open slice can join its last paragraph to existing text. Keep these
     // lines open until the replacement has established their actual boundaries.
-    nodes.push(["pageLink", "divider", "callout"].includes(next.type.name)
+    nodes.push(["pageLink", "webLink", "divider", "callout"].includes(next.type.name)
       ? markdownSchema.nodes.row.create({ row: source, kind: "body", prefix: "" }, markdownSchema.text(source.text))
       : next);
   }
@@ -136,7 +154,7 @@ function insertLines(view: EditorView, lines: string[]) {
   view.dispatch(formatPastedBlocks(tr).scrollIntoView());
   return true;
 }
-function handles() {
+function handles(selectBlocks = false) {
   function build(doc: DocNode) {
     const widgets: Decoration[] = [];
     let inCallout = false;
@@ -156,7 +174,7 @@ function handles() {
           return checkbox;
         }, { side: -1, key: "check-" + node.attrs.row.id + checked, stopEvent: () => true }));
       }
-      widgets.push(Decoration.widget(pos + 1, () => rowGrip(), { side: -1, key: String(node.attrs.row.id),
+      widgets.push(Decoration.widget(pos + 1, () => rowGrip("段落", selectBlocks), { side: -1, key: String(node.attrs.row.id),
         // ProseMirror cancels mousedown for text selection, which prevents native grip drags.
         stopEvent: e => e.type === "mousedown" || e.type === "dragstart" ||
           (e instanceof KeyboardEvent && (e.key === "Enter" || e.key === " ")),
@@ -256,7 +274,11 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
     const makeDoc = (input: Row[]) => markdownSchema.nodes.doc.create(null, input.map(row => markdownNodeForVersion(row, extended)));
     setAttachmentStatus("");
     const attachments = createMarkdownAttachments(() => latest.current.attachments, setAttachmentStatus);
-    const plugins = [protectRows, attachments.plugin, history(), handles(), keymap({
+    const blockSelections = latest.current.blockSelection ? [blockSelectionPlugin(
+      () => !needsSelection && !pending && !editor.current?.composing, openMenu, setNotice,
+      () => /\r\n|\r|\n/.exec(latest.current.clipboardSource ?? "")?.[0] ?? "\n",
+    )] : [];
+    const plugins = [protectRows, attachments.plugin, history(), handles(latest.current.blockSelection), ...blockSelections, keymap({
       "Mod-z": undo, "Shift-Mod-z": redo, "Mod-y": redo,
       "Mod-b": (_, __, v) => { if (v) styleSelection(v, "bold"); return true; },
       "Mod-i": (_, __, v) => { if (v) styleSelection(v, "italic"); return true; },
@@ -295,13 +317,13 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       nodeViews: {
         attachment(node) {
           const result = attachments.nodeView(node);
-          if (result.dom instanceof HTMLElement) result.dom.append(rowGrip("附件"));
+          if (result.dom instanceof HTMLElement) result.dom.append(rowGrip("附件", latest.current.blockSelection));
           return result;
         },
         structuredBlock(node) {
           const dom = document.createElement("div");
           dom.contentEditable = "false"; dom.dataset.rowId = String(node.attrs.row.id); dom.dataset.kind = node.attrs.kind;
-          if (node.attrs.kind === "table") dom.append(rowGrip("表格"));
+          if (node.attrs.kind === "table") dom.append(rowGrip("表格", latest.current.blockSelection));
           pagePortals.set(dom, node); pagePortalsChanged = true;
           return { dom, ignoreMutation: () => true,
             stopEvent: event => event.target instanceof Element && !!event.target.closest(".axis-md-edit-grid, button, input, textarea"),
@@ -312,19 +334,8 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
             },
             destroy() { pagePortals.delete(dom); pagePortalsChanged = true; } };
         },
-        pageLink(node) {
-          const dom = document.createElement("div");
-          dom.contentEditable = "false";
-          dom.className = "axis-md-page-node";
-          dom.dataset.rowId = String(node.attrs.row.id);
-          dom.dataset.kind = "pageLink";
-          dom.append(rowGrip("页面"));
-          pagePortals.set(dom, node);
-          pagePortalsChanged = true;
-          return { dom, ignoreMutation: () => true,
-            stopEvent: event => event.target instanceof Element && !!event.target.closest("button"),
-            destroy() { pagePortals.delete(dom); pagePortalsChanged = true; } };
-        },
+        pageLink: linkView,
+        webLink: linkView,
         protected(node) {
           const dom = document.createElement("div");
           dom.setAttribute("contenteditable", "false");
@@ -337,6 +348,14 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
         },
       },
       handleDOMEvents: {
+        blur(v) {
+          const { selection, tr } = v.state;
+          if (!v.composing && !needsSelection && !pending && selection.empty && selection.$from.parent.isTextblock) {
+            finishWebLink(tr, selection.$from.before());
+            if (tr.docChanged) v.dispatch(tr);
+          }
+          return false;
+        },
         mousedown() {
           if (needsSelection && !pending) { needsSelection = false; setNotice(""); }
           return false;
@@ -369,6 +388,12 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       },
       dispatchTransaction(this: EditorView, tr) {
         const prev = this.state;
+        const oldCaret = prev.selection.$from;
+        if (prev.selection.empty && oldCaret.parent.isTextblock && tr.selection.empty && !this.composing &&
+            oldCaret.parent.attrs.row.id !== tr.selection.$from.parent.attrs.row?.id) {
+          const pos = tr.mapping.map(oldCaret.before(), -1);
+          if (tr.doc.nodeAt(pos)?.attrs.row?.id === oldCaret.parent.attrs.row.id) finishWebLink(tr, pos);
+        }
         const first = prev.doc.firstChild;
         if (tr.docChanged && !tr.doc.childCount && first && first.type.name !== "protected")
           tr.insert(0, markdownNode({ ...first.attrs.row, text: "" }));
@@ -383,6 +408,19 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
         }
       },
     });
+    function linkView(node: DocNode) {
+      const dom = document.createElement("div");
+      dom.contentEditable = "false";
+      dom.className = node.type.name === "pageLink" ? "axis-md-page-node" : "axis-md-web-link-node";
+      dom.dataset.rowId = String(node.attrs.row.id);
+      dom.dataset.kind = node.type.name;
+      dom.append(rowGrip(node.type.name === "pageLink" ? "页面" : "网页链接", latest.current.blockSelection));
+      pagePortals.set(dom, node);
+      pagePortalsChanged = true;
+      return { dom, ignoreMutation: () => true,
+        stopEvent: (event: Event) => event.target instanceof Element && !!event.target.closest("button, a"),
+        destroy() { pagePortals.delete(dom); pagePortalsChanged = true; } };
+    }
     editor.current = view;
     const paper = root.current!.parentElement!;
     const paperPress = (event: MouseEvent) => {
@@ -742,7 +780,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
         <div ref={root} onClick={e => {
           const grip = (e.target as HTMLElement).closest(".axis-markdown-grip");
           const row = grip?.closest<HTMLElement>("[data-row-id]");
-          if (row?.matches('.axis-markdown-attachment,.axis-md-page-node,[data-kind="table"]') && editor.current) {
+          if (row?.matches('.axis-markdown-attachment,.axis-md-page-node,.axis-md-web-link-node,[data-kind="table"]') && editor.current) {
             const view = editor.current;
             const pos = view.posAtDOM(row, 0);
             view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
@@ -785,7 +823,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
         tr.replaceWith(pos, pos + node.nodeSize, next);
         view.dispatch(tr);
         return view.state.doc === tr.doc;
-      }} /> : <>
+      }} /> : node.type.name === "webLink" ? <AxisWebLinkCard href={node.attrs.href} label={node.attrs.label ?? undefined} /> : <>
       <AxisMarkdownPageRow pages={props.pages} target={node.attrs.target} alias={node.attrs.alias} />
       <AxisPageMenu replace={() => tool.current("replacePage", { id: node.attrs.row.id, side: "after" })}
         remove={() => tool.current("deletePage", { id: node.attrs.row.id, side: "after" })} />

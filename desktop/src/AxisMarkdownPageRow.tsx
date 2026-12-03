@@ -1,27 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { isAxisChildPageTarget, type AxisPageChoice, type AxisPageLinks } from "./AxisPageLinks";
+import { observeAxisPreview } from "./observeAxisPreview";
 import "./AxisMarkdownSidebar.css";
 import "./AxisMarkdownPageRow.css";
-
-const waiting = new Map<Element, () => void>();
-let observer: IntersectionObserver | undefined;
-function observePage(element: Element, load: () => void) {
-  if (typeof IntersectionObserver === "undefined") { load(); return; }
-  const remove = (row: Element) => {
-    waiting.delete(row);
-    observer?.unobserve(row);
-    if (!waiting.size) { observer?.disconnect(); observer = undefined; }
-  };
-  observer ??= new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      const run = entry.isIntersecting && waiting.get(entry.target);
-      if (run) { remove(entry.target); run(); }
-    }
-  }, { rootMargin: "320px" });
-  waiting.set(element, load);
-  observer.observe(element);
-  return () => { if (waiting.get(element) === load) remove(element); };
-}
 
 type ResolvePage = AxisPageLinks["resolve"];
 const inFlight = new WeakMap<ResolvePage, Map<string, Promise<AxisPageChoice | null>>>();
@@ -49,7 +30,7 @@ export default function AxisMarkdownPageRow({ target, alias, pages }: {
     setPage(null);
     setError("");
     if (!resolve || !button.current) return;
-    const stop = observePage(button.current, () => {
+    const stop = observeAxisPreview(button.current, () => {
       void readPage(resolve, target).then(result => {
         if (live) setPage(result);
       }).catch(() => { if (live) setError("无法读取目标摘要"); });

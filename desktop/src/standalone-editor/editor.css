@@ -153,6 +153,7 @@ button:disabled { opacity: .48; cursor: default; }
 .axis-nav-dock [aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, var(--paper)); }
 .axis-scroll {
   grid-column: 2; grid-row: 1; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain;
+  padding-block-start: clamp(20px, 3.2vw, 40px);
   border: 1px solid var(--line); border-radius: 22px; background: var(--axis-md-background, var(--canvas));
   background-attachment: fixed; box-shadow: 0 2px 3px #19222c16; clip-path: inset(-2px round 22px);
 }
@@ -169,22 +170,19 @@ button:disabled { opacity: .48; cursor: default; }
 .rich-page .axis-md-writing, .source-page {
   width: min(100%, 850px); min-width: 0; padding: 32px var(--paper-padding) 52px;
   background: var(--axis-md-paper, var(--paper)); color: var(--axis-md-ink, var(--ink));
-  box-shadow: 0 0 1px #1820292b, 0 4px 22px #34404c12;
+}
+.rich-page:not([data-child-page]) .axis-md-writing, .rich-page[data-child-page], .axis-reading-page, .source-page {
+  border-radius: 10px 10px 0 0; box-shadow: 0 0 1px #1820292b, 0 4px 22px #34404c12;
 }
 .rich-page .axis-md-layout[data-wide="true"] { padding-inline: 10px; }
 .rich-page .axis-md-layout[data-wide="true"] .axis-md-writing { width: 100%; }
 .rich-page .axis-md-writing { display: flex; flex-direction: column; }
-.axis-scroll:has(> .rich-page[data-child-page]:not([hidden])) {
-  background: var(--axis-md-paper, var(--paper));
-  border-color: color-mix(in srgb, var(--axis-md-ink, var(--ink)) 9%, var(--axis-md-paper, var(--paper)));
-  box-shadow: 0 1px 4px #18202908;
-}
 .rich-page[data-child-page] {
   --child-start: clamp(20px, 6.4%, 42px);
   --child-end: clamp(20px, 9%, 58px);
-  width: min(100%, 850px); margin-inline: auto;
+  width: min(calc(100% - 2 * var(--paper-gap)), 850px); margin-inline: auto;
+  background: var(--axis-md-paper, var(--paper));
 }
-.axis-scroll[data-wide="true"] > .rich-page[data-child-page] { width: 100%; }
 .rich-page[data-child-page] > .axis-markdown-editor { background: transparent; }
 .rich-page[data-child-page] .axis-md-layout { padding-inline: 0; }
 .rich-page[data-child-page] .axis-md-writing {
@@ -208,19 +206,14 @@ button:disabled { opacity: .48; cursor: default; }
 }
 .rich-page .axis-md-writing > div:first-child { flex: 1; display: flex; flex-direction: column; }
 .rich-page .axis-markdown-document { flex: 1; caret-color: var(--axis-md-ink, var(--ink)); tab-size: 4; }
-.rich-page[data-empty="true"]:not([data-child-page]) .axis-md-writing::before {
-  position: absolute; inset: 32px auto auto var(--paper-padding);
-  color: var(--muted); font-size: var(--preview-font-size); pointer-events: none; content: "开始写作…";
-}
 .axis-scroll:has(.source-page:not([hidden])) { overflow: hidden; }
 .axis-reading-page {
   width: min(calc(100% - 2 * var(--paper-gap)), 850px); min-height: 100%; margin-inline: auto;
   padding: 32px var(--paper-padding) 52px; background: var(--axis-md-paper, var(--paper)); color: var(--axis-md-ink, var(--ink));
-  box-shadow: 0 0 1px #1820292b, 0 4px 22px #34404c12;
 }
 .axis-reading-page:focus { outline: none; }
 .source-page { margin-inline: auto; width: min(calc(100% - 2 * var(--paper-gap)), 850px); height: 100%; padding-block: 0; }
-.axis-scroll[data-wide="true"] :is(.axis-reading-page, .source-page) { width: calc(100% - 20px); }
+.axis-scroll[data-wide="true"] > :is(.axis-reading-page, .source-page, .rich-page[data-child-page]) { width: calc(100% - 20px); }
 .source-page textarea, .source-position {
   margin: 0; border: 0; padding: 32px 0 50px; tab-size: 4;
   font: 14px/1.75 Consolas, "Microsoft YaHei UI", monospace; white-space: pre-wrap; overflow-wrap: break-word;

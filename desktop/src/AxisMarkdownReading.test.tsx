@@ -59,6 +59,27 @@ it.each([false, true])("renders selectable, searchable Markdown with the same bl
   }
 });
 
+it.each([false, true])("keeps completed captions searchable and nested tasks independently read-only (Hub %s)", async embedded => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const text = "- [x] 完成 **复核**\n  - [ ] 继续处理\n\n- [ ] 普通事项";
+  try {
+    await act(async () => root.render(embedded
+      ? <HubPreviewDocument selected={hub} markdown={text} hasSectionContext={false} onOpenLink={vi.fn()} matchTerms={["完成"]} />
+      : <AxisMarkdownReading markdown={text} matchTerms={["完成"]} />));
+    const boxes = Array.from(host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    expect(boxes.map(box => [box.disabled, box.checked])).toEqual([[true, true], [true, false], [true, false]]);
+    const caption = host.querySelector("del.axis-md-task-finished")!;
+    expect(caption.textContent).toBe("完成 复核");
+    expect(caption.querySelector("[data-search-hit]")?.textContent).toBe("完成");
+    expect(caption.querySelector("strong")?.textContent).toBe("复核");
+    expect(boxes[1].closest("del")).toBeNull();
+    boxes[1].click();
+    expect(boxes[1].checked).toBe(false);
+  } finally { await act(async () => root.unmount()); }
+});
+
 it("retains CRLF and intentional trailing blank code lines after YAML frontmatter", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
