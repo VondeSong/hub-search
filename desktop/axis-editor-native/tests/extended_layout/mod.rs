@@ -73,7 +73,9 @@ fn unsupported_structures_and_overlapping_marks_remain_protected() {
     ] {
         let rows = parse(source);
         assert!(
-            editable(&rows).is_empty(),
+            rows.iter()
+                .filter(|r| r.group.is_some())
+                .all(|r| r.text.is_empty() && r.id == source.len()),
             "unexpected editable row in {source:?}: {rows:?}"
         );
         assert_eq!(compose(source, &rows).unwrap(), source);
@@ -81,6 +83,37 @@ fn unsupported_structures_and_overlapping_marks_remain_protected() {
             compose("ok", &[row(0, source, Some(0))]).is_err(),
             "{source:?}"
         );
+    }
+}
+
+#[test]
+fn adding_prose_after_a_closed_protected_tail_preserves_its_bytes() {
+    for (source, separator) in [
+        ("\u{feff}正文\r\n\r\n<!--保护-->", "\r\n\r\n"),
+        ("![[保留]]\n", "\n"),
+        ("\u{feff}---\nf: y\n---\n<!-- 保留 -->\n\n", ""),
+        ("~~~\nx\n~~~", "\n\n"),
+    ] {
+        let mut rows = parse(source);
+        let eof = rows.last().unwrap();
+        assert!(eof.text.is_empty() && eof.group.is_some(), "{source:?}");
+        assert_eq!(compose(source, &rows).unwrap(), source);
+        let old_draft = &rows[..rows.len() - 1];
+        assert_eq!(compose(source, old_draft).unwrap(), source);
+        assert_eq!(source_draft(source, old_draft).unwrap(), source);
+        rows.last_mut().unwrap().text.push_str("下一段");
+        let saved = format!("{source}{separator}下一段");
+        assert_eq!(compose(source, &rows).unwrap(), saved);
+        assert_eq!(source_draft(source, &rows).unwrap(), saved);
+        assert_eq!(parse(&saved).last().unwrap().text, "下一段");
+    }
+}
+
+#[test]
+fn an_unclosed_construct_does_not_expose_an_insertion_point_inside_it() {
+    for source in ["~~~\nopen", "x\n\n<!-- open", "%%\nhidden", "---\nx: y"] {
+        let rows = parse(source);
+        assert!(rows.last().unwrap().group.is_none(), "{source:?}: {rows:?}");
     }
 }
 

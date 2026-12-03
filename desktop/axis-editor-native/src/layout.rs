@@ -41,10 +41,10 @@ fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
     } else {
         obsidian::spans(body, layout_version == Some(4))
     };
-    rows_from_spans(body, spans)
+    rows_from_spans(body, spans, layout_version == Some(5))
 }
 
-fn rows_from_spans(body: &str, spans: Vec<Range<usize>>) -> Vec<Block> {
+fn rows_from_spans(body: &str, spans: Vec<Range<usize>>, editable_tail: bool) -> Vec<Block> {
     let mut rows = Vec::new();
     let mut end = 0;
     let mut group = 0;
@@ -60,7 +60,17 @@ fn rows_from_spans(body: &str, spans: Vec<Range<usize>>) -> Vec<Block> {
         end = span.end;
     }
     if !body[end..].trim().is_empty() {
-        rows.push(row(end, &body[end..], None));
+        let tail = &body[end..];
+        rows.push(row(end, tail, None));
+        if editable_tail {
+            // A closed protected block can be followed by ordinary prose. An open
+            // fence or comment can swallow it. Let the same parser decide.
+            let probe = format!("{tail}\n\nx");
+            if obsidian::spans_for_layout(&probe, 5).last() == Some(&(probe.len() - 1..probe.len()))
+            {
+                rows.push(row(body.len(), "", Some(group + 1)));
+            }
+        }
     }
     if rows.is_empty() {
         rows.push(row(body.len(), "", Some(0)));
@@ -243,6 +253,7 @@ fn serialize(
             rows_from_spans(
                 text,
                 obsidian::spans_with_locked_tabs(text, version, locked_tabs),
+                version == 5,
             )
         })?;
     Ok(with_prefix(prefix, body, &changed, eol))
@@ -300,10 +311,11 @@ mod tests {
             let reopened = fresh.open(&path).unwrap();
             assert_eq!(saved.version, reopened.version);
             let mut rows = parse(&reopened.content);
-            assert_eq!(rows.len(), 4);
+            assert_eq!(rows.len(), 5);
             assert_eq!(rows[1].text, variant);
             assert!(rows[1].group.is_some());
             assert!(rows[3].group.is_none());
+            assert!(rows[4].group.is_some() && rows[4].text.is_empty());
             rows[1].text = variants[(i + 1) % variants.len()].into();
             let changed = compose(&reopened.content, &rows).unwrap();
             assert_eq!(changed, expected.replace(variant, &rows[1].text));

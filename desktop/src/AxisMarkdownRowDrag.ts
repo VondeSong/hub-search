@@ -5,27 +5,29 @@ import { markdownRows } from "./AxisMarkdownModel";
 import { placeBlocks, stepBlocks, subtreeEnd } from "./PreviewBlockOperations";
 import type { Row } from "./PreviewEditSync";
 
-export function rowGrip(attachment: boolean | "page" = false) {
+export function rowGrip(label = "段落") {
   const grip = document.createElement("button");
   grip.type = "button";
   grip.className = "axis-markdown-grip";
   grip.draggable = true;
   grip.contentEditable = "false";
-  grip.title = (attachment === "page" ? "拖动页面" : attachment ? "拖动附件" : "拖动段落") + "（Alt + ↑ / ↓ 移动）";
+  grip.title = "拖动" + label + "（Alt + ↑ / ↓ 移动）";
   grip.setAttribute("aria-label", grip.title);
   grip.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
   return grip;
 }
 
-function canPass(doc: DocNode, index: number, source: Row) {
+function canPass(doc: DocNode, index: number, source: DocNode) {
   const node = doc.maybeChild(index), row: Row | undefined = node?.attrs.row;
-  return !!node && !!row && (node.isTextblock || node.type.name === "attachment" || node.type.name === "pageLink") &&
-    row.group === source.group && row.moveGroup === source.moveGroup;
+  if (!node || !row || row.group === null || row.group !== source.attrs.row.group || row.moveGroup !== source.attrs.row.moveGroup)
+    return false;
+  return node.isTextblock || node.type.name === "attachment" || node.type.name === "pageLink" ||
+    node.attrs.kind === "table" || (source.attrs.kind === "table" && node.type.name === "divider");
 }
 
 // List moves can include descendants beyond the hovered row. Check the entire
 // replaced range against the original editor nodes, including non-movable atoms.
-function allowedOrder(doc: DocNode, rows: Row[], next: Row[] | null, source: Row) {
+function allowedOrder(doc: DocNode, rows: Row[], next: Row[] | null, source: DocNode) {
   if (!next) return null;
   const first = rows.findIndex((row, i) => row !== next[i]);
   if (first < 0) return null;
@@ -41,7 +43,7 @@ export function stepRow(view: EditorView, id: number | undefined, direction: -1 
   const rows = markdownRows(view.state.doc), index = rows.findIndex(row => row.id === id);
   if (index < 0) return false;
   const next = stepBlocks({ rows, identity: "", version: "", layoutVersion: 4 }, index, direction, "obsidian");
-  return applyRows(view, rows, allowedOrder(view.state.doc, rows, next, rows[index]));
+  return applyRows(view, rows, allowedOrder(view.state.doc, rows, next, view.state.doc.child(index)));
 }
 
 function targetRow(view: EditorView, event: DragEvent) {
@@ -121,6 +123,8 @@ export function installRowDrag(view: EditorView, canMove: () => boolean) {
     line.hidden = true;
     line.setAttribute("aria-hidden", "true");
     paper.append(preview, line);
+    const table = source.querySelector(".axis-md-table"), tableCopy = copy.querySelector(".axis-md-table");
+    if (table && tableCopy) tableCopy.scrollLeft = table.scrollLeft;
     source.classList.add("axis-md-drag-source");
     active = { doc, rows, from, source, preview, line,
       offsetX: rect.left - event.clientX, offsetY: rect.top - event.clientY };
@@ -151,10 +155,11 @@ export function installRowDrag(view: EditorView, canMove: () => boolean) {
       drag.side = side;
       const to = drag.rows.findIndex(row => row.id === id);
       const draft = { rows: drag.rows, identity: "", version: "", layoutVersion: 4 };
-      const next = to >= 0 && canPass(drag.doc, to, drag.rows[drag.from])
+      const source = drag.doc.child(drag.from);
+      const next = to >= 0 && canPass(drag.doc, to, source)
         ? placeBlocks(draft, drag.from, to, side, "obsidian")
         : null;
-      drag.next = allowedOrder(drag.doc, drag.rows, next, drag.rows[drag.from]);
+      drag.next = allowedOrder(drag.doc, drag.rows, next, source);
       drag.edge = target;
       if (drag.next && side === "after") {
         const last = subtreeEnd(draft, to, "obsidian") - 1;

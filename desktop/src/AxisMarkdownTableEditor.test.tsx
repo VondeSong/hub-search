@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { EditorView } from "@tiptap/pm/view";
 import { expect, it, vi } from "vitest";
 import AxisMarkdownEditor from "./AxisMarkdownEditor";
 import { editTableGrid, parseStructuredMarkdown } from "./AxisMarkdownStructure";
@@ -67,5 +68,60 @@ it("edits the clicked cell directly, navigates, changes dimensions and undoes in
     expect(cells()[0].cells[0].querySelector("strong")?.textContent).toBe("一");
   } finally {
     await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals();
+  }
+});
+
+it("moves a whole table past a divider by its grip while preserving cells, history and protected boundaries", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // jsdom has no caret rectangles for ProseMirror's scroll after undo.
+  const caret = vi.spyOn(EditorView.prototype, "coordsAtPos").mockReturnValue(new DOMRect());
+  const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
+  const rows: Row[] = [source, "---", "下方", "<!-- 保留 -->", "下一组"].map((text, i) => ({
+    id: i, text, group: i === 3 ? null : i === 4 ? 1 : 0,
+  }));
+  const change = vi.fn<(rows: Row[]) => void>();
+  const row = (id: number) => host.querySelector<HTMLElement>(`.ProseMirror > [data-row-id="${id}"]`)!;
+  const grip = () => row(0).querySelector<HTMLButtonElement>(":scope > .axis-markdown-grip")!;
+  const fire = (name: string, target: Element) => act(async () => {
+    target.dispatchEvent(new MouseEvent(name, { bubbles: true, cancelable: true, clientY: 10 }));
+  });
+  const press = (target: HTMLElement, key: string, init: KeyboardEventInit) => act(async () => {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key, ...init, bubbles: true, cancelable: true }));
+  });
+  try {
+    await act(async () => root.render(<AxisMarkdownEditor rows={rows} documentKey="table-drag" onChange={change} />));
+    const doc = host.querySelector<HTMLElement>(".ProseMirror")!;
+    expect(grip().getAttribute("aria-label")).toContain("拖动表格");
+    expect(grip().draggable).toBe(true);
+    const cell = row(0).querySelector("td")!;
+    await fire("click", cell);
+    expect(row(0).querySelector("input")).toBe(document.activeElement);
+    await fire("dragstart", cell);
+    expect(host.querySelector(".axis-md-drag-preview")).toBeNull();
+    await fire("dragstart", grip());
+    expect(host.querySelector(".axis-md-drag-preview table")?.textContent).toContain("四");
+    await fire("dragover", row(4));
+    expect(host.querySelector<HTMLElement>(".axis-md-row-drop-line")!.hidden).toBe(true);
+    await fire("dragover", row(2));
+    expect(host.querySelector<HTMLElement>(".axis-md-row-drop-line")!.hidden).toBe(false);
+    await fire("drop", row(2));
+    expect(change.mock.lastCall?.[0]).toEqual([rows[1], rows[2], rows[0], rows[3], rows[4]]);
+    expect(host.querySelector(".axis-md-drag-preview")).toBeNull();
+    await press(doc, "z", { ctrlKey: true, keyCode: 90 });
+    expect(change.mock.lastCall?.[0]).toEqual(rows);
+    await press(doc, "y", { ctrlKey: true, keyCode: 89 });
+    expect(change.mock.lastCall?.[0]?.[2]).toEqual(rows[0]);
+    await press(grip(), "ArrowUp", { altKey: true });
+    expect(change.mock.lastCall?.[0]?.[1]).toEqual(rows[0]);
+    await fire("click", row(0).querySelector("td")!);
+    const field = document.activeElement as HTMLInputElement;
+    expect(field.value).toBe("三");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "移动后");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(change.mock.lastCall?.[0][1].text).toBe(source.replace("三", "移动后"));
+  } finally {
+    await act(async () => root.unmount()); host.remove(); caret.mockRestore(); vi.unstubAllGlobals();
   }
 });

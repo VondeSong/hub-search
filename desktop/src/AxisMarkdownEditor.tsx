@@ -28,6 +28,7 @@ import "./AxisMarkdownEditor.css";
 
 export interface AxisEditorHistorySlot { state?: EditorState }
 export interface AxisMarkdownEditorProps {
+  appendOnPaperClick?: boolean;
   historySlot?: AxisEditorHistorySlot;
   layoutVersion?: number;
   appearance?: MarkdownAppearance;
@@ -294,12 +295,13 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       nodeViews: {
         attachment(node) {
           const result = attachments.nodeView(node);
-          if (result.dom instanceof HTMLElement) result.dom.append(rowGrip(true));
+          if (result.dom instanceof HTMLElement) result.dom.append(rowGrip("附件"));
           return result;
         },
         structuredBlock(node) {
           const dom = document.createElement("div");
           dom.contentEditable = "false"; dom.dataset.rowId = String(node.attrs.row.id); dom.dataset.kind = node.attrs.kind;
+          if (node.attrs.kind === "table") dom.append(rowGrip("表格"));
           pagePortals.set(dom, node); pagePortalsChanged = true;
           return { dom, ignoreMutation: () => true,
             stopEvent: event => event.target instanceof Element && !!event.target.closest(".axis-md-edit-grid, button, input, textarea"),
@@ -316,7 +318,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
           dom.className = "axis-md-page-node";
           dom.dataset.rowId = String(node.attrs.row.id);
           dom.dataset.kind = "pageLink";
-          dom.append(rowGrip("page"));
+          dom.append(rowGrip("页面"));
           pagePortals.set(dom, node);
           pagePortalsChanged = true;
           return { dom, ignoreMutation: () => true,
@@ -382,6 +384,23 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       },
     });
     editor.current = view;
+    const paper = root.current!.parentElement!;
+    const paperPress = (event: MouseEvent) => {
+      if (!latest.current.appendOnPaperClick || needsSelection || pending || view.composing ||
+          event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.target !== paper && event.target !== root.current && event.target !== view.dom) return;
+      const { doc } = view.state, last = doc.lastChild;
+      const lastElement = view.dom.lastElementChild;
+      if (!last || !lastElement || event.clientY < lastElement.getBoundingClientRect().bottom) return;
+      if (last.isTextblock && last.attrs.kind === "body" && !last.content.size) {
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, doc.content.size - 1)));
+      } else if (!editSidebarBlock(view, { id: last.attrs.row.id, side: "after" }, "text")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setMenu(null);
+      view.focus();
+    };
+    paper.addEventListener("mousedown", paperPress, true);
     const removeRowDrag = installRowDrag(view, () => !needsSelection && !pending && !view.composing);
     updateFormat(view.state);
     const picker = latest.current.attachments?.picker.current;
@@ -691,6 +710,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       tool.current = () => {};
       attachments.dispose();
       removeRowDrag();
+      paper.removeEventListener("mousedown", paperPress, true);
       if (pasteRef?.current === pasteFiles) pasteRef.current = null;
       picker?.removeEventListener("click", pick);
       picker?.removeEventListener("change", selected);
@@ -722,7 +742,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
         <div ref={root} onClick={e => {
           const grip = (e.target as HTMLElement).closest(".axis-markdown-grip");
           const row = grip?.closest<HTMLElement>("[data-row-id]");
-          if (row?.matches(".axis-markdown-attachment,.axis-md-page-node") && editor.current) {
+          if (row?.matches('.axis-markdown-attachment,.axis-md-page-node,[data-kind="table"]') && editor.current) {
             const view = editor.current;
             const pos = view.posAtDOM(row, 0);
             view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
@@ -754,12 +774,13 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       }} write={(source, separateHistory) => {
         const view = editor.current;
         if (!view || view.composing) return false;
-        const current = view.state.doc.nodeAt(view.posAtDOM(dom, 0));
+        const pos = view.posAtDOM(dom, 0);
+        const current = view.state.doc.nodeAt(pos);
         const row = node.attrs.row as Row;
-        if (current !== node) return false;
+        // Reordering can reuse this node view for an equal node from history.
+        if (!current?.eq(node)) return false;
         const next = markdownNode({ ...row, text: source });
         if (next.type !== node.type || next.attrs.kind !== node.attrs.kind) return false;
-        const pos = view.posAtDOM(dom, 0);
         const tr = separateHistory ? closeHistory(view.state.tr) : view.state.tr;
         tr.replaceWith(pos, pos + node.nodeSize, next);
         view.dispatch(tr);

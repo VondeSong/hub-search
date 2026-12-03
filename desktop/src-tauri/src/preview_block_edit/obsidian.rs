@@ -565,6 +565,26 @@ pub(super) fn compose_rows(
         }
         let mut slot_index = 0;
         while let Some(row) = rows.get(next).filter(|r| r.group == first.group) {
+            // The standalone editor can expose an empty EOF slot after a closed
+            // protected block. Its mere presence must not change a single byte.
+            if extended
+                && slot_index == 0
+                && start > 0
+                && first.id == body.len()
+                && original[start - 1].group.is_none()
+                && rows[next..].iter().any(|r| !r.text.is_empty())
+            {
+                if !result.ends_with('\n') {
+                    result.push_str(local_eol);
+                }
+                let before_eol = result
+                    .strip_suffix('\n')
+                    .unwrap_or("")
+                    .trim_end_matches('\r');
+                if !before_eol.ends_with('\n') {
+                    result.push_str(local_eol);
+                }
+            }
             if slot_index > 0 {
                 let prev = &rows[next - 1];
                 let preserved = by_id

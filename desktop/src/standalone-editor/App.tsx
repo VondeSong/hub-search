@@ -603,7 +603,7 @@ export default function App() {
               const active = current.current;
               if (active?.body.mode === "rich") edit({ ...active, body: { ...active.body, title: event.target.value } });
             }} />}
-          <AxisMarkdownEditor documentKey={String(generation)} sourceVersion={doc.file?.version ?? "new"} historySlot={history.current}
+          <AxisMarkdownEditor appendOnPaperClick documentKey={String(generation)} sourceVersion={doc.file?.version ?? "new"} historySlot={history.current}
             attachmentPaste={pasteIntoEditor} onPasteClipboard={attachmentError ? undefined : pasteButton}
             sidebarHost={inspectorHost} documentTitle={noteTitle(name)} layoutVersion={doc.body.layoutVersion ?? 4} pages={pages}
             appearance={appearance} onAppearanceChange={setAppearance}
