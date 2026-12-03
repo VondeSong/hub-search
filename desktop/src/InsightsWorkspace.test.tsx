@@ -18,6 +18,14 @@ const source={evidenceId:"e1",quote:"本周已完成原型验证",excerpt:{title
 function item(id="one"):Insight{return {id,workId:"work-a",headRevision:1,rowRevision:1,createdAt:Date.now(),updatedAt:Date.now(),processingState:"attention",snoozeUntil:null,followed:true,validity:"available",reasons:[],snapshot:{text:"本周已完成原型验证。",origin:{workId:"work-a",runId:"run-a",deliveryRecordId:"delivery-a",deliveryHash:"hash-a",generatedAt:Date.now()},sourceCitations:[source],contextDependencies:[],userContextRefs:[]},events:[]};}
 function button(text:string){const b=[...document.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.trim()===text);if(!b)throw new Error(`Missing button: ${text}`);return b;}
 async function click(text:string){await act(async()=>button(text).click());}
+// jsdom does not implement the browser's top layer or popovertarget activation.
+async function openCardActions(card=host.querySelector<HTMLElement>(".insights-card-menu")!){
+ const panel=card.querySelector<HTMLElement>("[popover]")!;
+ const toggle=(newState:"open"|"closed")=>panel.dispatchEvent(Object.assign(new Event("beforetoggle"),{newState}));
+ panel.hidePopover=()=>{toggle("closed");};
+ await act(async()=>{toggle("open");});
+ return panel;
+}
 async function clickDesktopMore(text:string){
  const more=host.querySelector<HTMLElement>('summary[aria-label="洞察更多操作"]')!;
  await act(async()=>more.click());
@@ -118,8 +126,9 @@ it("returns to the current revision after reconciling a committed write with a l
  await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="列表与详情"]')!.click());
  await click('查看发现');const select=document.querySelector<HTMLSelectElement>('select[aria-label="查看内容版本"]')!;
  await act(async()=>{select.value='1';select.dispatchEvent(new Event('change',{bubbles:true}));});
- const action=[...host.querySelectorAll<HTMLButtonElement>('.insights-card-menu button')].find(b=>b.textContent==='已处理')!;
- await act(async()=>action.click());await click('核对提交结果');
+ const panel=await openCardActions();
+ const action=[...panel.querySelectorAll("button")].find(b=>b.textContent==='已处理')!;
+ await act(async()=>action.click());expect(panel.childElementCount).toBe(0);await click('核对提交结果');
  vi.useFakeTimers();await act(async()=>window.dispatchEvent(new Event('focus')));await act(async()=>vi.advanceTimersByTimeAsync(160));
  const request=invoke.mock.calls.filter(([,v])=>v.args.action==='insightDetail').slice(-1)[0][1].args;
  expect(request.revision).toBeUndefined();expect(document.querySelector<HTMLSelectElement>('select[aria-label="查看内容版本"]')!.value).toBe('3');
@@ -366,11 +375,64 @@ it("uses the finding body for a sectioned card heading without changing the stor
  expect(store.items[0].snapshot!.text).toBe(raw);
 });
 
+it("keeps the measured card height while access to its text is being checked",async()=>{
+ vi.useFakeTimers();
+ const measure=vi.spyOn(HTMLElement.prototype,"getBoundingClientRect").mockReturnValue(new DOMRect(0,0,312,179));
+ try{
+  await mount();
+  const card=host.querySelector<HTMLElement>(".insights-card")!;
+  expect(card.style.getPropertyValue("--finding-card-height")).toBe("179px");
+  await act(async()=>window.dispatchEvent(new Event("focus")));
+  expect(card.hasAttribute("data-checking")).toBe(true);
+  expect(card.textContent).not.toContain(store.items[0].snapshot!.text);
+  expect(card.style.getPropertyValue("--finding-card-height")).toBe("179px");
+  await act(async()=>vi.advanceTimersByTimeAsync(160));
+  expect(card.hasAttribute("data-checking")).toBe(false);
+  expect(card.textContent).toContain(store.items[0].snapshot!.text);
+ }finally{measure.mockRestore();}
+});
+
 it("preserves card menu identity during focus refresh while hiding stale evidence",async()=>{
- vi.useFakeTimers();await mount();const menu=document.querySelector<HTMLDetailsElement>('.insights-card-menu')!;menu.open=true;
+ vi.useFakeTimers();await mount();const menu=await openCardActions();
  await act(async()=>window.dispatchEvent(new Event("focus")));
- expect(document.querySelector('.insights-card-menu')).toBe(menu);expect(menu.open).toBe(true);expect(document.body.textContent).not.toContain("本周已完成原型验证。");expect(document.body.textContent).toContain("正在核对依据");
- await act(async()=>vi.advanceTimersByTimeAsync(160));expect(document.querySelector('.insights-card-menu')).toBe(menu);expect(menu.open).toBe(true);
+ expect(host.querySelector('.insights-card-popover')).toBe(menu);expect(menu.querySelector("button")?.disabled).toBe(true);expect(document.body.textContent).not.toContain("本周已完成原型验证。");expect(document.body.textContent).toContain("正在核对依据");
+ await act(async()=>vi.advanceTimersByTimeAsync(160));expect(host.querySelector('.insights-card-popover')).toBe(menu);expect(menu.querySelector("button")?.disabled).toBe(false);
+});
+
+it("keeps quick actions on the invoking card and drops them when the layout changes",async()=>{
+ store.items.push(item("two"));await mount();
+ const [first,second]=host.querySelectorAll<HTMLElement>(".insights-card-menu");
+ const trigger=second.querySelector("button")!;
+ const panel=await openCardActions(second);
+ expect(trigger.getAttribute("popovertarget")).toBe(panel.id);
+ expect(first.querySelector("[popover] button")).toBeNull();
+ await act(async()=>{const action=panel.querySelector("button")!;action.focus();action.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));});
+ expect(trigger.getAttribute("aria-expanded")).toBe("false");
+ expect(document.activeElement).toBe(trigger);
+ await openCardActions(second);
+ await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="卡片浏览"]')!.click());
+ expect(panel.isConnected).toBe(false);
+ expect(host.querySelector(".insights-card-popover button")).toBeNull();
+});
+
+it("anchors quick actions to the visible trigger and flips or dismisses when the list scrolls",async()=>{
+ await mount();
+ const card=host.querySelector<HTMLElement>(".insights-card-menu")!;
+ const trigger=card.querySelector("button")!,list=card.closest(".insights-content")!;
+ const popup=card.querySelector<HTMLElement>("[popover]")!;
+ let y=20;
+ vi.spyOn(trigger,"getBoundingClientRect").mockImplementation(()=>new DOMRect(10,y,34,24));
+ vi.spyOn(list,"getBoundingClientRect").mockReturnValue(new DOMRect(0,0,310,550));
+ const bounds=new DOMRect(0,0,245,160);
+ vi.spyOn(popup,"getClientRects").mockReturnValue([bounds] as unknown as DOMRectList);
+ vi.spyOn(popup,"getBoundingClientRect").mockReturnValue(bounds);
+ Object.defineProperty(popup,"scrollHeight",{value:160});
+ await openCardActions(card);
+ expect([popup.style.left,popup.style.top]).toEqual(["8px","48px"]);
+ y=360;list.dispatchEvent(new Event("scroll"));
+ expect(popup.style.top).toBe("196px");
+ y=570;await act(async()=>{list.dispatchEvent(new Event("scroll"));});
+ expect(trigger.getAttribute("aria-expanded")).toBe("false");
 });
 
 it("opens a native finding from the property table and rechecks its quoted source",async()=>{

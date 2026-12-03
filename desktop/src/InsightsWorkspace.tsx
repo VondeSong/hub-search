@@ -1,4 +1,4 @@
-import {useContext,useEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode,type Ref} from "react";
+import {useContext,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode,type Ref} from "react";
 import {ArrowDownUp,ArrowUpRight,Bell,BellOff,BookOpen,CalendarDays,Check,CheckCircle2,ChevronDown,ChevronRight,Clock3,FileSearch,FileText,Globe2,History,LayoutGrid,Layers3,MessageSquare,MoreHorizontal,PanelLeft,PanelRight,Plus,RefreshCw,Search,ShieldCheck,SlidersHorizontal,Sparkles,Star,Table2,TriangleAlert,X} from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import {useInsights} from "./useInsights";
@@ -50,6 +50,95 @@ const inputNatureNames:Record<string,string>={selfReport:"本人记录",repost:"
 const reasonNames:Record<string,string>={methodContextChanged:"分析方法或工作约定已变化",sourceChanged:"资料内容已变化",sourceUnavailable:"资料已删除或撤回访问",feedback:"有待处理的用户纠正",restore:"恢复后需要核对来源",userContextChanged:"已采用的用户补充发生变化",reviewDependencyChanged:"回顾的材料、窗口或覆盖发生变化"};
 const time=(at:number)=>new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}).format(at);
 type Data=ReturnType<typeof useInsights>;
+
+function FindingCard({checking,className,children}:{checking?:boolean;className:string;children:ReactNode}){
+ const card=useRef<HTMLElement>(null);
+ useLayoutEffect(()=>{
+  const node=card.current;
+  if(!node||checking)return;
+  // Remember only the geometry while the finding is visible. Its text is removed during access checks.
+  const measure=()=>{
+   const height=node.getBoundingClientRect().height;
+   if(height>0)node.style.setProperty("--finding-card-height",`${height}px`);
+  };
+  measure();
+  const observer=typeof ResizeObserver==="undefined"?null:new ResizeObserver(measure);
+  observer?.observe(node);
+  return ()=>observer?.disconnect();
+ },[checking]);
+ return <article ref={card} className={className} data-checking={checking||undefined}>{children}</article>;
+}
+
+function FindingQuickActions({item,data,onReview,onSnooze}:{item:Insight;data:Data;onReview:(item:Insight)=>void;onSnooze:(item:Insight)=>void}){
+ const id=useId(),trigger=useRef<HTMLButtonElement>(null),panel=useRef<HTMLDivElement>(null);
+ const [open,setOpen]=useState(false);
+ useLayoutEffect(()=>{
+  const button=trigger.current,popup=panel.current;
+  if(!open||!button||!popup)return;
+  const list=button.closest(".insights-content"),grid=button.closest(".insights-grid");
+  const viewport=window.visualViewport;
+  const position=()=>{
+   if(button.closest("[hidden]")){popup.hidePopover();return;}
+   if(!popup.getClientRects().length)return;
+   const anchor=button.getBoundingClientRect(),clip=list?.getBoundingClientRect();
+   if(!anchor.width||!anchor.height||(clip&&(anchor.bottom<=clip.top||anchor.top>=clip.bottom||anchor.right<=clip.left||anchor.left>=clip.right))){
+    popup.hidePopover();return;
+   }
+   const left=(viewport?.offsetLeft??0)+8,top=(viewport?.offsetTop??0)+8;
+   const right=left+(viewport?.width??window.innerWidth)-16,bottom=top+(viewport?.height??window.innerHeight)-16;
+   popup.style.maxWidth=`${Math.max(0,right-left)}px`;
+   const above=anchor.top-4-top,below=bottom-anchor.bottom-4;
+   const fullHeight=popup.scrollHeight+popup.offsetHeight-popup.clientHeight;
+   const placeAbove=above>=fullHeight||(below<fullHeight&&above>=below);
+   popup.style.maxHeight=`${Math.max(0,placeAbove?above:below)}px`;
+   const size=popup.getBoundingClientRect();
+   popup.style.left=`${Math.max(left,Math.min(anchor.right-size.width,right-size.width))}px`;
+   popup.style.top=`${placeAbove?anchor.top-4-size.height:anchor.bottom+4}px`;
+   popup.dataset.positioned="";
+  };
+  position();
+  const observer=typeof ResizeObserver==="undefined"?null:new ResizeObserver(position);
+  for(const node of [button,popup,list,grid])if(node)observer?.observe(node);
+  popup.addEventListener("toggle",position);
+  window.addEventListener("scroll",position,true);window.addEventListener("resize",position);
+  viewport?.addEventListener("scroll",position);viewport?.addEventListener("resize",position);
+  return ()=>{
+   delete popup.dataset.positioned;
+   observer?.disconnect();popup.removeEventListener("toggle",position);
+   window.removeEventListener("scroll",position,true);window.removeEventListener("resize",position);
+   viewport?.removeEventListener("scroll",position);viewport?.removeEventListener("resize",position);
+  };
+ },[open,item]);
+ const disabled=data.busy||!item.snapshot;
+ const close=()=>panel.current?.hidePopover();
+ const run=(action:()=>void)=>{
+  close();
+  trigger.current?.focus({preventScroll:true});
+  action();
+ };
+ return <div className="insights-card-menu"
+  onBlur={event=>{if(open&&event.relatedTarget instanceof Node&&!event.currentTarget.contains(event.relatedTarget))close();}}
+  onKeyDown={event=>{
+   if(!open||event.nativeEvent.isComposing)return;
+   if(event.key==="Escape"){event.preventDefault();close();trigger.current?.focus({preventScroll:true});}
+   event.stopPropagation();
+  }}>
+  <button ref={trigger} type="button" className="insights-card-menu-trigger" aria-label="发现快捷操作" popoverTarget={id} aria-expanded={open}><MoreHorizontal size={17}/></button>
+  <div ref={panel} id={id} popover="auto" className="insights-menu-content insights-card-popover" role="group" aria-label="发现快捷操作"
+   data-hub-keyboard-scope="insight-actions" data-keyboard-open={open} onBeforeToggle={event=>{
+    const opening=event.newState==="open";
+    if(opening)event.currentTarget.closest(".insights-workspace")?.querySelectorAll<HTMLDetailsElement>("details.insights-menu[open]").forEach(menu=>{menu.open=false;});
+    setOpen(opening);
+   }}>
+   {open&&<>
+    <button type="button" disabled={disabled} onClick={()=>run(()=>onReview(item))}>加入后续记录并核对</button>
+    <button type="button" disabled={disabled} onClick={()=>run(()=>onSnooze(item))}>选择稍后时间</button>
+    {(["attention","later","done"] as const).map(state=><button type="button" key={state} disabled={disabled}
+     onClick={()=>run(()=>{void data.change(item,"insightStatus",{state,...(state==="later"?{snoozeUntil:Date.now()+86400000}:{})}).catch(()=>undefined);})}>{stateNames[state]}{state==="later"?"一天":""}</button>)}
+   </>}
+  </div>
+ </div>;
+}
 
 function InsightDialog({title,children,onClose,wide=false,inline=false,className=""}:{title:string;children:ReactNode;onClose:()=>void;wide?:boolean;inline?:boolean;className?:string}){
  const ref=useRef<HTMLDialogElement>(null);
@@ -522,7 +611,7 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
        <td><button type="button" className="insights-table-open" aria-current={data.detail?.id===item.id||undefined} onClick={e=>{tableRowTrigger.current=e.currentTarget;openFinding(item);}}><span>{item.snapshot?findingPreview(item.snapshot.text).title:item.checking?"正在核对依据":"来源当前不可访问"}</span>{item.starred&&<Star size={13} fill="currentColor"/>}</button></td>
        <td><FindingValidity item={item}/></td><td>{perspectiveNames[item.perspective??""]??"—"}</td><td>v{item.headRevision}</td>
        <td><span className="insights-table-work" title={item.snapshot?item.workTitle:undefined}>{item.snapshot?(item.workTitle??"原事项"):"—"}</span></td><td><time dateTime={new Date(item.updatedAt).toISOString()}>{time(item.updatedAt)}</time></td>
-      </tr>)}</tbody></table></div>:<div className="insights-grid">{visible.map(item=>{const preview=findingPreview(item.snapshot?.text??(item.checking?"正在核对这条发现的依据":"这条发现的来源当前不可访问"));return <article className={`insights-card${data.detail?.id===item.id?" is-current":""}${checkedIds.includes(item.id)?" is-checked":""}`} key={item.id}>{desktop&&layout==="split"&&<input className="insights-card-check" type="checkbox" aria-label="选择发现" disabled={!canChoose||!item.snapshot||item.checking} checked={checkedIds.includes(item.id)&&!!item.snapshot} onChange={()=>toggleRow(item.id)}/>}<div className="insights-card-main"><div className="insights-card-meta"><span className="insights-category" title={item.snapshot?item.workTitle:undefined}><Sparkles size={13}/>{desktop&&layout==="split"&&item.snapshot?.origin&&item.workTitle?item.workTitle:item.perspective?perspectiveNames[item.perspective]:item.snapshot?.reviewDependency?reviewNatureNames[item.snapshot.reviewDependency.nature]:"已保存发现"}</span>{item.validity!=="available"&&<span className={`insights-validity insights-validity-${item.validity}`}>{item.checking?"正在核对依据":validityNames[item.validity]}</span>}<time dateTime={new Date(item.updatedAt).toISOString()} title={time(item.updatedAt)}>{new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric"}).format(item.updatedAt)}</time><button type="button" className="insights-star" aria-label={item.starred?"取消星标":"星标发现"} aria-pressed={!!item.starred} disabled={data.busy||!item.snapshot} onClick={()=>void data.change(item,"insightStar",{starred:!item.starred}).catch(()=>undefined)}><Star size={15} fill={item.starred?"currentColor":"none"}/></button></div><button type="button" className="insights-card-open" aria-label={item.snapshot?.text??"查看来源不可用的发现"} onClick={()=>openFinding(item)}><h2>{preview.title}</h2></button>{preview.body&&<p className="insights-card-summary">{preview.body}</p>}{desktop&&layout==="split"&&<div className="insights-stream-properties"><FindingStatus item={item}/><FindingValidity item={item}/><span>v{item.headRevision}</span></div>}<p className="insights-card-sources"><Layers3 size={14}/><span>{item.workTitle??item.snapshot?.sourceCitations.map(s=>s.excerpt.title).filter((v,i,a)=>a.indexOf(v)===i).join(" · ")??"用户处理记录与历史身份已保留"}</span></p>{(item.processingState!=="attention"||!item.followed)&&<p className="insights-card-state">{stateNames[item.processingState]}{!item.followed&&<> · <BellOff size={12}/>不再关注</>}</p>}</div><footer><span><Layers3 size={14}/>{item.snapshot?`${item.snapshot.sourceCitations.length+(item.snapshot.reviewDependency?.dependencies.filter(d=>d.kind==="userInput").length??0)} 处依据`:"正文已隐藏"}{item.headRevision>1?` · 修订 ${item.headRevision}`:""}</span><details className="insights-menu insights-card-menu"><summary aria-label="发现快捷操作"><MoreHorizontal size={17}/></summary><div className="insights-menu-content"><button type="button" disabled={data.busy||!item.snapshot} onClick={()=>reviewFinding(item)}>加入后续记录并核对</button><button type="button" disabled={data.busy||!item.snapshot} onClick={()=>openSnooze(item)}>选择稍后时间</button>{(["attention","later","done"] as const).map(state=><button type="button" key={state} disabled={data.busy||!item.snapshot} onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");void data.change(item,"insightStatus",{state,...(state==="later"?{snoozeUntil:Date.now()+86400000}:{})}).catch(()=>undefined);}}>{stateNames[state]}{state==="later"?"一天":""}</button>)}</div></details><button type="button" onClick={()=>openFinding(item)}>{item.validity==="review"?"核对这条发现":"查看发现"}<ArrowUpRight size={14}/></button></footer></article>;})}</div>}
+      </tr>)}</tbody></table></div>:<div className="insights-grid">{visible.map(item=>{const preview=findingPreview(item.snapshot?.text??(item.checking?"正在核对这条发现的依据":"这条发现的来源当前不可访问"));return <FindingCard checking={item.checking} className={`insights-card${data.detail?.id===item.id?" is-current":""}${checkedIds.includes(item.id)?" is-checked":""}`} key={item.id}>{desktop&&layout==="split"&&<input className="insights-card-check" type="checkbox" aria-label="选择发现" disabled={!canChoose||!item.snapshot||item.checking} checked={checkedIds.includes(item.id)&&!!item.snapshot} onChange={()=>toggleRow(item.id)}/>}<div className="insights-card-main"><div className="insights-card-meta"><span className="insights-category" title={item.snapshot?item.workTitle:undefined}><Sparkles size={13}/>{desktop&&layout==="split"&&item.snapshot?.origin&&item.workTitle?item.workTitle:item.perspective?perspectiveNames[item.perspective]:item.snapshot?.reviewDependency?reviewNatureNames[item.snapshot.reviewDependency.nature]:"已保存发现"}</span>{item.validity!=="available"&&<span className={`insights-validity insights-validity-${item.validity}`}>{item.checking?"正在核对依据":validityNames[item.validity]}</span>}<time dateTime={new Date(item.updatedAt).toISOString()} title={time(item.updatedAt)}>{new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric"}).format(item.updatedAt)}</time><button type="button" className="insights-star" aria-label={item.starred?"取消星标":"星标发现"} aria-pressed={!!item.starred} disabled={data.busy||!item.snapshot} onClick={()=>void data.change(item,"insightStar",{starred:!item.starred}).catch(()=>undefined)}><Star size={15} fill={item.starred?"currentColor":"none"}/></button></div><button type="button" className="insights-card-open" aria-label={item.snapshot?.text??"查看来源不可用的发现"} onClick={()=>openFinding(item)}><h2>{preview.title}</h2></button>{preview.body&&<p className="insights-card-summary">{preview.body}</p>}{desktop&&layout==="split"&&<div className="insights-stream-properties"><FindingStatus item={item}/><FindingValidity item={item}/><span>v{item.headRevision}</span></div>}<p className="insights-card-sources"><Layers3 size={14}/><span>{item.workTitle??item.snapshot?.sourceCitations.map(s=>s.excerpt.title).filter((v,i,a)=>a.indexOf(v)===i).join(" · ")??"用户处理记录与历史身份已保留"}</span></p>{(item.processingState!=="attention"||!item.followed)&&<p className="insights-card-state">{stateNames[item.processingState]}{!item.followed&&<> · <BellOff size={12}/>不再关注</>}</p>}</div><footer><span><Layers3 size={14}/>{item.snapshot?`${item.snapshot.sourceCitations.length+(item.snapshot.reviewDependency?.dependencies.filter(d=>d.kind==="userInput").length??0)} 处依据`:"正文已隐藏"}{item.headRevision>1?` · 修订 ${item.headRevision}`:""}</span><FindingQuickActions key={layout} item={item} data={data} onReview={reviewFinding} onSnooze={openSnooze}/><button type="button" onClick={()=>openFinding(item)}>{item.validity==="review"?"核对这条发现":"查看发现"}<ArrowUpRight size={14}/></button></footer></FindingCard>;})}</div>}
       {!desktop&&data.more&&<button type="button" className="insights-load-more" disabled={data.loading} onClick={()=>void data.refresh(true)}>再看更多发现<ChevronDown size={14}/></button>}
      </div>
      {desktop&&<div className="insights-list-footer"><div><span>共 {visible.length}{data.more?"+":""} 条发现</span>{hasActiveFilter&&<button type="button" className="insights-link-btn" onClick={reset}>重置筛选</button>}</div>{data.more&&<button type="button" className="insights-link-btn" disabled={data.loading} onClick={()=>void data.refresh(true)}>加载更多</button>}</div>}

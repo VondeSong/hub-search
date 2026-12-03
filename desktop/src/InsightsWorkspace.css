@@ -72,6 +72,7 @@
 .insights-content{min-height:0;overflow:auto;flex:1;padding:0 34px 32px;scroll-padding-top:18px}
 .insights-grid{max-width:1080px;margin:0 auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:17px;align-items:stretch}
 .insights-card{display:flex;flex-direction:column;min-width:0;background:var(--hub-content-surface);border:1px solid var(--hub-separator);border-radius:13px;box-shadow:0 2px 4px color-mix(in srgb,var(--hub-text-primary) 1%,transparent)}
+.insights-card[data-checking] { box-sizing: border-box; min-height: var(--finding-card-height); }
 .insights-card:focus-within,.insights-card:hover{border-color:color-mix(in srgb,var(--hub-accent) 25%,var(--hub-separator))}
 .insights-card-main{padding:20px 22px 14px;flex:1}
 .insights-card-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-height:22px;margin-bottom:13px;color:var(--hub-text-secondary);font-size:10px}
@@ -118,7 +119,18 @@
 
 .insights-workspace .insights-star{border:0;background:transparent;color:var(--hub-text-secondary);padding:3px;display:inline-flex;min-height:24px;min-width:24px}.insights-star[aria-pressed="true"]{color:var(--hub-accent)}
 .insights-detail-navigation{display:flex;gap:8px;padding:12px 24px;border-bottom:1px solid var(--hub-separator)}
-.insights-card-menu{margin-left:auto}.insights-card footer{overflow:visible}.insights-card-menu .insights-menu-content{right:0;bottom:100%;top:auto}
+.insights-card-menu { margin-left: auto; }
+.insights-card-menu .insights-card-menu-trigger { min-width: 34px; padding: 6px; border: 0; background: transparent; color: var(--hub-text-secondary); }
+.insights-card-menu .insights-card-menu-trigger:is(:hover, [aria-expanded="true"]) { background: var(--hub-control-fill); }
+.insights-card-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(245px, calc(100vw - 16px));
+  overflow: auto;
+}
+.insights-card-popover:not([data-positioned]) { visibility: hidden; }
 .insights-focus .insights-dialog-wide{width:min(1000px,calc(100vw - 32px));max-height:calc(100vh - 32px)}
 
 .stage-review-article.insights-cases{max-width:1200px;padding:40px 35px}.insights-cases>.insights-grid{margin-top:28px}
