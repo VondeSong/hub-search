@@ -32,7 +32,7 @@ use windows_sys::Win32::{
     },
 };
 
-const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Serialize, Debug)]
 pub struct Imported {
@@ -110,7 +110,7 @@ impl<'a, T: DeserializeOwned> Upload<'a, T> {
     }
 }
 
-fn check_size(len: u64) -> Result<(), String> {
+pub(crate) fn check_size(len: u64) -> Result<(), String> {
     if len > MAX_BYTES as u64 {
         Err("单个附件最多支持 32 MiB。".into())
     } else {
@@ -118,7 +118,7 @@ fn check_size(len: u64) -> Result<(), String> {
     }
 }
 
-fn image_mime(ext: &str, bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn image_mime(ext: &str, bytes: &[u8]) -> Option<&'static str> {
     match ext {
         "png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Some("image/png"),
         "jpg" | "jpeg" if bytes.starts_with(b"\xff\xd8\xff") => Some("image/jpeg"),

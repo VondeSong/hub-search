@@ -54,9 +54,10 @@ export const native = {
   save: (file: DiskFile, content: string) => invoke<DiskFile>("axis_save_document", {
     path: file.path, expectedVersion: file.version, content,
   }),
-  saveAs: (file: DiskFile | null, content: string, copy: boolean) =>
+  saveAs: ({ file, draftId, importedHrefs }: WorkingDocument, content: string, copy: boolean) =>
     invoke<DiskFile | null>("axis_save_document_as", {
       sourcePath: file?.path ?? null, expectedVersion: file?.version ?? null, content,
+      ...(draftId ? { draftId, importedHrefs: importedHrefs ?? [] } : {}),
       suggestedName: copy && file ? file.name.replace(/(\.(?:md|markdown))?$/i, " - 副本$1") : file?.name ?? "未命名.md",
     }),
   title: (title: string) => getCurrentWindow().setTitle(title),
@@ -64,5 +65,8 @@ export const native = {
     event.preventDefault();
     handle();
   }),
-  destroy: () => getCurrentWindow().destroy(),
+  discardAttachments: (draftId: string) => invoke<void>("axis_discard_draft_attachments", { draftId }),
+  destroy: (draftId?: string) => draftId
+    ? invoke<void>("axis_close_draft", { draftId })
+    : getCurrentWindow().destroy(),
 };

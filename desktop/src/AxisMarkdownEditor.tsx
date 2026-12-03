@@ -10,6 +10,7 @@ import AxisStructuredBlock from "./AxisStructuredBlock";
 import AxisMarkdownPageRow from "./AxisMarkdownPageRow";
 import type { AxisPageChoice, AxisPageLinks } from "./AxisPageLinks";
 import { attachmentInsertionRow, createMarkdownAttachments } from "./AxisMarkdownAttachments";
+import { isAttachmentPasteSurface, type AttachmentPaste, type AttachmentPasteRef } from "./AxisAttachmentClipboard";
 import type { AxisAttachmentOptions } from "./AxisAttachmentSource";
 import { Fragment, Slice, type Node as DocNode } from "@tiptap/pm/model";
 import { AllSelection, EditorState, NodeSelection, Plugin, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
@@ -33,6 +34,8 @@ export interface AxisMarkdownEditorProps {
   sidebarHost?: HTMLElement | null;
   pages?: AxisPageLinks;
   attachments?: AxisAttachmentOptions;
+  attachmentPaste?: AttachmentPasteRef;
+  onPasteClipboard?: () => void;
   rows: Row[];
   documentKey: string;
   sourceVersion?: string;
@@ -494,8 +497,34 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       else if (!formatSelectedBlocks(view, action)) setNotice("请选择可以应用此格式的正文段落。");
       view.focus();
     };
+    const pasteFiles: AttachmentPaste = (files, placement, explicit) => {
+      if (needsSelection || pending) { setAttachmentStatus("请在可编辑的正文段落中选择插入位置。"); return false; }
+      if (placement !== "caret") {
+        const { doc } = view.state;
+        const index = placement === "end" ? doc.childCount - 1 : rows.findIndex(row => row.id === placement.afterRow);
+        const node = index < 0 ? null : doc.child(index);
+        if (!node || node.type.name === "protected") {
+          setAttachmentStatus("请选择可编辑的正文段落后粘贴。");
+          return false;
+        }
+        const start = doc.resolve(0).posAtIndex(index);
+        const selection = node.isTextblock ? TextSelection.create(doc, start + node.nodeSize - 1) : NodeSelection.create(doc, start);
+        view.dispatch(view.state.tr.setSelection(selection).scrollIntoView());
+      }
+      if (!selectedBlock(view.state)) { setAttachmentStatus("请在可编辑的正文段落中选择插入位置。"); return false; }
+      const position = attachments.reserve(view);
+      if (!position) return false;
+      attachments.importFiles(view, files, position, explicit, placement === "end" ? "附件已粘贴到文末。" :
+        placement === "caret" ? "" : "附件已粘贴到所选段落之后。");
+      return true;
+    };
+    const pasteRef = latest.current.attachmentPaste;
+    if (pasteRef) pasteRef.current = pasteFiles;
     const paste = (event: ClipboardEvent) => {
-      if (attachments.transfer(view, event.clipboardData)) { event.preventDefault(); event.stopPropagation(); }
+      if (!pasteRef && !needsSelection && !pending && isAttachmentPasteSurface(event.target) &&
+          selectedBlock(view.state) && attachments.transfer(view, event.clipboardData)) {
+        event.preventDefault(); event.stopPropagation();
+      }
     };
     const dropRow = (event: DragEvent) => {
       let dom = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-row-id]") : null;
@@ -668,6 +697,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       manualChoice.current = () => {};
       tool.current = () => {};
       attachments.dispose();
+      if (pasteRef?.current === pasteFiles) pasteRef.current = null;
       picker?.removeEventListener("click", pick);
       picker?.removeEventListener("change", selected);
       picker?.removeEventListener("cancel", cancel);
@@ -685,6 +715,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
   }, [props.documentKey, extended]);
   useLayoutEffect(() => refresh.current(), [props.rows, props.sourceVersion]);
   const sidebar = <AxisMarkdownSidebar onAction={action => tool.current(action)} hasFiles={!!props.attachments} rows={props.rows}
+    onPasteClipboard={props.onPasteClipboard}
     open={props.sidebarHost ? true : toolsOpen} toggle={props.sidebarHost ? undefined : () => setToolsOpen(open => !open)}
     format={format} appearance={appearance} onAppearance={setAppearance} documentTitle={props.documentTitle} extended={extended} />;
   return <div className="axis-markdown-editor" ref={layoutRoot} style={appearanceStyle(appearance)}>

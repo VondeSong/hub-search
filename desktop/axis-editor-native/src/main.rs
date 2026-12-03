@@ -2,48 +2,101 @@
 
 use axis_editor::{
     document::{DirectoryNote, Document, PageChoice, Session},
-    editor_attachments::{Imported, Upload},
+    draft_attachments,
+    editor_attachments::{Imported, Store, Upload},
     layout::{self, Block},
 };
 use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult};
 use std::path::{Path, PathBuf};
 use tauri::{Manager, State, WebviewWindow};
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AttachmentTarget {
-    path: PathBuf,
+#[derive(Clone, serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum AttachmentTarget {
+    Document {
+        path: PathBuf,
+    },
+    Draft {
+        #[serde(rename = "draftId")]
+        draft_id: String,
+    },
+}
+
+fn app_data(window: &WebviewWindow) -> Result<PathBuf, String> {
+    window
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| e.to_string())
+}
+
+impl AttachmentTarget {
+    fn with_store<T>(
+        &self,
+        session: &Session,
+        window: &WebviewWindow,
+        create: bool,
+        action: impl FnOnce(&Store) -> Result<T, String>,
+    ) -> Result<T, String> {
+        match self {
+            Self::Document { path } => session.with_attachment_store(path, create, action),
+            Self::Draft { draft_id } => {
+                draft_attachments::with_store(&app_data(window)?, draft_id, create, action)
+            }
+        }
+    }
 }
 
 #[tauri::command]
 async fn axis_editor_import_attachment(
+    window: WebviewWindow,
     state: State<'_, Session>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<Imported, String> {
     let upload = Upload::<AttachmentTarget>::parse(&request)?;
-    let path = upload.target.path.clone();
-    state.with_attachment_store(&path, true, |store| upload.save(store))
+    upload
+        .target
+        .clone()
+        .with_store(&state, &window, true, |store| upload.save(store))
 }
 
 #[tauri::command]
 async fn axis_editor_read_attachment(
+    window: WebviewWindow,
     state: State<'_, Session>,
     target: AttachmentTarget,
     href: String,
     raw: Option<bool>,
 ) -> Result<tauri::ipc::Response, String> {
-    state.with_attachment_store(&target.path, false, |store| {
+    target.with_store(&state, &window, false, |store| {
         store.preview(&href)?.response(raw)
     })
 }
 
 #[tauri::command]
 async fn axis_editor_open_attachment(
+    window: WebviewWindow,
     state: State<'_, Session>,
     target: AttachmentTarget,
     href: String,
 ) -> Result<(), String> {
-    state.with_attachment_store(&target.path, false, |store| store.open(&href))
+    target.with_store(&state, &window, false, |store| store.open(&href))
+}
+
+#[tauri::command]
+async fn axis_discard_draft_attachments(
+    window: WebviewWindow,
+    draft_id: String,
+) -> Result<(), String> {
+    draft_attachments::discard(&app_data(&window)?, &draft_id)
+}
+
+#[tauri::command]
+async fn axis_close_draft(window: WebviewWindow, draft_id: String) -> Result<(), String> {
+    let root = app_data(&window)?;
+    window.destroy().map_err(|e| e.to_string())?;
+    // The durable journal also retries this if the last window exits first.
+    let _ = draft_attachments::discard(&root, &draft_id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -203,6 +256,8 @@ async fn axis_save_document_as(
     suggested_name: Option<String>,
     source_path: Option<PathBuf>,
     expected_version: Option<String>,
+    draft_id: Option<String>,
+    imported_hrefs: Option<Vec<String>>,
 ) -> Result<Option<Document>, String> {
     let owner = window.clone();
     let chosen = tauri::async_runtime::spawn_blocking(move || {
@@ -222,24 +277,39 @@ async fn axis_save_document_as(
     if path.extension().is_none() {
         path.set_extension("md");
     }
-    state.save_as(
-        &path,
-        &content,
-        source_path.as_deref(),
-        expected_version.as_deref(),
-        |target| {
-            MessageDialog::new()
-                .set_parent(&window)
-                .set_title("Axis Editor")
-                .set_description(format!(
-                    "将用当前草稿替换以下文件的现有内容：\n{}",
-                    target.display()
-                ))
-                .set_buttons(MessageButtons::YesNo)
-                .show()
-                == MessageDialogResult::Yes
-        },
-    )
+    let confirm = |target: &Path| {
+        MessageDialog::new()
+            .set_parent(&window)
+            .set_title("Axis Editor")
+            .set_description(format!(
+                "将用当前草稿替换以下文件的现有内容：\n{}",
+                target.display()
+            ))
+            .set_buttons(MessageButtons::YesNo)
+            .show()
+            == MessageDialogResult::Yes
+    };
+    if let Some(id) = draft_id {
+        if source_path.is_some() || expected_version.is_some() {
+            return Err("暂存附件只能用于未命名笔记。".into());
+        }
+        state.save_as_draft(
+            &path,
+            &content,
+            &app_data(&window)?,
+            &id,
+            imported_hrefs.as_deref().unwrap_or_default(),
+            confirm,
+        )
+    } else {
+        state.save_as(
+            &path,
+            &content,
+            source_path.as_deref(),
+            expected_version.as_deref(),
+            confirm,
+        )
+    }
 }
 
 #[tauri::command]
@@ -282,6 +352,8 @@ fn main() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
+            axis_editor::clipboard_files::axis_editor_clipboard_snapshot,
+            axis_editor::clipboard_files::axis_editor_clipboard_file,
             axis_startup_document,
             axis_open_document,
             axis_choose_page,
@@ -289,6 +361,8 @@ fn main() {
             axis_resolve_page,
             axis_open_page,
             axis_recover_attachment_access,
+            axis_discard_draft_attachments,
+            axis_close_draft,
             axis_save_document,
             axis_save_document_as,
             axis_editor_import_attachment,

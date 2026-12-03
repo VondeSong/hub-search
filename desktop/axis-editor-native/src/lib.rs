@@ -1,4 +1,6 @@
+pub mod clipboard_files;
 pub mod document;
+pub mod draft_attachments;
 #[path = "../../src-tauri/src/editor_attachments/mod.rs"]
 pub mod editor_attachments;
 pub mod layout;

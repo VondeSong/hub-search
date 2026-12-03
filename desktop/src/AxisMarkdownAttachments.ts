@@ -9,19 +9,12 @@ import {
 import { markdownNode, markdownRows } from "./AxisMarkdownModel";
 import { allocateId, sibling } from "./PreviewBlockOperations";
 import type { Row } from "./PreviewEditSync";
+import { acquireClipboardFiles, emptyAttachmentClipboard, transferredFiles, type ClipboardFiles } from "./AxisAttachmentClipboard";
 
 const positions = new PluginKey<ReadonlyMap<symbol, number>>("axis-attachment-positions");
 const inserted = "axis-attachment-inserted";
 const empty = new Map<symbol, number>();
 const lostPosition = "导入位置已变更，请重新选择插入位置。";
-
-function transferredFiles(data: DataTransfer | null) {
-  if (data?.files?.length) return Array.from(data.files);
-  return Array.from(data?.items ?? []).flatMap(item => {
-    const file = item.kind === "file" && item.getAsFile();
-    return file ? [file] : [];
-  });
-}
 
 function writableAtom(node: DocNode | null) {
   return node?.isAtom && node.attrs.row?.group != null && node.type.name !== "protected";
@@ -131,14 +124,19 @@ export function createMarkdownAttachments(options: () => AxisAttachmentOptions |
     map.delete(id);
     view.dispatch(view.state.tr.setMeta(positions, map));
   }
-  function importFiles(view: EditorView, files: File[], id: symbol | undefined) {
+  function importFiles(view: EditorView, source: ClipboardFiles, id: symbol | undefined, explicit = false, success = "") {
     const context = options();
     if (!context || !id) return;
     const originalTarget = context.target();
     const backend = context.backend ?? nativeAxisAttachments;
     const active = () => !disposed && positions.getState(view.state)?.has(id);
+    const acquired = acquireClipboardFiles(source);
     const run = async () => {
+      const result = await acquired;
+      if ("error" in result) throw result.error;
+      const { files } = result;
       if (!active()) { if (!disposed) report(lostPosition); return; }
+      if (!files.length) { if (explicit) report(emptyAttachmentClipboard); return; }
       const oversized = files.find(file => file.size > maximumAttachmentSize);
       if (oversized) throw Error("附件超过 32 MiB：" + oversized.name);
       report("正在导入附件…");
@@ -164,7 +162,7 @@ export function createMarkdownAttachments(options: () => AxisAttachmentOptions |
           if (pos === undefined || !sameDocument() || !insertAttachments(view, pos, added)) throw Error(lostPosition);
         }
       }
-      if (!disposed) report("");
+      if (!disposed) report(success);
     };
     const pending = queue = queue.then(run).catch(e => {
       if (!disposed) report(e instanceof Error ? e.message : String(e));

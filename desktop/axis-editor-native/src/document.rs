@@ -402,6 +402,34 @@ impl Session {
         expected: Option<&str>,
         confirm: impl FnOnce(&Path) -> bool,
     ) -> Result<Option<Document>, String> {
+        self.save_as_with(selected, content, source, expected, confirm, |target| {
+            self.copy_attachments(source, expected, target, content)
+        })
+    }
+
+    pub fn save_as_draft(
+        &self,
+        selected: &Path,
+        content: &str,
+        app_data: &Path,
+        draft_id: &str,
+        imported_hrefs: &[String],
+        confirm: impl FnOnce(&Path) -> bool,
+    ) -> Result<Option<Document>, String> {
+        self.save_as_with(selected, content, None, None, confirm, |target| {
+            crate::draft_attachments::copy_into(app_data, draft_id, target, content, imported_hrefs)
+        })
+    }
+
+    fn save_as_with(
+        &self,
+        selected: &Path,
+        content: &str,
+        source: Option<&Path>,
+        expected: Option<&str>,
+        confirm: impl FnOnce(&Path) -> bool,
+        copy: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<Option<Document>, String> {
         markdown(selected)?;
         let bom = expected.is_some_and(|v| v.starts_with("bom:"));
         let dir = dunce::canonicalize(selected.parent().ok_or("无法确定文件夹。")?)
@@ -415,7 +443,7 @@ impl Session {
                 if same_source(&target) {
                     return Err(CONFLICT.into());
                 }
-                self.copy_attachments(source, expected, &target, content)?;
+                copy(&target)?;
                 create(&target, content, bom)?
             }
             Err(e) => return Err(file_error(e)),
@@ -434,7 +462,7 @@ impl Session {
                 if !confirm(&real) {
                     return Ok(None);
                 }
-                self.copy_attachments(source, expected, &real, content)?;
+                copy(&real)?;
                 overwrite(&real, content, &disk.version, bom)?
             }
         };

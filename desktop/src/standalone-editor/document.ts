@@ -4,7 +4,12 @@ export type DiskFile = { path: string; name: string; content: string; version: s
 export type Body =
   | { mode: "source"; content: string }
   | { mode: "rich"; content: string; initialRows: Row[]; rows: Row[]; savedRows?: Row[]; layoutVersion?: 4 | 5 };
-export type WorkingDocument = { file: DiskFile | null; body: Body };
+export type WorkingDocument = { file: DiskFile | null; body: Body; draftId?: string; importedHrefs?: string[] };
+
+export function attachmentTarget(doc: WorkingDocument | null) {
+  if (doc?.file) return { path: doc.file.path };
+  return doc?.draftId ? { draftId: doc.draftId } : null;
+}
 
 export function richDocument(file: DiskFile | null, content: string, rows: Row[]): WorkingDocument {
   return { file, body: { mode: "rich", content, initialRows: rows, rows, layoutVersion: 5 } };

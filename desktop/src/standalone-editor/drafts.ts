@@ -1,7 +1,9 @@
 import type { WorkingDocument } from "./document";
 
 const storeName = "drafts";
+const retired = "retiredAttachmentFolders";
 type Draft = { owner: string; updated: number; doc: WorkingDocument };
+type Retired = { draftId: string; owner: string };
 export type Recoverable = { owner: string; name: string; updated: number };
 const lockName = (owner: string) => "axis-editor-draft:" + owner;
 
@@ -23,18 +25,60 @@ export async function startDraftSession() {
     navigator.locks.request(lockName(owner), async () => { resolve(); await lifetime; }).catch(reject);
   });
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("axis-editor-recovery", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(storeName, { keyPath: "owner" });
-    request.onsuccess = () => resolve(request.result);
+    const request = indexedDB.open("axis-editor-recovery", 2);
+    let blocked = false;
+    request.onblocked = () => { blocked = true; reject(Error("请关闭仍在使用旧版草稿库的编辑器窗口，再重新打开。")); };
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(storeName)) request.result.createObjectStore(storeName, { keyPath: "owner" });
+      request.result.createObjectStore(retired, { keyPath: "draftId" });
+    };
+    request.onsuccess = () => { if (blocked) request.result.close(); else resolve(request.result); };
     request.onerror = () => reject(request.error);
   }).catch(error => { release(); throw error; });
 
   function change(record: WorkingDocument | null) {
-    const tx = db.transaction(storeName, "readwrite", { durability: "strict" });
+    const tx = db.transaction([storeName, retired], "readwrite", { durability: "strict" });
     const store = tx.objectStore(storeName);
-    if (record) store.put({ owner, doc: record, updated: Date.now() } satisfies Draft);
-    else store.delete(owner);
+    const previous = store.get(owner) as IDBRequest<Draft | undefined>;
+    previous.onsuccess = () => {
+      retireReplaced(tx, previous.result?.doc, record);
+      if (record) store.put({ owner, doc: record, updated: Date.now() } satisfies Draft);
+      else store.delete(owner);
+    };
     return done(tx);
+  }
+  // Journal the cleanup in the transaction that relinquishes the old folder.
+  // A crash between committing it and removing the native files is retryable.
+  function retireReplaced(tx: IDBTransaction, before?: WorkingDocument, after?: WorkingDocument | null) {
+    const queue = tx.objectStore(retired);
+    if (before?.draftId && before.draftId !== after?.draftId) {
+      queue.put({ draftId: before.draftId, owner } satisfies Retired);
+    }
+    if (after?.draftId && after.draftId !== before?.draftId) queue.delete(after.draftId);
+  }
+  async function cleanup(remove: (draftId: string) => Promise<void>) {
+    const tx = db.transaction(retired);
+    const entries = tx.objectStore(retired).getAll() as IDBRequest<Retired[]>;
+    await done(tx);
+    let failure: unknown;
+    for (const item of entries.result) {
+      const erase = async () => {
+        // Recheck inside the owner lock. A failed OS close may have restored the draft.
+        const check = db.transaction(retired);
+        const current = check.objectStore(retired).get(item.draftId) as IDBRequest<Retired | undefined>;
+        await done(check);
+        if (current.result?.owner !== item.owner) return;
+        await remove(item.draftId);
+        const forget = db.transaction(retired, "readwrite", { durability: "strict" });
+        forget.objectStore(retired).delete(item.draftId);
+        await done(forget);
+      };
+      try {
+        if (item.owner === owner) await erase();
+        else await navigator.locks.request(lockName(item.owner), { ifAvailable: true }, lock => lock && erase());
+      } catch (e) { failure ??= e; }
+    }
+    if (failure) throw failure;
   }
   async function list(): Promise<Recoverable[]> {
     const tx = db.transaction(storeName);
@@ -53,19 +97,26 @@ export async function startDraftSession() {
     if (id === owner) return Promise.resolve(null);
     return navigator.locks.request(lockName(id), { ifAvailable: true }, async lock => {
       if (!lock) return null;
-      const tx = db.transaction(storeName, "readwrite", { durability: "strict" });
+      const tx = db.transaction([storeName, retired], "readwrite", { durability: "strict" });
       const store = tx.objectStore(storeName);
       const request = store.get(id) as IDBRequest<Draft | undefined>;
       request.onsuccess = () => {
         const record = request.result;
         if (!record) return;
-        if (!discard) store.put({ ...record, owner });
+        if (discard) retireReplaced(tx, record.doc);
+        else {
+          const previous = store.get(owner) as IDBRequest<Draft | undefined>;
+          previous.onsuccess = () => {
+            retireReplaced(tx, previous.result?.doc, record.doc);
+            store.put({ ...record, owner });
+          };
+        }
         store.delete(id);
       };
       await done(tx);
       return request.result?.doc ?? null;
     });
   }
-  return { change, list, recover, close() { db.close(); release(); } };
+  return { change, list, recover, cleanup, close() { db.close(); release(); } };
 }
 export type DraftSession = Awaited<ReturnType<typeof startDraftSession>>;

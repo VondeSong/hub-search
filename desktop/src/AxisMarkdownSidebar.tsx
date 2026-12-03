@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import {
-  Bold, Code2, FileText, GripVertical, Highlighter, Image, Info, Italic, List, ListOrdered, Minus,
+  Bold, ClipboardPaste, Code2, FileText, GripVertical, Highlighter, Image, Info, Italic, List, ListOrdered, Minus,
   PanelRightClose, PanelRightOpen, Paperclip, Quote, SquareCheck, Strikethrough, Table2, TextCursorInput,
 } from "lucide-react";
 import type { Row } from "./PreviewEditSync";
@@ -62,9 +62,10 @@ function TablePicker({ choose }: { choose: (rows: number, columns: number) => vo
   </section>;
 }
 
-export default function AxisMarkdownSidebar({ onAction, hasFiles, rows, open, toggle, format, appearance,
+export default function AxisMarkdownSidebar({ onAction, onPasteClipboard, hasFiles, rows, open, toggle, format, appearance,
   onAppearance, documentTitle, extended }: {
   onAction: (action: AxisSidebarAction) => void;
+  onPasteClipboard?: () => void;
   hasFiles: boolean;
   rows: Row[];
   open: boolean;
@@ -81,7 +82,8 @@ export default function AxisMarkdownSidebar({ onAction, hasFiles, rows, open, to
   function item(kind: AxisInsertItem) {
     const { label, icon: Icon } = insertItems.find(entry => entry.kind === kind)!;
     const disabled = (kind === "image" || kind === "file") && !hasFiles;
-    return <button key={kind} type="button" className="axis-md-tool" aria-label={label} title={label} draggable={!disabled} disabled={disabled}
+    return <button key={kind} type="button" className="axis-md-tool" aria-label={label}
+      title={kind === "file" ? "从文件选择附件" : kind === "image" ? "从文件选择图片" : label} draggable={!disabled} disabled={disabled}
       onDragStart={event => { event.dataTransfer.setData(axisToolMime, kind); event.dataTransfer.effectAllowed = "copy"; }}
       onClick={() => onAction(kind)}>{kind === "divider" ? <i className="axis-md-divider-sample" /> :
         <><Icon aria-hidden="true" /><span>{label}</span></>}<GripVertical className="axis-md-tool-grip" aria-hidden="true" /></button>;
@@ -108,7 +110,10 @@ export default function AxisMarkdownSidebar({ onAction, hasFiles, rows, open, to
     <div role="tabpanel" id={id + "panel"} aria-labelledby={open ? id + tabs.indexOf(tab) : undefined}
       hidden={!open} className="axis-md-tools-panel">
       {open && tab === "插入" && <>
-        <p className="axis-md-tools-hint">将任何项目拖放到文档中</p>
+        {onPasteClipboard && <button type="button" className="axis-md-tool axis-md-clipboard" disabled={!hasFiles || !format.anchored}
+          title="在光标处粘贴剪贴板中的图片或文件" onMouseDown={e => e.preventDefault()} onClick={onPasteClipboard}>
+          <ClipboardPaste aria-hidden="true" /><span>粘贴附件</span></button>}
+        <p className="axis-md-tools-hint">将下列项目拖放到文档中</p>
         <div className="axis-md-tool-list">{insertItems.filter(({ kind }) =>
           kind !== "divider" && kind !== "table" && (extended || kind !== "codeBlock")).map(({ kind }) => item(kind))}</div>
         {extended && <section className="axis-md-insert-group"><h2>合集</h2>{item("table")}</section>}

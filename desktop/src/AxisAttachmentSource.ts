@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { RefObject } from "react";
 
-export type AxisAttachmentTarget = { path: string } | { libraryId: string; documentId: string };
+export type AxisAttachmentTarget = { path: string } | { draftId: string } | { libraryId: string; documentId: string };
 export type AxisAttachment = { markdown: string; href: string; name: string; image: boolean };
 export interface AxisAttachmentBackend {
   importFile(target: AxisAttachmentTarget, file: File): Promise<AxisAttachment>;

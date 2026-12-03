@@ -1,12 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, FilePlus2, Folder, FolderOpen, PanelLeft, PanelRight, Paperclip, Save, SaveAll } from "lucide-react";
+import { flushSync } from "react-dom";
+import { ChevronDown, ClipboardPaste, FilePlus2, Folder, FolderOpen, PanelLeft, PanelRight, Paperclip, Save, SaveAll } from "lucide-react";
 import AxisMarkdownEditor from "../AxisMarkdownEditor";
+import { isAttachmentPasteSurface, listenForAttachmentPaste, type AttachmentPaste, type ClipboardFiles } from "../AxisAttachmentClipboard";
+import { readClipboardFiles } from "./clipboardFiles";
+import { useReadingAttachmentPaste } from "./useReadingAttachmentPaste";
 import { appearanceStyle, useMarkdownAppearance } from "../AxisMarkdownAppearance";
-import { nativeAxisAttachments } from "../AxisAttachmentSource";
+import { nativeAxisAttachments, type AxisAttachmentBackend } from "../AxisAttachmentSource";
 import axisIcon from "../../axis-editor-native/icons/icon.ico?url";
 import type { AxisPageChoice, AxisPageLinks } from "../AxisPageLinks";
 import { startDraftSession, type DraftSession, type Recoverable } from "./drafts";
-import { isDirty, richDocument, sourceInput, textareaValue, type DiskFile, type WorkingDocument } from "./document";
+import { attachmentTarget, isDirty, richDocument, sourceInput, textareaValue, type DiskFile, type WorkingDocument } from "./document";
 import { deferRecoveredAttachments, native } from "./native";
 import { folderName, NoteNavigator, noteTitle } from "./NoteNavigator";
 import "./editor.css";
@@ -65,6 +69,18 @@ export default function App() {
   const positions = useRef(initialPositions());
   const readingAnchor = useRef<{ element: HTMLElement; top: number } | null>(null);
   const attachmentPicker = useRef<HTMLInputElement>(null);
+  const pasteIntoEditor = useRef<AttachmentPaste | null>(null);
+  const readingPaste = useReadingAttachmentPaste(doc, reading, generation, pasteIntoEditor, body => {
+    const active = current.current!;
+    rememberPosition();
+    flushSync(() => {
+      if (body !== active.body) edit({ ...active, body });
+      setError("");
+      setReader(null);
+      setDrawer(null);
+    });
+    focusWorkspace();
+  }, setError);
   const importing = useRef<Promise<void> | null>(null);
   const dispatch = useRef<(action: Action) => void>(() => {});
   const pageAction = useRef<(action: PageAction) => Promise<AxisPageChoice | null>>(async () => null);
@@ -91,7 +107,7 @@ export default function App() {
   }
   function edit(next: WorkingDocument) {
     assign(next);
-    if (journal.current) void journal.current.change(isDirty(next) ? next : null)
+    if (journal.current) void journal.current.change(isDirty(next) || next.draftId ? next : null)
       .then(() => setStorageError(""), e => setStorageError("无法保存恢复草稿，建议先保存文件。" + message(e)));
   }
   function ask(prompt: Choice) {
@@ -106,6 +122,39 @@ export default function App() {
   async function refreshDrafts() {
     if (journal.current) setDrafts(await journal.current.list());
   }
+  async function cleanupAttachments() {
+    try { await journal.current?.cleanup(native.discardAttachments); }
+    catch (e) { setStorageError("暂存附件清理失败，将在下次打开时重试。" + message(e)); }
+  }
+  async function prepareAttachments() {
+    const active = current.current;
+    if (!active) return null;
+    const target = attachmentTarget(active);
+    if (target) return target;
+    if (!journal.current) throw Error("草稿存储不可用。请先保存笔记，再插入附件。");
+    const draftId = crypto.randomUUID();
+    assign({ ...active, draftId });
+    try {
+      // Commit ownership before importing bytes, including for a completely empty note.
+      await journal.current.change(current.current);
+    } catch (e) {
+      if (current.current?.draftId === draftId) edit({ ...current.current, draftId: undefined });
+      throw e;
+    }
+    return { draftId };
+  }
+  const attachmentBackend: AxisAttachmentBackend = {
+    ...nativeAxisAttachments,
+    async importFile(target, file) {
+      const added = await nativeAxisAttachments.importFile(target, file);
+      const active = current.current;
+      if ("draftId" in target && active?.draftId === target.draftId && !active.importedHrefs?.includes(added.href)) {
+        // Undo can remove the last reference and redo it after the first save.
+        edit({ ...active, importedHrefs: [...active.importedHrefs ?? [], added.href] });
+      }
+      return added;
+    },
+  };
   function finishAttachmentRecovery(file: DiskFile | null) {
     recoveryAccess.current?.finish(file);
     recoveryAccess.current = null;
@@ -131,6 +180,7 @@ export default function App() {
     assign(richDocument(file, content, rows));
     resetPosition();
     nextGeneration(n => n + 1);
+    await cleanupAttachments();
   }
   async function save(as = false): Promise<boolean> {
     const active = current.current!;
@@ -138,13 +188,13 @@ export default function App() {
     const content = await native.serialize(active);
     let saved: DiskFile | null;
     try {
-      saved = as || !active.file ? await native.saveAs(active.file, content, false) : await native.save(active.file, content);
+      saved = as || !active.file ? await native.saveAs(active, content, false) : await native.save(active.file, content);
     } catch (e) {
       if (!message(e).startsWith("CONFLICT:")) throw e;
       const result = await ask({ title: "无法安全写回原文件", detail: "原文件可能已更改或被占用。当前编辑已保留，可以另存一份副本。",
         options: [{ label: "继续编辑", value: "cancel" }, { label: "另存副本", value: "copy" }] });
       if (result !== "copy") return false;
-      saved = await native.saveAs(active.file, content, true);
+      saved = await native.saveAs(active, content, true);
     }
     if (!saved) return false;
     finishAttachmentRecovery(saved);
@@ -157,6 +207,7 @@ export default function App() {
     assign(next);
     try { await journal.current?.change(isDirty(next) ? next : null); }
     catch (e) { setStorageError("文件已保存，恢复草稿未能清除。" + message(e)); }
+    if (active.draftId) await cleanupAttachments();
     return true;
   }
   async function canLeave() {
@@ -176,6 +227,7 @@ export default function App() {
         document.activeElement.blur();
       }
       await Promise.resolve();
+      await readingPaste.pending.current;
       await importing.current;
       const active = current.current;
       if (action === "choosePage") {
@@ -208,13 +260,18 @@ export default function App() {
         }
         if (active.body.mode === action) { setReader(null); return null; }
         const content = await native.serialize(active, true);
-        edit(action === "rich" ? richDocument(active.file, content, await native.layout(content)) :
-          { file: active.file, body: { mode: "source", content } });
+        const body = action === "rich" ? richDocument(active.file, content, await native.layout(content)).body :
+          { mode: "source" as const, content };
+        edit({ ...active, body });
         setReader(null);
       } else if (action === "discardDraft" && candidate) {
         const confirmed = await ask({ title: "删除「" + candidate.name + "」的恢复草稿？",
           detail: "此操作将永久删除这份未保存的草稿。", options: [cancel, { label: "删除草稿", value: "delete" }] });
-        if (confirmed === "delete") { await journal.current?.recover(candidate.owner, true); await refreshDrafts(); }
+        if (confirmed === "delete") {
+          await journal.current?.recover(candidate.owner, true);
+          await cleanupAttachments();
+          await refreshDrafts();
+        }
       } else if (await canLeave()) {
         if (action === "new") await openFile(null);
         else if (action === "open") {
@@ -223,8 +280,11 @@ export default function App() {
         } else if (action === "close") {
           // Keep the editing state intact if the OS refuses to close.
           await journal.current?.change(null);
-          try { await native.destroy(); }
-          catch (e) { if (active && isDirty(current.current!)) await journal.current?.change(current.current); throw e; }
+          try { await native.destroy(current.current?.draftId); }
+          catch (e) {
+            if (current.current && (current.current.draftId || isDirty(current.current))) await journal.current?.change(current.current);
+            throw e;
+          }
         } else if (action === "recover" && candidate && journal.current) {
           const restored: WorkingDocument | null = await journal.current.recover(candidate.owner);
           if (restored) {
@@ -240,6 +300,7 @@ export default function App() {
             resetPosition();
             nextGeneration(n => n + 1);
             await allowRecoveredAttachments(restored);
+            await cleanupAttachments();
           } else setError("这份草稿已在其他窗口处理。");
           await refreshDrafts();
         }
@@ -311,6 +372,17 @@ export default function App() {
   }, []);
   const name = nameOf(doc);
   const mode = reading === null ? doc?.body.mode : "read";
+  function pasteClipboard(source: ClipboardFiles, target: EventTarget | null, explicit = false) {
+    if (locked.current || attachmentError || !doc) return false;
+    if (mode === "rich") return pasteIntoEditor.current?.(source, "caret", explicit) ?? false;
+    return readingPaste.paste(source, target, explicit);
+  }
+  const pasteHost = useRef(pasteClipboard);
+  pasteHost.current = pasteClipboard;
+  useEffect(() => listenForAttachmentPaste(
+    target => !locked.current && isAttachmentPasteSurface(target),
+    (files, target) => pasteHost.current(files, target), readClipboardFiles), []);
+  const pasteButton = () => { pasteClipboard(readClipboardFiles, null, true); };
   const showLeft = compact ? drawer === "left" : leftOpen;
   const showRight = mode === "rich" && (compact ? drawer === "right" : rightOpen);
   function togglePanel(side: "left" | "right") {
@@ -376,11 +448,14 @@ export default function App() {
             <button title="新建 (Ctrl+N)" disabled={busy} onClick={() => void run("new")}><FilePlus2 />新建</button>
             <button title="打开 (Ctrl+O)" disabled={busy} onClick={() => void run("open")}><FolderOpen />打开</button>
             <button title="另存为 (Ctrl+Shift+S)" disabled={busy || !doc} onClick={() => void run("saveAs")}><SaveAll />另存为</button>
-            {mode === "rich" && <button disabled={busy || !!attachmentError} onClick={() => attachmentPicker.current?.click()}><Paperclip />插入附件</button>}
+            {mode === "rich" && <button disabled={busy || !!attachmentError} onClick={() => attachmentPicker.current?.click()}><Paperclip />从文件选择附件</button>}
           </div>
         </details>
         <button className="axis-panel-button" aria-label="笔记导航" title="笔记导航" aria-expanded={showLeft} aria-controls="axis-note-nav"
           onMouseDown={event => event.preventDefault()} onClick={() => togglePanel("left")}><PanelLeft /><ChevronDown /></button>
+        {(mode === "rich" || mode === "read") && <button type="button" disabled={busy || !!attachmentError}
+          title={mode === "read" ? "切换到编辑，在文末粘贴剪贴板中的图片或文件" : "在光标处粘贴剪贴板中的图片或文件"}
+          onMouseDown={event => event.preventDefault()} onClick={pasteButton}><ClipboardPaste /><span>粘贴附件</span></button>}
       </div>
       <div className="axis-breadcrumb" title={doc?.file?.path ?? name} aria-label={doc?.file?.path ?? name}>
         {folder && <><Folder aria-hidden="true" /><span>{folder}</span><i aria-hidden="true">/</i></>}
@@ -419,12 +494,13 @@ export default function App() {
         data-empty={doc.body.mode === "rich" && doc.body.rows.length === 1 && !doc.body.rows[0].text}>
         {doc.body.mode === "rich" ? <>
           <AxisMarkdownEditor documentKey={String(generation)} sourceVersion={doc.file?.version ?? "new"}
+            attachmentPaste={pasteIntoEditor} onPasteClipboard={attachmentError ? undefined : pasteButton}
             sidebarHost={inspectorHost} documentTitle={noteTitle(name)} layoutVersion={doc.body.layoutVersion ?? 4} pages={pages}
             appearance={appearance} onAppearanceChange={setAppearance}
             attachments={{
-              picker: attachmentPicker, pending: importing, backend: recoveryAccess.current?.backend,
-              target: () => current.current?.file ? { path: current.current.file.path } : null,
-              prepare: async () => await save(true) && current.current?.file ? { path: current.current.file.path } : null,
+              picker: attachmentPicker, pending: importing, backend: recoveryAccess.current?.backend ?? attachmentBackend,
+              target: () => attachmentTarget(current.current),
+              prepare: prepareAttachments,
             }}
             rows={doc.body.rows} onChange={rows => {
               const active = current.current;
@@ -448,7 +524,7 @@ export default function App() {
       </div>}
       {doc && reader && <div className="axis-reading-page" tabIndex={0} aria-label="阅读正文">
         <reader.View markdown={reader.markdown} title={noteTitle(name)} pages={pages}
-          attachmentTarget={doc.file ? { path: doc.file.path } : undefined}
+          attachmentTarget={attachmentTarget(doc) ?? undefined}
           attachmentBackend={recoveryAccess.current?.backend ?? nativeAxisAttachments} />
       </div>}
     </main>
