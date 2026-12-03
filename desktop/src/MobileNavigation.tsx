@@ -23,17 +23,26 @@ type MobileNavigationProps = {
   active: MobileDestination;
   onSelect: (destination: MobileDestination) => void;
   dueCount: number;
+  agentAction?: { label: string; compact: boolean; disabled: boolean; onClick: () => void };
 };
 
-export function MobileNavigation({ active, onSelect, dueCount }: MobileNavigationProps) {
+export type MobileAgentNavigation = Pick<MobileNavigationProps, "onSelect" | "dueCount"> & {
+  onMount: (screen: HTMLElement | null) => void;
+};
+
+export function MobileNavigation({ active, onSelect, dueCount, agentAction }: MobileNavigationProps) {
   const destinations = [
     { key: "search", label: "搜索", icon: Search },
     { key: "browse", label: "浏览", icon: Compass },
-    { key: "agents", label: "助手", icon: Sparkles },
     { key: "tasks", label: "任务", icon: SquareCheck },
     { key: "review", label: "复习", icon: Layers, count: dueCount, countLabel: "今天待复习" },
   ] as const;
-  return <MobileTabBar items={destinations} active={active} onSelect={(key) => onSelect(key as MobileDestination)} label="主要导航" />;
+  return <MobileTabBar items={destinations} active={active} onSelect={(key) => onSelect(key as MobileDestination)} label="主要导航"
+    trailingAction={<button type="button" className="mobile-dock-ai" data-compact={agentAction?.compact || undefined}
+      aria-label={agentAction?.label ?? "助手"} aria-current={active === "agents" && !agentAction ? "page" : undefined}
+      disabled={agentAction?.disabled} onClick={agentAction?.onClick ?? (() => onSelect("agents"))}>
+      <Sparkles size={18} aria-hidden="true"/><span>{agentAction?.label ?? "AI"}</span>
+    </button>} />;
 }
 
 type MobileBrowseProps = {

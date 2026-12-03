@@ -12,8 +12,11 @@
     iconScript.onload = () => window.lucide.createIcons();
     document.head.append(iconScript);
   </script>
-  <link rel="stylesheet" href="mobile.css" />
+  <link rel="stylesheet" href="mobile.css?v=20261203-agent-process" />
   <link rel="stylesheet" href="review.css" />
+  <link rel="stylesheet" href="modules/mobile-agent-process.css?v=20261203-agent-process" />
+  <script src="modules/mobile-agent-case-data.js?v=20261203-agent-process"></script>
+  <script src="modules/mobile-agent-examples.js?v=20261203-agent-process"></script>
   <script src="review-store.js"></script>
   <script src="review.js"></script>
 </head>
@@ -87,8 +90,10 @@
             <span>速记</span>
           </button>
 
-          <!-- Fixed 5-Tab Bottom Navigation Bar -->
+          <!-- One shared dock switches between primary navigation and the active chat draft. -->
           <div class="m-tabbar-wrap" id="m-tabbar-wrap">
+            <button type="button" id="agent-jump-latest" aria-label="回到最新内容" hidden><i data-lucide="arrow-down"></i></button>
+            <div id="agent-dock-slot"></div>
             <nav class="m-tabbar" aria-label="主要导航" id="m-tabbar"></nav>
           </div>
 
@@ -163,6 +168,7 @@
             <span>🤖 助手 · 个人 API 直连与模型设置</span>
             <span style="font-size:11px;color:#1D4ED8;">直连 API</span>
           </button>
+          <div id="agent-demo-cases" aria-label="公开工作过程示例"></div>
           <button type="button" class="inspector-scenario-btn" data-scenario="doc-context">
             <span>📄 文档阅读详情 + 底部四合一上下文动作坞</span>
             <span style="font-size:11px;color:#64748B;">跨模块闭环</span>
@@ -556,6 +562,7 @@
        Reactive Prototype State
        ======================================================================== */
     const state = {
+      agentComposeOpen: false,
       activeTab: "search", // 'search' | 'browse' | 'agents' | 'tasks' | 'review'
       searchQuery: "",
       searchType: "all",   // 'all' | 'craft' | 'journal' | 'task' | 'reading' | 'flashcard'
@@ -925,7 +932,7 @@
             s.originLabel = "历史旧交接 · 只读保留";
           }
           for (const message of s.data?.agentMessages || []) {
-            if (message.requestId) continue;
+            if (message.requestId || message.example) continue;
             if (message.role === "assistant" && !message.legacyOrigin) {
               message.legacyOrigin = s.legacyHandoff ? "历史旧交接 · 原 VPS / Codex 记录" : "历史助手 · 原 VPS / Codex 记录";
             } else if (message.role === "user" && (message.pendingOffline || message.deliveryState === "offline")) {
@@ -1011,6 +1018,7 @@
       scheduleInsightReview();
       scheduleRoute();
       renderHeader();
+      document.getElementById("agent-dock-slot").replaceChildren();
       renderMainTab();
       renderTabBar();
       renderPushLayer();
@@ -1031,25 +1039,29 @@
     function renderAgentHeader(left, apiMeta, ossMeta) {
       const session = activeSession();
       const api = state.personalApi?.active;
-      const model = api?.modelName || "未配置 API";
+      const example = mobileAgentCaseData.cases[session.example];
+      const model = session.legacyHandoff ? "历史交接" : api?.modelName || example?.modelShort || "未配置 API";
+      const shortModel = model.replace(/^DeepSeek |^GPT-/, "");
+      const vendor = session.legacyHandoff ? "archive" : api?.provider || (example ? (example.vendor === "DS" ? "deepseek" : "openai") : "");
+      const provenance = example ? " · 工作过程示例" : "";
       const modelDetails = api ? `${model} · ${configurationLabel(api)} · ${apiMeta.label}` : model;
       const warning = [apiMeta.warning, state.ossStatus === "failed" ? ossMeta.label : ""].filter(Boolean).join(" · ");
       const modelLabel = `模型与连接：${modelDetails}；资料同步：${ossMeta.label}`;
-      const sessionLabel = `切换会话：${session.title}${session.legacyHandoff ? "（历史交接）" : ""}`;
+      const sessionLabel = `切换会话：${session.title}${provenance}${session.legacyHandoff ? "（历史交接）" : ""}`;
       left.innerHTML = `
+        <button type="button" id="btn-agent-history" class="m-icon-btn" aria-label="历史会话与工作过程示例" aria-haspopup="dialog"><i data-lucide="menu"></i></button>
         <button type="button" id="btn-agent-session-sheet" class="m-scope-trigger" aria-haspopup="dialog"
           aria-label="${escapeHtml(sessionLabel)}" title="${escapeHtml(sessionLabel)}">
-          <i data-lucide="message-square" aria-hidden="true"></i>
           <span class="m-truncate">${escapeHtml(session.title)}</span>
           <i data-lucide="chevron-down" aria-hidden="true"></i>
         </button>
         <button type="button" id="btn-open-model-sheet" class="m-scope-trigger" aria-haspopup="dialog"
           aria-label="${escapeHtml(modelLabel)}" title="${escapeHtml(modelLabel)}">
-          <span class="m-dot ${apiMeta.dot}"></span>
-          <span class="agent-model-name"><span class="m-truncate">${escapeHtml(model)}</span>${warning ? `<small>${escapeHtml(warning)}</small>` : ""}</span>
-          <i data-lucide="chevron-down" aria-hidden="true"></i>
+          ${mobileAgentExamples.vendorIcon(vendor)}
+          <span class="agent-model-name"><span class="m-truncate">${escapeHtml(shortModel)}</span>${warning ? `<small>${escapeHtml(warning)}</small>` : ""}</span>
         </button>`;
-      left.querySelector("#btn-agent-session-sheet").onclick = openAgentSessionSheet;
+      left.querySelector("#btn-agent-history").onclick = () => openAgentSessionSheet();
+      left.querySelector("#btn-agent-session-sheet").onclick = () => openAgentSessionSheet();
       left.querySelector("#btn-open-model-sheet").onclick = () => openPersonalModelSheet({ returnToAgents: true });
     }
 
@@ -1107,19 +1119,31 @@
       const tabs = [
         { key: "search", label: "搜索", icon: "search" },
         { key: "browse", label: "浏览", icon: "compass" },
-        { key: "agents", label: "助手", icon: "sparkles" },
         { key: "tasks", label: "任务", icon: "check-square" },
         { key: "review", label: "复习", icon: "layers", badge: dueRemaining }
       ];
 
       const hasPush = Boolean(getActivePushView());
-      nav.innerHTML = tabs.map(t => `
+      const agentTab = state.activeTab === "agents";
+      const session = activeSession();
+      const readOnly = session.legacyHandoff || session.archived;
+      const composer = document.querySelector("#m-main > .agent-composer");
+      const compose = agentTab && state.agentComposeOpen && !readOnly && !!composer;
+      if (composer) {
+        if (compose) document.querySelector("#agent-dock-slot").append(composer);
+        else composer.remove();
+      }
+      nav.hidden = compose;
+      nav.innerHTML = `<div class="m-nav-pill">${tabs.map(t => `
         <button type="button" class="m-tab-btn ${state.activeTab === t.key && !hasPush ? "is-active" : ""}" data-tab="${t.key}">
           ${t.badge ? `<span class="m-tab-badge">${t.badge}</span>` : ""}
           <i data-lucide="${t.icon}" style="width:20px;height:20px;"></i>
           <span>${t.label}</span>
         </button>
-      `).join("");
+      `).join("")}</div>
+        <button type="button" class="m-ai-pill" data-tab="agents" aria-label="${!agentTab ? "打开 AI 助手" : readOnly ? "新建个人 API 会话" : "继续追问"}">
+          <i data-lucide="sparkles" aria-hidden="true"></i><span>${!agentTab ? "AI" : readOnly ? "新会话" : "追问"}</span></button>`;
+      syncAgentScroll();
 
       nav.querySelectorAll("[data-tab]").forEach(btn => {
         btn.onclick = () => {
@@ -1127,10 +1151,58 @@
           state.collectionQuery = "";
           if (state.activeTab === "review" && state.reviewSubTab === "study") review.pauseRound();
           state.activeTab = btn.getAttribute("data-tab");
-          renderAll();
+          if (state.activeTab === "agents") {
+            state.agentComposeOpen = true;
+            if (readOnly) {
+              renderAll();
+              const fork = document.querySelector("#btn-new-api-from-legacy");
+              if (fork) fork.click();
+              else {
+                const id = "sess-" + crypto.randomUUID();
+                state.agentSessions.unshift({ id, title:"新会话", updated:"刚刚", archived:false });
+                state.activeSessionId = id;
+                renderAll();
+              }
+            } else renderAll();
+            focusAgentDraft();
+          } else {
+            state.agentComposeOpen = false;
+            renderAll();
+            document.getElementById("m-main").scrollTop = 0;
+          }
         };
       });
     }
+
+    function focusAgentDraft() {
+      document.getElementById("input-agent-prompt")?.focus({preventScroll:true});
+    }
+
+    let agentScrollEngaged = false;
+    let previousChat = "";
+    function syncAgentScroll() {
+      const main = document.getElementById("m-main");
+      const inChat = state.activeTab === "agents" && !getActivePushView();
+      const currentChat = inChat ? state.activeSessionId : "";
+      if (previousChat !== currentChat) {
+        agentScrollEngaged = false;
+        previousChat = currentChat;
+      }
+      const away = main.scrollHeight - main.clientHeight - main.scrollTop > 48;
+      const jump = document.getElementById("agent-jump-latest");
+      jump.hidden = !inChat || !away || (!agentScrollEngaged && main.scrollTop < 24);
+      document.querySelector(".m-ai-pill")?.classList.toggle("is-orb", inChat && away && main.scrollTop > 26);
+    }
+
+    const agentMain = document.getElementById("m-main");
+    agentMain.addEventListener("scroll", syncAgentScroll, {passive:true});
+    for (const event of ["wheel", "touchmove", "keydown"]) {
+      agentMain.addEventListener(event, () => { agentScrollEngaged = true; syncAgentScroll(); }, {passive:true});
+    }
+    document.querySelector("#agent-jump-latest").onclick = () => {
+      const main = document.getElementById("m-main");
+      main.scrollTo({ top:main.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    };
 
     function renderMainTab() {
       const main = document.getElementById("m-main");
@@ -1702,7 +1774,7 @@
       const cfg = userMsg.lockedConfig;
       const pLabel = providerLabel(cfg.provider);
       const sLabel = configurationLabel(cfg);
-      const turnDocs = (userMsg.recalledDocIds || []).map(id => DOCUMENTS.find(d => d.id === id)).filter(Boolean);
+      const turnDocs = userMsg.materialSnapshots ?? (userMsg.recalledDocIds || []).map(id => DOCUMENTS.find(d => d.id === id)).filter(Boolean);
       const kbTotal = userMsg.recalledKb || "0.0 KB";
       const thinkingOff = (cfg.provider === "deepseek" && cfg.speed === "fast") || cfg.effort === "none" || cfg.modelId === "deepseek-chat" || (cfg.modelId === "deepseek-reasoner" && cfg.speed === "fast");
       const isOpenAiFast = cfg.provider === "openai" && cfg.speed === "fast";
@@ -1718,7 +1790,7 @@
         cotSteps.push({ kind: "search", time: "11ms", text: turnDocs.length
           ? `召回 ${turnDocs.length} 篇（${kbTotal}） · ${turnDocs.map(d => `《${d.title}》`).join("、")}`
           : "已检索当前范围，未找到相关材料。" });
-      } else if (userMsg.contextMode === "manual" && turnDocs.length) {
+      } else if (userMsg.contextMode === "manual") {
         cotSteps.push({ kind: "attach", time: "11ms", text: `已附带 ${turnDocs.length} 篇（${kbTotal}） · ${turnDocs.map(d => `《${d.title}》`).join("、")}` });
       }
       cotSteps.push({ kind: "response", time: thinkingOff || isOpenAiFast ? "0.4s" : "0.9s",
@@ -1824,17 +1896,19 @@
       const replay = row.querySelector("[data-activity-replay]");
       replay.disabled = Boolean(player);
       replay.textContent = player ? "回放中" : "回放过程";
-      row.parentElement.querySelector("[data-activity-answer]").hidden = Boolean(player && !player.historyReplay);
+      row.closest(".agent-answer-turn").querySelector("[data-activity-answer]").hidden = Boolean(player && !player.historyReplay);
     }
 
     function renderActivityRow(msg, expanded) {
       if (!msg.cotSteps?.length) return "";
+      const sent = msg.requestId && state.agentMessages.find(item => item.role === "user" && item.requestId === msg.requestId);
       const player = activityPlayback.get(msg.id);
       const open = player && !player.historyReplay && !player.reviewing ? true : expanded;
       return `<details class="m-activity" id="activity-${escapeHtml(msg.id)}" data-activity-id="${escapeHtml(msg.id)}" ${open ? "open" : ""}>
         <summary data-toggle-cot="${escapeHtml(msg.id)}">
           <span class="m-activity-mark" aria-hidden="true"></span>
           <strong>工作过程</strong><span class="m-activity-label"></span>
+          <span class="m-activity-context">${escapeHtml(msg.localRagSummary || "")}</span>
           <span class="m-activity-current" role="status" hidden></span>
           <small>示例</small><i data-lucide="chevron-right" class="m-activity-caret" aria-hidden="true"></i>
         </summary>
@@ -1844,9 +1918,15 @@
           if (kind === "progress") return `<li class="m-activity-progress"><span>${escapeHtml(step.text)}</span> <time>${escapeHtml(step.time || "")}</time></li>`;
           const key = msg.id + ":receipt:" + index;
           return `<li><details class="m-activity-receipt" data-receipt-key="${escapeHtml(key)}" ${state.cotExpandedMap[key] ? "open" : ""}>
-            <summary><i data-lucide="${icon}" aria-hidden="true"></i><span>${label}</span><time>${escapeHtml(step.time || "")}</time>
+            <summary><i data-lucide="${icon}" aria-hidden="true"></i><span>${sent && ["search","attach"].includes(kind) ? "已载入上下文" : label}</span><time>${escapeHtml(step.time || "")}</time>
               <i data-lucide="chevron-right" class="m-activity-caret"></i></summary>
-            <p>${escapeHtml(step.text)}</p></details></li>`;
+            <p>${escapeHtml(step.text)}</p>
+            ${["search","attach"].includes(kind) && sent?.materialSnapshots ? sent.materialSnapshots.map((doc, i) =>
+              `<button type="button" class="ctx-item" data-turn-snapshot="${escapeHtml(sent.id)}" data-snapshot-index="${i}"><i data-lucide="file-text"></i><span>${escapeHtml(doc.title)}</span> ›</button>`
+            ).join("") : ["search","attach"].includes(kind) ? (msg.citations || []).map(id => {
+              const doc = DOCUMENTS.find(item => item.id === id);
+              return doc ? `<button type="button" class="ctx-item" data-cite-doc="${escapeHtml(id)}"><i data-lucide="file-text"></i><span>${escapeHtml(doc.title)}</span> ›</button>` : "";
+            }).join("") : ""}</details></li>`;
         }).join("")}</ol>
         <button type="button" data-activity-replay>回放过程</button>
       </details>`;
@@ -1888,11 +1968,16 @@
 
     function renderAgentsTab(container) {
       const attachedDocs = DOCUMENTS.filter(d => state.attachedMaterialIds.includes(d.id));
-      const totalManualKb = attachedDocs.reduce((sum, d) => sum + parseFloat(getDocKb(d)), 0).toFixed(1);
       const activeSess = activeSession();
       const isLegacy = Boolean(activeSess.legacyHandoff);
       const isReadOnly = Boolean(activeSess.archived || isLegacy);
-      const activeApi = state.personalApi?.active;
+      const example = mobileAgentCaseData.cases[activeSess.example];
+      const exampleProvider = PERSONAL_PROVIDERS[example?.vendor === "OAI" ? "openai" : "deepseek"];
+      const exampleModel = exampleProvider.models[0];
+      const activeApi = state.personalApi?.active || (example && !isReadOnly ? {
+        provider:exampleProvider.id, modelId:exampleModel.id, modelName:exampleModel.name,
+        effort:exampleModel.initial, speed:"standard"
+      } : null);
 
       const legacyDraft = isLegacy ? state.promptDraft : "";
       const hasLegacyDraft = isLegacy && Boolean(legacyDraft || state.attachedPhotos.length || state.activeSkill || (state.agentContextMode === "manual" && attachedDocs.length));
@@ -1939,6 +2024,7 @@
       ` : "";
 
       container.innerHTML = `
+        ${isReadOnly ? `<div class="agent-history-status"><i data-lucide="lock-keyhole"></i>${isLegacy ? "历史 VPS 交接 · 只读归档" : "已归档 · 只读"}</div>` : ""}
         ${statusBannerHtml}
 
         <!-- Preserved Historical Desktop Handoff Card (Read-only attribution, never impersonates Personal API) -->
@@ -1976,14 +2062,11 @@
         <!-- Single-Stream Conversation Messages -->
         <div style="display:flex;flex-direction:column;gap:14px;padding-bottom:16px;">
           ${(state.agentMessages.length || !activeApi || isReadOnly) ? "" : '<p class="flow-empty">从一个问题开始</p>'}
+          ${state.agentMessages.length ? "" : '<button type="button" class="agent-examples-link" data-show-agent-examples>浏览 5 个工作过程示例 <span aria-hidden="true">›</span></button>'}
           ${state.agentMessages.map(msg => {
+            if (msg.example && msg.role === "assistant") return mobileAgentExamples.render(msg, activeSess);
             if (msg.role === "user") {
               const turnDocs = (msg.recalledDocIds || []).map(id => DOCUMENTS.find(d => d.id === id)).filter(Boolean);
-              const modeBadge = msg.contextMode === "auto-rag"
-                ? `🔍 本机自动召回 ${turnDocs.length} 篇 (${msg.recalledKb || "0.0 KB"})`
-                : msg.contextMode === "manual"
-                ? `📎 手动指定 ${turnDocs.length} 篇 (${msg.recalledKb || "0.0 KB"})`
-                : `🌐 纯直连提问 (未附本机资料)`;
               const locked = msg.lockedConfig;
               const lockedSummary = locked
                 ? `${providerLabel(locked.provider)} · ${locked.modelName} · ${configurationLabel(locked)} · ${turnDocs.length} 篇材料`
@@ -1992,17 +2075,6 @@
 
               return `
                 <div style="display:flex;flex-direction:column;align-items:flex-end;">
-                  <div class="m-turn-context-strip">
-                    <span class="m-turn-context-pill" style="color:var(--m-accent-ink);background:var(--m-accent-soft);border-color:var(--m-accent-border);">
-                      ${escapeHtml(modeBadge)}
-                    </span>
-                    ${turnDocs.map(d => `
-                      <button type="button" class="m-turn-context-pill" data-cite-doc="${d.id}" title="点击查看本轮发送的文档快照">
-                        <i data-lucide="file-text" style="width:10px;height:10px;color:var(--m-accent);"></i>
-                        <span>${escapeHtml(d.title.slice(0, 12))}...</span>
-                      </button>
-                    `).join("")}
-                  </div>
                   ${msg.attachments?.length ? `<small class="agent-files">附件示意 · ${msg.attachments.map(f => escapeHtml(f.name)).join("、")}</small>` : ""}
                   <div class="m-chat-bubble-user">${escapeHtml(msg.text || "附件")}</div>
                   ${msg.deliveryState === "legacyPending" || (!msg.requestId && msg.pendingOffline) ? `
@@ -2050,13 +2122,13 @@
               : `${providerLabel(msg.provider)} · ${msg.modelName || "个人 API"}${(msg.effort || msg.speed === "fast") ? ` · ${configurationLabel(msg)}` : ""}`;
 
             return `
-              <div class="m-card m-card-padded">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
+              <div class="agent-answer-turn">
+                <div class="agent-answer-provenance">
                   <span style="font-size:12px;font-weight:700;color:var(--m-ink);display:flex;align-items:center;gap:6px;min-width:0;">
                     <span style="width:20px;height:20px;border-radius:6px;background:var(--m-accent-soft);color:var(--m-accent-ink);display:inline-flex;align-items:center;justify-content:center;font-size:11px;flex-shrink:0;">✦</span>
                     <span class="m-truncate">${escapeHtml(senderTitle)}</span>
                   </span>
-                  <span style="font-size:10.5px;color:var(--m-ink-3);font-family:var(--m-font-mono);flex-shrink:0;">${escapeHtml(msg.localRagSummary || (msg.requestId ? "个人 API" : "历史会话"))}</span>
+
                 </div>
 
                 ${renderActivityRow(msg, isCotOpen)}
@@ -2103,7 +2175,7 @@
         </div>
 
         ${legacyDraft ? `<p class="m-api-banner-sub" style="overflow-wrap:anywhere;">未发草稿：${escapeHtml(legacyDraft)}</p>` : ""}
-        <div class="agent-composer">
+        <div class="${isReadOnly ? "agent-readonly-end" : "agent-composer"}">
           ${isReadOnly ? `
             <div class="agent-readonly-bar">
               <span><i data-lucide="lock-keyhole" aria-hidden="true"></i>${isLegacy ? "历史交接 · 只读" : "已归档 · 只读"}</span>
@@ -2118,6 +2190,7 @@
               </div>
             ` : ""}
             <form id="form-agent-send" class="agent-compose-line">
+              <button type="button" id="btn-back-dock" class="agent-compose-icon" aria-label="返回底部导航" title="返回底部导航"><i data-lucide="grid-2x2"></i></button>
               <button type="button" id="btn-open-material-picker" class="agent-compose-icon" aria-label="添加资料、照片或技能" aria-haspopup="dialog" title="添加资料、照片或技能"><i data-lucide="plus"></i></button>
               <textarea rows="1" maxlength="20000" aria-label="问题草稿" enterkeyhint="enter" id="input-agent-prompt" class="m-search-input" placeholder="${activeApi ? "输入问题…" : "先写下问题…"}">${escapeHtml(state.promptDraft)}</textarea>
               <button type="button" id="btn-compose-mode" class="agent-mode-trigger" aria-haspopup="dialog" aria-label="资料模式与检索范围，当前${escapeHtml(modeLabel)}" title="资料模式与检索范围"><span>${escapeHtml(modeLabel)}</span><i data-lucide="chevron-down"></i></button>
@@ -2127,8 +2200,19 @@
         </div>
       `;
 
+      mobileAgentExamples.bind(container, activeSess);
+      const exampleLink = container.querySelector("[data-show-agent-examples]");
+      if (exampleLink) exampleLink.onclick = () => openAgentSessionSheet("examples");
+      const back = container.querySelector("#btn-back-dock");
+      if (back) back.onclick = () => {
+        state.agentComposeOpen = false;
+        renderAll();
+        document.querySelector(".m-ai-pill")?.focus({preventScroll:true});
+      };
       const modeButton = container.querySelector("#btn-compose-mode");
       if (modeButton) modeButton.onclick = () => openSheet(box => {
+        const selectedDocs = DOCUMENTS.filter(d => state.attachedMaterialIds.includes(d.id));
+        const totalManualKb = selectedDocs.reduce((sum, d) => sum + parseFloat(getDocKb(d)), 0).toFixed(1);
         box.innerHTML = `
           <section class="agent-mode-sheet" aria-label="资料模式与检索范围">
             <header><h2>资料模式</h2><button type="button" data-mode-close>完成</button></header>
@@ -2140,7 +2224,7 @@
             ${state.agentContextMode === "auto-rag" ? `
               <button type="button" id="agent-scope" class="agent-mode-option agent-mode-detail"><span>检索范围</span><span class="m-truncate">${escapeHtml(getScopeSummaryLabel())}</span><i data-lucide="chevron-right"></i></button>
             ` : state.agentContextMode === "manual" ? `
-              <button type="button" id="agent-mode-materials" class="agent-mode-option agent-mode-detail"><span>选择资料</span><span>${attachedDocs.length} 份 · ${totalManualKb}/48 KB</span><i data-lucide="chevron-right"></i></button>
+              <button type="button" id="agent-mode-materials" class="agent-mode-option agent-mode-detail"><span>选择资料</span><span>${selectedDocs.length} 份 · ${totalManualKb}/48 KB</span><i data-lucide="chevron-right"></i></button>
             ` : ""}
           </section>
         `;
@@ -2175,8 +2259,10 @@
           }
           state.agentSessions.unshift({ id: newId, title: "新会话", updated: "刚刚", archived: false, hasHandoff: false, legacyHandoff: false, data });
           state.activeSessionId = newId;
+          state.agentComposeOpen = true;
           showToast(hasLegacyDraft ? "草稿已带入新会话，等待你确认发送" : "已新建个人 API 会话");
           renderAll();
+          focusAgentDraft();
         };
       }
 
@@ -2237,6 +2323,7 @@
           const newId = "sess-" + Date.now();
           state.agentSessions.unshift({ id: newId, title: "检索压测报告跟进", updated: "刚刚", archived: false, hasHandoff: false, legacyHandoff: false });
           state.activeSessionId = newId;
+          state.agentComposeOpen = true;
           state.attachedMaterialIds = ["doc-1", "doc-4"];
           state.promptDraft = "基于历史《Q4 检索压测报告》，移动端单文件夹裁剪还能怎么优化？";
           showToast("已新建个人 API 会话并带入草稿（未自动发出）");
@@ -2286,6 +2373,13 @@
 
       container.querySelectorAll("[data-cite-doc]").forEach(btn => {
         btn.onclick = () => openPushView("doc-detail", btn.getAttribute("data-cite-doc"));
+      });
+      container.querySelectorAll("[data-turn-snapshot]").forEach(btn => {
+        btn.onclick = () => {
+          const sent = state.agentMessages.find(item => item.id === btn.dataset.turnSnapshot);
+          const doc = sent?.materialSnapshots?.[Number(btn.dataset.snapshotIndex)];
+          if (doc) mobileAgentExamples.showSnapshot(doc);
+        };
       });
 
       container.querySelectorAll("[data-agent-save-note]").forEach(btn => {
@@ -2444,7 +2538,7 @@
           if ((!val && !state.attachedPhotos.length) || isReadOnly) return;
 
           // First-time setup guard: keep draft intact and open model settings without sending!
-          if (!state.personalApi?.active) {
+          if (!activeApi) {
             state.promptDraft = val;
             persist();
             showToast("请先完成个人模型 API 配置，草稿已保留");
@@ -2465,13 +2559,7 @@
           const kbTotal = turnDocs.reduce((s, d) => s + parseFloat(getDocKb(d)), 0).toFixed(1);
           const userMsgId = "u-" + Date.now();
           const requestId = "req-" + crypto.randomUUID().slice(0, 8);
-          const lockedConfig = {
-            provider: state.personalApi.active.provider,
-            modelId: state.personalApi.active.modelId,
-            modelName: state.personalApi.active.modelName,
-            effort: state.personalApi.active.effort,
-            speed: state.personalApi.active.speed
-          };
+          const lockedConfig = { provider:activeApi.provider, modelId:activeApi.modelId, modelName:activeApi.modelName, effort:activeApi.effort, speed:activeApi.speed };
 
           const userMsg = {
             attachments: state.attachedPhotos.splice(0),
@@ -2481,6 +2569,7 @@
             requestId,
             contextMode: state.agentContextMode,
             recalledDocIds: turnDocs.map(d => d.id),
+            materialSnapshots: turnDocs.map(doc => ({ id: doc.id, title: doc.title, meta: doc.libraryName, body: doc.snippet })),
             recalledKb: `${kbTotal} KB`,
             text: val,
             lockedConfig,
@@ -2496,6 +2585,7 @@
             state.agentMessages.push(userMsg);
             showToast("当前模型 API 离线：消息已暂存本机（可撤回）");
             renderAll();
+            focusAgentDraft();
             return;
           }
 
@@ -2505,6 +2595,7 @@
             state.agentMessages.push(userMsg);
             showToast("模型 API 网络超时：已固定本轮配置与材料，可重试原轮");
             renderAll();
+            focusAgentDraft();
             return;
           }
 
@@ -2515,12 +2606,16 @@
             state.agentMessages.push(userMsg);
             showToast("401 鉴权失败：更换演示密钥后可重试原轮");
             renderAll();
+            focusAgentDraft();
             return;
           }
 
           state.agentMessages.push(userMsg);
+          const following = container.scrollHeight - container.scrollTop - container.clientHeight < 48;
           completeApiTurn(activeSess, userMsg);
           renderAll();
+          if (following) container.scrollTop = container.scrollHeight;
+          focusAgentDraft();
         };
       }
 
@@ -2817,7 +2912,7 @@
     document.getElementById("m-push-body").addEventListener("scroll", rememberVisibleReading, { passive:true });
     let sheetId = null, routeQueued = false, restoring = false;
     const sheets = new Map();
-    const routeFields = ["activeTab","pushStack","collectionQuery","searchType","searchQuery","selectedLibIds","selectedFolder",
+    const routeFields = ["activeTab","agentComposeOpen","pushStack","collectionQuery","searchType","searchQuery","selectedLibIds","selectedFolder",
       "taskFilterStatus","taskFilterSource","taskListFilter","selectedTagFilter","reviewDeck","reviewSubTab","reviewDraftId","reviewSourceId","cardFlipped","insightBucket"];
     function snapshot() {
       const route = Object.fromEntries(routeFields.map(k => [k,state[k]]));
@@ -3241,6 +3336,7 @@
           state.pushStack = [];
           state.activeTab = "agents";
           state.agentContextMode = "manual";
+          state.agentComposeOpen = true;
           showToast(`已将《${doc.title.slice(0, 12)}...》带入助手材料草稿`);
           renderAll();
         };
@@ -5172,9 +5268,9 @@
     }
 
     // 6. SPACE QUICK MENU & APPEARANCE SHEET + 7. AGENT SESSION SWITCHER SHEET
-    function openAgentSessionSheet() {
+    function openAgentSessionSheet(initialGroup = "all") {
       let query = "";
-      let group = "all";
+      let group = initialGroup;
       openSheet((box) => {
         function renderSessList() {
           box.innerHTML = `
@@ -5188,7 +5284,7 @@
             <div style="padding:10px 16px;display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow-y:auto;">
               <div class="agent-history-filter">
               <input type="search" aria-label="搜索会话" placeholder="搜索会话" value="${escapeHtml(query)}">
-              <select aria-label="会话范围"><option value="all">全部会话</option><option value="active">未归档</option><option value="archived">已归档</option></select>
+              <select aria-label="会话范围"><option value="all">全部会话</option><option value="examples">工作过程示例</option><option value="active">未归档</option><option value="archived">已归档</option></select>
             </div>
             <p id="agent-history-empty" hidden>没有符合条件的会话</p>
             ${state.agentSessions.map(s => `
@@ -5196,6 +5292,7 @@
                   <button type="button" data-select-sess="${s.id}" style="background:none;border:none;text-align:left;padding:0;flex:1;min-width:0;cursor:pointer;color:inherit;">
                     <div style="font-size:13.5px;font-weight:600;color:var(--m-ink);display:flex;align-items:center;gap:6px;">
                       <span class="m-truncate">${escapeHtml(s.title)}</span>
+                      ${s.example ? `<span class="m-source-badge">${mobileAgentExamples.labels[s.example]}</span>` : ""}
                       ${s.legacyHandoff ? `<span class="m-legacy-badge">历史交接</span>` : ""}
                       ${s.archived ? `<span class="m-source-badge">已归档</span>` : ""}
                     </div>
@@ -5219,7 +5316,7 @@
             box.querySelectorAll("[data-select-sess]").forEach(button => {
               const session = state.agentSessions.find(s => s.id === button.dataset.selectSess);
               const visible = session.title.toLowerCase().includes(query.trim().toLowerCase())
-                && (group === "all" || session.archived === (group === "archived"));
+                && (group === "all" || (group === "examples" ? Boolean(session.example) : session.archived === (group === "archived")));
               button.parentElement.style.display = visible ? "flex" : "none";
               if (visible) matches++;
             });
@@ -5231,6 +5328,7 @@
             const newId = "sess-" + Date.now();
             state.agentSessions.unshift({ id: newId, title: "新会话", updated: "刚刚", archived: false, hasHandoff: false, legacyHandoff: false });
             state.activeSessionId = newId;
+            state.agentComposeOpen = true;
             closeSheet();
             showToast("已新建个人 API 会话");
             renderAll();
@@ -5240,6 +5338,7 @@
               state.activeSessionId = btn.getAttribute("data-select-sess");
               closeSheet();
               renderAll();
+              document.getElementById("m-main").scrollTop = 0;
             };
           });
           box.querySelectorAll("[data-toggle-archive-sess]").forEach(btn => {
@@ -5424,13 +5523,18 @@
     let freshFlashcards = false;
     try { freshFlashcards = !localStorage.getItem(storeKey); } catch { /* Use the supplied fallback cards. */ }
     restoreData();
+    mobileAgentExamples.install();
+    const examples = document.getElementById("agent-demo-cases");
+    examples.innerHTML = Object.entries(mobileAgentExamples.labels).map(([key, label]) =>
+      `<button type="button" data-demo-case="${key}">${label}</button>`).join("");
+    examples.onclick = e => { const key=e.target.closest("[data-demo-case]")?.dataset.demoCase; if (key) mobileAgentExamples.openCase(key); };
     review.initialize(freshFlashcards);
     if (reviewDemo) {
       state.activeTab = "review";
       state.reviewSubTab = "stats";
     } else if (previewParams.get("tab") === "agents" && history.state?.hubMobile !== 5) {
       state.activeTab = "agents";
-      const sessionId = previewParams.get("session");
+      const sessionId = previewParams.get("case") ? "case-" + previewParams.get("case") : previewParams.get("session");
       if (state.agentSessions.some(session => session.id === sessionId)) state.activeSessionId = sessionId;
     }
     recoverInterruptedVoice().catch(() => showToast("本机录音草稿暂时无法恢复"));

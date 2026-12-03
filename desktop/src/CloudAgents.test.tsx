@@ -395,7 +395,7 @@ it("keeps empty runs free of invented steps and shows the real waiting or failur
 
   const rows = [...node.querySelectorAll(".cloud-agents-turn")];
   expect(rows).toHaveLength(turns.length);
-  expect(rows.filter(row => row.querySelector(".bw-answer-card"))).toHaveLength(4);
+  expect(rows.filter(row => row.querySelector(".bw-answer-card"))).toHaveLength(6);
   expect(node.querySelector(".agent-operation-group, .agent-context-event, .agent-commentary, [aria-label='思考摘要']")).toBeNull();
   expect(node.textContent).not.toMatch(/(?:已处理|用时)\s*\d/);
   expect(rows[0].textContent).toContain("简短回答");
@@ -404,6 +404,28 @@ it("keeps empty runs free of invented steps and shows the real waiting or failur
   expect(rows[3].textContent).toContain("本机已接收，等待执行");
   expect(rows[4].textContent).toContain("等待停止确认");
   expect(rows[5].querySelector(".agent-live-status")?.textContent).toBe("正在思考");
+});
+
+it("reads saved gateway handoff text to the end and returns to the list without replaying requests", async () => {
+  runtimeCapabilities.mobile = true;
+  const handler = invoke.getMockImplementation()!;
+  invoke.mockImplementation((cmd, args) => args.action.op === "retiredSnapshots" ? Promise.resolve([{
+    owner: "old", thread: "old-thread", savedAt: 1800000000000, title: "交接记录",
+    lines: ["## 保存的答复", "| 项目 | 结果 |\n|---|---|\n| 归档 | 已完成 |", "引用 · 已保留的资料标题"],
+  }]) : handler(cmd, args));
+  await render();
+  await click("切换或管理会话");
+  await click("旧网关暂存记录 · 只读");
+  await settleHistory();
+  await act(async () => node.querySelector<HTMLButtonElement>(".bw-retired-snapshot")!.click());
+  const reader = node.querySelector<HTMLElement>('[role="dialog"][aria-label="交接记录"]')!;
+  expect(reader.querySelector(".bw-answer-markdown h2")?.textContent).toBe("保存的答复");
+  expect(reader.querySelector(".cloud-markdown-table")?.textContent).toContain("归档");
+  expect(reader.querySelector(".bw-history-end")?.textContent).toContain("新建个人会话");
+  expect(reader.querySelector(".agent-activity, textarea")).toBeNull();
+  await androidBack();
+  expect(node.querySelector(".retired-agent-drafts[open]")).not.toBeNull();
+  expect(invoke.mock.calls.some(([, args]) => ["send", "retry", "update"].includes(args.action.op))).toBe(false);
 });
 
 it("opens actual material receipts during a run and remembers a manual collapse", async () => {
@@ -425,9 +447,14 @@ it("opens actual material receipts during a run and remembers a manual collapse"
   const receipt = node.querySelector<HTMLDetailsElement>(".agent-context-event details")!;
   await act(async () => receipt.querySelector("summary")!.click());
   expect(receipt.open).toBe(true);
-  expect(receipt.textContent).toContain("架构说明");
+  expect(receipt.querySelector("summary")?.textContent).toContain("已载入上下文 · 本机自动召回 1 篇");
+  await click("查看资料：架构说明");
+  expect(node.querySelector('[role="dialog"] pre')?.textContent).toBe("原文片段");
+  await click("关闭");
+  await settleHistory();
   await act(async () => process.click());
   expect(process.getAttribute("aria-expanded")).toBe("false");
+  expect(process.textContent).toContain("引用 1 篇");
   expect(node.querySelector(".agent-activity-events")).toBeNull();
 });
 
@@ -549,7 +576,12 @@ it("freezes the process heading at first answer and retains interrupted text sep
     await refresh();
     expect(header.querySelector(".agent-run-time")?.textContent).toBe("· 4 秒");
     expect(card.querySelector(".bw-partial-label")?.textContent).toContain(turn.status === "failed" ? "未完整接收" : "已停止");
-    expect(card.querySelector(".bw-answer-markdown")?.textContent).toBe(turn.answer);
+    const draft = card.querySelector<HTMLDetailsElement>(".bw-partial-preview")!;
+    if (!draft.open) await act(async () => draft.querySelector("summary")!.click());
+    expect(draft.querySelector(".bw-answer-markdown")?.textContent).toBe(turn.answer);
+    expect(draft.querySelector('button[aria-label="复制草稿"]')).not.toBeNull();
+    expect(card.textContent).toContain("重新请求会替换本轮的部分回复");
+    expect(card.textContent?.split(turn.answer)).toHaveLength(2);
     expect(card.querySelector(".bw-answer-receipt-bar")).toBeNull();
     expect(card.textContent).toContain("重新请求本轮模型");
   }
@@ -563,7 +595,7 @@ it("freezes the process heading at first answer and retains interrupted text sep
   expect(node.querySelector('[aria-label="会话成果"]')?.textContent).toContain("完成的回答会留在这里");
 });
 
-it("places a pre-answer failure under the question and keeps search and HTTP receipts in its details", async () => {
+it("keeps a pre-answer failure beside its real context receipt, retry and transport details", async () => {
   runtimeCapabilities.mobile = true;
   const handler = invoke.getMockImplementation()!;
   invoke.mockImplementation((cmd, args) => args.action.op === "read" ? Promise.resolve({ thread: {
@@ -574,17 +606,19 @@ it("places a pre-answer failure under the question and keeps search and HTTP rec
   } }) : handler(cmd, args));
   await render();
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
-  const receipt = node.querySelector<HTMLElement>(".cloud-agents-user-message > .bw-turn-failure")!;
+  const receipt = node.querySelector<HTMLElement>(".bw-answer-card > .bw-turn-failure")!;
   expect(receipt.querySelector('[role="status"]')?.textContent).toBe("当前 API 项目额度不足。");
   expect(receipt.textContent).toContain("重试原轮");
   expect(receipt.textContent).not.toContain("HTTP");
-  expect(node.querySelector(".bw-answer-card, .agent-activity")).toBeNull();
+  expect(receipt.querySelector(".bw-partial-preview")).toBeNull();
+  await act(async () => node.querySelector<HTMLButtonElement>(".agent-activity-toggle")!.click());
+  expect(node.querySelector(".agent-context-event")?.textContent).toContain("检索耗时 12 毫秒");
+  await click("过程选项");
   await click("请求详情");
-  expect(receipt.textContent).toContain("检索耗时 12 毫秒");
-  expect(receipt.textContent).toContain("insufficient_quota");
-  expect(receipt.textContent).toContain("HTTP 200");
-  await click("请求详情");
-  expect(receipt.textContent).not.toContain("HTTP");
+  expect(node.querySelector(".bw-request-details[open]")?.textContent).toContain("insufficient_quota");
+  expect(node.querySelector(".bw-request-details[open]")?.textContent).toContain("HTTP 200");
+  await click("过程选项");
+  expect(node.textContent).not.toContain("HTTP");
   expect(invoke.mock.calls.filter(([, args]) => ["send", "retry"].includes(args.action.op))).toHaveLength(0);
 });
 
@@ -603,7 +637,8 @@ it("keeps a provider's public progress in the shared timeline when the turn fail
   const toggle = card.querySelector<HTMLButtonElement>(".agent-activity-toggle")!;
   if (toggle.getAttribute("aria-expanded") !== "true") await act(async () => toggle.click());
   expect(card.querySelector(".agent-commentary")?.textContent).toContain("已找到原始资料");
-  expect(node.querySelector(".bw-turn-failure, .bw-answer-markdown")).toBeNull();
+  expect(card.querySelector(".bw-turn-failure")).not.toBeNull();
+  expect(node.querySelector(".bw-partial-preview, .bw-answer-markdown")).toBeNull();
 });
 
 it("renders zero-hit search and public Markdown in the timeline, with transport receipts in separate details", async () => {
@@ -632,12 +667,13 @@ it("renders zero-hit search and public Markdown in the timeline, with transport 
   const card = node.querySelector<HTMLElement>(".bw-answer-card")!;
   const header = card.querySelector<HTMLButtonElement>(".agent-activity-toggle")!;
   expect(header.getAttribute("aria-expanded")).toBe("false");
+  expect(header.textContent).toContain("本机检索 0 篇");
   expect(card.querySelector(".bw-answer-markdown")?.textContent).toContain("拿破仑简明调研");
   expect(card.querySelector(".agent-activity-events")).toBeNull();
   await act(async () => header.click());
   const timeline = card.querySelector<HTMLElement>(".agent-activity-events")!;
-  expect(card.querySelector(".bw-answer-meta")?.textContent).toContain("自动召回 0 篇");
-  expect(node.querySelector(".bw-turn-context-strip")?.textContent).toBe("本机自动召回 0 篇");
+  expect(timeline.firstElementChild?.textContent).toContain("已载入上下文 · 本机检索 0 篇");
+  expect(node.querySelector(".bw-turn-context-strip")).toBeNull();
   expect(timeline.textContent).not.toContain("HTTP");
   expect(header.textContent).toBe("工作过程· 40 秒");
   expect(card.querySelector(".agent-activity-options")).toBeNull();
@@ -922,7 +958,7 @@ it("supports auto-rag recall, aborts safely on recall failure, and reuses frozen
   const sends1 = invoke.mock.calls.filter(([, a]) => a.action.op === "send").map(([, a]) => a.action);
   expect(sends1).toHaveLength(1);
   expect(sends1[0].message.material).toEqual(bundle);
-  expect(node.textContent).toContain("本机自动召回 1 篇");
+  expect(node.querySelector(".is-pending .bw-pending-context summary")?.textContent).toBe("本机已准备 · 引用 1 篇");
 
   // Retry must reuse frozen bundle without re-running recallMaterials.
   const recallCountBeforeRetry = invoke.mock.calls.filter(([, a]) => a.action.op === "recallMaterials").length;
@@ -1024,7 +1060,9 @@ it("exits cleanly to list from session sheet, and shows each turn's own model", 
   });
   await render();
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
-  expect(node.querySelector(".bw-answer-brand")?.textContent).toContain("GPT-old Sol");
+  await click("过程选项");
+  await click("请求详情");
+  expect(node.querySelector(".bw-request-details[open]")?.textContent).toContain("GPT-old Sol");
 
   // Session sheet -> "全部会话与搜索" cleanly pops both sheet and chat back to list.
   await click("切换或管理会话");

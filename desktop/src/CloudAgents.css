@@ -708,51 +708,81 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .main-content-
   width: 100%; padding: 0 8px; border: 1px solid var(--model-line); background: var(--model-fill); border-radius: 8px;
 }
 .app-shell .cloud-agents.is-mobile .cloud-agents-messages { padding: 12px 14px 16px; }
-.app-shell .cloud-agents.is-mobile .cloud-agents-turn { grid-template-columns: minmax(0, 1fr); gap: 14px; margin-bottom: 14px; }
+.app-shell .cloud-agents.is-mobile .cloud-agents-turn { grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 16px; }
 .app-shell .cloud-agents.is-mobile .cloud-agents-turn:last-child { margin-bottom: 0; }
 .app-shell .cloud-agents.is-mobile .cloud-agents-user-message {
   display: flex; flex-direction: column; align-items: flex-end; width: 100%; max-width: 100%;
 }
-.cloud-agents.is-mobile .bw-turn-context-strip { max-width: 92%; margin-bottom: 5px; }
-.cloud-agents.is-mobile .bw-turn-context-pill {
-  max-width: 100%; min-height: 20px; padding: 2px 8px; line-height: 14px; font-size: 10.5px;
+/* Reading colors follow the final Android reference. The user's paper and dark themes supply their own surfaces. */
+.cloud-agents.is-mobile {
+  --agent-reading-canvas: #fcfcfb;
+  --agent-reading-surface: #fff;
+  --agent-reading-subtle: #f4f4f2;
+  --agent-reading-ink: #1a1918;
+  --agent-reading-secondary: #6b6965;
+  --agent-reading-border: #e7e6e2;
 }
-.cloud-agents.is-mobile button.bw-turn-context-pill { position: relative; }
-.bw-turn-context-strip:has(button ~ button) > button.bw-turn-context-pill { max-width: calc((100% - 5px) / 2); }
-.cloud-agents.is-mobile button.bw-turn-context-pill::after { content: ""; position: absolute; inset: -2px 0; }
-.bw-turn-context-pill > svg { flex: none; color: var(--mobile-accent); }
-.bw-turn-context-pill > span { max-width: 12em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.cloud-agents.is-mobile span.bw-turn-context-pill {
-  min-height: 0; padding-block: 2px; line-height: 14px;
+html:is([data-mobile-theme="black"], [data-mobile-theme="paper"]) .cloud-agents.is-mobile {
+  --agent-reading-canvas: var(--mobile-canvas);
+  --agent-reading-surface: var(--mobile-surface);
+  --agent-reading-subtle: var(--mobile-fill);
+  --agent-reading-ink: var(--mobile-ink);
+  --agent-reading-secondary: var(--mobile-secondary);
+  --agent-reading-border: var(--mobile-separator);
+}
+@media (prefers-color-scheme: dark) {
+  html[data-mobile-theme="system"] .cloud-agents.is-mobile {
+    --agent-reading-canvas: var(--mobile-canvas);
+    --agent-reading-surface: var(--mobile-surface);
+    --agent-reading-subtle: var(--mobile-fill);
+    --agent-reading-ink: var(--mobile-ink);
+    --agent-reading-secondary: var(--mobile-secondary);
+    --agent-reading-border: var(--mobile-separator);
+  }
+}
+.cloud-agents.is-mobile .cloud-agents-chat, .cloud-agents.is-mobile .bw-agent-toolbar {
+  background: var(--agent-reading-canvas);
+}
+.cloud-agents.is-mobile .bw-agent-toolbar {
+  height: calc(44px + env(safe-area-inset-top, 0px)); padding-inline: 10px;
+  border-bottom-color: var(--agent-reading-border); backdrop-filter: none;
+}
+.cloud-agents.is-mobile .bw-agent-toolbar .bw-agent-selectors > button:first-child {
+  gap: 6px; padding: 0; background: transparent; border: 0;
+  color: var(--agent-reading-ink); font-size: 13px; font-weight: 650;
+}
+.cloud-agents.is-mobile .bw-agent-toolbar .bw-agent-selectors > button:last-child {
+  min-height: 28px; height: auto; padding: 3px 8px; border-radius: 999px; border-color: var(--agent-reading-border);
+  background: var(--agent-reading-surface); color: var(--agent-reading-ink); font-size: 11px;
 }
 .app-shell .cloud-agents.is-mobile .cloud-agents-chat .cloud-agents-user.bw-chat-bubble-user {
-  max-width: 88%; padding: 10px 13px; font-size: 13.5px; line-height: 1.52; box-shadow: 0 2px 6px rgb(37 99 235 / .18);
+  max-width: 88%; padding: 10px 13px; font-size: 13.5px; line-height: 1.58;
+  background: var(--agent-reading-subtle); color: var(--agent-reading-ink); box-shadow: none;
+  border: 0.5px solid var(--agent-reading-border); border-radius: 18px 6px 18px 18px;
+}
+.app-shell .cloud-agents.is-mobile .cloud-agents-chat .bw-chat-bubble-user .cloud-agent-attachment button {
+  background: var(--agent-reading-surface); border-color: var(--agent-reading-border); color: var(--agent-reading-ink);
 }
 .app-shell .cloud-agents.is-mobile .cloud-agents-chat .bw-answer-card {
-  padding: 13px 14px; border-radius: 15px; font-size: 13.5px; line-height: 1.64;
-  color: var(--mobile-ink); box-shadow: var(--bw-shadow-card);
+  padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  color: var(--agent-reading-ink); font-size: 13.5px; line-height: 1.68;
 }
-.app-shell .cloud-agents.is-mobile .bw-answer-head { gap: 6px; margin-bottom: 4px; }
-.bw-answer-brand { min-width: 0; }
-.bw-answer-brand > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bw-answer-mark, .bw-answer-meta { flex: none; }
 .mobile-app-shell:has(.cloud-agents.is-mobile) .mobile-navigation-footer { font-synthesis: weight; }
-.app-shell .cloud-agents.is-mobile .bw-citation-pill { min-height: 23px; padding: 2px 8px; font-size: 11px; line-height: 16px; }
-.app-shell .cloud-agents.is-mobile .bw-answer-receipt-bar button { min-height: 27px; padding: 2px 8px; gap: 4px; font-size: 11px; line-height: 16px; }
+.app-shell .cloud-agents.is-mobile .bw-answer-receipt-bar button {
+  min-height: 30px; padding: 2px 6px; gap: 4px; font-size: 11px; line-height: 16px;
+  background: transparent; border: 0; color: var(--agent-reading-secondary);
+}
 .bw-answer-receipt-bar button > svg { width: 12px; height: 12px; flex: none; }
-.app-shell .cloud-agents.is-mobile .bw-answer-meta { color: var(--bw-muted); font: 10.5px ui-monospace, monospace; }
-.cloud-agents.is-mobile .bw-answer-markdown { margin-top: 8px; }
+.cloud-agents.is-mobile .bw-answer-markdown { margin-top: 4px; }
 .cloud-agents.is-mobile .bw-answer-markdown {
   min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
 }
 .cloud-agents.is-mobile .bw-answer-markdown :is(p, ol, ul, pre, blockquote) {
   margin-block: 0 8px;
 }
-.cloud-agents.is-mobile .bw-answer-markdown > :is(p, ol, ul) + :is(p, ol, ul) { margin-block-start: 1.64em; }
-.cloud-agents.is-mobile .bw-answer-markdown > ol { padding-inline-start: 0; list-style-position: inside; }
-.cloud-agents.is-mobile .bw-answer-markdown > ol > li + li { margin-block-start: 0; }
-.cloud-agents.is-mobile .bw-answer-markdown > ol > li > p:first-child { display: inline; }
-.cloud-agents.is-mobile .bw-answer-markdown > ol > li > :is(ol, ul) { list-style-position: outside; }
+.cloud-agents.is-mobile .bw-answer-markdown > :is(p, ol, ul) + :is(p, ol, ul) { margin-block-start: 10px; }
+.cloud-agents.is-mobile .bw-answer-markdown :is(ol, ul) { padding-inline-start: 18px; }
+.cloud-agents.is-mobile .bw-answer-markdown li + li { margin-block-start: 5px; }
 .cloud-agents.is-mobile .bw-answer-markdown :is(h1, h2, h3, h4, h5, h6) {
   margin-block: 12px 4px; font-size: 1em; font-weight: 700; line-height: 1.5;
 }
@@ -762,17 +792,25 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .main-content-
 .cloud-agents.is-mobile .bw-answer-markdown blockquote {
   margin-inline: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--mobile-separator); color: var(--mobile-secondary);
 }
-.cloud-agents.is-mobile .bw-answer-markdown .cloud-markdown-table { margin-block: 8px; }
-.cloud-agents.is-mobile .bw-answer-markdown .cloud-markdown-table :is(th, td) {
-  min-width: 7ch; padding: 6px; border-color: var(--mobile-separator);
+.cloud-agents.is-mobile .cloud-markdown-table {
+  margin-block: 8px; border: 0.5px solid var(--agent-reading-border); border-radius: 11px;
+  background: var(--agent-reading-surface); overscroll-behavior-x: contain;
 }
-.cloud-agents.is-mobile .bw-answer-markdown .cloud-markdown-table :is(th, td):first-child { padding-inline-start: 0; }
+.cloud-agents.is-mobile .cloud-markdown-table table { min-width: 380px; font-size: 11.5px; line-height: 1.45; }
+.cloud-agents.is-mobile .cloud-markdown-table th { background: var(--agent-reading-subtle); color: var(--agent-reading-secondary); }
+.cloud-agents.is-mobile .bw-answer-markdown .cloud-markdown-table :is(th, td) {
+  min-width: 7ch; padding: 7px 9px; border-color: var(--agent-reading-border);
+}
+.cloud-agents.is-mobile .cloud-markdown-table tbody tr:last-child td { border-bottom: 0; }
 .cloud-agents.is-mobile .agent-activity {
-  --agent-chat-ink: var(--mobile-ink);
-  --agent-chat-secondary: var(--mobile-secondary);
-  --agent-chat-muted: var(--mobile-secondary);
-  --agent-chat-border: var(--mobile-separator);
-  --agent-chat-hover: var(--mobile-fill);
+  --agent-chat-ink: var(--agent-reading-ink);
+  --agent-chat-secondary: var(--agent-reading-secondary);
+  --agent-chat-muted: var(--agent-reading-secondary);
+  --agent-chat-border: var(--agent-reading-border);
+  --agent-chat-hover: var(--agent-reading-subtle);
+  --hub-text-secondary: var(--agent-reading-secondary);
+  --hub-text-primary: var(--agent-reading-ink);
+  --hub-separator: var(--agent-reading-border);
   --agent-chat-surface: var(--mobile-surface, var(--hub-paper));
   --agent-chat-mono: var(--hub-font-mono, monospace);
   min-width: 0; margin-block: 4px;
@@ -781,12 +819,40 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .main-content-
   flex: 1; justify-content: flex-start; min-width: 0; min-height: 44px;
   margin: 0; padding: 4px 0; font-family: inherit; font-size: 12.5px; line-height: 18px; font-variant-numeric: tabular-nums;
 }
-.cloud-agents.is-mobile .agent-activity-toggle > svg { margin-inline-start: auto; }
-.cloud-agents.is-mobile .agent-activity-heading .agent-process-title { color: var(--mobile-ink); font-weight: 700; }
-.cloud-agents.is-mobile .agent-activity-heading .agent-run-time { font-family: inherit; }
+.cloud-agents.is-mobile .agent-activity-toggle > svg { margin-inline-start: 0; }
+.cloud-agents.is-mobile .agent-run-outcome[data-outcome="completed"] { display: none; }
+.cloud-agents.is-mobile .agent-activity-heading .agent-process-title { color: var(--agent-reading-secondary); font-weight: 550; }
+.cloud-agents.is-mobile .agent-activity-heading .agent-run-time { font: 11.5px var(--agent-chat-mono); }
+.cloud-agents.is-mobile .agent-activity-heading .agent-context-hint { color: var(--agent-reading-secondary); font-family: inherit; font-size: 11px; font-weight: 400; }
+.cloud-agents.is-mobile .agent-activity-events { margin-inline-start: 4px; padding-inline-start: 12px; }
+.cloud-agents.is-mobile .agent-context-event > svg { align-self: start; margin-top: 8px; }
+.cloud-agents.is-mobile .agent-context-event summary { min-height: 28px; color: var(--agent-reading-ink); }
+.cloud-agents.is-mobile .bw-context-snapshots { list-style: none; padding: 0; margin: 6px 0; }
+.cloud-agents.is-mobile .bw-context-snapshots button {
+  display: flex; gap: 6px; align-items: center; width: 100%; min-height: 38px; padding: 5px 7px;
+  border: 0.5px solid var(--agent-reading-border); border-radius: 8px; background: var(--agent-reading-surface);
+  color: var(--agent-reading-ink); text-align: start; font-size: 12px;
+}
+.bw-context-snapshots button > svg { flex: none; }
+.bw-context-snapshots button > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cloud-agents.is-mobile .bw-context-snapshots small { max-width: 34%; overflow-wrap: anywhere; color: var(--agent-reading-secondary); }
+.cloud-agents.is-mobile .bw-history-notice, .cloud-agents.is-mobile .bw-history-end {
+  display: flex; align-items: center; gap: 6px; color: var(--agent-reading-secondary); font-size: 11px;
+}
+.bw-history-notice { padding: 6px 14px; background: var(--agent-reading-subtle); border-bottom: 0.5px solid var(--agent-reading-border); }
+.cloud-agents.is-mobile .bw-history-reading { min-width: 0; overflow: auto; padding: 12px 14px; background: var(--agent-reading-canvas); color: var(--agent-reading-ink); }
+.bw-history-reading .bw-answer-markdown { font-size: 13.5px; line-height: 1.68; }
+.bw-history-reading .bw-answer-markdown > div + div { margin-block-start: 12px; }
+.bw-history-reading .bw-history-end { margin-block-start: 16px; }
+.cloud-agents.is-mobile .bw-retired-snapshot { display: flex; width: 100%; gap: 6px; align-items: center; min-height: 44px; text-align: start; background: var(--agent-reading-surface); }
+.bw-retired-snapshot > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bw-history-end { justify-content: space-between; padding: 8px 12px; border: 1px dashed var(--agent-reading-border); border-radius: 13px; background: var(--agent-reading-surface); }
+.cloud-agents.is-mobile .bw-history-end button { min-height: 36px; border: 0; background: transparent; color: var(--agent-reading-ink); font-size: 12px; }
 .cloud-agents.is-mobile .agent-activity .agent-runtime-toggle { width: 44px; height: 44px; }
 @media (pointer: coarse) {
   .cloud-agents.is-mobile .agent-activity-events summary { min-height: 44px; }
+  .cloud-agents.is-mobile .agent-context-event > svg { margin-top: 15px; }
+  .cloud-agents.is-mobile .agent-activity-toggle:hover { background: transparent; }
 }
 .cloud-agents.is-mobile .bw-partial-label { margin: 12px 0 0; font-size: 12px; font-weight: 600; color: var(--mobile-secondary); }
 .cloud-agents.is-mobile .bw-request-details { margin-inline-start: 12px; color: var(--mobile-secondary); font-size: 11.5px; }
@@ -803,12 +869,12 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .main-content-
   display: block; min-height: 41px; padding: 10px 12px; margin: 0; text-align: start;
 }
 .bw-turn-failure {
-  box-sizing: border-box; width: 92%; margin-top: 6px; padding: 8px 10px;
+  box-sizing: border-box; width: 100%; margin-top: 6px; padding: 10px 12px;
   border: 0.5px solid var(--mobile-separator); border-radius: 11px;
   background: var(--mobile-surface); color: var(--mobile-ink);
   font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere;
 }
-.bw-turn-failure[data-status="failed"] {
+.bw-turn-failure:is([data-status="failed"],[data-status="stopped"]) {
   background: rgb(245 158 11 / .13);
   border-color: rgb(245 158 11 / .35);
 }
@@ -817,6 +883,9 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .main-content-
   border-color: rgb(239 68 68 / .32);
 }
 .bw-turn-failure p { margin: 0; }
+.bw-partial-preview > summary { display: flex; align-items: center; gap: 4px; min-height: 36px; width: fit-content; list-style: none; cursor: pointer; }
+.bw-partial-preview:not([open]) > summary svg { transform: rotate(-90deg); }
+.bw-partial-preview > .bw-answer-markdown { border-block-start: 1px solid var(--agent-reading-border); padding-block: 8px; }
 .bw-turn-failure small { display: block; margin-top: 3px; font-size: 10.5px; color: var(--mobile-secondary); }
 .bw-turn-failure-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin-top: 2px; }
 .cloud-agents.is-mobile .bw-turn-failure-actions button {

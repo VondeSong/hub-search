@@ -290,7 +290,7 @@ function reasoningPreview(event:ActivityEvent) {
   return prefix+text;
 }
 
-function ActivityEventView({ event, scope, runId }: { event: ActivityEvent; scope: ToolResultScope | null; runId:string }) {
+function ActivityEventView({ event, scope, runId, contextContent }: { event: ActivityEvent; scope: ToolResultScope | null; runId:string; contextContent?:ReactNode }) {
   const [detailOpen,setDetailOpen]=useActivityDisclosure(`detail:${runId}:${event.id}`,false);
   const [commandOpen,setCommandOpen]=useActivityDisclosure(`command:${runId}:${event.id}`,false);
   const span=event.readSpan;
@@ -315,10 +315,10 @@ function ActivityEventView({ event, scope, runId }: { event: ActivityEvent; scop
   if (event.kind === "context") {
     const receipt = !operationFailed(event) && isMaterialContext(event);
     const rule = receipt && isWorkspaceRule(event);
-    const Icon = rule ? Shield : FileText;
+    const Icon = rule ? Shield : contextContent ? Layers : FileText;
     return <div className="agent-activity-step agent-context-event" data-rule={rule || undefined}>
       {receipt ? <Icon size={13} aria-hidden="true"/> : <ActivityIcon event={event}/>}
-      {event.detail ? <details open={detailOpen} onToggle={change=>setDetailOpen(change.currentTarget.open)}><summary><span>{event.label}</span><ChevronDown className="agent-reasoning-chevron" size={12} aria-hidden="true"/></summary><p>{event.detail}</p></details> : <span>{event.label}</span>}
+      {event.detail || contextContent ? <details open={detailOpen} onToggle={change=>setDetailOpen(change.currentTarget.open)}><summary><span>{event.label}</span><ChevronDown className="agent-reasoning-chevron" size={12} aria-hidden="true"/></summary>{event.detail && <p>{event.detail}</p>}{detailOpen && contextContent}</details> : <span>{event.label}</span>}
     </div>;
   }
   if (event.kind === "message") return <div className="agent-commentary"><PublicText text={event.label}/></div>;
@@ -529,7 +529,8 @@ function OperationPhase({events,scope,current,live,segmented,settled,runId}:{eve
     {steps}
   </details>;
 }
-function ActivityTimeline({events,scope,running,segmented,settled,runId}:{events:ActivityEvent[];scope:ToolResultScope|null;running:boolean;segmented:boolean;settled:boolean;runId:string}) {
+type ContextReceipt = { eventId:string; hint:string; content?:ReactNode };
+function ActivityTimeline({events,scope,running,segmented,settled,runId,contextReceipt}:{events:ActivityEvent[];scope:ToolResultScope|null;running:boolean;segmented:boolean;settled:boolean;runId:string;contextReceipt?:ContextReceipt}) {
   const groups:ActivityEvent[][]=[];
   const boundary=(event:ActivityEvent)=>event.operation==="imageInput" || event.operation==="viewImage" || !isOperation(event) && !isSegmentedSummary(event);
   let previousOperation: ActivityEvent | undefined;
@@ -554,7 +555,7 @@ function ActivityTimeline({events,scope,running,segmented,settled,runId}:{events
   const continuingWebPhase=latest.some(event=>event.kind==="webSearch");
   return <>
     {groups.map(group=>boundary(group[0]) || (group.length===1 && (isMaterialContext(group[0]) || isSegmentedSummary(group[0])))
-      ? <ActivityEventView key={group[0].id} event={group[0]} scope={scope} runId={runId}/>
+      ? <ActivityEventView key={group[0].id} event={group[0]} scope={scope} runId={runId} contextContent={contextReceipt?.eventId===group[0].id ? contextReceipt.content : undefined}/>
       : <OperationPhase key={group[0].id} events={group} scope={scope} runId={runId} segmented={segmented} settled={settled} live={running && group===latest} current={group===latest ? current : undefined}/>)}
     {running && !current && !reportedStatus && !continuingWebPhase && <p className="agent-live-status" role="status"><span>正在思考</span></p>}
   </>;
@@ -586,8 +587,8 @@ function RuntimePermissions({capabilities,events}:{capabilities:NonNullable<Acti
   </div>;
 }
 
-export function AgentActivity({ value, onRecheck, requestText, showLiveAnswer = true, extraOptions, mobile = false }: {
-  value: ActivityRun; onRecheck?: () => void; requestText?:string; showLiveAnswer?:boolean; extraOptions?:ReactNode; mobile?:boolean;
+export function AgentActivity({ value, onRecheck, requestText, showLiveAnswer = true, extraOptions, mobile = false, contextReceipt }: {
+  value: ActivityRun; onRecheck?: () => void; requestText?:string; showLiveAnswer?:boolean; extraOptions?:ReactNode; mobile?:boolean; contextReceipt?:ContextReceipt;
 }) {
   const hasNativeSegments = value.native && !value.validity && value.events.some(event=>event.kind==="message") && value.events.some(segmentedOrigin);
   const readingCompletedAnswer = mobile && value.state === "completed" && value.events.some(event => event.kind === "answer" && event.label.trim());
@@ -637,7 +638,7 @@ export function AgentActivity({ value, onRecheck, requestText, showLiveAnswer = 
       }).filter(Boolean).join("\n")
     : "";
   const stopped = !value.running && ["failed","interrupted","needsDecision"].includes(value.state);
-  const failure = stopped ? newest.find(event=>event.state==="failed" || event.state==="interrupted") : undefined;
+  const failure = stopped ? newest.find(event=>(!mobile || event.kind!=="answer") && (event.state==="failed" || event.state==="interrupted")) : undefined;
   const toolIssues=processEvents.filter(event=>isOperation(event)&&event.kind!=="webSearch"&&(event.state==="failed"||event.state==="interrupted"));
   const lastToolIssue=toolIssues[toolIssues.length-1];
   const hasProcess = processEvents.length>0 || !!value.validity && !!value.capabilities;
@@ -659,6 +660,7 @@ export function AgentActivity({ value, onRecheck, requestText, showLiveAnswer = 
     {(!mobile || !value.timingUnavailable) && <span className="agent-run-time">{value.timingUnavailable ? "工作过程" :
       mobile ? `· ${processing ? "已处理 " : ""}${duration}` : `${timeLabel} ${duration}`}</span>}
     {stateLabel && <span className="agent-activity-state" data-paused={paused || undefined}>{stateLabel}</span>}
+    {!processOpen && contextReceipt && <small className="agent-context-hint">· {contextReceipt.hint}</small>}
   </>;
   const timeControl = canDisclose ? <button type="button" className="agent-activity-toggle" title={processOpen ? "收起工作过程" : "展开工作过程"} aria-expanded={processOpen} aria-controls={processOpen ? detailsId : undefined} onClick={()=>{
     if (hasTimeline) {
@@ -687,7 +689,7 @@ export function AgentActivity({ value, onRecheck, requestText, showLiveAnswer = 
     </div>}
     {webIssue && <p className="agent-process-failure agent-web-warning" role="status"><TriangleAlert size={14} aria-hidden="true"/><span>{webIssue.label}{webIssue.detail ? ` · ${webIssue.detail}` : ""}</span></p>}
     {processOpen && (hasTimeline || canDisclose) && <div id={detailsId} className="agent-activity-events" aria-label="完整工作过程" onClickCapture={()=>{if(!reviewing)setReviewing(true);}} onFocusCapture={()=>{if(!reviewing)setReviewing(true);}}>
-      {hasTimeline ? <ActivityTimeline running={processing} segmented={!!value.native} settled={!value.running} events={processEvents} scope={value.validity ? null : scope} runId={value.runId}/>
+      {hasTimeline ? <ActivityTimeline running={processing} segmented={!!value.native} settled={!value.running} events={processEvents} scope={value.validity ? null : scope} runId={value.runId} contextReceipt={contextReceipt}/>
         : <p className="agent-activity-empty">本轮暂无可回看的公开过程。</p>}
     </div>}
     {!expanded && lastToolIssue && <p className="agent-process-failure" role="status" aria-label="工具操作未完成"><TriangleAlert size={14} aria-hidden="true"/><span>{toolIssues.length>1&&`${toolIssues.length} 项工具操作未完成 · `}{lastToolIssue.label} · {eventStateLabel(lastToolIssue)}{lastToolIssue.detail ? `：${lastToolIssue.detail}` : ""}</span></p>}

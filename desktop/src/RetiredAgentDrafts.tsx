@@ -41,16 +41,17 @@ export async function readRetiredDrafts(): Promise<Entry[]> {
   } finally { db.close(); }
 }
 
-type Snapshot = { owner: string; thread: string; title: string; savedAt: number; lines: string[] };
-export function RetiredAgentDrafts({onDraft, onNew}: {onDraft: (text: string) => void; onNew: () => void}) {
+export type RetiredAgentSnapshot = { owner: string; thread: string; title: string; savedAt: number; lines: string[] };
+export function RetiredAgentDrafts({onDraft, onNew, onRead, initiallyOpen = false}: {onDraft: (text: string) => void; onNew: () => void; onRead: (value: RetiredAgentSnapshot) => void; initiallyOpen?: boolean}) {
   const [selections, setSelections] = useState<ReturnType<typeof readRetiredHandoffSelections>>([]);
-  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
-  const [opened, setOpened] = useState(false);
+  const [snapshots, setSnapshots] = useState<RetiredAgentSnapshot[]>([]);
+  const [opened, setOpened] = useState(initiallyOpen);
+  const [expanded, setExpanded] = useState(initiallyOpen);
   useEffect(() => {
     if (!opened) return;
     try { setSelections(readRetiredHandoffSelections()); } catch { setFailed(true); }
     let live = true;
-    void invoke<Snapshot[]>("cloud_agents", { action: { op: "retiredSnapshots" } }).then(rows => {
+    void invoke<RetiredAgentSnapshot[]>("cloud_agents", { action: { op: "retiredSnapshots" } }).then(rows => {
       if (live) setSnapshots(Array.isArray(rows) ? rows : []);
     }).catch(() => { if (live) setFailed(true); });
     return () => {live=false;};
@@ -64,12 +65,14 @@ export function RetiredAgentDrafts({onDraft, onNew}: {onDraft: (text: string) =>
     return () => { live = false; };
   }, []);
 
-  return <details className="retired-agent-drafts" onToggle={e => { if (e.currentTarget.open) setOpened(true); }}>
+  return <details className="retired-agent-drafts" open={expanded} onToggle={e => { setExpanded(e.currentTarget.open); if (e.currentTarget.open) setOpened(true); }}>
     <summary>旧网关暂存记录 · 只读</summary>
     <p>仅展示本机留存的会话、引用和草稿。旧版本已清理的缓存及未下载的成果无法从此处恢复。</p>
     {failed && <p role="status">部分历史记录暂时无法读取。</p>}
     {selections.map(item => <article key={item.origin}><strong>旧交接文件选择 · {item.report}</strong><p>{item.files.join("、")}</p><small>{item.origin}</small></article>)}
-    {snapshots.map((item,i) => <article key={i}><strong>{item.title}</strong><small>旧网关 {item.owner.slice(0,8)} · {item.thread}</small>{item.lines.map((line,j) => <p key={j}>{line}</p>)}</article>)}
+    {snapshots.map((item,i) => <button type="button" className="bw-retired-snapshot" key={i} onClick={() => onRead(item)}>
+      <span>{item.title}</span><small>{item.savedAt ? new Date(item.savedAt).toLocaleDateString("zh-CN") : "本机快照"}</small><ChevronRight size={14} aria-hidden="true"/>
+    </button>)}
     {entries.map(entry => <article key={entry.key}>
       <strong>{entry.thread === "new" ? "未发送的新会话" : entry.thread}</strong>
       <p>{entry.text}</p>

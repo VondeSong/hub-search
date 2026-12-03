@@ -3,6 +3,7 @@ import {
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Archive,
   ArrowLeft,
+  ArrowDown,
   ArrowUp,
   Camera,
   CheckCircle2,
@@ -25,16 +26,18 @@ import { Archive,
   Settings2,
   Sparkles,
   Square,
+  Grid2X2,
   SquareCheck,
   Video,
   X,
 } from "lucide-react";
 import { CustomPageIcon as FileText } from "./CustomPageIcon";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { todayKey } from "./ActionEvidence";
 import { CloudMarkdownTable } from "./CloudMarkdownTable";
+import { MobileNavigation, type MobileAgentNavigation } from "./MobileNavigation";
 import { loadComposerDrafts, saveComposerDraft, type ComposerDraft } from "./CloudAgentDrafts";
 import {
   exactPackedMaterialBytes,
@@ -42,7 +45,6 @@ import {
   imageUpload,
   MAX_MATERIAL_BYTES,
   outbox,
-  parseMaterialBundle,
   setOutboxDelivery,
   stripMaterialKey,
   uploadSize,
@@ -51,17 +53,18 @@ import {
   type CloudSkillPayload,
   type DraftTurn,
   type MaterialSnapshot,
+  type ParsedMaterialBundle,
   type PrepareMaterialsResult,
   type RecallMaterialsResult,
   type Upload,
 } from "./CloudAgentMedia";
 import { ActivityDisclosureProvider, AgentActivity } from "./AgentActivity";
-import { mobileAgentActivity, mobileModelSteps as modelSteps, type MobileAgentProgress as Progress, type MobileModelStep as ModelStep } from "./MobileAgentActivity";
+import { mobileAgentActivity, mobileContextReceipt, mobileModelSteps as modelSteps, type MobileAgentProgress as Progress, type MobileModelStep as ModelStep } from "./MobileAgentActivity";
 import "./AgentInvestigation.css";
 import "./AgentAssistantRefinement.css";
 import "./CloudAgents.css";
 import { MobileAgentConnections, useMobileAgentLinks } from "./MobileAgentConnections";
-import { RetiredAgentDrafts } from "./RetiredAgentDrafts";
+import { RetiredAgentDrafts, type RetiredAgentSnapshot } from "./RetiredAgentDrafts";
 import { mobileTasks, saveMobileTask } from "./MobileInsightTasks";
 import { CloudAgentSheet, CloudAnswerNote, CloudMaterialPicker, currentCloudHistoryState } from "./CloudAgentMaterials";
 import { AgentAnswerActions } from "./AgentAnswerActions";
@@ -171,47 +174,55 @@ function RequestReceipts({ turn }: { turn: Turn }) {
     </li>)}</ol>;
 }
 
-function MobileTurnFailure({ turn, modelName, keyRejected, actions }: { turn: Turn; modelName: string; keyRejected: boolean; actions: ReactNode }) {
-  const [expanded, setExpanded] = useState(false);
-  const error = turn.error || (turn.status === "stopped" ? "已停止生成" : "模型未返回回复");
+function MobileTurnFailure({ turn, keyRejected, actions, draft, canRetry }: { turn: Turn; keyRejected: boolean; actions: ReactNode; draft?: ReactNode; canRetry: boolean }) {
+  const error = turn.error || (turn.status === "stopped" ? "已停止生成" : "模型未返回完整回复");
   const code = error.match(/（([a-z][a-z0-9_.-]+)）。?$/i);
-  const context = mobileAgentActivity(turn).events.find(event => event.kind === "context");
   return <section className="bw-turn-failure" data-status={keyRejected ? "auth" : turn.status} aria-label="本轮请求状态">
+    {draft && <strong className="bw-partial-label">已保留部分回复 · {turn.status === "stopped" ? "已停止" : "未完整接收"}</strong>}
     <p role="status">{code ? error.slice(0, code.index).replace(/[，。\s]+$/, "") + "。" : error}</p>
-    {turn.selection?.model && <small>{modelName}</small>}
-    <div className="bw-turn-failure-actions">
-      {actions}
-      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
-        请求详情<ChevronDown size={13} aria-hidden="true"/>
-      </button>
-    </div>
-    {expanded && <div className="bw-turn-failure-details">
-      <div>原请求 <code>{turn.id}</code></div>
-      {code && <div>服务商错误码 <code>{code[1]}</code></div>}
-      {turn.selection?.speed && <div>{turn.selection.speed === "fast" ? "快速" : "标准"}</div>}
-      {turn.selection?.effort && <div>推理强度 · {turn.selection.effort}</div>}
-      {context && <div>{context.label} · {context.detail}</div>}
-      {turn.material && !context && <div>{turn.material.title}</div>}
-      {turn.attachments.length > 0 && <div>{turn.attachments.length} 个附件</div>}
-      <RequestReceipts turn={turn}/>
-    </div>}
+    {draft && canRetry && <small>重新请求会替换本轮的部分回复，可先复制草稿。</small>}
+    {draft && <details className="bw-partial-preview"><summary>查看草稿预览<ChevronDown size={13} aria-hidden="true"/></summary>
+      {draft}<AgentAnswerActions text={turn.answer} label="草稿" buttonText="复制草稿" showLabel/>
+    </details>}
+    <div className="bw-turn-failure-actions">{actions}</div>
   </section>;
 }
 
-function MobileRunProgress({ turn, provider, waitingToStop }: {
-  turn: Turn; provider?: PersonalConnection["provider"]; waitingToStop: boolean;
+type SnapshotItem = ParsedMaterialBundle["items"][number];
+function MaterialSnapshotList({ items, onOpen }: { items: SnapshotItem[]; onOpen: (item: SnapshotItem) => void }) {
+  if (!items.length) return null;
+  return <ul className="bw-context-snapshots" aria-label="本轮资料快照">{items.map((item, index) => <li key={index}>
+    <button type="button" aria-label={`查看资料：${item.title}`} onClick={() => onOpen(item)}>
+      <FileText size={14} aria-hidden="true"/><span>{item.title}</span><small>{item.source}</small><ChevronRight size={12} aria-hidden="true"/>
+    </button>
+  </li>)}</ul>;
+}
+
+function MobileRunProgress({ turn, provider, waitingToStop, legacyNoMaterial, onOpen }: {
+  turn: Turn; provider?: PersonalConnection["provider"]; waitingToStop: boolean; legacyNoMaterial: boolean; onOpen: (item: SnapshotItem) => void;
 }) {
-  const run = mobileAgentActivity(turn, provider);
+  const run = mobileAgentActivity(turn, provider, legacyNoMaterial);
+  const context = run.materialContext;
   const delivery = waitingToStop || turn.status === "stopping" ? statusText.stopping
     : turn.status === "queued" ? statusText.queued : undefined;
-  const requestDetails = turn.progress?.requests?.length ? <details className="bw-request-details">
+  const failed = turn.status === "failed" || turn.status === "stopped";
+  const code = failed && turn.error?.match(/（([a-z][a-z0-9_.-]+)）。?$/i)?.[1];
+  const requestDetails = failed || turn.selection?.model || turn.progress?.requests?.length ? <details className="bw-request-details">
     <summary>请求详情<ChevronRight size={13} aria-hidden="true"/></summary>
+    <div>原请求 <code>{turn.id}</code></div>
+    {turn.selection?.model && <div>{provider && `${providerLabel(provider)} · `}{mobileModelLabel(turn.selection.model)}</div>}
+    {turn.selection?.speed && <div>{turn.selection.speed === "fast" ? "快速" : "标准"}</div>}
+    {turn.selection?.effort && <div>推理强度 · {turn.selection.effort}</div>}
+    {code && <div>服务商错误码 <code>{code}</code></div>}
+    {turn.attachments.length > 0 && <div>{turn.attachments.length} 个附件</div>}
     <RequestReceipts turn={turn}/>
   </details> : undefined;
   return <>
     {delivery && <p className="cloud-agents-answer-state" role="status">{delivery}</p>}
     {(turn.status !== "queued" || run.events.length > 0) &&
-      <AgentActivity value={run} mobile showLiveAnswer={false} extraOptions={requestDetails}/>}
+      <AgentActivity value={run} mobile showLiveAnswer={false} extraOptions={requestDetails} contextReceipt={context && {
+        eventId: "material", hint: context.hint, content: <MaterialSnapshotList items={context.items} onOpen={onOpen}/>,
+      }}/>}
   </>;
 }
 
@@ -252,6 +263,7 @@ export default function CloudAgents({
   headerActions,
   initialSettings = false,
   openRecentOnEntry = false,
+  mobileDock,
   incomingDraft = "",
   onPersonalSaved,
   embedded = false,
@@ -270,6 +282,7 @@ export default function CloudAgents({
   headerActions?: ReactNode;
   initialSettings?: boolean;
   openRecentOnEntry?: boolean;
+  mobileDock?: MobileAgentNavigation & { expanded: boolean; setExpanded: (expanded: boolean) => void };
   incomingDraft?: string;
   onPersonalSaved?: (incomingDraft?: string) => void;
   embedded?: boolean;
@@ -295,6 +308,8 @@ export default function CloudAgents({
   const settingsTrigger = useRef<HTMLElement | null>(null);
   const sessionTrigger = useRef<HTMLButtonElement>(null);
   const [sheet, setSheet] = useState<"mode" | "attachments" | "attachment-skills" | "skills" | "sessions">();
+  const [historyRecord, setHistoryRecord] = useState<RetiredAgentSnapshot>();
+  const [showRetiredList, setShowRetiredList] = useState(false);
   const [sessionSearch, setSessionSearch] = useState("");
   const [sessionScope, setSessionScope] = useState("all");
   const [search, setSearch] = useState("");
@@ -338,12 +353,24 @@ export default function CloudAgents({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const [awayFromLatest, setAwayFromLatest] = useState(false);
+  const [compactAi, setCompactAi] = useState(false);
+  const dock = useRef<HTMLDivElement>(null);
+  const focusNavigation = useRef(false);
+  const integratedDock = Boolean(mobile && mobileDock);
+  const measureReadingPosition = useCallback((messages: HTMLDivElement) => {
+    if (!integratedDock) return;
+    const remaining = messages.scrollHeight - messages.clientHeight - messages.scrollTop;
+    setAwayFromLatest(remaining > 48);
+    setCompactAi(messages.scrollTop > 26 && remaining > 20);
+  }, [integratedDock]);
   const isFollowing = useCallback(() => follow.current, []);
   const sending = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const focusComposerOnReturn = useRef(false);
+  const focusComposerOnReturn = useRef(mobileDock?.expanded === true);
+  const composeOnEntry = useRef(mobileDock?.expanded === true);
   const listScroll = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const historyOwner = useRef(
@@ -389,12 +416,28 @@ export default function CloudAgents({
   useEffect(() => {
     if (!chatOpen && list.current) list.current.scrollTop = listScroll.current;
   }, [chatOpen, settings]);
-  useEffect(() => {
-    if (chatOpen && view === "chat" && focusComposerOnReturn.current && textarea.current) {
+  useLayoutEffect(() => {
+    if ((chatOpen || connection === null) && view === "chat" && focusComposerOnReturn.current && textarea.current && !textarea.current.disabled) {
       focusComposerOnReturn.current = false;
       textarea.current.focus();
     }
-  }, [chatOpen, view]);
+    if (!mobileDock?.expanded && focusNavigation.current) {
+      focusNavigation.current = false;
+      dock.current?.querySelector<HTMLButtonElement>(".mobile-dock-ai")?.focus({ preventScroll: true });
+    }
+  }, [chatOpen, connection, draftsReady, busy, preparing, view, selected, known, catalogQuery, mobileDock?.expanded]);
+  useLayoutEffect(() => {
+    const input = textarea.current;
+    if (!mobileDock?.expanded || !input || globalThis.CSS?.supports?.("field-sizing", "content")) return;
+    // Older Android WebViews need an explicit height when a draft wraps or is restored.
+    const fitDraft = () => {
+      input.style.height = "0px";
+      input.style.height = input.scrollHeight + "px";
+    };
+    fitDraft();
+    window.addEventListener("resize", fitDraft);
+    return () => { window.removeEventListener("resize", fitDraft); input.style.height = ""; };
+  }, [mobileDock?.expanded, text, chatOpen, view, settings, contextMode]);
   useEffect(() => {
     if (!mobile) return;
     currentCloudHistoryState();
@@ -479,7 +522,10 @@ export default function CloudAgents({
       const ownedChat = state?.hubCloudAgentOwner === historyOwner.current && state.hubCloudAgentChat;
       let previous: { thread?: string; view?: ChatView | "list" } | null = null;
       try { previous = JSON.parse(localStorage.getItem("hub-cloud-last:" + binding) || "null"); } catch { /* Ignore an invalid preference. */ }
-      if (!ownedChat && previous?.view === "list") return;
+      if (!ownedChat && previous?.view === "list") {
+        if (composeOnEntry.current) select(undefined, false, true);
+        return;
+      }
       const entry = ownedChat
         ? { thread: state.hubCloudAgentThread, view: state.hubCloudAgentView }
         : previous;
@@ -487,6 +533,7 @@ export default function CloudAgents({
       if (id === undefined) return;
       const threadId = id === "new" ? undefined : id;
       select(threadId, false, true);
+      if (composeOnEntry.current && !ownedChat) return;
       if (ownedChat && state.hubCloudAgentPane) {
         setView(chatView(entry?.view));
         remember(threadId, chatView(entry?.view));
@@ -602,25 +649,29 @@ export default function CloudAgents({
   }, [binding, selected, chatOpen, settings, known, pending, syncVersion, query]);
 
   useEffect(() => {
-    if (follow.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [current, displayedPending, selected, view, chatOpen]);
+    const messages = scroll.current;
+    if (!messages || view !== "chat") return;
+    if (follow.current) messages.scrollTop = messages.scrollHeight;
+    measureReadingPosition(messages);
+  }, [current, displayedPending, selected, view, chatOpen, measureReadingPosition]);
 
   useEffect(() => {
     const messages = scroll.current;
     if (!mobile || !chatOpen || view !== "chat" || !messages || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (follow.current) messages.scrollTop = messages.scrollHeight;
+      measureReadingPosition(messages);
     });
     observer.observe(messages);
     return () => observer.disconnect();
-  }, [mobile, chatOpen, view, settings]);
+  }, [mobile, chatOpen, view, settings, measureReadingPosition]);
 
-  function select(id?: string, sent = false, restoring = false) {
+  function select(id?: string, sent = false, restoring = false, compose = false) {
     if (mobile && !restoring && draftOwner.current !== binding) return;
     const state = window.history.state;
     const ownPane = mobile && state?.hubCloudAgentOwner === historyOwner.current && state.hubCloudAgentPane;
     if (ownPane && !restoring) {
-      afterInnerBack.current = () => select(id, sent);
+      afterInnerBack.current = () => select(id, sent, false, compose);
       window.history.back();
       return;
     }
@@ -643,6 +694,12 @@ export default function CloudAgents({
     setSkillVersion(draft?.skillVersion ?? ""); setSkillPaths(draft?.skillPaths ?? []);
     setModelSelection(draft?.selection);
     follow.current = true;
+    setAwayFromLatest(false);
+    setCompactAi(false);
+    if (mobileDock && !sent && !restoring) {
+      mobileDock.setExpanded(compose);
+      focusComposerOnReturn.current = compose;
+    }
     setSelected(id);
     remember(id, "chat");
     setEarlier([]);
@@ -679,6 +736,13 @@ export default function CloudAgents({
     } catch { /* Start with the most recent active conversation. */ }
     select(recent?.id, false, true);
   }, [openRecentOnEntry, mobile, binding, draftsReady, settings, query, chatOpen, catalog, catalogQuery]);
+
+  // Wait for the saved thread's read-only state before honoring an explicit AI shortcut.
+  useEffect(() => {
+    if (!composeOnEntry.current || !draftsReady || (connection && (!chatOpen || catalogQuery !== query))) return;
+    composeOnEntry.current = false;
+    if (archived) select(undefined, false, false, true);
+  }, [draftsReady, connection, chatOpen, catalogQuery, query, archived]);
 
   function showList() {
     remember(undefined, "list");
@@ -983,6 +1047,10 @@ export default function CloudAgents({
       if (restore && mobile) drafts.current.set(composerThread, restore);
       setPending(value => value?.turn === original.turn ? undefined : value);
       if (!restore || selectedRef.current !== original.thread) return;
+      if (mobileDock) {
+        focusComposerOnReturn.current = true;
+        mobileDock.setExpanded(true);
+      }
       if (mobile && composerThread !== original.thread) {
         select(composerThread === "new" ? undefined : composerThread, false, true);
         return;
@@ -1095,12 +1163,18 @@ export default function CloudAgents({
   }}>{answer}</ReactMarkdown>;
 
   const followUp = () => {
-    if (view === "chat") textarea.current?.focus();
+    if (mobileDock) mobileDock.setExpanded(true);
+    if (view === "chat" && textarea.current) textarea.current.focus();
     else {
       focusComposerOnReturn.current = true;
-      changeView("chat");
+      if (view !== "chat") changeView("chat");
     }
   };
+
+  function startNewSession() {
+    if (!connection) { openSettingsFrom(sessionTrigger.current); return; }
+    select(undefined, false, false, true);
+  }
 
   async function convertTurnToTask(turn: Turn) {
     const taskId = `agent:${selected || "new"}:${turn.id}`;
@@ -1204,36 +1278,8 @@ export default function CloudAgents({
   const pickerThreadOwner = selected;
   const pickerBindingOwner = binding;
 
-  const renderTurnContextStrip = (turnMaterial?: MaterialSnapshot, modeHint?: AgentContextMode, zeroRecall = false) => {
-    const parsed = parseMaterialBundle(turnMaterial);
-    if (!parsed) {
-      if (zeroRecall) {
-        return <div className="bw-turn-context-strip"><span className="bw-turn-context-pill is-badge"><Search size={11} aria-hidden="true"/>本机自动召回 0 篇</span></div>;
-      }
-      if (modeHint === "cloud-only") {
-        return <div className="bw-turn-context-strip"><span className="bw-turn-context-pill is-badge"><Globe size={11}/>{"仅问模型"}</span></div>;
-      }
-      return null;
-    }
-    const kb = formatMaterialKb(parsed.totalBytes);
-    return <div className="bw-turn-context-strip">
-      <span className="bw-turn-context-pill is-badge">
-        {parsed.mode === "auto-rag" ? <Search size={11} aria-hidden="true"/> : <Paperclip size={11} aria-hidden="true"/>}
-        {parsed.mode === "auto-rag" ? `本机自动召回 ${parsed.items.length} 篇 (${kb} KB)` : `手动指定 ${parsed.items.length} 篇 (${kb} KB)`}
-      </span>
-      {parsed.items.map((item, idx) => <button
-        type="button"
-        key={`${item.title}-${idx}`}
-        className="bw-turn-context-pill"
-        onClick={() => setPreview(item)}
-        title={item.title}
-        aria-label={`查看资料：${item.title}`}
-      >
-        <FileText size={11}/>
-        <span>{item.title.replace(/^(.{12}).+/su, "$1…")}</span>
-      </button>)}
-    </div>;
-  };
+  const pendingContext = mobile && displayedPending
+    ? mobileContextReceipt(displayedPending.material, { recall: displayedPending.recall }) : undefined;
 
   const composer = <form className={`cloud-agents-compose${mobile ? " bw-composer-dock" : ""}`} onSubmit={event => { event.preventDefault(); if (connection) void send(event); else showSettings(); }}>
           {!mobile && skillControls}
@@ -1253,7 +1299,13 @@ export default function CloudAgents({
           {draftFiles(attachments, true)}
           {attachments.some(file => file.seconds != null) && <small>将发送带时间戳的关键帧，短暂变化可能漏掉。</small>}
           {recalling && <small role="status">正在本机检索相关资料…</small>}
+          {mobile && preparing && <small role="status">正在处理附件，完成后可以切换页面。</small>}
           {mobile ? <div className="bw-composer-row">
+            {mobileDock && <button type="button" className="mobile-dock-back" aria-label="返回底部导航" disabled={preparing} onClick={() => {
+              textarea.current?.blur();
+              focusNavigation.current = true;
+              mobileDock.setExpanded(false);
+            }}><Grid2X2 size={19}/></button>}
             <button type="button" className="bw-compose-plus" aria-label="添加照片或资料" title="添加资料、照片或技能" aria-haspopup="dialog" disabled={attachDisabled} onClick={() => setSheet("attachments")}><Plus size={19}/></button>
             <textarea ref={textarea} className={!connection ? "personal-welcome-draft" : undefined} value={text} onChange={event => setText(event.target.value)} onKeyDown={event => {
               if (event.nativeEvent.isComposing) return;
@@ -1264,7 +1316,7 @@ export default function CloudAgents({
               }
             }} disabled={attachDisabled || recalling} maxLength={20000} placeholder={connection ? "输入问题…" : "先写下问题…"} aria-label={connection ? "消息" : "消息草稿"} enterKeyHint="enter" rows={1}/>
             <button type="button" className="bw-compose-mode" aria-label={`资料模式与检索范围，当前${modeLabel}`} aria-haspopup="dialog" disabled={attachDisabled || recalling} onClick={() => setSheet("mode")}>
-              {modeLabel}<ChevronDown size={12}/>
+              {mobileDock ? contextMode === "manual" ? "手动" : contextMode === "auto-rag" ? "自动" : "纯模型" : modeLabel}<ChevronDown size={12}/>
             </button>
             {activeTurn ? <button type="button" className="cloud-agents-primary" aria-label="停止生成" disabled={stopPending} onClick={() => void stop(activeTurn)}><Square size={16}/></button> :
               <button type="submit" className="cloud-agents-primary" aria-label="发送" title={pending ? "请先确认上一条消息" : undefined} disabled={attachDisabled || Boolean(pending) || recalling || !canSendNow}><ArrowUp size={19}/></button>}
@@ -1287,7 +1339,10 @@ export default function CloudAgents({
     if (!connection && mobile) await loadComposerDrafts(next.binding);
     onPersonalSaved?.(connection?.binding !== next.binding ? text : undefined);
   }} onCancel={closeSettings}/>;
-  return <section className={`cloud-agents${mobile ? " is-mobile" : ""}${desktopEmbedded ? " is-desktop-embedded" : ""}`} aria-label={assistantTitle}>
+  const dockStartsSession = archived || Boolean(connection && !chatOpen);
+  const resolvingSavedThread = composeOnEntry.current && selected && !known && catalogQuery !== query;
+  const showDockComposer = mobileDock?.expanded && !archived && view === "chat" && (chatOpen || connection === null) && !resolvingSavedThread;
+  return <section ref={mobileDock?.onMount} className={`cloud-agents${mobile ? " is-mobile" : ""}${integratedDock ? " has-navigation-dock" : ""}${desktopEmbedded ? " is-desktop-embedded" : ""}`} aria-label={assistantTitle}>
     {desktopEmbedded && <div className="cloud-agents-context-strip" role="region" aria-label="个人模型会话">
       <div className="cloud-agents-context-copy">
         <Cloud size={14} aria-hidden="true"/>
@@ -1328,7 +1383,19 @@ export default function CloudAgents({
         onClose={() => { setSheet(undefined); setMaterialPicker(false); }}
       />}
     </CloudAgentSheet>}
-    {mobile && sheet === "sessions" && <CloudAgentSheet title={`助手会话列表 (${catalog.length})`} subtitle="归档只收起会话，保留消息、材料与成果" headerAction={<button type="button" className="cloud-agents-primary" disabled={busy || preparing} onClick={() => closeSessionSheet(() => connection ? select() : openSettingsFrom(sessionTrigger.current))}><Plus size={15}/>新会话</button>} compact closeInContent onClose={dismissSessionSheet}>
+    {mobile && sheet === "sessions" && <CloudAgentSheet title={historyRecord?.title ?? `助手会话列表 (${catalog.length})`}
+      subtitle={historyRecord ? "旧网关交接 · 本机只读快照" : "归档只收起会话，保留消息、材料与成果"}
+      headerAction={!historyRecord && <button type="button" className="cloud-agents-primary" disabled={busy || preparing} onClick={() => closeSessionSheet(startNewSession)}><Plus size={15}/>新会话</button>}
+      compact expanded={!!historyRecord} closeInContent={!historyRecord} onBack={historyRecord ? () => setHistoryRecord(undefined) : undefined}
+      onClose={dismissSessionSheet}>
+      {historyRecord ? <article className="bw-history-reading">
+        <div className="bw-answer-markdown">{historyRecord.lines.some(line => line.trim())
+          ? historyRecord.lines.map((line, index) => line.trim() && <div key={index}>{markdown(line)}</div>)
+          : <p>这份快照只保留了会话标题。</p>}</div>
+        <footer className="bw-history-end"><strong>历史快照已读至末尾</strong>
+          <button type="button" disabled={busy || preparing} onClick={() => closeSessionSheet(startNewSession)}>新建个人会话<ChevronRight size={14} aria-hidden="true"/></button>
+        </footer>
+      </article> : <>
       <div className="bw-session-filter">
         <input type="search" aria-label="搜索会话" placeholder="搜索会话" value={sessionSearch} onChange={event => setSessionSearch(event.target.value)}/>
         <select aria-label="会话范围" value={sessionScope} onChange={event => setSessionScope(event.target.value)}>
@@ -1366,16 +1433,18 @@ export default function CloudAgents({
         {connection && <button type="button" aria-label="返回会话列表" onClick={() => closeSessionSheet(showList)}>全部会话与搜索</button>}
         <button type="button" onClick={dismissSessionSheet}>关闭</button>
       </div>
-      <RetiredAgentDrafts onNew={() => closeSessionSheet(() => connection ? select() : openSettingsFrom(sessionTrigger.current))} onDraft={value => closeSessionSheet(() => {
+      <RetiredAgentDrafts initiallyOpen={showRetiredList} onRead={value => { setShowRetiredList(true); setHistoryRecord(value); }}
+        onNew={() => closeSessionSheet(startNewSession)} onDraft={value => closeSessionSheet(() => {
         if (binding) {
-          select(crypto.randomUUID());
+          select(crypto.randomUUID(), false, false, true);
           setText(value);
         } else if (!text || text === value) {
           setText(value);
+          mobileDock?.setExpanded(true);
         } else {
           setNotice("当前首配草稿已保留。完成模型配置后，可以从会话列表另开历史草稿。");
         }
-      })}/>
+      })}/></>}
     </CloudAgentSheet>}
     {(sheet === "skills" || skillsOverMaterials) && <CloudSkillSheet skills={skills} chosen={chosenSkill} paths={skillPaths} bound={boundSkill || (!mobile && localPending?.skill ? { name: localPending.skill.name, version: localPending.skill.version, paths: Object.keys(localPending.skill.files) } : undefined)} loadingError={skillError} onRetry={() => void showSkills()}
       onClose={closeSkills} onChoose={async (skill, paths = []) => { if (skill) await call("prepareSkill", {version:skill.methodVersion,paths}); setSkillVersion(skill?.methodVersion || ""); setSkillPaths(paths); setNotice(""); closeSkills(); }}/>}
@@ -1386,8 +1455,8 @@ export default function CloudAgents({
     {mobile && settings && <CloudAgentSheet title="模型与连接" closeLabel="取消" compact onClose={closeSettings}>{settingsForm}</CloudAgentSheet>}
     {mobile ? <header className="bw-agent-toolbar" aria-label="助手">
       <div className="bw-agent-selectors">
-        <button ref={sessionTrigger} type="button" title={`切换会话：${sessionName}`} aria-label="切换或管理会话" aria-description={sessionName} aria-haspopup="dialog" onClick={() => { setSessionSearch(""); setSessionScope("all"); setSheet("sessions"); }}>
-          <MessageSquare size={13}/><span>{sessionName}</span><ChevronDown size={13}/>
+        <button ref={sessionTrigger} type="button" title={`切换会话：${sessionName}`} aria-label="切换或管理会话" aria-description={sessionName} aria-haspopup="dialog" onClick={() => { setSessionSearch(""); setSessionScope("all"); setHistoryRecord(undefined); setShowRetiredList(false); setSheet("sessions"); }}>
+          <PanelLeft size={16} aria-hidden="true"/><span>{sessionName}</span><ChevronDown size={13} aria-hidden="true"/>
         </button>
         <button type="button" title={`模型与连接：${modelDetails}；资料同步：${links.ossError || links.ossText}`} aria-label="选择模型" aria-description={`${modelDetails}；资料同步：${links.ossError || links.ossText}`} aria-haspopup="dialog" onClick={event => { showSettings(event); setOpenModel(Boolean(connection) && !keyRejected); }}>
           <i className="bw-agent-api-dot" data-state={keyRejected ? "error" : apiWarning || !connection ? "warn" : "ready"} aria-hidden="true"/>
@@ -1414,7 +1483,7 @@ export default function CloudAgents({
       <button type="button" className="cloud-agents-primary" onClick={showSettings}>配置模型 API</button>
     </section>
       {notice && <p className="cloud-agents-notice" role="status">{notice}</p>}
-      {mobile && composer}
+      {mobile && !integratedDock && composer}
     </> : !connection || (!mobile && settings) ? settingsForm
      : !chatOpen ? <div ref={list} className="cloud-agents-home" onScroll={event => { listScroll.current = event.currentTarget.scrollTop; }}>
       <h2>{"本机对话"}</h2><p className="cloud-agents-lede">在手机上开始，随时接着聊。</p>
@@ -1423,7 +1492,7 @@ export default function CloudAgents({
       <div className="cloud-agents-scopes" aria-label="会话范围">{([ ["active", "当前", catalog.length - count], ["archived", "已归档", count], ["all", "全部", catalog.length] ] as const).map(([id,label,total]) => <button type="button" key={id} aria-pressed={scope === id} onClick={() => { setScope(id); listScroll.current = 0; }}>{label} {total}</button>)}</div>
       {(network || notice) && <p role="status" className="cloud-agents-notice">{notice || network} <button type="button" onClick={() => refresh(v => v + 1)}>重新读取</button></p>}
       {pending && <button type="button" className="cloud-agents-resume" onClick={() => select(pending.thread)}>{deliveryPhase === "prepared" ? "有一条未发送消息 · 取回草稿" : "有一条待确认消息 · 返回原会话"}</button>}
-      <div className="cloud-agents-list-heading"><h3>会话</h3>{<button type="button" onClick={() => select()} disabled={busy || preparing}><Plus size={18}/>新对话</button>}</div>
+      <div className="cloud-agents-list-heading"><h3>会话</h3><button type="button" onClick={startNewSession} disabled={busy || preparing}><Plus size={18}/>新对话</button></div>
       {catalogQuery !== query || search.trim() !== query ? <p role="status">{network ? "恢复连接后继续查找。" : "正在读取会话…"}</p> : rows.length ? <div className="cloud-agents-rows">{rows.map(item => <button type="button" key={item.id} className="cloud-agents-thread" onClick={() => select(item.id)}>
         <span className="cloud-agents-thread-icon">{item.archived ? <Archive size={20}/> : <MessageSquare size={20}/>}</span><span className="cloud-agents-thread-copy"><strong>{item.title}</strong><small>{item.status && active({ status: item.status }) ? statusText[item.status] : item.preview || "打开查看对话"}</small></span><span className="cloud-agents-thread-meta"><time dateTime={new Date(item.updated).toISOString()}>{stamp(item.updated)}</time><ChevronRight size={17}/></span>
       </button>)}</div> : <div className="cloud-agents-home-empty"><MessageSquare size={28}/><h3>{query ? "没有找到这段对话" : scope === "archived" ? "还没有归档会话" : "从一个问题开始"}</h3><p>{query ? "换一个词，或切换会话范围再试。" : scope === "archived" ? "归档只收起会话，消息和附件都会保留。" : "点击新对话，写下你的问题。"}</p></div>}
@@ -1434,7 +1503,8 @@ export default function CloudAgents({
           <strong>{view === "materials" ? "会话材料" : "会话成果"}</strong>
         </div>}
         {rename !== undefined && <form className="cloud-agents-rename" aria-label="重命名会话" onSubmit={event => { event.preventDefault(); void updateThread({ title: rename.trim() }); }}><label>会话名称<input autoFocus maxLength={80} value={rename} onChange={event => setRename(event.target.value)}/></label><button type="submit" disabled={updating || !rename.trim()}>保存名称</button><button type="button" disabled={updating} onClick={() => setRename(undefined)}>取消</button></form>}
-        {!mobile && archived && <div className="cloud-agents-archived"><span>这段会话已归档，消息和附件均保留。</span><button type="button" disabled={updating} onClick={() => void updateThread({ archived: false })}>恢复会话</button></div>}
+        {archived && (mobile ? <div className="bw-history-notice"><LockKeyhole size={13} aria-hidden="true"/>已归档会话 · 只读</div>
+          : <div className="cloud-agents-archived"><span>这段会话已归档，消息和附件均保留。</span><button type="button" disabled={updating} onClick={() => void updateThread({ archived: false })}>恢复会话</button></div>)}
         {warning && !displayedPending && <div className="cloud-agents-banner" role="status"><span>{warning}{network && activeTurn ? "，正在核对本轮进度" : ""}</span>
           <button type="button" onClick={network ? () => refresh(value => value + 1) : showSettings}>{network ? "重新读取" : "查看连接"}</button>
         </div>}
@@ -1444,6 +1514,7 @@ export default function CloudAgents({
         }} onScroll={event => {
           const el = event.currentTarget;
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < (mobile ? 36 : 96);
+          measureReadingPosition(el);
         }}>
           {(before === undefined ? current?.before : before) && <button type="button" disabled={loadingEarlier} onClick={() => void loadEarlier()}>查看更早消息</button>}
           {turns.length === 0 && !displayedPending && (selected && known ? <p className="cloud-agents-empty" role="status">正在读取对话…</p> :
@@ -1455,58 +1526,41 @@ export default function CloudAgents({
             const key = processKey(turn);
             const stoppingTurn = waitingToStop !== undefined && waitingToStop === turn.attempt && Boolean(active(turn));
             const partial = turn.status === "failed" || turn.status === "stopped";
-            const parsedTurnMaterials = mobile ? parseMaterialBundle(turn.material) : null;
-            const zeroRecall = (turn.progress?.recall?.count ?? turn.progress?.sourceRecallCount) === 0;
             let legacyNoMaterial = false;
-            if (mobile && !zeroRecall && !turn.material && turn.status === "completed") {
+            if (mobile && !turn.material && !turn.progress?.recall && turn.progress?.sourceRecallCount == null && turn.status === "completed") {
               try { legacyNoMaterial = localStorage.getItem("hub-cloud-zero-recall:" + binding + ":" + turn.id) === "1"; } catch { /* Older turns may have no local metadata. */ }
             }
-            const turnModelLabel = providerLabel(connection?.provider) + " · " + (turn.selection?.model ? mobileModelLabel(turn.selection.model) : "模型未记录");
             const failedBeforeReply = mobile && partial && !turn.answer.trim() && !modelSteps(turn.progress).length;
             const turnKeyRejected = turn.status === "failed" && /401|API Key|密钥/i.test(turn.error ?? "");
+            const canRetry = !archived && !pending && turn.id === last?.id && (turn.id !== timeoutTurn?.id || Boolean(timeoutRequestId));
             const failureActions = partial && <>
-              {turnKeyRejected && <button type="button" onClick={showSettings}>更换 API 密钥</button>}
-              {!archived && !pending && turn.id === last?.id && (turn.id !== timeoutTurn?.id || timeoutRequestId) &&
+              {turnKeyRejected && !archived && <button type="button" onClick={showSettings}>更换 API 密钥</button>}
+              {canRetry &&
                 <button type="button" disabled={updating} onClick={() => void retryModelTurn(turn)}>{failedBeforeReply ? "重试原轮" : "重新请求本轮模型"}</button>}
             </>;
             return <article key={turn.id} className="cloud-agents-turn">
               <div className="cloud-agents-user-message">
                 {(!mobile && desktopEmbedded) && turn.created && <div className="cloud-agents-metadata"><span>你</span><time dateTime={new Date(turn.created).toISOString()}>{stamp(turn.created)}</time></div>}
-                {mobile && renderTurnContextStrip(turn.material, undefined, zeroRecall)}
                 <div className={`cloud-agents-user${mobile ? " bw-chat-bubble-user" : ""}`}>
                   {turn.text && <div>{turn.text}</div>}
                   {!mobile && turn.material && materialButton(turn.material)}
                   {turn.attachments.map((file, index) => <AttachmentPreview call={call} key={file.id} file={file} local={confirmedUpload?.turn === turn.id ? confirmedUpload.attachments[index] : undefined} onAttachToLocal={desktopEmbedded ? onAttachImageToLocal : undefined}/>)}
                 </div>
-                {failedBeforeReply && <MobileTurnFailure key={key} turn={turn} modelName={turnModelLabel} keyRejected={turnKeyRejected} actions={failureActions}/>}
               </div>
-              {!failedBeforeReply && <div className={`cloud-agents-answer${mobile ? " bw-answer-card" : ""}`}>
-                {mobile && <div className="bw-answer-head">
-                  <span className="bw-answer-brand"><span className="bw-answer-mark" aria-hidden="true">✦</span><span>{turnModelLabel}</span></span>
-                  <span className="bw-answer-meta">
-                    {parsedTurnMaterials ? (parsedTurnMaterials.mode === "auto-rag" ? `自动召回 ${parsedTurnMaterials.items.length} 篇` : `手动指定 ${parsedTurnMaterials.items.length} 篇`) : zeroRecall ? "自动召回 0 篇" : legacyNoMaterial ? "未附本机资料" : "个人 API"}
-                  </span>
-                </div>}
-                {mobile ? <MobileRunProgress key={key} turn={turn} provider={connection?.provider} waitingToStop={stoppingTurn}/> : (desktopEmbedded && (active(turn) || modelSteps(turn.progress).length > 0)) && <RunProgress key={key} turn={turn} waitingToStop={stoppingTurn}/>}
-                {mobile && partial && turn.answer && <p className="bw-partial-label">部分回复 · {turn.status === "stopped" ? "已停止" : "未完整接收"}</p>}
-                {turn.answer ? (mobile ? <div className="bw-answer-markdown">{markdown(turn.answer)}</div> : markdown(turn.answer)) : !mobile && !desktopEmbedded && active(turn) && <p className="cloud-agents-answer-state" role="status">{stoppingTurn ? statusText.stopping : statusText[turn.status]}</p>}
-                {mobile && parsedTurnMaterials && turn.answer && <div className="bw-citation-row">
-                  {parsedTurnMaterials.items.map((item, idx) => <button type="button" key={`${item.title}-${idx}`} className="bw-citation-pill" onClick={() => setPreview(item)}>
-                    <b>[{idx + 1}]</b> {item.source} · {item.title.length > 14 ? `${item.title.slice(0, 14)}…` : item.title}
-                  </button>)}
-                </div>}
-                {!active(turn) && turn.status !== "completed" && <p className="cloud-agents-answer-state" role="status">{turn.error || statusText[turn.status]}</p>}
-                {turn.id === timeoutTurn?.id && <p className="cloud-agents-answer-state">原请求 · {turn.id} · {turn.selection?.model ?? "模型未记录"} · {turn.selection?.speed === "fast" ? "快速" : turn.selection?.speed === "standard" ? "标准" : "速度未记录"} · {turn.material?.title ?? "无本机资料"} · {turn.attachments.length} 个附件</p>}
-                {failureActions}
+              <div className={`cloud-agents-answer${mobile ? " bw-answer-card" : ""}`}>
+                {mobile ? <MobileRunProgress key={key} turn={turn} provider={connection?.provider} waitingToStop={stoppingTurn} legacyNoMaterial={legacyNoMaterial} onOpen={setPreview}/> : (desktopEmbedded && (active(turn) || modelSteps(turn.progress).length > 0)) && <RunProgress key={key} turn={turn} waitingToStop={stoppingTurn}/>}
+                {mobile && partial ? <MobileTurnFailure key={`recovery:${key}`} turn={turn} keyRejected={turnKeyRejected} actions={failureActions} canRetry={canRetry}
+                  draft={turn.answer.trim() ? <div className="bw-answer-markdown">{markdown(turn.answer)}</div> : undefined}/>
+                  : turn.answer ? (mobile ? <div className="bw-answer-markdown">{markdown(turn.answer)}</div> : markdown(turn.answer)) : !mobile && !desktopEmbedded && active(turn) && <p className="cloud-agents-answer-state" role="status">{stoppingTurn ? statusText.stopping : statusText[turn.status]}</p>}
+                {!mobile && partial && <><p className="cloud-agents-answer-state" role="status">{turn.error || statusText[turn.status]}</p>{failureActions}</>}
                 {turn.answer && turn.status === "completed" && answerActions(turn)}
-              </div>}
+              </div>
             </article>;
           })}
           </ActivityDisclosureProvider>
           {displayedPending && <article className="cloud-agents-turn is-pending">
             <div className="cloud-agents-user-message">
               {!mobile && <div className="cloud-agents-metadata"><span>你</span>{displayedPending.created && <time dateTime={new Date(displayedPending.created).toISOString()}>{stamp(displayedPending.created)}</time>}</div>}
-              {mobile && renderTurnContextStrip(displayedPending.material, displayedPending.contextMode, displayedPending.recall?.count === 0)}
               {(!mobile || Boolean(displayedPending.text.trim()) || displayedPending.attachments.length > 0) && <div className={`cloud-agents-user${mobile ? " bw-chat-bubble-user" : ""}`}>
                 {displayedPending.text && <div>{displayedPending.text}</div>}
                 {!mobile && displayedPending.material && materialButton(displayedPending.material)}
@@ -1514,6 +1568,10 @@ export default function CloudAgents({
               </div>}
             </div>
             <div className={mobile ? "bw-outbox-strip" : "cloud-agents-delivery"}>
+              {pendingContext && <details className="bw-pending-context"><summary>本机已准备 · {pendingContext.hint}</summary>
+                <p>{pendingContext.detail}</p><MaterialSnapshotList items={pendingContext.items} onOpen={setPreview}/>
+              </details>}
+              {mobile && displayedPending.contextMode === "cloud-only" && <small>仅问模型</small>}
               <p className={mobile ? `bw-outbox-status${deliveryPhase === "rejected" ? " is-rejected" : ""}` : undefined} role="status">
                 {(deliveryPhase === "sending" || deliveryPhase === "accepted") && <LoaderCircle size={14} className="cloud-agents-spinner"/>}
                 {deliveryPhase === "sending" ? displayedPending.attachments.length ? "正在上传附件…" : "正在发送…" :
@@ -1532,6 +1590,10 @@ export default function CloudAgents({
               </div>}
             </div>
           </article>}
+          {mobile && archived && current && <footer className="bw-history-end">
+            <strong>已读到这段归档会话的末尾</strong>
+            <button type="button" disabled={updating} onClick={() => void updateThread({ archived: false })}>恢复对话<ChevronRight size={14} aria-hidden="true"/></button>
+          </footer>}
         </div>
         {mobile && view === "materials" && <div className="cloud-agents-panel" aria-label="会话材料">
           {(attachments.length > 0 || materials.length > 0) && <section className="cloud-agents-panel-card"><h2>待发送</h2>{materials.map(item => <div key={item.id}>{materialButton(item)}</div>)}{draftFiles(attachments)}</section>}
@@ -1554,11 +1616,23 @@ export default function CloudAgents({
           {!turns.some(turn => turn.status === "completed" && turn.answer) && <div className="cloud-agents-empty"><FileText size={27}/><h2>完成的回答会留在这里</h2><button type="button" onClick={() => changeView("chat")}>回到对话</button></div>}
           {(before === undefined ? current?.before : before) && <button type="button" disabled={loadingEarlier} onClick={() => void loadEarlier()}>查看更早成果</button>}
         </div>}
-        {view === "chat" && (mobile && archived ? <div className="bw-readonly-dock">
-          <span><LockKeyhole size={16}/>已归档 · 只读</span>
-          <button type="button" disabled={updating} onClick={() => void updateThread({ archived: false })}>恢复对话<ChevronRight size={16}/></button>
-        </div> : composer)}
+        {!integratedDock && view === "chat" && !(mobile && archived) && composer}
       </div>
+    </div>}
+    {mobile && mobileDock && <div ref={dock} className="mobile-agent-dock">
+      {chatOpen && view === "chat" && awayFromLatest && <button type="button" className="mobile-dock-latest" aria-label="回到最新内容" onClick={() => {
+        follow.current = true;
+        if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+        setAwayFromLatest(false);
+        setCompactAi(false);
+      }}><ArrowDown size={18}/></button>}
+      {showDockComposer ? composer :
+        <MobileNavigation active="agents" dueCount={mobileDock.dueCount} onSelect={mobileDock.onSelect} agentAction={{
+          label: dockStartsSession ? "新会话" : "追问",
+          compact: chatOpen && view === "chat" && compactAi,
+          disabled: !draftsReady || (dockStartsSession && (busy || preparing)),
+          onClick: dockStartsSession ? startNewSession : followUp,
+        }}/>}
     </div>}
   </section>;
 }

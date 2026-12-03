@@ -69,11 +69,11 @@ it("keeps six primary tabs when an advanced type is active", async () => {
   expect(props.setDateFilter).not.toHaveBeenCalled();
 });
 
-it("keeps the five prototype destinations reachable with Agents in the center", async () => {
+it("keeps the four app tabs together with the assistant action on the right", async () => {
   const navigate = vi.fn();
   await act(async () => root.render(<MobileNavigation active="agents" onSelect={navigate} dueCount={3}/>));
-  expect([...host.querySelectorAll("button")].map(button => button.textContent)).toEqual(["搜索", "浏览", "助手", "任务", "3复习"]);
-  expect(host.querySelector("[aria-current='page']")?.textContent).toBe("助手"); await click("助手"); expect(navigate).toHaveBeenCalledWith("agents");
+  expect([...host.querySelectorAll("button")].map(button => button.textContent)).toEqual(["搜索", "浏览", "任务", "3复习", "AI"]);
+  expect(host.querySelector("[aria-current='page']")?.textContent).toBe("AI"); await click("AI"); expect(navigate).toHaveBeenCalledWith("agents");
 });
 
 it("opens the real insights workspace from browse without duplicating Agents", async () => {

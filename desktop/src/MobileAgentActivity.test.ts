@@ -14,7 +14,7 @@ describe("mobile turns in the desktop activity timeline", () => {
     expect(run).toMatchObject({ native: true, state: "completed", running: false, steps: 1, startedAt: 110, finishedAt: 180, timingUnavailable: false });
     expect(run.events.map(e => e.kind)).toEqual(["context", "message", "reasoning", "message", "answer"]);
     expect(run.events.map(e => e.sequence)).toEqual([0, 1, 2, 3, 4]);
-    expect(run.events[0]).toMatchObject({ label: "检索本机资料", origin: "hub-context", detail: expect.stringMatching(/未找到相关资料.*12 毫秒/) });
+    expect(run.events[0]).toMatchObject({ label: "已载入上下文 · 本机检索 0 篇", origin: "hub-context", detail: expect.stringMatching(/未找到相关资料.*12 毫秒/) });
     expect(run.events[2]).toMatchObject({ origin: "openai-responses", label: "**摘要**" });
     expect(run.events[4]).toMatchObject({ label: "结论", createdAt: 150 });
   });
@@ -46,14 +46,16 @@ describe("mobile turns in the desktop activity timeline", () => {
     expect(stopped.events[0]).toMatchObject({ kind: "answer", state: "interrupted", label: "已收到的片段" });
     expect(mobileAgentActivity({ ...partial, status: "failed" }).state).toBe("failed");
     const retry = mobileAgentActivity({ ...turn, attempt: "attempt-2", progress: { startedAt: 200, sourceRecallCount: 0 } });
-    expect(retry).toMatchObject({ runId: "turn/attempt-2", steps: 0, events: [] });
+    expect(retry).toMatchObject({ runId: "turn/attempt-2", steps: 1, events: [{ label: "已载入上下文 · 原轮召回 0 篇", detail: "重试沿用原轮的检索结果（0 篇）。" }] });
+    expect(retry.events[0].detail).not.toContain("耗时");
   });
 
   it("includes actual attached material without inventing a search or network duration", () => {
     const material = { id: "m", title: "项目笔记", source: "资料库", text: "原文", sha256: "digest" };
     const run = mobileAgentActivity({ ...turn, material });
     expect(run.events).toHaveLength(1);
-    expect(run.events[0]).toMatchObject({ kind: "context", label: "附带指定材料", detail: expect.stringContaining("《项目笔记》") });
+    expect(run.events[0]).toMatchObject({ kind: "context", label: expect.stringContaining("已载入上下文 · 手动指定 1 篇") });
+    expect(run.materialContext).toMatchObject({ hint: "引用 1 篇", items: [{ title: "项目笔记", source: "资料库", text: "原文" }] });
     expect(run.events[0].detail).not.toContain("耗时");
     expect(run.events[0].finishedAt).toBeUndefined();
   });

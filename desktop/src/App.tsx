@@ -47,6 +47,7 @@ import "./MobileNavigationDesign.css";
 import "./MobilePrototype.css";
 import "./MobileV13.css";
 import "./MobileBaseWhite.css";
+import "./MobileNavigationDock.css";
 import "./FavoritesWorkspace.css";
 import "./DesktopPaneScrollbars.css";
 import "./DesktopContextNavSpacing.css";
@@ -201,6 +202,12 @@ function AppContent() {
   const firstBrowseLibrary = spaces[0]?.id;
   const mobileBrowseExpanded = useMemo(() => browseExpansion ?? new Set(firstBrowseLibrary ? [firstBrowseLibrary] : []), [browseExpansion, firstBrowseLibrary]);
   const [mobileAgentsOpen, setMobileAgentsOpen] = useState(false);
+  const [agentDockMounted, setAgentDockMounted] = useState(false);
+  const composeOnAgentEntry = useRef(false);
+  const mountAgentDock = useCallback((screen: HTMLElement | null) => {
+    setAgentDockMounted(Boolean(screen));
+    if (screen) composeOnAgentEntry.current = false;
+  }, []);
   const [showConnectionSheet,setShowConnectionSheet]=useState(false);
   const [linkStatus,setLinkStatus]=useState<MobileLinkStatus>({oss:false,modelApi:false});
   useMobileConnectionStatus(isMobileLayout, setLinkStatus);
@@ -1109,6 +1116,7 @@ useEffect(() => {
   const [mobileTaskTarget,setMobileTaskTarget]=useState("");
   const [advancedInsights,setAdvancedInsights]=useState(false);
   const applyMobileRoute = useCallback((route: string) => {
+    if (route !== "agents") composeOnAgentEntry.current = false;
     setFiltersOpen(false);
     setSpaceMenuOpen(false);
     setMobileBrowseOpen(route === "browse");
@@ -1669,7 +1677,7 @@ useEffect(() => {
     mobileHeader: showMobileHeader ? <MobileHeader connection={linkStatus} title={flashcardsActive?"复习":mobileConnectionsOpen?"连接总览":mobileBrowseOpen?"浏览":({home:"搜索",tasks:"任务",collections:"阅读",favorites:"收藏",history:"最近浏览",tags:"标签",insights:"洞察"} as {[key:string]:string})[desktopSidebarView]} onBack={!flashcardsActive && ((!["home", "tasks"].includes(desktopSidebarView) && !mobileBrowseOpen) || mobileConnectionsOpen) ? () => window.history.state?.hubMobileRoute ? window.history.back() : navigateMobile("browse") : undefined} onSettings={() => setShowConnection(true)} spaceActions={mobileSpaceActions} /> : undefined,
     style: shellStyle,
     startWindowDrag,
-    mainContent: isMobileLayout && mobileAgentsOpen && !flashcardsActive ? <Suspense fallback={<div className="workspace-lazy-loading">正在打开助手…</div>}><LazyCloudAgents openRecentOnEntry onClose={closeMobileAgents} selectedLibraryIds={effectiveMobileLibraryIds} scopeLabel={mobileAgentsScopeLabel} onOpenScope={() => setFiltersOpen(true)} onOpenJournal={id => { setJournalTarget(id); pushMobileRoute("journals"); }} onOpenTask={id => { window.history.pushState({ hubMobileRoute: "tasks", hubInsightTask: id }, ""); applyMobileRoute("tasks"); }} headerActions={<MobileHeaderControls showConnection={false} connection={linkStatus} onSettings={() => setShowConnection(true)} spaceActions={mobileSpaceActions} />} /></Suspense> : isMobileLayout && mobileConnectionsOpen && !flashcardsActive ? <MobileConnections onContent={() => openSettingsCategory("cloud")} onAgents={() => navigateMobile("agents")} /> : isMobileLayout && mobileBrowseOpen && !flashcardsActive ? <MobileBrowse
+    mainContent: isMobileLayout && mobileAgentsOpen && !flashcardsActive ? <Suspense fallback={<div className="workspace-lazy-loading">正在打开助手…</div>}><LazyCloudAgents composeOnEntry={composeOnAgentEntry.current} mobileNavigation={{ onMount: mountAgentDock, onSelect: navigateMobile, dueCount: flashcardDueCount }} openRecentOnEntry onClose={closeMobileAgents} selectedLibraryIds={effectiveMobileLibraryIds} scopeLabel={mobileAgentsScopeLabel} onOpenScope={() => setFiltersOpen(true)} onOpenJournal={id => { setJournalTarget(id); pushMobileRoute("journals"); }} onOpenTask={id => { window.history.pushState({ hubMobileRoute: "tasks", hubInsightTask: id }, ""); applyMobileRoute("tasks"); }} headerActions={<MobileHeaderControls showConnection={false} connection={linkStatus} onSettings={() => setShowConnection(true)} spaceActions={mobileSpaceActions} />} /></Suspense> : isMobileLayout && mobileConnectionsOpen && !flashcardsActive ? <MobileConnections onContent={() => openSettingsCategory("cloud")} onAgents={() => navigateMobile("agents")} /> : isMobileLayout && mobileBrowseOpen && !flashcardsActive ? <MobileBrowse
       favoriteCount={favoriteResults.length}
       historyCount={viewHistory.length}
       journalCount={journalDates.length}
@@ -1849,11 +1857,14 @@ useEffect(() => {
       syncing,
       versionLabel: "v85",
       flashcardsActive,
-      mobileNavigation: isMobileLayout ? <MobileNavigation
+      mobileNavigation: isMobileLayout && <>{(!agentDockMounted || !mobileAgentsOpen || flashcardsActive) && <MobileNavigation
         active={flashcardsActive ? "review" : mobileAgentsOpen ? "agents" : mobileBrowseOpen || mobileConnectionsOpen || (["favorites", "history", "journals", "tags", "collections", "insights"] as DesktopSidebarView[]).includes(desktopSidebarView) ? "browse" : tasksActive ? "tasks" : "search"}
-        onSelect={navigateMobile}
+        onSelect={destination => {
+          composeOnAgentEntry.current = destination === "agents";
+          navigateMobile(destination);
+        }}
         dueCount={flashcardDueCount}
-      /> : undefined,
+      />}</>,
     },
     settingsDialog: <>
       {isMobileLayout && <JournalVoiceHost onOpen={() => setQuickCaptureOpen(false)} />}
