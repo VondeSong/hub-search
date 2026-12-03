@@ -1,27 +1,35 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ChevronDown, ClipboardPaste, FilePlus2, Folder, FolderOpen, PanelLeft, PanelRight, Paperclip, Save, SaveAll } from "lucide-react";
-import AxisMarkdownEditor from "../AxisMarkdownEditor";
+import { ArrowLeft, ChevronDown, ClipboardPaste, FilePlus2, Folder, FolderOpen, PanelLeft, PanelRight, Paperclip, Save, SaveAll } from "lucide-react";
+import AxisMarkdownEditor, { type AxisEditorHistorySlot } from "../AxisMarkdownEditor";
 import { isAttachmentPasteSurface, listenForAttachmentPaste, type AttachmentPaste, type ClipboardFiles } from "../AxisAttachmentClipboard";
 import { readClipboardFiles } from "./clipboardFiles";
 import { useReadingAttachmentPaste } from "./useReadingAttachmentPaste";
 import { appearanceStyle, useMarkdownAppearance } from "../AxisMarkdownAppearance";
 import { nativeAxisAttachments, type AxisAttachmentBackend } from "../AxisAttachmentSource";
 import axisIcon from "../../axis-editor-native/icons/icon.ico?url";
-import type { AxisPageChoice, AxisPageLinks } from "../AxisPageLinks";
-import { startDraftSession, type DraftSession, type Recoverable } from "./drafts";
-import { attachmentTarget, isDirty, richDocument, sourceInput, textareaValue, type DiskFile, type WorkingDocument } from "./document";
-import { deferRecoveredAttachments, native } from "./native";
+import { isAxisChildPageTarget, newAxisChildPageTarget, type AxisPageChoice, type AxisPageLinks } from "../AxisPageLinks";
+import { startDraftSession, type DraftSession, type JournalDocument, type Recoverable } from "./drafts";
+import { attachmentTarget, documentName, isChildFile, isDirty, layoutDocument, sourceInput, textareaValue, type DiskFile, type WorkingDocument } from "./document";
+import { deferRecoveredAttachments, native, pageOwner } from "./native";
 import { folderName, NoteNavigator, noteTitle } from "./NoteNavigator";
 import "./editor.css";
 
-type PageAction = "choosePage" | { target: string; source: string | null };
-type Action = PageAction | "new" | "open" | "save" | "saveAs" | "close" | "source" | "rich" | "read" | "recover" | "retryAttachments" | "discardDraft";
+type PageAction = "choosePage" | { target: string; generation: number };
+type Action = PageAction | "back" | "new" | "open" | "save" | "saveAs" | "close" | "source" | "rich" | "read" | "recover" | "retryAttachments" | "discardDraft";
 type Choice = { title: string; detail: string; options: { label: string; value: string }[] };
 const cancel = { label: "取消", value: "cancel" };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
-const nameOf = (doc: WorkingDocument | null) => doc?.file?.name ?? "未命名.md";
 const initialPositions = () => ({ rich: 0, read: 0, source: 0, start: 0, end: 0, direction: "none" as HTMLTextAreaElement["selectionDirection"] });
+type Reader = { markdown: string; View: typeof import("../AxisMarkdownReading").default };
+type PageFrame = { doc: WorkingDocument; positions: ReturnType<typeof initialPositions>; reader: Reader | null;
+  history: AxisEditorHistorySlot; access: ReturnType<typeof deferRecoveredAttachments> | null; attachmentError: string };
+
+function recoveredAccess(doc: WorkingDocument) {
+  const needsAccess = (s: string) => /axis-(?:attachments|pages)/.test(s);
+  return doc.file && (isChildFile(doc.file) || doc.importedPages?.length || needsAccess(doc.body.content) ||
+    (doc.body.mode === "rich" && doc.body.rows.some(row => needsAccess(row.text)))) ? deferRecoveredAttachments() : null;
+}
 
 function Prompt({ choice, answer }: { choice: Choice; answer: (value: string) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -51,6 +59,7 @@ export default function App() {
   const [storageError, setStorageError] = useState("");
   const [attachmentError, setAttachmentError] = useState("");
   const recoveryAccess = useRef<ReturnType<typeof deferRecoveredAttachments> | null>(null);
+  const recoveredFiles = useRef(new Set<string>());
   const [drafts, setDrafts] = useState<Recoverable[]>([]);
   const journal = useRef<DraftSession | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
@@ -64,9 +73,11 @@ export default function App() {
   const [appearance, setAppearance] = useMarkdownAppearance();
   const [compact, setCompact] = useState(() => window.matchMedia?.("(max-width: 860px)").matches ?? false);
   const [drawer, setDrawer] = useState<"left" | "right" | null>(null);
-  const [reader, setReader] = useState<{ markdown: string; View: typeof import("../AxisMarkdownReading").default } | null>(null);
+  const [reader, setReader] = useState<Reader | null>(null);
   const reading = reader?.markdown ?? null;
   const positions = useRef(initialPositions());
+  const history = useRef<AxisEditorHistorySlot>({});
+  const parents = useRef<PageFrame[]>([]);
   const readingAnchor = useRef<{ element: HTMLElement; top: number } | null>(null);
   const attachmentPicker = useRef<HTMLInputElement>(null);
   const pasteIntoEditor = useRef<AttachmentPaste | null>(null);
@@ -105,9 +116,14 @@ export default function App() {
     current.current = next;
     setDoc(next);
   }
+  function snapshot(active: WorkingDocument, stack = parents.current): JournalDocument | null {
+    if (!stack.length) return isDirty(active) || active.draftId ? active : null;
+    const ancestors = stack.map(frame => frame.doc);
+    return [active, ...ancestors].some(page => isDirty(page) || page.draftId) ? { ...active, parents: ancestors } : null;
+  }
   function edit(next: WorkingDocument) {
     assign(next);
-    if (journal.current) void journal.current.change(isDirty(next) || next.draftId ? next : null)
+    if (journal.current) void journal.current.change(snapshot(next))
       .then(() => setStorageError(""), e => setStorageError("无法保存恢复草稿，建议先保存文件。" + message(e)));
   }
   function ask(prompt: Choice) {
@@ -126,17 +142,17 @@ export default function App() {
     try { await journal.current?.cleanup(native.discardAttachments); }
     catch (e) { setStorageError("暂存附件清理失败，将在下次打开时重试。" + message(e)); }
   }
-  async function prepareAttachments() {
+  async function prepareDraftTarget() {
     const active = current.current;
     if (!active) return null;
     const target = attachmentTarget(active);
     if (target) return target;
-    if (!journal.current) throw Error("草稿存储不可用。请先保存笔记，再插入附件。");
+    if (!journal.current) throw Error("草稿存储不可用。请先保存这份笔记。");
     const draftId = crypto.randomUUID();
     assign({ ...active, draftId });
     try {
-      // Commit ownership before importing bytes, including for a completely empty note.
-      await journal.current.change(current.current);
+      // Commit ownership before creating a child or importing bytes under an untitled note.
+      await journal.current.change(snapshot(current.current!));
     } catch (e) {
       if (current.current?.draftId === draftId) edit({ ...current.current, draftId: undefined });
       throw e;
@@ -160,11 +176,15 @@ export default function App() {
     recoveryAccess.current = null;
     setAttachmentError("");
   }
+  function forgetParents() {
+    for (const frame of parents.current) frame.access?.finish(null);
+    parents.current = [];
+  }
   async function allowRecoveredAttachments(restored: WorkingDocument) {
     if (!restored.file || !recoveryAccess.current) return;
     try {
       const content = await native.serialize(restored, true);
-      await native.recoverAttachmentAccess(restored.file, content);
+      await native.recoverAttachmentAccess(restored.file, content, restored.importedPages);
       finishAttachmentRecovery(restored.file);
     } catch (e) {
       const detail = message(e);
@@ -174,17 +194,20 @@ export default function App() {
   }
   async function openFile(file: DiskFile | null) {
     const content = file?.content ?? "";
-    const rows = await native.layout(content);
+    const next = await layoutDocument(file, content, native.layout);
     await journal.current?.change(null);
     finishAttachmentRecovery(null);
-    assign(richDocument(file, content, rows));
+    forgetParents();
+    recoveredFiles.current.clear();
+    history.current = {};
+    assign(next);
     resetPosition();
     nextGeneration(n => n + 1);
     await cleanupAttachments();
   }
   async function save(as = false): Promise<boolean> {
     const active = current.current!;
-    if (!as && active.file && !isDirty(active)) return true;
+    if (!as && active.file && !isDirty(active) && !recoveredFiles.current.has(active.file.path)) return true;
     const content = await native.serialize(active);
     let saved: DiskFile | null;
     try {
@@ -197,22 +220,74 @@ export default function App() {
       saved = await native.saveAs(active, content, true);
     }
     if (!saved) return false;
+    recoveredFiles.current.delete(saved.path);
     finishAttachmentRecovery(saved);
     // Native row IDs refer to byte offsets in the opened Markdown. Keep that
     // baseline for this editing session so a save preserves selection and undo.
     const latestBody = current.current!.body;
-    const next: WorkingDocument = { file: saved, body: active.body.mode === "rich" && latestBody.mode === "rich"
-      ? { ...latestBody, savedRows: active.body.rows }
+    const next: WorkingDocument = { file: saved, ...(active.importedPages ? { importedPages: active.importedPages } : {}), body: active.body.mode === "rich" && latestBody.mode === "rich"
+      ? { ...latestBody, savedRows: active.body.rows, savedTitle: active.body.title }
       : { mode: "source", content: saved.content } };
     assign(next);
-    try { await journal.current?.change(isDirty(next) ? next : null); }
+    try { await journal.current?.change(snapshot(next)); }
     catch (e) { setStorageError("文件已保存，恢复草稿未能清除。" + message(e)); }
     if (active.draftId) await cleanupAttachments();
     return true;
   }
+  async function enterChild(active: WorkingDocument, target: string) {
+    let owner = pageOwner(active);
+    if (!owner) {
+      await prepareDraftTarget();
+      owner = pageOwner(current.current);
+    }
+    if (!owner) throw Error("无法为这份草稿打开子页。");
+    const file = await native.openChild(owner, target);
+    recoveredFiles.current.delete(file.path);
+    const child = await layoutDocument(file, file.content, native.layout);
+    const source = current.current!;
+    const parent = source.importedPages?.includes(target) ? source : { ...source, importedPages: [...source.importedPages ?? [], target] };
+    rememberPosition();
+    const stack = [...parents.current, { doc: parent, positions: positions.current, reader, history: history.current,
+      access: recoveryAccess.current, attachmentError }];
+    await journal.current?.change(snapshot(child, stack));
+    parents.current = stack;
+    recoveryAccess.current = null;
+    setAttachmentError("");
+    history.current = {};
+    assign(child);
+    resetPosition();
+    nextGeneration(n => n + 1);
+  }
+  async function returnToParent() {
+    const parent = parents.current[parents.current.length - 1];
+    if (!parent || (isDirty(current.current!) && !await save())) return false;
+    const stack = parents.current.slice(0, -1);
+    await journal.current?.change(snapshot(parent.doc, stack));
+    finishAttachmentRecovery(null);
+    parents.current = stack;
+    history.current = parent.history;
+    positions.current = parent.positions;
+    recoveryAccess.current = parent.access;
+    setAttachmentError(parent.attachmentError);
+    assign(parent.doc);
+    setReader(parent.reader);
+    setDrawer(null);
+    nextGeneration(n => n + 1);
+    if (parent.access && !parent.attachmentError) await allowRecoveredAttachments(parent.doc);
+    return true;
+  }
   async function canLeave() {
+    if (parents.current.length && current.current) {
+      const dirty = [...parents.current.map(frame => frame.doc), current.current].filter(isDirty);
+      if (!dirty.length) return true;
+      const result = await ask({ title: "要保存未保存的页面吗？", detail: dirty.map(page => "「" + documentName(page) + "」").join("、"),
+        options: [cancel, { label: "放弃更改", value: "discard" }, { label: "保存", value: "save" }] });
+      if (result !== "save") return result === "discard";
+      while (parents.current.length) if (!await returnToParent()) return false;
+      return !isDirty(current.current!) || await save();
+    }
     if (!current.current || !isDirty(current.current)) return true;
-    const result = await ask({ title: "要保存对「" + nameOf(current.current) + "」的更改吗？",
+    const result = await ask({ title: "要保存对「" + documentName(current.current) + "」的更改吗？",
       detail: "选择放弃后，本次未保存的编辑将被清除。", options: [cancel, { label: "放弃更改", value: "discard" }, { label: "保存", value: "save" }] });
     return result === "discard" || (result === "save" && await save());
   }
@@ -234,8 +309,14 @@ export default function App() {
         if (!active || (!active.file && !await save(true))) return null;
         const file = current.current?.file;
         return file ? await native.choosePage(file.path) : null;
+      } else if (action === "back") {
+        await returnToParent();
       } else if (typeof action === "object") {
-        if (!active || (active.file?.path ?? null) !== action.source) return null;
+        if (!active || action.generation !== generation) return null;
+        if (isAxisChildPageTarget(action.target)) {
+          await enterChild(active, action.target);
+          return null;
+        }
         if (!active.file && !await save(true)) return null;
         const source = current.current?.file;
         if (!source) return null;
@@ -260,7 +341,7 @@ export default function App() {
         }
         if (active.body.mode === action) { setReader(null); return null; }
         const content = await native.serialize(active, true);
-        const body = action === "rich" ? richDocument(active.file, content, await native.layout(content)).body :
+        const body = action === "rich" ? (await layoutDocument(active.file, content, native.layout)).body :
           { mode: "source" as const, content };
         edit({ ...active, body });
         setReader(null);
@@ -280,22 +361,23 @@ export default function App() {
         } else if (action === "close") {
           // Keep the editing state intact if the OS refuses to close.
           await journal.current?.change(null);
-          try { await native.destroy(current.current?.draftId); }
+          try { await native.destroy(parents.current[0]?.doc.draftId ?? current.current?.draftId); }
           catch (e) {
-            if (current.current && (current.current.draftId || isDirty(current.current))) await journal.current?.change(current.current);
+            if (current.current) await journal.current?.change(snapshot(current.current));
             throw e;
           }
         } else if (action === "recover" && candidate && journal.current) {
-          const restored: WorkingDocument | null = await journal.current.recover(candidate.owner);
-          if (restored) {
+          const record: JournalDocument | null = await journal.current.recover(candidate.owner);
+          if (record) {
+            const { parents: ancestors = [], ...restored } = record;
             finishAttachmentRecovery(null);
+            forgetParents();
+            recoveredFiles.current = new Set([...ancestors, restored].flatMap(page => page.file ? [page.file.path] : []));
             if (restored.body.mode === "rich") restored.body.layoutVersion ??= 4;
-            // Newly inserted rows can contain links absent from the saved Markdown.
-            // Native confirms only references found by the Save As Markdown parser.
-            if (restored.file && (restored.body.content.includes("axis-attachments") ||
-                (restored.body.mode === "rich" && restored.body.rows.some(row => row.text.includes("axis-attachments"))))) {
-              recoveryAccess.current = deferRecoveredAttachments();
-            }
+            parents.current = ancestors.map(doc => ({ doc, positions: initialPositions(), reader: null, history: {},
+              access: recoveredAccess(doc), attachmentError: "" }));
+            history.current = {};
+            recoveryAccess.current = recoveredAccess(restored);
             assign(restored);
             resetPosition();
             nextGeneration(n => n + 1);
@@ -320,12 +402,27 @@ export default function App() {
   }
   dispatch.current = action => { void run(action); };
   pageAction.current = action => run(action);
-  const pageSource = doc?.file?.path ?? null;
-  const pages = useMemo<AxisPageLinks>(() => ({
-    choose: () => pageAction.current("choosePage"),
-    resolve: target => pageSource ? native.resolvePage(pageSource, target) : Promise.resolve(null),
-    open: async target => { await pageAction.current({ source: pageSource, target }); },
-  }), [pageSource]);
+  const pageSource = doc?.file?.path;
+  const pageVersion = doc?.file?.version;
+  const draftId = doc?.draftId;
+  const pages = useMemo<AxisPageLinks>(() => {
+    const access = recoveryAccess.current;
+    return {
+      createChild: newAxisChildPageTarget,
+      choose: () => pageAction.current("choosePage"),
+      resolve: async target => {
+        // The native recovery prompt also covers local child previews. Old rows may
+        // still be waiting when the user leaves or saves the recovery as another file.
+        if (access && (await access.permission)?.path !== pageSource) return null;
+        if (isAxisChildPageTarget(target)) {
+          const owner = pageSource && pageVersion ? { path: pageSource, expectedVersion: pageVersion } : draftId ? { draftId } : null;
+          return owner ? native.resolveChild(owner, target) : null;
+        }
+        return pageSource ? native.resolvePage(pageSource, target) : null;
+      },
+      open: async target => { await pageAction.current({ generation, target }); },
+    };
+  }, [pageSource, pageVersion, draftId, generation]);
 
   useEffect(() => {
     let alive = true;
@@ -366,11 +463,12 @@ export default function App() {
       journal.current = null;
       recoveryAccess.current?.finish(null);
       recoveryAccess.current = null;
+      forgetParents();
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("focus", focus);
     };
   }, []);
-  const name = nameOf(doc);
+  const name = documentName(doc);
   const mode = reading === null ? doc?.body.mode : "read";
   function pasteClipboard(source: ClipboardFiles, target: EventTarget | null, explicit = false) {
     if (locked.current || attachmentError || !doc) return false;
@@ -439,6 +537,7 @@ export default function App() {
     if (!busy) focusWorkspace();
   }, [generation, busy]);
   const folder = folderName(doc?.file?.path);
+  const parent = parents.current[parents.current.length - 1];
   return <div className="window axis-editor-window" data-left={showLeft} data-right={showRight}>
     <header className="toolbar" aria-label="文件操作">
       <div className="axis-top-left">
@@ -458,7 +557,10 @@ export default function App() {
           onMouseDown={event => event.preventDefault()} onClick={pasteButton}><ClipboardPaste /><span>粘贴附件</span></button>}
       </div>
       <div className="axis-breadcrumb" title={doc?.file?.path ?? name} aria-label={doc?.file?.path ?? name}>
-        {folder && <><Folder aria-hidden="true" /><span>{folder}</span><i aria-hidden="true">/</i></>}
+        {parent ? <><button type="button" className="axis-parent-link" aria-label="返回父页"
+          title={"返回「" + noteTitle(documentName(parent.doc)) + "」"} disabled={busy}
+          onClick={() => void run("back")}><ArrowLeft /><span>{noteTitle(documentName(parent.doc))}</span></button><i aria-hidden="true">/</i></> :
+          folder && <><Folder aria-hidden="true" /><span>{folder}</span><i aria-hidden="true">/</i></>}
         <strong>{noteTitle(name)}</strong>
       </div>
       <div className="axis-top-right">
@@ -484,7 +586,7 @@ export default function App() {
       </div>)}</aside>}
     <div className="axis-editor-workspace">
     <NoteNavigator doc={doc} reading={reading} dirty={dirty} busy={busy} hidden={!showLeft} workspace={workspace}
-      browse={() => void run("open")} openSibling={target => void run({ source: pageSource, target })}
+      browse={() => void run("open")} openSibling={target => void run({ generation, target })}
       onJump={() => { if (compact) { setDrawer(null); requestAnimationFrame(focusWorkspace); } }} />
     {compact && drawer && <button className="axis-drawer-shade" aria-label="收起侧栏" onClick={() => setDrawer(null)} />}
     <main className="axis-scroll" ref={workspace} style={appearanceStyle(appearance)} data-wide={appearance.wide}
@@ -493,14 +595,21 @@ export default function App() {
       {doc && <div className={"page " + (doc.body.mode === "rich" ? "rich-page" : "source-page")} key={generation} hidden={reading !== null}
         data-empty={doc.body.mode === "rich" && doc.body.rows.length === 1 && !doc.body.rows[0].text}>
         {doc.body.mode === "rich" ? <>
-          <AxisMarkdownEditor documentKey={String(generation)} sourceVersion={doc.file?.version ?? "new"}
+          {doc.body.title !== undefined && <input className="axis-child-title" type="text" aria-label="页面标题" placeholder="页面标题"
+            value={doc.body.title} onKeyDown={event => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); focusWorkspace(); }
+            }} onChange={event => {
+              const active = current.current;
+              if (active?.body.mode === "rich") edit({ ...active, body: { ...active.body, title: event.target.value } });
+            }} />}
+          <AxisMarkdownEditor documentKey={String(generation)} sourceVersion={doc.file?.version ?? "new"} historySlot={history.current}
             attachmentPaste={pasteIntoEditor} onPasteClipboard={attachmentError ? undefined : pasteButton}
             sidebarHost={inspectorHost} documentTitle={noteTitle(name)} layoutVersion={doc.body.layoutVersion ?? 4} pages={pages}
             appearance={appearance} onAppearanceChange={setAppearance}
             attachments={{
               picker: attachmentPicker, pending: importing, backend: recoveryAccess.current?.backend ?? attachmentBackend,
               target: () => attachmentTarget(current.current),
-              prepare: prepareAttachments,
+              prepare: prepareDraftTarget,
             }}
             rows={doc.body.rows} onChange={rows => {
               const active = current.current;

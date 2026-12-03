@@ -22,7 +22,7 @@
 .axis-md-tools-head, .axis-md-tools [role="tablist"] { display: flex; align-items: center; }
 .axis-md-tools-head { justify-content: space-between; border-bottom: 1px solid var(--tool-line); }
 .axis-md-tools [role="tablist"] { gap: 12px; }
-.axis-md-tools [role="tab"] { min-height: 42px; padding: 0; color: var(--tool-muted); border-radius: 0; font-size: 14px; font-weight: 550; }
+.axis-md-tools [role="tab"] { min-height: 42px; padding: 0; color: color-mix(in srgb, var(--tool-ink) 25%, transparent); border-radius: 0; font-size: 13px; font-weight: 600; }
 .axis-md-tools [role="tab"][aria-selected="true"] { color: var(--tool-ink); font-weight: 700; }
 .axis-md-tools [role="tab"]:hover:enabled { background: transparent; color: var(--tool-ink); }
 .axis-md-tools-toggle, .axis-md-page-actions button { display: inline-flex; align-items: center; justify-content: center; padding: 4px; border: 0; border-radius: 5px; color: var(--hub-text-secondary, #657078); background: transparent; }
@@ -33,14 +33,57 @@
 .axis-md-tools h3 { margin-bottom: 10px; font-weight: 610; }
 .axis-md-tools .axis-md-tools-hint { margin: 0 0 15px; }
 .axis-md-tool-list { display: grid; gap: 6px; }
-.axis-md-tools .axis-md-tool { display: flex; align-items: center; justify-content: flex-start; gap: 9px; width: 100%; min-height: 37px;
-  padding: 6px 10px; border: 1px solid var(--tool-line); border-radius: 10px; background: var(--hub-content-surface, Canvas); text-align: start; }
-.axis-md-tool .axis-md-tool-grip { width: 13px; height: 15px; margin-inline-start: auto; opacity: .32; stroke-width: 2.6; cursor: grab; }
-.axis-md-tool .axis-md-divider-sample { flex: 1; margin: 0 14px; border-top: 1px solid var(--tool-muted); }
-.axis-md-insert-group { margin-top: 19px; }
-.axis-md-insert-group .axis-md-tools-hint { margin: -3px 0 8px; }
-.axis-md-table-picker { display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); gap: 5px; }
-.axis-md-table-picker button { aspect-ratio: 1; border: 1px solid var(--tool-line); border-radius: 4px; padding: 0; background: var(--tool-fill); }
+.axis-inspector:has(> .axis-md-tools) {
+  background: color-mix(in srgb, var(--chrome, Canvas) 49%, var(--hub-content-surface, Canvas));
+}
+.axis-md-insert { color: color-mix(in srgb, var(--tool-ink) 88%, var(--hub-content-surface, Canvas)); font-family: "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif; }
+.axis-md-insert > .axis-md-tools-hint { margin-bottom: 17px; }
+.axis-md-insert .axis-md-tools-hint { font-size: 11px; line-height: 16px; color: color-mix(in srgb, var(--tool-ink) 44%, transparent); }
+.axis-md-insert-entry { min-width: 0; }
+.axis-md-insert-entry small:not([hidden]) { display: block; padding: 5px 9px; color: var(--hub-text-secondary, var(--tool-muted)); line-height: 1.45; }
+.axis-md-tools .axis-md-tool {
+  display: flex; align-items: center; justify-content: flex-start; gap: 4px; width: 100%; min-height: 36px;
+  padding: 4px 10px 4px 8px; border: .67px solid color-mix(in srgb, var(--tool-ink) 8%, transparent);
+  border-radius: 10px; background: transparent; text-align: start; font-size: 13px; font-weight: 500; line-height: 20px;
+}
+.axis-md-tool[draggable="true"] { cursor: grab; }
+.axis-md-tool[draggable="true"]:active { cursor: grabbing; }
+.axis-md-tool[aria-disabled="true"] { cursor: help; }
+.axis-md-tool > svg:not(.axis-md-tool-grip) { flex: 0 0 24px; width: 24px; height: 18px; color: var(--tool-ink); stroke-width: 1.8; }
+.axis-md-insert-picture {
+  flex: 0 0 24px; width: 24px; height: 24px;
+  background: url("./AxisMarkdownInsertIcons.png") center top / 24px 96px no-repeat;
+}
+.axis-md-insert-picture.card { background-position-y: -24px; }
+.axis-md-insert-picture.file { background-position-y: -48px; }
+.axis-md-insert-picture.image { background-position-y: -72px; }
+.axis-md-tool .axis-md-tool-grip {
+  flex: 0 0 10px; width: 10px; height: 16px; margin-inline-start: auto; color: color-mix(in srgb, var(--tool-ink) 26%, transparent);
+}
+.axis-md-insert-group { margin-top: 20px; }
+.axis-md-insert-group.compact { margin-top: 13px; }
+.axis-md-insert-group h2 { margin-bottom: 8px; font-size: 14px; font-weight: 700; line-height: 20px; }
+.axis-md-insert-group .axis-md-tools-hint { margin: -6px 0 8px; }
+.axis-md-line-list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; }
+.axis-md-line-list .axis-md-tool { height: 32px; min-height: 32px; padding-inline: 16px 9px; gap: 11px; }
+.axis-md-line-sample { flex: 1; height: 1px; color: var(--hub-text-secondary,var(--tool-muted)); background: currentColor; }
+.axis-md-line-sample.divider { opacity: .7; }
+.axis-md-line-sample.dividerBold { height: 2px; border-radius: 2px; color: var(--tool-ink); opacity: .8; }
+.axis-md-line-sample.dividerDotted { height: 2px; background: radial-gradient(circle, currentColor .7px, transparent .85px) center / 5px 2px repeat-x; }
+.axis-md-line-sample.dividerDots { height: 4px; background: radial-gradient(circle, currentColor 1.3px, transparent 1.6px) center / 13px 4px repeat-x;
+  flex: none; width: 39px; max-width: 100%; margin-inline: auto; opacity: .32; }
+.axis-md-tool[data-insert="dividerDots"] .axis-md-tool-grip { margin-inline-start: 0; }
+.axis-md-tool[data-insert="pageBreak"] { position: relative; height: 50px; overflow: hidden; padding-inline: 18px 10px; gap: 27px;
+  background: color-mix(in srgb, var(--tool-ink) 3%, transparent); border-color: color-mix(in srgb, var(--tool-ink) 16%, transparent); }
+.axis-md-break-sample { position: relative; align-self: stretch; flex: 1; }
+.axis-md-break-sample::before, .axis-md-break-sample::after {
+  content: ""; position: absolute; inset-inline: 0; height: 24px; border-radius: 4px; background: var(--hub-content-surface, Canvas);
+  box-shadow: 0 2px 5px color-mix(in srgb, var(--tool-ink) 16%, transparent);
+}
+.axis-md-break-sample::before { bottom: calc(50% + 6px); }
+.axis-md-break-sample::after { top: calc(50% + 6px); }
+.axis-md-table-picker { display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); gap: 6px; }
+.axis-md-table-picker button { aspect-ratio: 1; border: 1px solid var(--tool-line); border-radius: 4px; padding: 0; background: color-mix(in srgb, var(--tool-ink) 3%, transparent); }
 .axis-md-table-picker button[data-lit="true"] { background: var(--tool-active); border-color: #7e99ed; }
 .axis-md-format-section { margin-block: 10px 18px; }
 .axis-md-format-grid, .axis-md-format-pair { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; }

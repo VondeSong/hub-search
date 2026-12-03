@@ -5,13 +5,13 @@ import { markdownRows } from "./AxisMarkdownModel";
 import { placeBlocks, stepBlocks, subtreeEnd } from "./PreviewBlockOperations";
 import type { Row } from "./PreviewEditSync";
 
-export function rowGrip(attachment = false) {
+export function rowGrip(attachment: boolean | "page" = false) {
   const grip = document.createElement("button");
   grip.type = "button";
   grip.className = "axis-markdown-grip";
   grip.draggable = true;
   grip.contentEditable = "false";
-  grip.title = (attachment ? "拖动附件" : "拖动段落") + "（Alt + ↑ / ↓ 移动）";
+  grip.title = (attachment === "page" ? "拖动页面" : attachment ? "拖动附件" : "拖动段落") + "（Alt + ↑ / ↓ 移动）";
   grip.setAttribute("aria-label", grip.title);
   grip.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
   return grip;
@@ -19,7 +19,7 @@ export function rowGrip(attachment = false) {
 
 function canPass(doc: DocNode, index: number, source: Row) {
   const node = doc.maybeChild(index), row: Row | undefined = node?.attrs.row;
-  return !!node && !!row && (node.isTextblock || node.type.name === "attachment") &&
+  return !!node && !!row && (node.isTextblock || node.type.name === "attachment" || node.type.name === "pageLink") &&
     row.group === source.group && row.moveGroup === source.moveGroup;
 }
 

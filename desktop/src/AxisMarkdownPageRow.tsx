@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { AxisPageChoice, AxisPageLinks } from "./AxisPageLinks";
+import { isAxisChildPageTarget, type AxisPageChoice, type AxisPageLinks } from "./AxisPageLinks";
 import "./AxisMarkdownSidebar.css";
+import "./AxisMarkdownPageRow.css";
 
 const waiting = new Map<Element, () => void>();
 let observer: IntersectionObserver | undefined;
@@ -55,9 +56,12 @@ export default function AxisMarkdownPageRow({ target, alias, pages }: {
     });
     return () => { live = false; stop?.(); };
   }, [resolve, target]);
-  const title = alias || page?.title || target;
-  const description = error || page?.excerpt?.trim() || (title === target ? "暂无正文摘要" : target);
-  return <button ref={button} type="button" className="axis-md-page-link" title={target} disabled={!pages}
+  const child = isAxisChildPageTarget(target);
+  const emptyTitle = child && !alias && !page?.title;
+  const title = alias || page?.title || (child ? "页面标题" : target);
+  const description = error || page?.excerpt?.trim() || (child ? "页面预览将显示在此处。单击以添加内容。" : title === target ? "暂无正文摘要" : target);
+  return <button ref={button} type="button" className="axis-md-page-link" data-child-page={child || undefined}
+    data-empty-title={emptyTitle || undefined} title={child ? title : target} disabled={!pages}
     onClick={() => {
       if (pages) void pages.open(target).catch(cause => setError(cause instanceof Error ? cause.message : String(cause)));
     }}>

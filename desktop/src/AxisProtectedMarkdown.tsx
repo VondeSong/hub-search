@@ -6,9 +6,21 @@ import { type Element, type Root } from "hast";
 import type { Nodes, Paragraph, PhrasingContent, Root as MarkdownRoot } from "mdast";
 import type { VFile } from "vfile";
 import remarkGfm from "remark-gfm";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
+import { dividerStyle, insertDividers } from "./AxisMarkdownDivider";
+import "./AxisMarkdownDivider.css";
 
 export function remarkAxisNotes() {
-  return (tree: MarkdownRoot) => {
+  return (tree: MarkdownRoot, file: VFile) => {
+    for (const [index, block] of tree.children.entries()) {
+      if (block.type === "html" && block.value === insertDividers.pageBreak) {
+        tree.children[index] = { type: "thematicBreak", position: block.position, data: { hProperties: { "data-axis-rule": "pageBreak" } } };
+      } else if (block.type === "thematicBreak" && block.position) {
+        const style = dividerStyle(String(file.value).slice(block.position.start.offset, block.position.end.offset));
+        if (style) block.data = { ...block.data, hProperties: { "data-axis-rule": style } };
+      }
+    }
     function visit(node: Nodes) {
       if (!("children" in node)) return;
       const first = node.children[0];
@@ -121,6 +133,6 @@ const protectedElements: Components = {
 };
 
 export default function AxisProtectedMarkdown({ source }: { source: string }) {
-  return <Markdown skipHtml remarkPlugins={[remarkGfm, remarkAxisNotes]} rehypePlugins={[protectedHighlights]}
+  return <Markdown skipHtml remarkPlugins={[remarkGfm, remarkAxisNotes]} rehypePlugins={[protectedHighlights, rehypeKatex]}
     components={protectedElements}>{source}</Markdown>;
 }

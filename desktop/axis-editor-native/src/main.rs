@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use axis_editor::{
-    document::{DirectoryNote, Document, PageChoice, Session},
+    document::{DirectoryNote, Document, PageChoice, PageOwner, Session},
     draft_attachments,
     editor_attachments::{Imported, Store, Upload},
     layout::{self, Block},
@@ -203,21 +203,48 @@ async fn axis_open_page(
 }
 
 #[tauri::command]
+async fn axis_resolve_child_page(
+    window: WebviewWindow,
+    state: State<'_, Session>,
+    owner: PageOwner,
+    target: String,
+) -> Result<Option<PageChoice>, String> {
+    state.resolve_child_page(&app_data(&window)?, &owner, &target)
+}
+
+#[tauri::command]
+async fn axis_open_child_page(
+    window: WebviewWindow,
+    state: State<'_, Session>,
+    owner: PageOwner,
+    target: String,
+) -> Result<Document, String> {
+    state.open_child_page(&app_data(&window)?, &owner, &target)
+}
+
+#[tauri::command]
 async fn axis_recover_attachment_access(
     window: WebviewWindow,
     path: PathBuf,
     expected_version: String,
     content: String,
+    imported_pages: Option<Vec<String>>,
     state: State<'_, Session>,
 ) -> Result<(), String> {
-    state.recover_attachment_access(&path, &expected_version, &content, &|target| {
-        confirm_recovery_action(
-            &window,
-            target,
-            "允许读取此笔记的草稿附件吗？",
-            "将核对原笔记的版本，再读取附件供预览或另存副本。原笔记不会被修改。",
-        )
-    })
+    state.recover_resource_access(
+        &path,
+        &expected_version,
+        &content,
+        imported_pages.as_deref().unwrap_or_default(),
+        &|target| {
+            confirm_recovery_action(
+                &window,
+                target,
+                "允许读取此笔记的子页面和草稿附件吗？",
+                "将核对原笔记的版本，再读取子页面和附件供预览或另存副本。",
+            )
+        },
+    )
 }
 
 fn confirm_recovery_action(
@@ -268,6 +295,7 @@ async fn axis_save_document_as(
     expected_version: Option<String>,
     draft_id: Option<String>,
     imported_hrefs: Option<Vec<String>>,
+    imported_pages: Option<Vec<String>>,
 ) -> Result<Option<Document>, String> {
     let owner = window.clone();
     let chosen = tauri::async_runtime::spawn_blocking(move || {
@@ -303,20 +331,22 @@ async fn axis_save_document_as(
         if source_path.is_some() || expected_version.is_some() {
             return Err("暂存附件只能用于未命名笔记。".into());
         }
-        state.save_as_draft(
+        state.save_as_draft_with_pages(
             &path,
             &content,
             &app_data(&window)?,
             &id,
             imported_hrefs.as_deref().unwrap_or_default(),
+            imported_pages.as_deref().unwrap_or_default(),
             confirm,
         )
     } else {
-        state.save_as(
+        state.save_as_with_pages(
             &path,
             &content,
             source_path.as_deref(),
             expected_version.as_deref(),
+            imported_pages.as_deref().unwrap_or_default(),
             confirm,
         )
     }
@@ -370,6 +400,8 @@ fn main() {
             axis_list_document_directory,
             axis_resolve_page,
             axis_open_page,
+            axis_resolve_child_page,
+            axis_open_child_page,
             axis_recover_attachment_access,
             axis_discard_draft_attachments,
             axis_close_draft,

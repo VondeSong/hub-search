@@ -9,6 +9,10 @@ const MISSING: &str = "找不到这个页面。请核对双链中的相对目录
 const AMBIGUOUS: &str = "同一位置有多个同名 Markdown 页面，请在双链中写明扩展名。";
 const INVALID: &str = "页面双链需要本地 Markdown 文件的相对路径。";
 
+mod children;
+pub use children::PageOwner;
+pub(crate) use children::{child_leaf, copy_children, managed_note};
+
 #[derive(Debug, Serialize)]
 pub struct DirectoryNote {
     pub name: String,
@@ -156,9 +160,37 @@ struct PageFile {
     _folder: NoteFolder,
 }
 
+pub(super) fn check_page_file(file: &File) -> Result<(), String> {
+    let meta = file.metadata().map_err(io_message)?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io_message(io::Error::last_os_error()));
+    }
+    if !meta.is_file()
+        || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || info.nNumberOfLinks != 1
+    {
+        return Err("页面必须是普通本地文件，不能通过符号链接、联接或硬链接访问。".into());
+    }
+    Ok(())
+}
+
+pub(super) fn read_regular(path: &Path) -> Result<Document, String> {
+    let mut page = PageFile::open(path)?.ok_or(MISSING)?;
+    document(
+        &page.path,
+        &page.id,
+        &bytes(&mut page.file).map_err(io_message)?,
+    )
+}
+
 impl PageFile {
     fn open(path: &Path) -> Result<Option<Self>, String> {
         let folder = NoteFolder::for_note(path)?;
+        Self::open_in(path, folder)
+    }
+
+    fn open_in(path: &Path, folder: NoteFolder) -> Result<Option<Self>, String> {
         let file = match OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ)
@@ -169,18 +201,7 @@ impl PageFile {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(file_error(e)),
         };
-        let meta = file.metadata().map_err(io_message)?;
-        let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        // Retain both the handle and all directory pins through the actual read.
-        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-            return Err(io_message(io::Error::last_os_error()));
-        }
-        if !meta.is_file()
-            || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-            || info.nNumberOfLinks != 1
-        {
-            return Err("页面必须是普通本地文件，不能通过符号链接、联接或硬链接读取。".into());
-        }
+        check_page_file(&file)?;
         let id = identity(&file)?;
         Ok(Some(Self {
             path: path.to_owned(),
@@ -213,12 +234,15 @@ impl PageFile {
         }
         Ok(PageChoice {
             target: target.into(),
-            title: self
-                .path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
+            title: if child_leaf(target).is_some() {
+                children::content_title(text).into()
+            } else {
+                self.path
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            },
             excerpt: crate::layout::page_excerpt(text),
         })
     }

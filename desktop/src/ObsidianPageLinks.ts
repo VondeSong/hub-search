@@ -1,4 +1,5 @@
 import type { DocumentNode } from "./LibraryBrowse";
+import { isAxisChildPageTarget } from "./AxisPageLinks";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { PhrasingContent } from "mdast";
 
@@ -56,7 +57,8 @@ export function firstPageText(markdown: string) {
         if (!hidden) result += piece;
       }
       return result.replace(/!\[\[[^\]\n]+\]\]/g, "").replace(/==([^=]+)==/g, "$1")
-        .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target: string, alias?: string) => alias || target);
+        .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target: string, alias?: string) =>
+          isAxisChildPageTarget(target) ? "" : alias || target);
     }
     if (node.type === "inlineCode") return hidden ? "" : node.value;
     if (node.type === "break") return " ";

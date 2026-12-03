@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import { acquireClipboardFiles, emptyAttachmentClipboard, type AttachmentPasteRef, type AttachmentPlacement, type ClipboardFiles } from "../AxisAttachmentClipboard";
 import { readingRow } from "../AxisMarkdownHostPosition";
 import { markdownNodeForVersion } from "../AxisMarkdownModel";
-import { richDocument, type Body, type WorkingDocument } from "./document";
+import { layoutDocument, splitPageTitle, type Body, type WorkingDocument } from "./document";
 import { native } from "./native";
 
 type RichBody = Extract<Body, { mode: "rich" }>;
@@ -23,8 +23,10 @@ export function useReadingAttachmentPaste(doc: WorkingDocument | null, reading: 
   useLayoutEffect(() => () => { queue.current = []; }, [generation]);
 
   function locate(body: RichBody, markdown: string, line?: number): AttachmentPlacement | undefined {
+    const parts = body.title !== undefined ? splitPageTitle(markdown) : null;
     const row = line === undefined ? body.rows[body.rows.length - 1] :
-      readingRow(markdown, line, { rows: body.rows, version: doc?.file?.version ?? "new", identity: String(generation) });
+      readingRow(parts?.body ?? markdown, line - (parts?.prefix.match(/\r\n|\r|\n/g)?.length ?? 0),
+        { rows: body.rows, version: doc?.file?.version ?? "new", identity: String(generation) });
     if (row && markdownNodeForVersion(row, (body.layoutVersion ?? 4) >= 5).type.name !== "protected")
       return line === undefined ? "end" : { afterRow: row.id };
     report(line === undefined ? "文末无法插入附件。请在阅读正文中选中一个可编辑段落后按 Ctrl+V。" :
@@ -46,7 +48,7 @@ export function useReadingAttachmentPaste(doc: WorkingDocument | null, reading: 
           if (requests !== queue.current) return;
           if (!files.length) { if (request.explicit) report(emptyAttachmentClipboard); continue; }
           if (!body) {
-            const rich = richDocument(active.file, markdown, await native.layout(markdown));
+            const rich = await layoutDocument(active.file, markdown, native.layout);
             if (requests !== queue.current || rich.body.mode !== "rich") return;
             body = rich.body;
           }

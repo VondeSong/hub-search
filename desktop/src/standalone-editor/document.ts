@@ -1,10 +1,42 @@
 import type { Row } from "../PreviewEditSync";
+import { isAxisChildPageTarget } from "../AxisPageLinks";
 
 export type DiskFile = { path: string; name: string; content: string; version: string };
 export type Body =
   | { mode: "source"; content: string }
-  | { mode: "rich"; content: string; initialRows: Row[]; rows: Row[]; savedRows?: Row[]; layoutVersion?: 4 | 5 };
-export type WorkingDocument = { file: DiskFile | null; body: Body; draftId?: string; importedHrefs?: string[] };
+  | { mode: "rich"; content: string; initialRows: Row[]; rows: Row[]; savedRows?: Row[]; layoutVersion?: 4 | 5;
+      title?: string; savedTitle?: string };
+export type WorkingDocument = { file: DiskFile | null; body: Body; draftId?: string; importedHrefs?: string[]; importedPages?: string[] };
+
+export function isChildFile(file: DiskFile | null) {
+  return !!file && isAxisChildPageTarget("./" + file.path.split(/[\\/]/).slice(-2).join("/"));
+}
+
+// Keep the original heading, separators and BOM byte-for-byte until edited.
+export function splitPageTitle(content: string) {
+  const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const raw = content.slice(bom.length);
+  const heading = /^( {0,3}#[ \t]+)([^\r\n]*)((?:\r\n|\r|\n){0,2})/.exec(raw);
+  return { bom, title: heading?.[2] ?? "", prefix: heading?.[0] ?? "",
+    body: raw.slice(heading?.[0].length ?? 0) };
+}
+
+export function withPageTitle(original: string, title: string, body: string) {
+  const parts = splitPageTitle(original);
+  if (title === parts.title && (!title || !body || /[\r\n]$/.test(parts.prefix))) return parts.bom + parts.prefix + body;
+  if (!title.trim()) return parts.bom + body;
+  const newline = /\r\n|\r|\n/.exec(original)?.[0] ?? "\n";
+  const heading = parts.prefix ? parts.prefix.replace(/^( {0,3}#[ \t]+)[^\r\n]*/, (_, marker: string) => marker + title) : "# " + title;
+  return parts.bom + heading + (body && !/[\r\n]$/.test(heading) ? newline + newline : "") + body;
+}
+
+export function documentName(doc: WorkingDocument | null) {
+  if (doc && isChildFile(doc.file)) {
+    const title = doc.body.mode === "rich" ? doc.body.title : splitPageTitle(doc.body.content).title;
+    return (title?.trim() || "未命名页面") + ".md";
+  }
+  return doc?.file?.name ?? "未命名.md";
+}
 
 export function attachmentTarget(doc: WorkingDocument | null) {
   if (doc?.file) return { path: doc.file.path };
@@ -13,6 +45,13 @@ export function attachmentTarget(doc: WorkingDocument | null) {
 
 export function richDocument(file: DiskFile | null, content: string, rows: Row[]): WorkingDocument {
   return { file, body: { mode: "rich", content, initialRows: rows, rows, layoutVersion: 5 } };
+}
+
+export async function layoutDocument(file: DiskFile | null, content: string, layout: (markdown: string) => Promise<Row[]>) {
+  const page = isChildFile(file) ? splitPageTitle(content) : null;
+  const doc = richDocument(file, content, await layout(page?.body ?? content));
+  if (doc.body.mode === "rich" && page) doc.body.title = page.title;
+  return doc;
 }
 
 export function rowsChanged(body: Extract<Body, { mode: "rich" }>, baseline = body.initialRows) {
@@ -24,8 +63,9 @@ export function rowsChanged(body: Extract<Body, { mode: "rich" }>, baseline = bo
 }
 
 export function isDirty({ file, body }: WorkingDocument) {
-  if (body.mode === "rich" && body.savedRows) return rowsChanged(body, body.savedRows);
-  return body.content !== (file?.content ?? "") || (body.mode === "rich" && rowsChanged(body));
+  if (body.mode === "rich" && body.savedRows) return rowsChanged(body, body.savedRows) || body.title !== body.savedTitle;
+  return body.content !== (file?.content ?? "") || (body.mode === "rich" &&
+    (rowsChanged(body) || (body.title !== undefined && body.title !== splitPageTitle(body.content).title)));
 }
 
 export const textareaValue = (text: string) => text.replace(/\r\n?/g, "\n");

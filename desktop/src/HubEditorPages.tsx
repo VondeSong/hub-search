@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { AxisPageChoice, AxisPageLinks } from "./AxisPageLinks";
+import { isAxisChildPageTarget, type AxisPageChoice, type AxisPageLinks } from "./AxisPageLinks";
 import AxisPagePicker, { type PageOption } from "./AxisPagePicker";
 import type { DocumentNode, LibraryContents } from "./LibraryBrowse";
 import type { LibrarySummary, SearchResult } from "./SearchTypes";
@@ -45,7 +45,8 @@ export function HubEditorPages({ library, source, navigate, children }: {
     const note = linkedNote(await catalog(), source.path, target);
     if (!note) return null;
     const md = await invoke<string>("local_document", { spaceId: library.id, documentId: note.id });
-    return { target, title: note.title, excerpt: firstPageText(md) };
+    const title = isAxisChildPageTarget(target) ? /^\uFEFF? {0,3}#[ \t]+([^\r\n]*)/.exec(md)?.[1].trim() ?? "" : note.title;
+    return { target, title, excerpt: firstPageText(md) };
   }, [catalog, source.path, library.id]);
   const pages = useMemo<AxisPageLinks>(() => ({
     choose() {

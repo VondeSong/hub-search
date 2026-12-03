@@ -116,20 +116,47 @@ fn parse_layout(content: &str, version: u8) -> Vec<Block> {
 }
 
 pub(crate) fn attachment_references(content: &str) -> std::collections::BTreeSet<String> {
+    visible_references(content, |tag| match tag {
+        Tag::Image { dest_url, .. } | Tag::Link { dest_url, .. }
+            if crate::editor_attachments::leaf(&dest_url).is_some() =>
+        {
+            Some(dest_url.into_string())
+        }
+        _ => None,
+    })
+}
+
+pub(crate) fn child_references(content: &str) -> std::collections::BTreeSet<String> {
+    visible_references(content, |tag| match tag {
+        Tag::Link {
+            link_type: pulldown_cmark::LinkType::WikiLink { .. },
+            dest_url,
+            ..
+        } if crate::document::child_leaf(&dest_url).is_some() => Some(dest_url.into_string()),
+        _ => None,
+    })
+}
+
+fn visible_references(
+    content: &str,
+    select: impl Fn(Tag<'_>) -> Option<String>,
+) -> std::collections::BTreeSet<String> {
     let body = split(content).map(|(_, body)| body).unwrap_or(content);
     let comments = obsidian::comment_ranges(body);
     Parser::new_ext(body, Options::all())
         .into_offset_iter()
         .filter_map(|(event, span)| {
-            let Event::Start(Tag::Image { dest_url, .. } | Tag::Link { dest_url, .. }) = event
-            else {
+            let Event::Start(tag) = event else {
                 return None;
             };
             let hidden = comments
                 .get(comments.partition_point(|r| r.end <= span.start))
                 .is_some_and(|r| r.start < span.end);
-            (!hidden && crate::editor_attachments::leaf(&dest_url).is_some())
-                .then(|| dest_url.into_string())
+            if hidden {
+                None
+            } else {
+                select(tag)
+            }
         })
         .collect()
 }
@@ -146,10 +173,17 @@ pub(crate) fn page_excerpt(content: &str) -> Option<String> {
     }
     visible.push_str(&body[end..]);
     let mut paragraph = None;
+    let mut child_link = false;
     for event in Parser::new_ext(&visible, Options::all()) {
         match event {
             Event::Start(Tag::Paragraph) => paragraph = Some(String::new()),
-            Event::Text(s) | Event::Code(s) if paragraph.is_some() => {
+            Event::Start(Tag::Link {
+                link_type: pulldown_cmark::LinkType::WikiLink { .. },
+                dest_url,
+                ..
+            }) if crate::document::child_leaf(&dest_url).is_some() => child_link = true,
+            Event::End(TagEnd::Link) => child_link = false,
+            Event::Text(s) | Event::Code(s) if paragraph.is_some() && !child_link => {
                 paragraph.as_mut()?.push_str(&s);
             }
             Event::SoftBreak | Event::HardBreak if paragraph.is_some() => {
@@ -235,7 +269,9 @@ pub fn source_draft_version(content: &str, rows: &[Block], version: u8) -> Resul
             || old.group != row.group
             || old.soft_break_before != row.soft_break_before
             || (old.group.is_none() && old.text != row.text)
-            || (version == 5 && old.text != row.text && row.text.contains(['\r', '\n'])
+            || (version == 5
+                && old.text != row.text
+                && row.text.contains(['\r', '\n'])
                 && !obsidian::structured_row(&row.text))
         {
             return Err(error);
@@ -264,6 +300,42 @@ mod extended_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn separator_variants_and_page_break_round_trip_as_independent_rows() {
+        use crate::document::Session;
+        let dir = tempfile::tempdir().unwrap();
+        let variants = ["***", "- - -", "___", r#"<div class="page-break"></div>"#];
+        let html = r#"<div class="custom">保留</div>"#;
+        for (i, variant) in variants.into_iter().enumerate() {
+            let path = dir.path().join(format!("分隔符-{i}.md"));
+            let original = format!("普通段落\r\n\r\n后续段落\r\n\r\n{html}");
+            std::fs::write(&path, &original).unwrap();
+            let session = Session::default();
+            let file = session.open(&path).unwrap();
+            let mut rows = parse(&file.content);
+            rows.insert(1, row(1_000_000_000, variant, rows[0].group));
+            let draft = compose(&file.content, &rows).unwrap();
+            let expected = original.replace("普通段落", &format!("普通段落\r\n\r\n{variant}"));
+            assert_eq!(draft, expected);
+            let saved = session.save(&path, &draft, &file.version).unwrap();
+            let fresh = Session::default();
+            let reopened = fresh.open(&path).unwrap();
+            assert_eq!(saved.version, reopened.version);
+            let mut rows = parse(&reopened.content);
+            assert_eq!(rows.len(), 4);
+            assert_eq!(rows[1].text, variant);
+            assert!(rows[1].group.is_some());
+            assert!(rows[3].group.is_none());
+            rows[1].text = variants[(i + 1) % variants.len()].into();
+            let changed = compose(&reopened.content, &rows).unwrap();
+            assert_eq!(changed, expected.replace(variant, &rows[1].text));
+            fresh.save(&path, &changed, &reopened.version).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
+            rows[1].text = r#"<div class="page-break" style="color:red"></div>"#.into();
+            assert!(compose(&reopened.content, &rows).is_err());
+        }
+    }
 
     #[test]
     fn sidebar_rows_save_and_reopen_through_a_new_document_session() {

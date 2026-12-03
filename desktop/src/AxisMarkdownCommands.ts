@@ -177,7 +177,7 @@ export function editSidebarBlock(view: EditorView, anchor: AxisBlockAnchor,
       id: allocateId(rows), text, group: base.group,
       ...(base.moveGroup === undefined ? {} : { moveGroup: base.moveGroup }),
     });
-    const block = markdownNode(newRow(kind === "note" ? "> [!NOTE]" : kind === "divider" ? "---" : pageSource ?? ""));
+    const block = markdownNode(newRow(kind === "note" ? "> [!NOTE]" : pageSource ?? (kind === "divider" ? "---" : "")));
     if (kind === "page" && block.type.name !== "pageLink") return false;
     if ((kind === "codeBlock" || kind === "table") && (block.type.name !== "structuredBlock" || block.attrs.kind !== kind)) return false;
     if (kind === "note") {

@@ -2,7 +2,7 @@ use crate::editor_attachments::{NoteFolder, Store};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, Write},
     os::windows::{
@@ -19,11 +19,12 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 const BOM: &[u8] = b"\xef\xbb\xbf";
 const CONFLICT: &str = "CONFLICT: 原文件已变更、移动或被占用。草稿可另存为新文件。";
-const ATTACHMENT_CONFLICT: &str =
-    "无法复制草稿附件。请确认原笔记仍在原位置，且与恢复前的版本一致。";
+const RESOURCE_CONFLICT: &str =
+    "无法复制草稿中的子页面或附件。请确认原笔记仍在原位置，且与恢复前的版本一致。";
 
 mod pages;
-pub use pages::{DirectoryNote, PageChoice};
+pub(crate) use pages::child_leaf;
+pub use pages::{DirectoryNote, PageChoice, PageOwner};
 
 #[derive(Debug, Serialize)]
 pub struct Document {
@@ -158,15 +159,30 @@ fn write_and_verify(file: &mut File, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn overwrite(path: &Path, content: &str, expected: &str, bom: bool) -> Result<Document, String> {
+fn overwrite(
+    path: &Path,
+    content: &str,
+    expected: &str,
+    bom: bool,
+    protected: bool,
+) -> Result<Document, String> {
     // Zero sharing excludes writers and path replacement for the complete compare/write.
     // A flushed recovery copy survives interruption; in-place writes preserve ACLs and ADS.
+    let _folder = protected.then(|| NoteFolder::for_note(path)).transpose()?;
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
         .share_mode(0)
+        .custom_flags(if protected {
+            FILE_FLAG_OPEN_REPARSE_POINT
+        } else {
+            0
+        })
         .open(path)
         .map_err(file_error)?;
+    if protected {
+        pages::check_page_file(&file)?;
+    }
     let id = identity(&file)?;
     let before = bytes(&mut file).map_err(io_message)?;
     if version(&id, &before) != expected {
@@ -204,6 +220,11 @@ fn create(path: &Path, content: &str, bom: bool) -> Result<Document, String> {
     let result = document(path, &identity(temp.as_file())?, &data)?;
     write_and_verify(temp.as_file_mut(), &data).map_err(io_message)?;
     // A second process may have created the target while the picker was closing.
+    publish_new(temp, path)?;
+    Ok(result)
+}
+
+fn publish_new(temp: tempfile::NamedTempFile, path: &Path) -> Result<(), String> {
     temp.persist_noclobber(path).map_err(|e| {
         if e.error.kind() == io::ErrorKind::AlreadyExists {
             CONFLICT.into()
@@ -211,7 +232,7 @@ fn create(path: &Path, content: &str, bom: bool) -> Result<Document, String> {
             file_error(e.error)
         }
     })?;
-    Ok(result)
+    Ok(())
 }
 
 // The caller pins the ancestors first and retains this handle through the operation.
@@ -268,13 +289,27 @@ impl Session {
         content: &str,
         confirm: &dyn Fn(&Path) -> bool,
     ) -> Result<(), String> {
-        if crate::layout::attachment_references(content).is_empty() {
+        self.recover_resource_access(path, expected, content, &[], confirm)
+    }
+
+    pub fn recover_resource_access(
+        &self,
+        path: &Path,
+        expected: &str,
+        content: &str,
+        imported_pages: &[String],
+        confirm: &dyn Fn(&Path) -> bool,
+    ) -> Result<(), String> {
+        if crate::layout::attachment_references(content).is_empty()
+            && crate::layout::child_references(content).is_empty()
+            && imported_pages.is_empty()
+        {
             return Ok(());
         }
         match self.grant(path)? {
             Some(grant) if grant.version != expected => return Err(CONFLICT.into()),
             Some(_) => {}
-            None => confirm_recovery(path, expected, Some(confirm), "已取消读取附件。")?,
+            None => confirm_recovery(path, expected, Some(confirm), "已取消读取子页面和附件。")?,
         }
         let _folder = NoteFolder::for_note(path)?;
         let _note = verified_note(path, expected, true)?;
@@ -305,37 +340,40 @@ impl Session {
         action(&folder.store(create)?)
     }
 
-    fn copy_attachments(
+    fn copy_resources(
         &self,
         source: Option<&Path>,
         expected: Option<&str>,
         target: &Path,
         content: &str,
+        children: BTreeSet<String>,
+        imported_pages: &[String],
     ) -> Result<(), String> {
         let Some(source) = source else {
-            return Ok(());
+            return pages::copy_children(None, target, children, imported_pages);
         };
         if source.parent() == target.parent() {
             return Ok(());
         }
         let hrefs = crate::layout::attachment_references(content);
-        if hrefs.is_empty() {
+        let has_children = !children.is_empty() || !imported_pages.is_empty();
+        if hrefs.is_empty() && !has_children {
             return Ok(());
         }
         let grant = self
             .grant(source)?
-            .ok_or("跨目录另存需要复制附件，请先授权读取原笔记附件。")?;
+            .ok_or("跨目录另存需要复制子页面或附件，请先授权读取原笔记。")?;
         if Some(grant.version.as_str()) != expected {
-            return Err(ATTACHMENT_CONFLICT.into());
+            return Err(RESOURCE_CONFLICT.into());
         }
         let folder = NoteFolder::for_note(source)?;
         // For a normally opened file, Save As can salvage its content-addressed
         // attachments after an external edit. Recovery consent is version-specific.
-        let _note = if grant.attachments_only {
+        let _note = if grant.attachments_only || has_children {
             Some(
-                verified_note(source, &grant.version, true).map_err(|error| {
+                verified_note(source, &grant.version, grant.attachments_only).map_err(|error| {
                     if error == CONFLICT {
-                        ATTACHMENT_CONFLICT.into()
+                        RESOURCE_CONFLICT.into()
                     } else {
                         error
                     }
@@ -344,10 +382,15 @@ impl Session {
         } else {
             None
         };
-        let original = folder.store(false)?;
-        let destination = NoteFolder::for_note(target)?.store(true)?;
-        for href in hrefs {
-            original.copy_to(&destination, &href)?;
+        if !hrefs.is_empty() {
+            let original = folder.store(false)?;
+            let destination = NoteFolder::for_note(target)?.store(true)?;
+            for href in hrefs {
+                original.copy_to(&destination, &href)?;
+            }
+        }
+        if has_children {
+            pages::copy_children(Some(source), target, children, imported_pages)?;
         }
         Ok(())
     }
@@ -385,12 +428,20 @@ impl Session {
         }
         // A restored draft does not grant access by itself. Check the real identity
         // and bytes in overwrite's exclusive handle even after native confirmation.
-        let real = existing_path(path)?;
+        // For managed pages, overwrite checks the caller's exact pinned path.
+        // Canonicalization here would follow a replacement junction first.
+        let protected = pages::managed_note(path);
+        let real = if protected {
+            path.to_owned()
+        } else {
+            existing_path(path)?
+        };
         self.remember(overwrite(
             &real,
             content,
             expected,
             expected.starts_with("bom:"),
+            protected,
         )?)
     }
 
@@ -402,9 +453,32 @@ impl Session {
         expected: Option<&str>,
         confirm: impl FnOnce(&Path) -> bool,
     ) -> Result<Option<Document>, String> {
-        self.save_as_with(selected, content, source, expected, confirm, |target| {
-            self.copy_attachments(source, expected, target, content)
-        })
+        self.save_as_with_pages(selected, content, source, expected, &[], confirm)
+    }
+
+    pub fn save_as_with_pages(
+        &self,
+        selected: &Path,
+        content: &str,
+        source: Option<&Path>,
+        expected: Option<&str>,
+        imported_pages: &[String],
+        confirm: impl FnOnce(&Path) -> bool,
+    ) -> Result<Option<Document>, String> {
+        let children = crate::layout::child_references(content);
+        let protected =
+            !children.is_empty() || !imported_pages.is_empty() || pages::managed_note(selected);
+        self.save_as_with(
+            selected,
+            content,
+            source,
+            expected,
+            protected,
+            confirm,
+            |target| {
+                self.copy_resources(source, expected, target, content, children, imported_pages)
+            },
+        )
     }
 
     pub fn save_as_draft(
@@ -416,9 +490,52 @@ impl Session {
         imported_hrefs: &[String],
         confirm: impl FnOnce(&Path) -> bool,
     ) -> Result<Option<Document>, String> {
-        self.save_as_with(selected, content, None, None, confirm, |target| {
-            crate::draft_attachments::copy_into(app_data, draft_id, target, content, imported_hrefs)
-        })
+        self.save_as_draft_with_pages(
+            selected,
+            content,
+            app_data,
+            draft_id,
+            imported_hrefs,
+            &[],
+            confirm,
+        )
+    }
+
+    pub fn save_as_draft_with_pages(
+        &self,
+        selected: &Path,
+        content: &str,
+        app_data: &Path,
+        draft_id: &str,
+        imported_hrefs: &[String],
+        imported_pages: &[String],
+        confirm: impl FnOnce(&Path) -> bool,
+    ) -> Result<Option<Document>, String> {
+        let refs = crate::layout::child_references(content);
+        let protected =
+            !refs.is_empty() || !imported_pages.is_empty() || pages::managed_note(selected);
+        self.save_as_with(
+            selected,
+            content,
+            None,
+            None,
+            protected,
+            confirm,
+            |target| {
+                crate::draft_attachments::copy_into(
+                    app_data,
+                    draft_id,
+                    target,
+                    content,
+                    imported_hrefs,
+                )?;
+                if refs.is_empty() && imported_pages.is_empty() {
+                    return Ok(());
+                }
+                let source = crate::draft_attachments::draft_note(app_data, draft_id, false)?;
+                pages::copy_children(source.as_deref(), target, refs, imported_pages)
+            },
+        )
     }
 
     fn save_as_with(
@@ -427,10 +544,14 @@ impl Session {
         content: &str,
         source: Option<&Path>,
         expected: Option<&str>,
+        protected: bool,
         confirm: impl FnOnce(&Path) -> bool,
         copy: impl FnOnce(&Path) -> Result<(), String>,
     ) -> Result<Option<Document>, String> {
         markdown(selected)?;
+        let _selected_folder = protected
+            .then(|| NoteFolder::for_note(selected))
+            .transpose()?;
         let bom = expected.is_some_and(|v| v.starts_with("bom:"));
         let dir = dunce::canonicalize(selected.parent().ok_or("无法确定文件夹。")?)
             .map_err(io_message)?;
@@ -448,8 +569,13 @@ impl Session {
             }
             Err(e) => return Err(file_error(e)),
             Ok(_) => {
-                let real = existing_path(&target)?;
-                let disk = read(&real)?;
+                let (real, disk) = if protected {
+                    (target.clone(), pages::read_regular(&target)?)
+                } else {
+                    let real = existing_path(&target)?;
+                    let disk = read(&real)?;
+                    (real, disk)
+                };
                 // Also recognize the source through case variants or another hard link.
                 let same_file =
                     expected.and_then(|v| v.split(':').nth(1)) == disk.version.split(':').nth(1);
@@ -463,7 +589,7 @@ impl Session {
                     return Ok(None);
                 }
                 copy(&real)?;
-                overwrite(&real, content, &disk.version, bom)?
+                overwrite(&real, content, &disk.version, bom, protected)?
             }
         };
         self.remember(doc).map(Some)

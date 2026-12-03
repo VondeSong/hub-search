@@ -1,8 +1,9 @@
-import type { WorkingDocument } from "./document";
+import { documentName, type WorkingDocument } from "./document";
 
 const storeName = "drafts";
 const retired = "retiredAttachmentFolders";
-type Draft = { owner: string; updated: number; doc: WorkingDocument };
+export type JournalDocument = WorkingDocument & { parents?: WorkingDocument[] };
+type Draft = { owner: string; updated: number; doc: JournalDocument };
 type Retired = { draftId: string; owner: string };
 export type Recoverable = { owner: string; name: string; updated: number };
 const lockName = (owner: string) => "axis-editor-draft:" + owner;
@@ -36,7 +37,7 @@ export async function startDraftSession() {
     request.onerror = () => reject(request.error);
   }).catch(error => { release(); throw error; });
 
-  function change(record: WorkingDocument | null) {
+  function change(record: JournalDocument | null) {
     const tx = db.transaction([storeName, retired], "readwrite", { durability: "strict" });
     const store = tx.objectStore(storeName);
     const previous = store.get(owner) as IDBRequest<Draft | undefined>;
@@ -49,12 +50,13 @@ export async function startDraftSession() {
   }
   // Journal the cleanup in the transaction that relinquishes the old folder.
   // A crash between committing it and removing the native files is retryable.
-  function retireReplaced(tx: IDBTransaction, before?: WorkingDocument, after?: WorkingDocument | null) {
+  function retireReplaced(tx: IDBTransaction, before?: JournalDocument, after?: JournalDocument | null) {
     const queue = tx.objectStore(retired);
-    if (before?.draftId && before.draftId !== after?.draftId) {
-      queue.put({ draftId: before.draftId, owner } satisfies Retired);
-    }
-    if (after?.draftId && after.draftId !== before?.draftId) queue.delete(after.draftId);
+    const ids = (doc?: JournalDocument | null) => new Set(
+      (doc ? [doc, ...doc.parents ?? []] : []).flatMap(page => page.draftId ? [page.draftId] : []));
+    const old = ids(before), active = ids(after);
+    for (const draftId of old) if (!active.has(draftId)) queue.put({ draftId, owner } satisfies Retired);
+    for (const draftId of active) if (!old.has(draftId)) queue.delete(draftId);
   }
   async function cleanup(remove: (draftId: string) => Promise<void>) {
     const tx = db.transaction(retired);
@@ -88,7 +90,7 @@ export async function startDraftSession() {
     for (const record of all.result) {
       if (record.owner === owner) continue;
       await navigator.locks.request(lockName(record.owner), { ifAvailable: true }, lock => {
-        if (lock) items.push({ owner: record.owner, updated: record.updated, name: record.doc.file?.name ?? "未命名.md" });
+        if (lock) items.push({ owner: record.owner, updated: record.updated, name: documentName(record.doc.parents?.[0] ?? record.doc) });
       });
     }
     return items.sort((a, b) => b.updated - a.updated);

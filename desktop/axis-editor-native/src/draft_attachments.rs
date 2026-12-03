@@ -5,28 +5,63 @@ const ROOT: &str = "draft-attachments-v1";
 
 // A random v4 UUID is the capability persisted with one recoverable note.
 // IPC never accepts a filesystem path for a draft, or enumerates capabilities.
-fn validate(id: &str) -> Result<(), String> {
+pub(crate) fn valid_id(id: &str) -> bool {
     let bytes = id.as_bytes();
-    if bytes.len() == 36
+    bytes.len() == 36
         && bytes[14] == b'4'
         && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
         && bytes.iter().enumerate().all(|(i, b)| match i {
             8 | 13 | 18 | 23 => *b == b'-',
             _ => b.is_ascii_digit() || (b'a'..=b'f').contains(b),
         })
-    {
+}
+
+fn validate(id: &str) -> Result<(), String> {
+    if valid_id(id) {
         Ok(())
     } else {
         Err("草稿附件标识无效。".into())
     }
 }
 
-fn create_child(path: &Path) -> Result<(), String> {
-    match fs::create_dir(path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+pub(crate) fn directory_exists(path: &Path, create: bool) -> Result<bool, String> {
+    // The caller pins the parent. Pin the returned directory before using its contents.
+    if create {
+        match fs::create_dir(path) {
+            Ok(()) => return Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e.to_string()),
     }
+}
+
+pub(crate) fn draft_note(
+    app_data: &Path,
+    id: &str,
+    create: bool,
+) -> Result<Option<std::path::PathBuf>, String> {
+    validate(id)?;
+    let root = app_data.join(ROOT);
+    let dir = root.join(id);
+    if create {
+        fs::create_dir_all(app_data).map_err(|e| e.to_string())?;
+    } else if !directory_exists(app_data, false)? {
+        return Ok(None);
+    }
+    let _app_pin = NoteFolder::for_note(&root)?;
+    if !directory_exists(&root, create)? {
+        return Ok(None);
+    }
+    let _root_pin = NoteFolder::for_note(&dir)?;
+    if !directory_exists(&dir, create)? {
+        return Ok(None);
+    }
+    Ok(Some(dir.join("draft.md")))
 }
 
 pub fn with_store<T>(
@@ -35,18 +70,8 @@ pub fn with_store<T>(
     create: bool,
     action: impl FnOnce(&Store) -> Result<T, String>,
 ) -> Result<T, String> {
-    validate(id)?;
-    let root = app_data.join(ROOT);
-    let dir = root.join(id);
-    if create {
-        fs::create_dir_all(app_data).map_err(|e| e.to_string())?;
-        let _app_pin = NoteFolder::for_note(&root)?;
-        create_child(&root)?;
-        let _root_pin = NoteFolder::for_note(&dir)?;
-        create_child(&dir)?;
-    }
-    // for_note pins each real ancestor, rejecting junctions and symlinks.
-    action(&NoteFolder::for_note(&dir.join("draft.md"))?.store(create)?)
+    let note = draft_note(app_data, id, create)?.ok_or("找不到草稿附件目录。")?;
+    action(&NoteFolder::for_note(&note)?.store(create)?)
 }
 
 pub fn discard(app_data: &Path, id: &str) -> Result<(), String> {
@@ -58,13 +83,14 @@ pub fn discard(app_data: &Path, id: &str) -> Result<(), String> {
         Ok(_) => {}
     }
     let _root_pin = NoteFolder::for_note(&dir)?;
-    let attachments = dir.join("axis-attachments");
     {
-        let _dir_pin = NoteFolder::for_note(&attachments)?;
-        // Only the store belongs to us. remove_dir_all does not follow symlinks.
-        match fs::remove_dir_all(attachments) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            result => result.map_err(|e| e.to_string())?,
+        let _dir_pin = NoteFolder::for_note(&dir.join("draft.md"))?;
+        // Only this capability's two managed directories belong to us.
+        for name in ["axis-attachments", "axis-pages"] {
+            match fs::remove_dir_all(dir.join(name)) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                result => result.map_err(|e| e.to_string())?,
+            }
         }
     }
     fs::remove_dir(dir).map_err(|e| e.to_string())

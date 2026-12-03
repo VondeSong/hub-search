@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
 import type { DiskFile, WorkingDocument } from "./document";
+import type { JournalDocument } from "./drafts";
 import type { Row } from "../PreviewEditSync";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), setTitle: vi.fn(), onCloseRequested: vi.fn(), destroy: vi.fn() }));
@@ -78,7 +79,7 @@ function keyboard(key: string, shiftKey = false) {
   return act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, ctrlKey: true, cancelable: true })); });
 }
 
-function offerDraft(draft: WorkingDocument) {
+function offerDraft(draft: JournalDocument) {
   journal.list.mockResolvedValueOnce([{ owner: "previous", name: draft.file?.name ?? "未命名.md", updated: Date.now() }]);
   journal.recover.mockResolvedValue(draft);
 }
@@ -218,21 +219,197 @@ function visitPage() {
   return act(async () => host.querySelector<HTMLButtonElement>(".axis-md-page-link")!.click());
 }
 
-it("saves a new note before picking a local page and serializes the row as an ordinary relative wikilink", async () => {
+const backPage = () => act(async () => host.querySelector<HTMLButtonElement>('[aria-label="返回父页"]')!.click());
+async function pageTitle(value: string) {
+  const input = host.querySelector<HTMLInputElement>('[aria-label="页面标题"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+function stubChildren() {
+  const { saveAs } = stubPages();
+  const fallback = bridge.invoke.getMockImplementation()!;
+  const files = new Map<string, DiskFile>();
+  bridge.invoke.mockImplementation(async (cmd, args) => {
+    if (cmd === "axis_open_child_page" || cmd === "axis_resolve_child_page") {
+      const root = args.owner.path?.replace(/[^\\]*$/, "") ?? "D:\\草稿\\";
+      const path = root + args.target.slice(2).replace(/\//g, "\\");
+      const file = files.get(path);
+      if (cmd === "axis_resolve_child_page") {
+        if (!file) return null;
+        const [first, ...body] = file.content.split("\n\n");
+        return { target: args.target, title: first.startsWith("# ") ? first.slice(2) : "", excerpt: body[0] };
+      }
+      const child = file ?? { path, name: path.split("\\").pop()!, content: "", version: "child:1" };
+      files.set(path, child);
+      return child;
+    }
+    if (cmd === "axis_save_document" && files.has(args.path)) {
+      if (saveError) throw saveError;
+      const updated = { ...files.get(args.path)!, content: args.content, version: files.get(args.path)!.version + "+" };
+      files.set(args.path, updated);
+      return updated;
+    }
+    return fallback(cmd, args);
+  });
+  return { files, saveAs };
+}
+
+it.each([null, original])("keeps the parent edit, scroll and undo while saving and reopening a named child (%j)", async file => {
+  startup = file;
+  const { files, saveAs } = stubChildren();
+  await render();
+  await click("页面");
+  const main = host.querySelector("main")!;
+  main.scrollTop = 167;
+  await visitPage();
+  expect(files.size).toBe(1);
+  expect(saveAs).not.toHaveBeenCalled();
+  expect(host.querySelector("dialog")).toBeNull();
+  expect(host.querySelector<HTMLInputElement>('[aria-label="页面标题"]')?.value).toBe("");
+  expect(journal.change).toHaveBeenLastCalledWith(expect.objectContaining({ parents: [
+    expect.objectContaining({ file, ...(!file ? { draftId: expect.any(String) } : {}) }),
+  ] }));
+  await pageTitle("设计笔记");
+  const childEditor = host.querySelector<HTMLElement>(".ProseMirror")!;
+  await act(async () => {
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", { value: { getData: () => "第一段说明" } });
+    childEditor.dispatchEvent(paste);
+  });
+  await backPage();
+  const row = host.querySelector<HTMLButtonElement>(".axis-md-page-link")!;
+  expect(row.textContent).toContain("设计笔记");
+  expect(row.textContent).toContain("第一段说明");
+  expect([...files.values()][0].content).toBe("# 设计笔记\n\n第一段说明");
+  expect(main.scrollTop).toBe(167);
+  for (const key of ["z", "y"]) {
+    await act(async () => host.querySelector(".ProseMirror")!.dispatchEvent(
+      new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, cancelable: true })));
+    expect(!!host.querySelector(".axis-md-page-link")).toBe(key === "y");
+  }
+  await visitPage();
+  expect(host.querySelector<HTMLInputElement>('[aria-label="页面标题"]')?.value).toBe("设计笔记");
+  expect(host.querySelector(".ProseMirror")?.textContent).toBe("第一段说明");
+  await click("页面");
+  await visitPage();
+  await pageTitle("孙页");
+  await backPage();
+  expect(host.querySelector(".axis-md-page-link")?.textContent).toContain("孙页");
+  await backPage();
+  expect(host.querySelector('[aria-label="返回父页"]')).toBeNull();
+  if (!file) {
+    await keyboard("s");
+    expect(saveAs).toHaveBeenCalledWith(expect.objectContaining({ draftId: expect.any(String),
+      importedPages: [expect.stringMatching(/^\.\/axis-pages\/.+\.md$/)], content: expect.stringContaining("[[./axis-pages/") }));
+  }
+});
+
+it("stays in the edited child on a write conflict or cancelled copy and preserves its parent", async () => {
+  startup = null;
+  const { files, saveAs } = stubChildren();
+  await render();
+  await click("页面");
+  await visitPage();
+  await pageTitle("继续编辑的标题");
+  await keyboard("w");
+  await click("取消");
+  expect(host.querySelector<HTMLInputElement>('[aria-label="页面标题"]')?.value).toBe("继续编辑的标题");
+  expect(bridge.destroy).not.toHaveBeenCalled();
+  saveError = "CONFLICT:外部修改";
+  await backPage();
+  await click("继续编辑");
+  expect(host.querySelector<HTMLInputElement>('[aria-label="页面标题"]')?.value).toBe("继续编辑的标题");
+  saveAs.mockResolvedValueOnce(null);
+  await backPage();
+  await click("另存副本");
+  expect(host.querySelector('[aria-label="返回父页"]')).not.toBeNull();
+  saveError = "";
+  await backPage();
+  expect([...files.values()][0].content).toBe("# 继续编辑的标题");
+  expect(host.querySelector(".axis-md-page-link")?.textContent).toContain("继续编辑的标题");
+});
+
+it("recovers a child edit together with its untitled parent and original draft folder", async () => {
+  startup = null;
+  const target = "./axis-pages/12345678-1234-4234-8234-123456789abc.md";
+  const draftId = crypto.randomUUID();
+  const parent: WorkingDocument = { file: null, draftId, body: { mode: "source", content: "[[" + target + "]]" }, importedPages: [target] };
+  const { files } = stubChildren();
+  const file = { path: "D:\\草稿\\" + target.slice(2).replace(/\//g, "\\"), name: target.slice(13), content: "", version: "child:1" };
+  files.set(file.path, file);
+  const record = { parents: [parent], file, body: { mode: "source" as const, content: "# 恢复的子页\n\n正文" } };
+  offerDraft(record);
+  const fallback = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation((cmd, args) => cmd === "axis_recover_attachment_access" ? Promise.resolve() : fallback(cmd, args));
+  await render();
+  await click("恢复");
+  expect(host.querySelector("textarea")?.value).toBe(record.body.content);
+  await backPage();
+  expect(files.get(file.path)?.content).toBe(record.body.content);
+  expect(host.querySelector("textarea")?.value).toBe(parent.body.content);
+  expect(journal.change).toHaveBeenLastCalledWith(parent);
+});
+
+it("allows explicit save to restore write access on a clean recovered parent", async () => {
+  const target = "./axis-pages/12345678-1234-4234-8234-123456789abc.md";
+  const content = "[[" + target + "]]";
+  const parent: WorkingDocument = { file: { ...original, content }, body: { mode: "source", content } };
+  const childName = target.split("/").pop()!;
+  const child = { path: "D:\\笔记\\axis-pages\\" + childName, name: childName, content: "", version: "v1" };
+  offerDraft({ file: child, body: { mode: "source", content: "子页改动" }, parents: [parent] });
+  stubChildren().files.set(child.path, child);
+  const fallback = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation((cmd, args) => cmd === "axis_recover_attachment_access" ? Promise.resolve() : fallback(cmd, args));
+  await render();
+  await click("恢复");
+  await backPage();
+  await keyboard("s");
+  expect(bridge.invoke).toHaveBeenCalledWith("axis_save_document", { path, expectedVersion: "v1", content });
+});
+
+it("waits for a recovered page's read grant and refreshes its child summary after retry", async () => {
+  startup = null;
+  const target = "./axis-pages/12345678-1234-4234-8234-123456789abc.md";
+  const content = "[[" + target + "]]";
+  const row = { text: content, id: 0, group: 0 };
+  offerDraft({ file: { ...original, content }, body: { mode: "rich", content, rows: [row], initialRows: [row], layoutVersion: 5 } });
+  const fallback = bridge.invoke.getMockImplementation()!;
+  let deny!: (reason: Error) => void;
+  const grant = vi.fn().mockImplementationOnce(() => new Promise((_, reject) => { deny = reject; })).mockResolvedValue(undefined);
+  const resolve = vi.fn().mockResolvedValue({ target, title: "可读取的子页", excerpt: "正文" });
+  bridge.invoke.mockImplementation((cmd, args) => cmd === "axis_recover_attachment_access" ? grant() :
+    cmd === "axis_resolve_child_page" ? resolve(args) : fallback(cmd, args));
+  await render();
+  await click("恢复");
+  expect(host.querySelector(".axis-md-page-link")).not.toBeNull();
+  expect(resolve).not.toHaveBeenCalled();
+  await act(async () => deny(Error("已取消读取。")));
+  expect(resolve).not.toHaveBeenCalled();
+  await click("重试读取附件");
+  expect(resolve).toHaveBeenCalledOnce();
+  expect(host.querySelector(".axis-md-page-link")?.textContent).toContain("可读取的子页");
+});
+
+it("inserts a blank child immediately and picks an existing page only after an explicit change of target", async () => {
   startup = null;
   const { pick, saveAs } = stubPages();
   await render();
-  saveAs.mockResolvedValueOnce(null);
   await click("页面");
   expect(pick).not.toHaveBeenCalled();
-  expect(host.querySelector(".axis-md-page-link")).toBeNull();
-  pick.mockResolvedValueOnce(null);
-  await click("页面");
+  expect(saveAs).not.toHaveBeenCalled();
+  expect(host.querySelector(".axis-md-page-link")).not.toBeNull();
+  const replacePage = async () => {
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="页面操作"]')!.click());
+    await click("更换目标页面");
+  };
+  saveAs.mockResolvedValueOnce(null);
+  await replacePage();
+  expect(pick).not.toHaveBeenCalled();
+  await replacePage();
   expect(saveAs).toHaveBeenCalledTimes(2);
   expect(pick).toHaveBeenCalledWith({ source: path });
-  expect(host.querySelector(".axis-md-page-link")).toBeNull();
-  await click("页面");
-  expect(saveAs).toHaveBeenCalledTimes(2);
   expect(host.querySelector(".axis-md-page-link strong")?.textContent).toBe("目标");
   expect(host.querySelector(".axis-md-page-link")?.textContent).toContain("真正的第一段");
   expect(bridge.invoke).toHaveBeenCalledWith("axis_resolve_page", { source: path, target: pageTarget });

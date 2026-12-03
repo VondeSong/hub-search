@@ -16,6 +16,10 @@ const notes = [
   { id: "b", path: "项目/线束.md", title: "线束" },
   { id: "c", path: "存档/线束.md", title: "线束" },
 ];
+it("uses visible prose after a nested child card for its parent's preview", () => {
+  const child = "./axis-pages/00000000-0000-4000-8000-000000000001.md";
+  expect(firstPageText("# 子页\n\n[[" + child + "]]\n\n正文首段")).toBe("正文首段");
+});
 it("writes a portable target that selects the intended same-name note", () => {
   const target = noteLinkFrom(source.path, notes[1].path);
   expect(target).toBe("../存档/线束");

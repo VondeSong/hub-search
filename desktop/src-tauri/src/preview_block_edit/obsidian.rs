@@ -20,7 +20,12 @@ fn line_content(line: &str, extended: bool) -> Option<&str> {
     Some(LINE.captures(line)?.get(1)?.as_str())
 }
 
+const PAGE_BREAK: &str = r#"<div class="page-break"></div>"#;
+
 fn supported_line(line: &str, rich: bool, extended: bool) -> bool {
+    if extended && line == PAGE_BREAK {
+        return true;
+    }
     if rich && line == "> [!NOTE]" {
         return true;
     }
@@ -270,6 +275,13 @@ pub(super) fn spans_for_layout(body: &str, version: u8) -> Vec<Range<usize>> {
                         ) && body[start..offset.end].lines().next() == Some("> [!NOTE]")
                             && (start == 0 || body.as_bytes()[start - 1] == b'\n');
                     item_depths.clear();
+                    if extended && matches!(&tag, Tag::HtmlBlock) && !overlaps_comment(&offset) {
+                        let line = body[offset.clone()].trim_end_matches(['\r', '\n']);
+                        if line == PAGE_BREAK && (start == 0 || body.as_bytes()[start - 1] == b'\n')
+                        {
+                            spans.push(start..start + line.len());
+                        }
+                    }
                     if extended
                         && matches!(&tag, Tag::CodeBlock(_) | Tag::Table(_))
                         && (start == 0 || body.as_bytes()[start - 1] == b'\n')
@@ -418,7 +430,7 @@ pub(super) fn spans_for_layout(body: &str, version: u8) -> Vec<Range<usize>> {
             }
             Event::Rule if rich && depth == 0 => {
                 let line = body[offset.clone()].trim_end_matches(['\r', '\n']);
-                if line == "---"
+                if (line == "---" || (extended && matches!(line, "***" | "- - -" | "___")))
                     && (offset.start == 0 || body.as_bytes()[offset.start - 1] == b'\n')
                     && !overlaps_comment(&offset)
                 {

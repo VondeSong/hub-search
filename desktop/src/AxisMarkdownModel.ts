@@ -1,5 +1,6 @@
 import { Schema, type Node as DocNode, type DOMOutputSpec, type Mark } from "@tiptap/pm/model";
 import { Plugin, type Transaction } from "@tiptap/pm/state";
+import { dividerStyle } from "./AxisMarkdownDivider";
 import { protectedMarkdown } from "./AxisProtectedSource";
 export { protectedMarkdown } from "./AxisProtectedSource";
 import { inspectBlock } from "./PreviewBlockOperations";
@@ -62,7 +63,7 @@ export const markdownSchema = new Schema({
     },
     divider: {
       attrs: { row: {} }, atom: true,
-      toDOM: n => ["hr", { "data-row-id": n.attrs.row.id, "data-kind": "divider" }],
+      toDOM: n => ["hr", { "data-row-id": n.attrs.row.id, "data-kind": "divider", "data-axis-rule": dividerStyle(n.attrs.row.text) }],
     },
     callout: {
       attrs: { row: {} }, atom: true,
@@ -101,7 +102,7 @@ export function markdownNodeForVersion(row: Row, extended: boolean) {
   if (row.group !== null && !row.editKind) {
     const block = extended && parseStructuredMarkdown(row.text);
     if (block) return markdownSchema.nodes.structuredBlock.create({ row, kind: block.kind });
-    if (row.text === "---") return markdownSchema.nodes.divider.create({ row });
+    if (row.text === "---" || (extended && dividerStyle(row.text))) return markdownSchema.nodes.divider.create({ row });
     if (row.text === "> [!NOTE]") return markdownSchema.nodes.callout.create({ row });
     const page = parseMarkdownPageLink(row.text);
     if (page) return markdownSchema.nodes.pageLink.create({ row, ...page });

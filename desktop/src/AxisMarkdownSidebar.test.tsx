@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { EditorView } from "@tiptap/pm/view";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import AxisMarkdownEditor, { type AxisMarkdownEditorProps } from "./AxisMarkdownEditor";
+import AxisMarkdownInsertPanel, { parseAxisToolPayload } from "./AxisMarkdownInsertPanel";
 import type { AxisPageChoice } from "./AxisPageLinks";
 import { axisToolMime } from "./AxisMarkdownSidebar";
 import type { Row } from "./PreviewEditSync";
@@ -85,6 +86,63 @@ it("shows the Markdown tabs by default, collapses independently, and inserts an 
   expect(host.querySelector("dl")?.textContent).toBe("字数7字符数16不包括空格14区块3页面链接0");
 });
 
+it("orders the insert rows like the reference and sends identical commands on click and drag", async () => {
+  const action = vi.fn();
+  await act(async () => root.render(<AxisMarkdownInsertPanel hasFiles extended onAction={action} />));
+  const items = Array.from(host.querySelectorAll<HTMLButtonElement>("[data-insert]"));
+  expect(items.map(el => el.dataset.insert)).toEqual([
+    "text", "page", "card", "file", "image", "unsplash", "codeBlock", "math", "mermaid", "whiteboard",
+    "table", "gallery", "kanban", "dividerDots", "dividerDotted", "divider", "dividerBold", "pageBreak",
+  ]);
+  expect(host.querySelectorAll(".axis-md-table-picker button")).toHaveLength(40);
+  expect(host.textContent).not.toMatch(/粘贴附件|提示块/);
+  for (const el of [...items, button("3 行 4 列")]) {
+    action.mockClear();
+    await act(async () => el.click());
+    const drag = new Event("dragstart", { bubbles: true, cancelable: true });
+    const setData = vi.fn<(type: string, value: string) => void>();
+    Object.defineProperty(drag, "dataTransfer", { value: { setData } });
+    el.dispatchEvent(drag);
+    if (el.getAttribute("aria-disabled")) {
+      expect(action).not.toHaveBeenCalled();
+      expect(setData).not.toHaveBeenCalled();
+      expect(document.getElementById(el.getAttribute("aria-describedby")!)?.hidden).toBe(false);
+      expect(el.draggable).toBe(false);
+    } else {
+      expect(el.draggable).toBe(true);
+      expect(setData.mock.calls[0][0]).toBe(axisToolMime);
+      expect(action).toHaveBeenCalledExactlyOnceWith(parseAxisToolPayload(setData.mock.calls[0][1]));
+    }
+  }
+  expect(action).toHaveBeenCalledExactlyOnceWith({ type: "table", rows: 3, columns: 4 });
+  for (const invalid of ["table:6x8", "table:0x2", "table:2x9", "table:3x4extra", "unsplash", "whiteboard", "note"])
+    expect(parseAxisToolPayload(invalid)).toBeUndefined();
+  const first = button("1 行 1 列");
+  await act(async () => first.focus());
+  for (const key of ["ArrowDown", "ArrowRight"])
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+  expect(document.activeElement).toBe(button("2 行 2 列"));
+  expect(host.querySelectorAll(".axis-md-table-picker [data-lit=true]")).toHaveLength(4);
+});
+
+it("writes portable Markdown for the line samples, page break, code templates and collection, each in one undo step", async () => {
+  await render();
+  const expected: [string, string[]][] = [
+    ["卡片", ["> [!NOTE]", "> "]],
+    ["公式（TeX）", ["```math\nx^2\n```"]],
+    ["Mermaid 图表", ["```mermaid\nflowchart LR\n  A --> B\n```"]],
+    ["Kanban", ["| 待处理 | 进行中 | 已完成 |\n| --- | --- | --- |\n|  |  |  |"]],
+    ["三点分隔线", ["***"]], ["点状分隔线", ["- - -"]], ["分隔线", ["---"]], ["粗分隔线", ["___"]],
+    ["分页符", ['<div class="page-break"></div>']],
+  ];
+  for (const [label, markdown] of expected) {
+    await click(label);
+    expect(texts()).toEqual(["首段", ...markdown, "<!--不可改-->", "末段"]);
+    await undo();
+    expect(change.mock.lastCall![0]).toEqual(original);
+  }
+});
+
 it("formats the live selection, preserves protected groups, and inserts a callout header and editable quote in one undo", async () => {
   await render();
   await click("格式");
@@ -126,8 +184,10 @@ it("renders only whole page links, resolves their excerpt, opens, replaces and d
   await act(async () => card.click());
   expect(pages.open).toHaveBeenCalledWith("目标");
   pages.choose.mockResolvedValue({ target: "目录/新页面", title: "新页面" });
+  await click("页面操作");
   await click("更换目标页面");
   expect(texts()).toEqual([rows[0].text, "[[目录/新页面|新页面]]", rows[2].text]);
+  await click("页面操作");
   await click("删除页面链接");
   expect(texts()).toEqual([rows[0].text, rows[2].text]);
   await undo();

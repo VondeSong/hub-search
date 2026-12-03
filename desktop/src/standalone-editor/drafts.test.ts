@@ -107,3 +107,25 @@ it("transfers attachment ownership on recovery and retries only retired folders 
   await restarted.cleanup(remove);
   expect(remove).toHaveBeenCalledTimes(3);
 });
+
+it("retains an untitled parent's folder through nested navigation and crash recovery", async () => {
+  const editing = await windowSession();
+  const parent = { ...doc("父页"), draftId: crypto.randomUUID() };
+  const child = doc("子页"), leaf = doc("孙页");
+  await editing.change(parent);
+  await editing.change({ ...child, parents: [parent] });
+  await editing.change({ ...leaf, parents: [parent, child] });
+  const remove = vi.fn();
+  await editing.cleanup(remove);
+  expect(remove).not.toHaveBeenCalled();
+  editing.close();
+  const reopened = await windowSession();
+  const [item] = await reopened.list();
+  expect(await reopened.recover(item.owner)).toEqual({ ...leaf, parents: [parent, child] });
+  await reopened.change(parent);
+  await reopened.cleanup(remove);
+  expect(remove).not.toHaveBeenCalled();
+  await reopened.change(null);
+  await reopened.cleanup(remove);
+  expect(remove.mock.calls).toEqual([[parent.draftId]]);
+});

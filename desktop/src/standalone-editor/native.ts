@@ -1,16 +1,23 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { nativeAxisAttachments, type AxisAttachmentBackend, type AxisAttachmentTarget } from "../AxisAttachmentSource";
+import { nativeAxisAttachments, type AxisAttachmentBackend } from "../AxisAttachmentSource";
 import type { Row } from "../PreviewEditSync";
 import type { AxisPageChoice } from "../AxisPageLinks";
 import type { DiskFile, WorkingDocument } from "./document";
-import { rowsChanged } from "./document";
+import { rowsChanged, splitPageTitle, withPageTitle } from "./document";
+
+export type PageOwner = { path: string; expectedVersion: string } | { draftId: string };
+
+export function pageOwner(doc: WorkingDocument | null): PageOwner | null {
+  if (doc?.file) return { path: doc.file.path, expectedVersion: doc.file.version };
+  return doc?.draftId ? { draftId: doc.draftId } : null;
+}
 
 // The same image node can resume after a denied request without remounting
 // the editor and losing the user's intervening edits or undo history.
 export function deferRecoveredAttachments() {
-  let resume!: (target: AxisAttachmentTarget | null) => void;
-  const permission = new Promise<AxisAttachmentTarget | null>(resolve => { resume = resolve; });
+  let resume!: (target: { path: string } | null) => void;
+  const permission = new Promise<{ path: string } | null>(resolve => { resume = resolve; });
   let granted = false;
   const unavailable = "草稿附件尚未授权读取。";
   const backend: AxisAttachmentBackend = {
@@ -34,6 +41,7 @@ export function deferRecoveredAttachments() {
   };
   return {
     backend,
+    permission,
     finish(file: DiskFile | null) {
       granted = !!file;
       resume(file && { path: file.path });
@@ -48,21 +56,28 @@ export const native = {
   choosePage: (source: string) => invoke<AxisPageChoice | null>("axis_choose_page", { source }),
   resolvePage: (source: string, target: string) => invoke<AxisPageChoice | null>("axis_resolve_page", { source, target }),
   openPage: (source: string, target: string) => invoke<DiskFile | null>("axis_open_page", { source, target }),
-  recoverAttachmentAccess: (file: DiskFile, content: string) =>
-    invoke<void>("axis_recover_attachment_access", { path: file.path, expectedVersion: file.version, content }),
+  openChild: (owner: PageOwner, target: string) => invoke<DiskFile>("axis_open_child_page", { owner, target }),
+  resolveChild: (owner: PageOwner, target: string) => invoke<AxisPageChoice | null>("axis_resolve_child_page", { owner, target }),
+  recoverAttachmentAccess: (file: DiskFile, content: string, importedPages?: string[]) =>
+    invoke<void>("axis_recover_attachment_access", { path: file.path, expectedVersion: file.version, content,
+      ...(importedPages?.length ? { importedPages } : {}) }),
   layout: (content: string) => invoke<Row[]>("axis_layout_document", { content, layoutVersion: 5 }),
-  serialize: ({ body }: WorkingDocument, forSource = false): Promise<string> =>
-    body.mode === "source" || !rowsChanged(body) ? Promise.resolve(body.content) :
-      invoke<string>(forSource ? "axis_source_draft" : "axis_compose_document", {
-        content: body.content, rows: body.rows, layoutVersion: body.layoutVersion ?? 4,
-      }),
+  async serialize({ body }: WorkingDocument, forSource = false): Promise<string> {
+    if (body.mode === "source") return body.content;
+    const baseline = body.title === undefined ? body.content : splitPageTitle(body.content).body;
+    const markdown = rowsChanged(body) ? await invoke<string>(forSource ? "axis_source_draft" : "axis_compose_document", {
+      content: baseline, rows: body.rows, layoutVersion: body.layoutVersion ?? 4,
+    }) : baseline;
+    return body.title === undefined ? markdown : withPageTitle(body.content, body.title, markdown);
+  },
   save: (file: DiskFile, content: string) => invoke<DiskFile>("axis_save_document", {
     path: file.path, expectedVersion: file.version, content,
   }),
-  saveAs: ({ file, draftId, importedHrefs }: WorkingDocument, content: string, copy: boolean) =>
+  saveAs: ({ file, draftId, importedHrefs, importedPages }: WorkingDocument, content: string, copy: boolean) =>
     invoke<DiskFile | null>("axis_save_document_as", {
       sourcePath: file?.path ?? null, expectedVersion: file?.version ?? null, content,
       ...(draftId ? { draftId, importedHrefs: importedHrefs ?? [] } : {}),
+      ...(importedPages?.length ? { importedPages } : {}),
       suggestedName: copy && file ? file.name.replace(/(\.(?:md|markdown))?$/i, " - 副本$1") : file?.name ?? "未命名.md",
     }),
   title: (title: string) => getCurrentWindow().setTitle(title),

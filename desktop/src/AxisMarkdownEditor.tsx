@@ -1,10 +1,11 @@
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Pencil, Trash2 } from "lucide-react";
+import AxisPageMenu from "./AxisPageMenu";
+import { insertDividers } from "./AxisMarkdownDivider";
 import AxisProtectedMarkdown from "./AxisProtectedMarkdown";
 import { changeBlock, editSidebarBlock, formatSelectedBlocks, replacement, selectedBlock, sidebarFormat, styleSelection, type AxisBlockAnchor } from "./AxisMarkdownCommands";
 import { installRowDrag, rowGrip, stepRow } from "./AxisMarkdownRowDrag";
-import AxisMarkdownSidebar, { AxisPageTargetForm, axisToolMime, isInsertItem, type AxisSidebarAction } from "./AxisMarkdownSidebar";
+import AxisMarkdownSidebar, { AxisPageTargetForm, axisToolMime, parseAxisToolPayload, type AxisSidebarAction } from "./AxisMarkdownSidebar";
 import { appearanceStyle, useMarkdownAppearance, type MarkdownAppearance } from "./AxisMarkdownAppearance";
 import { blankTable } from "./AxisMarkdownStructure";
 import AxisStructuredBlock from "./AxisStructuredBlock";
@@ -25,7 +26,9 @@ import { blockTypes, sibling, type BlockType } from "./PreviewBlockOperations";
 import type { Row } from "./PreviewEditSync";
 import "./AxisMarkdownEditor.css";
 
+export interface AxisEditorHistorySlot { state?: EditorState }
 export interface AxisMarkdownEditorProps {
+  historySlot?: AxisEditorHistorySlot;
   layoutVersion?: number;
   appearance?: MarkdownAppearance;
   onAppearanceChange?: (appearance: MarkdownAppearance) => void;
@@ -270,6 +273,8 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       },
     }), keymap(baseKeymap)];
     const doc = makeDoc(rows);
+    const historySlot = latest.current.historySlot;
+    const retained = historySlot?.state;
     const portals = new Map<HTMLElement, Row>();
     const pagePortals = new Map<HTMLElement, DocNode>();
     let pagePortalsChanged = true;
@@ -283,7 +288,8 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       updatePagePortals();
     };
     const view = new EditorView(root.current!, {
-      state: EditorState.create({ doc, plugins, selection: cursor(doc, latest.current.initialRowId, latest.current.initialOffset ?? 0, 0) }),
+      state: retained?.doc.eq(doc) ? retained.reconfigure({ plugins }) :
+        EditorState.create({ doc, plugins, selection: cursor(doc, latest.current.initialRowId, latest.current.initialOffset ?? 0, 0) }),
       attributes: { role: "textbox", "aria-label": "文档正文", "aria-multiline": "true", class: "axis-markdown-document" },
       nodeViews: {
         attachment(node) {
@@ -310,6 +316,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
           dom.className = "axis-md-page-node";
           dom.dataset.rowId = String(node.attrs.row.id);
           dom.dataset.kind = "pageLink";
+          dom.append(rowGrip("page"));
           pagePortals.set(dom, node);
           pagePortalsChanged = true;
           return { dom, ignoreMutation: () => true,
@@ -444,22 +451,37 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       if (!anchor) { setNotice("请在同一可编辑区域内选择正文。"); return; }
       setNotice("");
       setMenu(null);
-      if (typeof action === "object" || action === "table" || action === "codeBlock") {
+      if (typeof action === "object" || action === "table" || action === "kanban" || action === "codeBlock" ||
+        action === "math" || action === "mermaid") {
         if (!extended) return;
-        const isCode = action === "codeBlock";
-        const source = isCode ? "```\n\n```" : typeof action === "object" ? blankTable(action.rows, action.columns) : blankTable(2, 3);
+        const isCode = action === "codeBlock" || action === "math" || action === "mermaid";
+        const source = action === "kanban" ? "| 待处理 | 进行中 | 已完成 |\n| --- | --- | --- |\n|  |  |  |" :
+          action === "math" ? "```math\nx^2\n```" : action === "mermaid" ? "```mermaid\nflowchart LR\n  A --> B\n```" :
+          isCode ? "```\n\n```" : typeof action === "object" ? blankTable(action.rows, action.columns) : blankTable(2, 3);
         if (!source || !editSidebarBlock(view, anchor, isCode ? "codeBlock" : "table", source)) setNotice("请选择可插入的位置。");
         view.focus();
         return;
       }
-      if (action === "image" || action === "file") {
+      if (action === "image" || action === "gallery" || action === "file") {
         if (!picker) return;
-        pickRequest = { image: action === "image", pos };
+        pickRequest = { image: action !== "file", pos };
         picker.click();
         pickRequest = undefined;
         return;
       }
+      if (action === "page" && latest.current.pages?.createChild) {
+        const target = latest.current.pages.createChild();
+        if (!editSidebarBlock(view, anchor, "page", "[[" + target + "]]")) setNotice("请选择可插入页面的位置。");
+        view.focus();
+        return;
+      }
       if (action === "page" || action === "replacePage") { void choosePage(anchor, action === "replacePage"); return; }
+      if (action === "dividerDots" || action === "dividerDotted" || action === "dividerBold" || action === "pageBreak") {
+        editSidebarBlock(view, anchor, "divider", insertDividers[action]);
+        view.focus();
+        return;
+      }
+      if (action === "card") { editSidebarBlock(view, anchor, "note"); view.focus(); return; }
       if (action === "bold" || action === "italic" || action === "highlight" || action === "strike" || action === "code") {
         if (!styleSelection(view, action)) setNotice("请选择可应用此样式的纯文本。");
       }
@@ -545,11 +567,11 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       if (data && Array.from(data.types ?? []).includes(axisToolMime)) {
         event.preventDefault();
         event.stopPropagation();
-        const kind = data.getData(axisToolMime), hit = dropRow(event);
+        const kind = parseAxisToolPayload(data.getData(axisToolMime)), hit = dropRow(event);
         if (!hit) { setNotice("请将工具拖到可编辑的正文段落。"); return; }
-        if (!isInsertItem(kind)) return;
+        if (!kind) return;
         let pos: number | undefined;
-        if (kind === "file" || kind === "image") {
+        if (kind === "file" || kind === "image" || kind === "gallery") {
           pos = fileDropPosition(event, hit.anchor);
           if (pos === undefined) { setNotice("没有找到文件插入位置。"); return; }
         }
@@ -682,12 +704,12 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       view.dom.removeEventListener("compositionend", ended);
       refresh.current = () => {};
       editor.current = null;
+      if (historySlot) historySlot.state = view.state;
       view.destroy();
     };
   }, [props.documentKey, extended]);
   useLayoutEffect(() => refresh.current(), [props.rows, props.sourceVersion]);
   const sidebar = <AxisMarkdownSidebar onAction={action => tool.current(action)} hasFiles={!!props.attachments} rows={props.rows}
-    onPasteClipboard={props.onPasteClipboard}
     open={props.sidebarHost ? true : toolsOpen} toggle={props.sidebarHost ? undefined : () => setToolsOpen(open => !open)}
     format={format} appearance={appearance} onAppearance={setAppearance} documentTitle={props.documentTitle} extended={extended} />;
   return <div className="axis-markdown-editor" ref={layoutRoot} style={appearanceStyle(appearance)}>
@@ -700,7 +722,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
         <div ref={root} onClick={e => {
           const grip = (e.target as HTMLElement).closest(".axis-markdown-grip");
           const row = grip?.closest<HTMLElement>("[data-row-id]");
-          if (row?.classList.contains("axis-markdown-attachment") && editor.current) {
+          if (row?.matches(".axis-markdown-attachment,.axis-md-page-node") && editor.current) {
             const view = editor.current;
             const pos = view.posAtDOM(row, 0);
             view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
@@ -743,12 +765,8 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
         return view.state.doc === tr.doc;
       }} /> : <>
       <AxisMarkdownPageRow pages={props.pages} target={node.attrs.target} alias={node.attrs.alias} />
-      <span className="axis-md-page-actions">
-        <button type="button" aria-label="更换目标页面" title="更换目标页面"
-          onClick={() => tool.current("replacePage", { id: node.attrs.row.id, side: "after" })}><Pencil /></button>
-        <button type="button" aria-label="删除页面链接" title="删除页面链接"
-          onClick={() => tool.current("deletePage", { id: node.attrs.row.id, side: "after" })}><Trash2 /></button>
-      </span>
+      <AxisPageMenu replace={() => tool.current("replacePage", { id: node.attrs.row.id, side: "after" })}
+        remove={() => tool.current("deletePage", { id: node.attrs.row.id, side: "after" })} />
     </>, dom, String(node.attrs.row.id)))}
   </div>;
 }

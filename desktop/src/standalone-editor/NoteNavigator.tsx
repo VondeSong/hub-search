@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useState, type RefObject } from "react";
 import { CircleCheck, File, FileText, Folder, FolderOpen, List, Paperclip, Search, Square, SquareCheck } from "lucide-react";
-import type { Body, WorkingDocument } from "./document";
+import { documentName, type Body, type WorkingDocument } from "./document";
 import { native } from "./native";
 import { noteEntries, revealNoteEntry, searchNote, type NoteEntry } from "./noteNavigation";
 
@@ -53,7 +53,7 @@ export function NoteNavigator({ doc, reading, dirty, busy, workspace, openSiblin
   const entries = useMemo(() => body && !hidden && !files ? noteEntries(body) : [], [body, hidden, files]);
   const matches = useMemo(() => body && !hidden && !files && section === "search" ? searchNote(body, search) : [],
     [body, hidden, files, section, search]);
-  const name = doc?.file?.name ?? "未命名.md";
+  const name = documentName(doc);
   const title = noteTitle(name);
   const folder = folderName(doc?.file?.path);
   const shown = section === "search" ? matches : entries.filter(item => section === "outline"
@@ -84,7 +84,7 @@ export function NoteNavigator({ doc, reading, dirty, busy, workspace, openSiblin
     </div>}
     <div className="axis-nav-scroll">
       <h2>{files ? "文件目录" : sections.find(item => item.id === section)!.label}</h2>
-      {files ? <Directory key={doc?.file?.path} path={doc?.file?.path} fileName={name} open={openSibling} browse={browse} /> : <>
+      {files ? <Directory key={doc?.file?.path} path={doc?.file?.path} fileName={doc?.file?.name ?? name} open={openSibling} browse={browse} /> : <>
         {section === "outline" && <button type="button" className="axis-nav-root" onClick={() => jump()}>{title}</button>}
         {section === "search" && <label className="axis-nav-find"><Search /><input type="search" aria-label="搜索当前笔记"
           placeholder="搜索当前笔记" value={search} onChange={event => { setSearch(event.target.value); setLimit(100); }} /></label>}

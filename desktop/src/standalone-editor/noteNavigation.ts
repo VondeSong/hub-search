@@ -2,6 +2,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Nodes } from "mdast";
 import { parseAxisAttachment } from "../AxisAttachmentSource";
 import { parseMarkdownPageLink } from "../AxisMarkdownModel";
+import { isAxisChildPageTarget } from "../AxisPageLinks";
 import type { Row } from "../PreviewEditSync";
 import { textareaValue, type Body } from "./document";
 
@@ -26,7 +27,8 @@ function lineEntry(line: string, offset: number, rowId?: number): NoteEntry | un
   if (task) return { kind: "task", text: task[2], checked: task[1] !== " ", offset, rowId };
   const text = line.trim();
   const page = parseMarkdownPageLink(text);
-  if (page) return { kind: "page", text: page.alias || page.target.split("/").pop() || page.target, offset, rowId };
+  if (page) return { kind: "page", text: page.alias || (isAxisChildPageTarget(page.target) ? "子页面" :
+    page.target.split("/").pop() || page.target), offset, rowId };
   const attachment = parseAxisAttachment(text);
   if (attachment) return { kind: "attachment", text: attachment.name, offset, rowId };
 }
