@@ -36,7 +36,8 @@ describe("mobile turns in the desktop activity timeline", () => {
     expect(legacy.events.map(e => [e.kind, e.origin])).toEqual([["message", undefined], ["reasoning", undefined], ["answer", undefined]]);
     const direct = mobileAgentActivity({ ...turn, progress: { entries: [{ kind: "thinking", text: "已收到的思考" }], summary: ["旧字段"] } }, "deepseek");
     expect(direct.events).toHaveLength(1);
-    expect(direct.events[0]).toMatchObject({ kind: "reasoning", origin: "deepseek", label: "已收到的思考" });
+    expect(direct.events[0]).toMatchObject({ kind: "reasoning", origin: "deepseek", reasoningField: "reasoning_content", label: "已收到的思考" });
+    expect(legacy.events[1].reasoningField).toBeUndefined();
   });
 
   it("retains published partial text for a failed or stopped attempt and separates retry identity", () => {

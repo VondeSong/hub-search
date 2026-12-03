@@ -13,7 +13,9 @@ import { AgentMarkdownCode, AgentMarkdownTable } from "./AgentMarkdownCode";
 type ActivitySource = {url:string;title?:string|null;query?:string|null};
 type PatchPreview = {patch?:string|null;truncated?:boolean; added?:number|null; removed?:number|null};
 type FileChange = PatchPreview & {path:string};
-export type ActivityEvent = { id: string; sequence?:number; updatedAt?:number; operation?:string|null; serviceId?:string|null; serviceTitle?:string|null; toolName?:string|null; agentIds?:string[]|null; agentStates?:Record<string,{status:string}>|null; origin?:string; truncated?:boolean; kind: "answer" | "context" | "message" | "reasoning" | "plan" | "unpublishedAnswer" | "webSearch" | "skill" | "tool" | "status"; state: string; label: string; detail?: string | null; url?:string|null; actionId?: string; resultRef?: ToolResultRef; readSpan?: {title:string;start:number;end:number;total:number}; createdAt: number; finishedAt?: number; exitCode?:number|null; commandOutput?:string|null; outputTruncated?:boolean; fileChanges?:FileChange[]|null; imageCount?:number; action?:string|null; queries?:string[]|null; pattern?:string|null; sourceRefs?:ActivitySource[]|null; resultCount?:number|null; errorCount?:number|null; errors?:{refId:string;url?:string|null;reason?:string|null}[]|null; omittedSourceCount?:number|null };
+export type ActivityEvent = {
+  reasoningField?: "reasoning_content";
+  id: string; sequence?:number; updatedAt?:number; operation?:string|null; serviceId?:string|null; serviceTitle?:string|null; toolName?:string|null; agentIds?:string[]|null; agentStates?:Record<string,{status:string}>|null; origin?:string; truncated?:boolean; kind: "answer" | "context" | "message" | "reasoning" | "plan" | "unpublishedAnswer" | "webSearch" | "skill" | "tool" | "status"; state: string; label: string; detail?: string | null; url?:string|null; actionId?: string; resultRef?: ToolResultRef; readSpan?: {title:string;start:number;end:number;total:number}; createdAt: number; finishedAt?: number; exitCode?:number|null; commandOutput?:string|null; outputTruncated?:boolean; fileChanges?:FileChange[]|null; imageCount?:number; action?:string|null; queries?:string[]|null; pattern?:string|null; sourceRefs?:ActivitySource[]|null; resultCount?:number|null; errorCount?:number|null; errors?:{refId:string;url?:string|null;reason?:string|null}[]|null; omittedSourceCount?:number|null };
 export type ActivityRun = { workId?:string;currentWorkRevision?:number;authorizationVersion?:number;runId: string; revision: number; state: string; running: boolean; native?:boolean; capabilities?:{externalTools?:{server:string;tools:string[];writeRepository?:string|null}[];webSearch?:string;nativeCapabilities?:{workspace:boolean;multiAgent:boolean}}|null; measurement?:{turnTokens?:{inputTokens?:number|null;cachedInputTokens?:number|null;uncachedInputTokens?:number|null;outputTokens?:number|null}}; canSteer?:boolean; timingUnavailable?:boolean; startedAt: number; finishedAt?: number | null; steps: number; events: ActivityEvent[]; workspaceChanges?: (PatchPreview & {files:number})|null; validity?: string };
 
 const DisclosureContext=createContext<{
@@ -183,7 +185,7 @@ function WebActivity({event,runId,workId}:{event:ActivityEvent;runId:string;work
   </div>;
 }
 function isThinkingPlaceholder(event:ActivityEvent) {
-  return ["status","tool","reasoning"].includes(event.kind) && !["failed","interrupted"].includes(event.state)
+  return !event.reasoningField && ["status","tool","reasoning"].includes(event.kind) && !["failed","interrupted"].includes(event.state)
     && !event.detail && !event.resultRef && /^(正在思考|思考中|正在处理这次要求)[.。…\s]*$/.test(event.label.trim());
 }
 function eventStateLabel(event:ActivityEvent) {
@@ -327,6 +329,12 @@ function ActivityEventView({ event, scope, runId, contextContent }: { event: Act
     return event.detail || (event.resultRef&&scope) ? <details className="agent-reasoning"><summary><span>{label}</span><ChevronDown size={12} aria-hidden="true"/></summary><div>{event.detail&&<p>{event.detail}</p>}{event.resultRef&&scope&&<AgentToolResult value={event.resultRef} scope={scope}/>}</div></details> : <p className="agent-reasoning">{label}</p>;
   }
   if (event.kind === "reasoning") {
+    if (event.reasoningField === "reasoning_content") {
+      return <details className="agent-reasoning" open={detailOpen} onToggle={change=>setDetailOpen(change.currentTarget.open)}>
+        <summary><span>DeepSeek 思考过程</span><ChevronDown className="agent-reasoning-chevron" size={13} aria-hidden="true"/></summary>
+        {detailOpen && <div style={{whiteSpace:"pre-wrap"}}>{event.label}</div>}
+      </details>;
+    }
     const text=reasoningPreview(event);
     const characters=Array.from(text);
     if(characters.length<=72) return <div className="agent-activity-step agent-reasoning" aria-label="思考摘要"><span>{text}</span></div>;

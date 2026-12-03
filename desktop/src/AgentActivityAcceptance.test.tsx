@@ -16,6 +16,19 @@ async function render(events:ActivityEvent[],expanded=true,extra:Partial<Activit
  if(expanded&&host.querySelector(".agent-activity-toggle")?.getAttribute("aria-expanded")==="false")await act(async()=>host.querySelector<HTMLButtonElement>(".agent-activity-toggle")!.click());
 }
 
+it("reads DeepSeek thinking verbatim, including a short first chunk and a long streamed tail", async()=>{
+ const thought=(text:string)=>event({id:"thinking",kind:"reasoning",reasoningField:"reasoning_content",origin:"deepseek",operation:undefined,label:text});
+ await render([thought("思考中")]);
+ const disclosure=host.querySelector<HTMLDetailsElement>("details.agent-reasoning")!;
+ expect(disclosure.querySelector("summary")?.textContent).toBe("DeepSeek 思考过程");
+ await act(async()=>{disclosure.querySelector("summary")!.click(); await new Promise(resolve=>setTimeout(resolve,0));});
+ expect(disclosure.querySelector("div")?.textContent).toBe("思考中");
+ const text="C# 与 2*3\n\n"+("核对输入。".repeat(25))+"\n<最后一段>";
+ await render([thought(text)]);
+ expect(disclosure.open).toBe(true);
+ expect(disclosure.querySelector("div")?.textContent).toBe(text);
+});
+
 it("only the paused run receives the recovery controls and its own unverified draft", async()=>{
  const current=run([event({id:"partial",kind:"unpublishedAnswer",state:"unverified",label:"本轮草稿"})],{runId:"paused-run",state:"interrupted"});
  const previous=run([event({id:"older",kind:"unpublishedAnswer",state:"unverified",label:"旧轮草稿"})],{runId:"previous-run",state:"interrupted"});

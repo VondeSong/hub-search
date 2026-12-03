@@ -74,6 +74,7 @@ export function mobileAgentActivity(
   for (const [index, step] of mobileModelSteps(progress).entries()) {
     events.push({
       id: `model-${index}-${step.kind}`, sequence: events.length, kind: step.kind === "update" ? "message" : "reasoning",
+      reasoningField: step.kind === "thinking" && provider === "deepseek" ? "reasoning_content" : undefined,
       origin, state: "completed", label: step.text, createdAt: startedAt,
     });
   }
