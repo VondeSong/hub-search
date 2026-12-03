@@ -35,10 +35,14 @@ fn request_contract_keeps_chat_profiles_and_multimodal_context() {
         user_message(&json!({"text":"问题","attachments":[{"mime":"image/png","data":"YWJj"}]}))
             .unwrap(),
     ];
-    let body = Api::select("openai", &profile.model)
-        .unwrap()
-        .body(&profile, &context);
+    let body =
+        Api::select("openai", &profile.model)
+            .unwrap()
+            .body(&profile, &context, Some("detailed"));
     assert_eq!(body["reasoning"], json!({"summary":"detailed"}));
+    assert!(Api::Responses.body(&profile, &context, None)["reasoning"]
+        .get("summary")
+        .is_none());
     assert_eq!(body["input"][0]["content"], "上一轮正文");
     assert_eq!(
         body["input"][1]["content"],
@@ -54,112 +58,252 @@ fn request_contract_keeps_chat_profiles_and_multimodal_context() {
     ] {
         let api = Api::select("openai", model).unwrap();
         assert!(api == Api::Chat);
-        assert_eq!(api.body(&profile, &context)["messages"], json!(context));
+        assert_eq!(
+            api.body(&profile, &context, None)["messages"],
+            json!(context)
+        );
     }
-    assert!(summary_rejected(
-        &json!({"error":{"param":"reasoning.summary","code":"unsupported_parameter"}})
-    ));
-    assert!(summary_rejected(
-        &json!({"error":{"message":"Your organization must be verified to generate reasoning summaries."}})
-    ));
-    assert!(!summary_rejected(
-        &json!({"error":{"param":"service_tier","code":"unsupported_parameter"}})
-    ));
-    assert!(!summary_rejected(
-        &json!({"error":{"message":"Invalid API key."}})
-    ));
+}
+
+fn http_json(status: u16, body: Value) -> Response {
+    tauri::http::Response::builder()
+        .status(status)
+        .header("content-type", "application/json")
+        .body(reqwest::Body::from(body.to_string()))
+        .unwrap()
+        .into()
+}
+
+fn completed_response() -> Response {
+    http_json(
+        200,
+        json!({"status":"completed","output":[{
+            "type":"message","role":"assistant","phase":"final_answer",
+            "content":[{"type":"output_text","text":"已完成的回答"}]
+        }]}),
+    )
+}
+
+async fn scripted_request(
+    replies: Vec<Response>,
+) -> (Result<()>, Output, Vec<Option<&'static str>>) {
+    let mut replies = replies.into_iter();
+    let mut output = Output::default();
+    let mut modes = Vec::new();
+    let result = request(
+        Api::Responses,
+        &mut output,
+        || Ok(true),
+        |summary| {
+            modes.push(summary);
+            std::future::ready(Ok(replies
+                .next()
+                .expect("unexpected additional model request")))
+        },
+        |_| Ok(()),
+    )
+    .await;
+    (result, output, modes)
 }
 
 #[tokio::test]
-async fn fallback_requires_an_explicit_summary_rejection_and_a_current_attempt() {
-    use std::{cell::Cell, future::ready};
-    for (code, cancel, expected) in [
-        (400, false, 2),
-        (403, false, 2),
-        (400, true, 1),
-        (401, false, 1),
-        (429, false, 1),
-        (503, false, 1),
+async fn parameter_rejection_in_http_or_stream_can_recover_the_same_question() {
+    let detailed = json!({"param":"reasoning.summary","code":"unsupported_value",
+        "message":"The value detailed is not supported."});
+    let denied = json!({"param":"reasoning.summary","code":"unsupported_parameter",
+        "message":"Your organization must be verified to generate reasoning summaries."});
+    let failed =
+        json!({"type":"response.failed","response":{"status":"failed","error":denied,"output":[]}});
+    let mut flat = detailed.clone();
+    flat["type"] = json!("error");
+    for (first, first_status, second) in [
+        (http_json(400, json!({"error":detailed})), 400, Some("auto")),
+        (
+            response("text/event-stream", frame(flat)),
+            200,
+            Some("auto"),
+        ),
+        (
+            response("text/event-stream", frame(json!({"error":denied}))),
+            200,
+            None,
+        ),
+        (response("text/event-stream", frame(failed)), 200, None),
+        (http_json(200, json!({"error":denied})), 200, None),
+        (http_json(403, json!({"error":denied})), 403, None),
+        (
+            http_json(
+                403,
+                json!({"error":{
+                    "type":"permission_error","code":"permission_denied","param":"reasoning.summary",
+                    "message":"Your organization must be verified to generate reasoning summaries."
+                }}),
+            ),
+            403,
+            None,
+        ),
     ] {
-        let count = Cell::new(0);
-        let mut statuses = Vec::new();
-        let result=request(Api::Responses, || Ok(!cancel || count.get()==0),|api, _|{
-            count.set(count.get()+1);
-            let response=if api==Api::Responses {
-                tauri::http::Response::builder().status(code).body(reqwest::Body::from(
-                    json!({"error":{"param":"reasoning.summary","code":"unsupported_parameter"}}).to_string())).unwrap().into()
-            } else { response("application/json","{}") };
-            ready(Ok(response))
-        }, |status, _| { statuses.push(status); Ok(()) }).await;
-        assert_eq!(count.get(), expected);
-        assert_eq!(
-            statuses,
-            if expected == 2 {
-                vec![Ok(code), Ok(200)]
-            } else {
-                vec![Ok(code)]
-            }
-        );
-        assert_eq!(result.is_ok(), expected == 2);
+        let (result, output, modes) = scripted_request(vec![first, completed_response()]).await;
+        result.unwrap();
+        assert_eq!(modes, [Some("detailed"), second]);
+        assert_eq!(output.answer(), "已完成的回答");
+        assert_eq!(output.requests.len(), 2);
+        assert_eq!(output.requests[0]["status"], first_status);
+        assert_eq!(output.requests[1]["status"], 200);
+        assert!(output.requests[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("摘要"));
+        assert!(output.requests[1].get("error").is_none());
+        assert!(output.requests.iter().all(|r| r["elapsedMs"].is_number()));
     }
+}
+
+#[tokio::test]
+async fn transient_provider_error_before_output_retries_once() {
+    let stream_error = || {
+        response(
+            "text/event-stream",
+            frame(json!({
+                "type":"error","code":"server_error","message":"PRIVATE_UPSTREAM_DETAIL"
+            })),
+        )
+    };
+    let (result, output, modes) =
+        scripted_request(vec![stream_error(), completed_response()]).await;
+    result.unwrap();
+    assert_eq!(modes, [Some("detailed"); 2]);
+    assert_eq!(output.answer(), "已完成的回答");
+
+    let (result, output, modes) = scripted_request(vec![stream_error(), stream_error()]).await;
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("server_error"));
+    assert!(!error.contains("PRIVATE_UPSTREAM_DETAIL"));
+    assert_eq!(modes, [Some("detailed"); 2]);
+    assert_eq!(output.requests.len(), 2);
+    assert!(!output
+        .progress(Api::Responses)
+        .to_string()
+        .contains("PRIVATE_UPSTREAM_DETAIL"));
+}
+
+#[tokio::test]
+async fn published_and_unclassified_output_prevent_replaying_a_failed_generation() {
+    let summary = frame(
+        json!({"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"摘要"}),
+    );
+    let final_phase = frame(
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"message","phase":"final_answer","role":"assistant","content":[]}}),
+    );
+    let delta = frame(
+        json!({"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"正文片段"}),
+    );
+    for (prefix, partial, has_summary) in [
+        (summary, "", true),
+        (format!("{final_phase}{delta}"), "正文片段", false),
+        (delta, "", false),
+    ] {
+        let error = frame(
+            json!({"type":"error","code":"server_error","message":"PRIVATE_UPSTREAM_DETAIL"}),
+        );
+        let (result, output, modes) = scripted_request(vec![response(
+            "text/event-stream",
+            format!("{prefix}{error}"),
+        )])
+        .await;
+        assert!(result.is_err());
+        assert_eq!(modes, [Some("detailed")]);
+        assert_eq!(output.answer(), partial);
+        if has_summary {
+            assert_eq!(
+                output.progress(Api::Responses)["entries"][0],
+                part("summary", "摘要")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn permanent_rejections_and_uncertain_delivery_do_not_resend_the_prompt() {
+    let quota =
+        json!({"type":"error","code":"insufficient_quota","message":"PRIVATE_UPSTREAM_DETAIL"});
+    let unsupported_summary =
+        json!({"error":{"code":"unsupported_parameter","param":"reasoning.summary"}});
+    for (reply, expected_status, diagnostic) in [
+        (response("text/event-stream", frame(quota)), 200, "额度"),
+        (
+            response(
+                "text/event-stream",
+                frame(json!({"type":"response.created","response":{"id":"r"}})),
+            ),
+            200,
+            STREAM_ENDED,
+        ),
+        (http_json(401, unsupported_summary.clone()), 401, "HTTP 401"),
+        (http_json(429, unsupported_summary.clone()), 429, "HTTP 429"),
+        (http_json(503, unsupported_summary), 503, "HTTP 503"),
+    ] {
+        let (result, output, modes) = scripted_request(vec![reply]).await;
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains(diagnostic), "{error}");
+        assert!(!error.contains("PRIVATE_UPSTREAM_DETAIL"));
+        assert_eq!(modes, [Some("detailed")]);
+        assert_eq!(output.requests[0]["status"], expected_status);
+        assert_eq!(output.answer(), "");
+    }
+}
+
+#[tokio::test]
+async fn cancelled_attempt_cannot_send_a_recovery_request() {
+    let active = std::cell::Cell::new(true);
+    let mut output = Output::default();
+    let result = request(
+        Api::Responses,
+        &mut output,
+        || Ok(active.get()),
+        |_| {
+            assert!(
+                active.replace(false),
+                "a cancelled attempt issued a duplicate request"
+            );
+            std::future::ready(Ok(response(
+                "text/event-stream",
+                frame(json!({
+                    "type":"error","param":"reasoning.summary","code":"unsupported_value"
+                })),
+            )))
+        },
+        |_| Ok(()),
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(output.requests.len(), 1);
 }
 
 #[tokio::test]
 async fn transport_failure_after_summary_fallback_keeps_both_receipts() {
-    let mut outcomes = Vec::new();
+    let mut output = Output::default();
     let result = request(
         Api::Responses,
+        &mut output,
         || Ok(true),
-        |api, _| {
-            std::future::ready(if api == Api::Responses {
-                Ok(tauri::http::Response::builder()
-                    .status(400)
-                    .body(reqwest::Body::from(
-                        r#"{"error":{"param":"reasoning.summary","code":"unsupported_parameter"}}"#,
-                    ))
-                    .unwrap()
-                    .into())
+        |mode| {
+            std::future::ready(if mode.is_some() {
+                Ok(http_json(
+                    400,
+                    json!({"error":{"param":"reasoning.summary","code":"unsupported_parameter"}}),
+                ))
             } else {
                 Err(Client::new().get(":/").build().unwrap_err())
             })
         },
-        |outcome, _| {
-            outcomes.push(outcome);
-            Ok(())
-        },
+        |_| Ok(()),
     )
     .await;
-    assert_eq!(outcomes, vec![Ok(400), Err("connection")]);
-    assert!(result.err().unwrap().to_string().contains("无法连接"));
-}
-
-#[tokio::test]
-async fn unsupported_detailed_mode_retries_responses_with_auto_summary() {
-    let mut modes = Vec::new();
-    let (api, _) = request(
-        Api::Responses,
-        || Ok(true),
-        |api, auto| {
-            assert!(api == Api::Responses);
-            modes.push(auto);
-            std::future::ready(Ok(if auto {
-                response("application/json", "{}")
-            } else {
-                tauri::http::Response::builder()
-                    .status(400)
-                    .body(reqwest::Body::from(
-                        r#"{"error":{"param":"reasoning.summary","code":"unsupported_value"}}"#,
-                    ))
-                    .unwrap()
-                    .into()
-            }))
-        },
-        |_, _| Ok(()),
-    )
-    .await
-    .unwrap();
-    assert!(api == Api::Responses);
-    assert_eq!(modes, [false, true]);
+    assert!(result.unwrap_err().to_string().contains("无法连接"));
+    assert_eq!(output.requests.len(), 2);
+    assert_eq!(output.requests[0]["status"], 400);
+    assert_eq!(output.requests[1]["failure"], "connection");
 }
 
 #[tokio::test]

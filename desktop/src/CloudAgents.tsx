@@ -170,6 +170,8 @@ function MobileRunProgress({ turn, provider, waitingToStop }: {
       {turn.selection?.model && `${modelLabel(turn.selection.model)} · `}
       {"status" in request ? `HTTP ${request.status} · 收到响应头` :
         request.failure === "timeout" ? "等待响应超时" : "连接失败，未收到响应头"} · {elapsedLabel(request.elapsedMs)}
+      {"status" in request && request.error && <> · {request.error}</>}
+      {"status" in request && request.requestId && <> · 请求编号 <code>{request.requestId}</code></>}
     </li>)}</ol>
   </details> : undefined;
   return <>

@@ -597,7 +597,7 @@ it("renders zero-hit search and public Markdown in the timeline, with transport 
       answer: "# 拿破仑简明调研\n\n| 时间 | 事件 |\n|---|---|\n| 1769 | 出生 |",
       progress: {
         startedAt: 500, finishedAt: 40500, recall: { count: 0, elapsedMs: 0 },
-        requests: [{ status: 400, elapsedMs: 24 }, { status: 200, elapsedMs: 1370 }],
+        requests: [{ status: 400, elapsedMs: 24, error: "当前项目不支持推理摘要", requestId: "req_123" }, { status: 200, elapsedMs: 1370 }],
         entries: [
           { kind: "summary", text: "准备核对资料" },
           { kind: "summary", text: "**Considering reliable sources**\n\n" + "对照隔年出版的两份史料，区分当时的表述与后人的转述。".repeat(3) + "\n\n- 一项依据" },
@@ -621,7 +621,7 @@ it("renders zero-hit search and public Markdown in the timeline, with transport 
   await click("过程选项");
   await click("请求详情");
   expect([...card.querySelectorAll(".agent-activity-options li")].map(item => item.textContent)).toEqual([
-    "HTTP 400 · 收到响应头 · 24 毫秒", "HTTP 200 · 收到响应头 · 1.4 秒",
+    "HTTP 400 · 收到响应头 · 24 毫秒 · 当前项目不支持推理摘要 · 请求编号 req_123", "HTTP 200 · 收到响应头 · 1.4 秒",
   ]);
   const group = timeline.querySelector<HTMLDetailsElement>(".agent-operation-group")!;
   expect(group.open).toBe(false);

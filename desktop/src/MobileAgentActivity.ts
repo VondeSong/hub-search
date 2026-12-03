@@ -8,7 +8,7 @@ export type MobileAgentProgress = {
   finishedAt?: number;
   recall?: DraftTurn["recall"];
   sourceRecallCount?: number;
-  requests?: Array<{ elapsedMs: number } & ({ status: number } | { failure: "timeout" | "connection" })>;
+  requests?: Array<{ elapsedMs: number } & ({ status: number; error?: string; requestId?: string } | { failure: "timeout" | "connection" })>;
   entries?: MobileModelStep[];
   summary?: string[];
   updates?: string[];

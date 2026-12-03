@@ -3,6 +3,8 @@ use reqwest::{Client, Response};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::time::Instant;
+mod provider_error;
+use provider_error::{ProviderError, Recovery};
 
 const MAX_JSON: usize = 8 * 1024 * 1024;
 const MAX_STREAM: usize = 64 * 1024 * 1024;
@@ -46,7 +48,12 @@ impl Api {
         }
     }
 
-    pub(super) fn body(self, profile: &Profile, messages: &[Value]) -> Value {
+    pub(super) fn body(
+        self,
+        profile: &Profile,
+        messages: &[Value],
+        summary: Option<&str>,
+    ) -> Value {
         let mut body = if self == Self::Responses {
             let mut input = messages.to_vec();
             for message in &mut input {
@@ -61,7 +68,11 @@ impl Api {
                     }
                 }
             }
-            json!({"model":profile.model,"input":input,"reasoning":{"summary":"detailed"},"stream":true,"store":false})
+            let mut body = json!({"model":profile.model,"input":input,"stream":true,"store":false});
+            if let Some(summary) = summary {
+                body["reasoning"] = json!({"summary":summary});
+            }
+            body
         } else {
             json!({"model":profile.model,"messages":messages,"stream":self == Self::DeepSeek})
         };
@@ -99,6 +110,7 @@ pub(super) struct Output {
     phases: BTreeMap<u64, MessagePhase>,
     item_indices: BTreeMap<String, u64>,
     requests: Vec<Value>,
+    received_output: bool,
     stopped: bool,
     complete: bool,
 }
@@ -247,6 +259,9 @@ impl Output {
         if !response["output"].is_null() && !response["output"].is_array() {
             return Err(FORMAT.into());
         }
+        self.received_output |= response["output"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty());
         for (i, item) in response["output"]
             .as_array()
             .into_iter()
@@ -284,6 +299,9 @@ impl Output {
                 }
                 .into())
             }
+            Some("failed") if !response["error"].is_null() => {
+                return Err(ProviderError::from_fields(&response["error"]).into());
+            }
             Some("failed") => return Err("服务商报告本轮生成失败。".into()),
             _ => return Err(FORMAT.into()),
         }
@@ -315,7 +333,7 @@ impl Output {
         }
         let e: Value = serde_json::from_str(data).map_err(|_| FORMAT)?;
         if !e["error"].is_null() {
-            return Err("模型服务中断了本轮回复。".into());
+            return Err(ProviderError::from_fields(&e["error"]).into());
         }
         if api != Api::Responses {
             let choices = e["choices"].as_array().ok_or(FORMAT)?;
@@ -328,6 +346,17 @@ impl Output {
             .as_str()
             .or_else(|| (!event_name.is_empty()).then_some(event_name))
             .ok_or(FORMAT)?;
+        // Even an empty reasoning/tool item means the provider began generating.
+        self.received_output |= kind.starts_with("response.")
+            && !matches!(
+                kind,
+                "response.created"
+                    | "response.queued"
+                    | "response.in_progress"
+                    | "response.failed"
+                    | "response.incomplete"
+                    | "response.completed"
+            );
         if let (Some(id), Some(index)) = (e["item_id"].as_str(), e["output_index"].as_u64()) {
             self.item_indices.entry(id.to_owned()).or_insert(index);
         }
@@ -335,7 +364,7 @@ impl Output {
             "response.completed" | "response.incomplete" | "response.failed" => {
                 self.response(&e["response"], kind.strip_prefix("response."))?
             }
-            "error" => return Err("模型服务中断了本轮回复。".into()),
+            "error" => return Err(ProviderError::from_fields(&e).into()),
             "response.output_item.added" | "response.output_item.done" => self.response_item(
                 e["output_index"].as_u64().ok_or(FORMAT)?,
                 &e["item"],
@@ -462,100 +491,53 @@ fn body_error(error: reqwest::Error) -> &'static str {
     }
 }
 
-fn summary_rejected(error: &Value) -> bool {
-    let error = &error["error"];
-    let message = error["message"]
-        .as_str()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let summary = matches!(
-        error["param"].as_str(),
-        Some("reasoning.summary" | "reasoning[summary]" | "reasoning")
-    ) || [
-        "reasoning summar",
-        "reasoning.summary",
-        "reasoning[summary]",
-        "reasoning tokens with summaries",
-    ]
-    .iter()
-    .any(|s| message.contains(s));
-    summary
-        && (matches!(
-            error["code"].as_str(),
-            Some("unsupported_parameter" | "unsupported_value" | "unknown_parameter")
-        ) || [
-            "not support",
-            "unsupported",
-            "doesn't support",
-            "only supported",
-            "must be verified",
-            "not available",
-            "not enabled",
-            "unrecognized",
-            "not allowed",
-            "do not have access",
-        ]
-        .iter()
-        .any(|s| message.contains(s)))
-}
-
 pub(super) async fn generate(
     api: Api,
     profile: Profile,
     messages: Vec<Value>,
     output: &mut Output,
     active: impl Fn() -> Result<bool> + Send,
-    mut publish: impl FnMut(&Output) -> Result<()> + Send,
+    publish: impl FnMut(&Output) -> Result<()> + Send,
 ) -> Result<()> {
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(240))
         .build()?;
-    let (api, response) = request(
+    request(
         api,
+        output,
         active,
-        |api, auto_summary| {
-            let mut body = api.body(&profile, &messages);
-            if auto_summary {
-                body["reasoning"]["summary"] = json!("auto");
-            }
+        |summary| {
             client
                 .post(api.url())
                 .bearer_auth(&profile.key)
-                .json(&body)
+                .json(&api.body(&profile, &messages, summary))
                 .send()
         },
-        |outcome, elapsed| {
-            let mut record = match outcome {
-                Ok(status) => json!({"status":status}),
-                Err(failure) => json!({"failure":failure}),
-            };
-            record["elapsedMs"] = json!(elapsed.as_millis() as u64);
-            output.requests.push(record);
-            publish(output)
-        },
+        publish,
     )
-    .await?;
-    read_response(response, api, output, publish).await
+    .await
 }
 
 async fn request<F>(
-    mut api: Api,
+    api: Api,
+    output: &mut Output,
     active: impl Fn() -> Result<bool>,
-    mut send: impl FnMut(Api, bool) -> F,
-    mut receipt: impl FnMut(std::result::Result<u16, &'static str>, Duration) -> Result<()>,
-) -> Result<(Api, Response)>
+    mut send: impl FnMut(Option<&'static str>) -> F,
+    mut publish: impl FnMut(&Output) -> Result<()> + Send,
+) -> Result<()>
 where
     F: std::future::Future<Output = reqwest::Result<Response>>,
 {
-    let mut auto_summary = false;
+    let mut summary = Some("detailed");
+    let mut retried_service = false;
     loop {
         if !active()? {
             return Err("这次请求已结束。".into());
         }
         let started = Instant::now();
-        let response = match send(api, auto_summary).await {
+        let response = match send(summary).await {
             Ok(response) => response,
             Err(error) => {
                 let (kind, message) = if error.is_timeout() {
@@ -563,37 +545,76 @@ where
                 } else {
                     ("connection", "无法连接模型 API，请检查网络。")
                 };
-                receipt(Err(kind), started.elapsed())?;
+                output
+                    .requests
+                    .push(json!({"failure":kind,"elapsedMs":started.elapsed().as_millis() as u64}));
+                publish(output)?;
                 return Err(message.into());
             }
         };
-        let status = response.status().as_u16();
-        receipt(Ok(status), started.elapsed())?;
-        if response.status().is_success() {
-            return Ok((api, response));
+        let status = response.status();
+        let mut receipt =
+            json!({"status":status.as_u16(),"elapsedMs":started.elapsed().as_millis() as u64});
+        if let Some(id) = response
+            .headers()
+            .get("x-request-id")
+            .and_then(|v| v.to_str().ok())
+            .filter(|s| {
+                s.starts_with("req_")
+                    && s.len() <= 96
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            })
+        {
+            receipt["requestId"] = json!(id);
         }
-        if api == Api::Responses && matches!(status, 400 | 403 | 422) {
-            if let Ok(body) = bounded_json(response, 32 * 1024).await {
-                if summary_rejected(&body) {
-                    // Retry the model's preferred summary format only for a rejected value.
-                    // A rejection of summaries themselves retains the original chat fallback.
-                    if !auto_summary
-                        && status != 403
-                        && (body["error"]["code"] == "unsupported_value"
-                            || body["error"]["message"]
-                                .as_str()
-                                .is_some_and(|m| m.to_ascii_lowercase().contains("detailed")))
-                    {
-                        auto_summary = true;
-                    } else {
-                        api = Api::Chat;
-                        auto_summary = false;
-                    }
-                    continue;
+        output.requests.push(receipt);
+        publish(output)?;
+        let result = if status.is_success() {
+            read_response(response, api, output, &mut publish).await
+        } else {
+            match bounded_json(response, 32 * 1024).await {
+                Ok(body) if body["error"].is_object() => {
+                    Err(ProviderError::from_fields(&body["error"]).into())
                 }
+                _ => Err(http_error(status.as_u16()).into()),
             }
+        };
+        let Err(error) = result else {
+            return Ok(());
+        };
+        let Some(failure) = error.downcast_ref::<ProviderError>() else {
+            return Err(error);
+        };
+        let reason = if status.is_success() {
+            failure.to_string()
+        } else {
+            format!("{} {}", http_error(status.as_u16()), failure)
+        };
+        // The headers can say 200 when the first stream event rejects the request.
+        if let Some(receipt) = output.requests.last_mut() {
+            receipt["error"] = json!(reason);
         }
-        return Err(http_error(status).into());
+        publish(output)?;
+        if api != Api::Responses
+            || output.received_output
+            || !(status.is_success() || matches!(status.as_u16(), 400 | 403 | 422))
+        {
+            return Err(reason.into());
+        }
+        match failure.recovery {
+            Recovery::DetailedRejected if summary == Some("detailed") && status.as_u16() != 403 => {
+                summary = Some("auto");
+            }
+            Recovery::DetailedRejected | Recovery::SummaryRejected if summary.is_some() => {
+                summary = None;
+            }
+            Recovery::Transient if status.is_success() && !retried_service => {
+                retried_service = true;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            _ => return Err(reason.into()),
+        }
     }
 }
 
@@ -646,6 +667,12 @@ async fn read_response(
         }
     } else {
         let body = bounded_json(response, MAX_JSON).await?;
+        if !body["error"].is_null() && body["status"] != "failed" {
+            return Err(ProviderError::from_fields(&body["error"]).into());
+        }
+        if body["type"] == "error" {
+            return Err(ProviderError::from_fields(&body).into());
+        }
         let result = if api == Api::Responses {
             output.response(&body, None)
         } else {

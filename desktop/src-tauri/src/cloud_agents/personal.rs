@@ -693,17 +693,20 @@ mod tests {
         let mut profile: Profile =
             serde_json::from_value(json!({"model":"gpt-6.2-sol","key":"test"})).unwrap();
         assert!(Api::Responses
-            .body(&profile, &[])
+            .body(&profile, &[], Some("detailed"))
             .get("service_tier")
             .is_none());
         profile.speed = Some(ReplySpeed::Standard);
         assert_eq!(
-            Api::Responses.body(&profile, &[])["service_tier"],
+            Api::Responses.body(&profile, &[], Some("detailed"))["service_tier"],
             "default"
         );
         profile.speed = Some(ReplySpeed::Fast);
-        assert_eq!(Api::Responses.body(&profile, &[])["service_tier"], "fast");
-        let deepseek = Api::DeepSeek.body(&profile, &[]);
+        assert_eq!(
+            Api::Responses.body(&profile, &[], Some("detailed"))["service_tier"],
+            "fast"
+        );
+        let deepseek = Api::DeepSeek.body(&profile, &[], None);
         assert_eq!(deepseek["thinking"]["type"], "disabled");
         assert!(deepseek.get("service_tier").is_none());
     }
