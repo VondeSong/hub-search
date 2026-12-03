@@ -44,8 +44,12 @@ const chooseSessionAction = async (label: string) => {
   const sheet = node.querySelector('[role="dialog"]')!;
   const button = [...sheet.querySelectorAll("button")].find(el => el.textContent?.trim() === label || el.getAttribute("aria-label") === label);
   expect(button, label).toBeTruthy();
+  const sheetEntry = window.history.state?.hubCloudDialog;
+  const closed = sheetEntry ? new Promise<void>(resolve => {
+    window.addEventListener("popstate", () => resolve(), { once: true });
+  }) : Promise.resolve();
   await act(async () => button!.click());
-  await settleHistory();
+  await act(async () => { await closed; });
 };
 const historyBack = () => new Promise<void>(resolve => {
   window.addEventListener("popstate", () => resolve(), { once: true });
@@ -292,11 +296,7 @@ it("keeps the mobile chat-close action separate from leaving the Agents page", a
   runtimeCapabilities.mobile = true;
   const onClose = vi.fn();
   await act(async () => root.render(<CloudAgents onClose={onClose} />));
-  const returnToList = async () => {
-    const popped = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
-    await chooseSessionAction("返回会话列表");
-    await act(async () => { await popped; });
-  };
+  const returnToList = androidBack;
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
   await type(node.querySelector("textarea")!, "保留这条尚未发送的草稿");
   await returnToList();
@@ -406,26 +406,89 @@ it("keeps empty runs free of invented steps and shows the real waiting or failur
   expect(rows[5].querySelector(".agent-live-status")?.textContent).toBe("正在思考");
 });
 
-it("reads saved gateway handoff text to the end and returns to the list without replaying requests", async () => {
+it("keeps retired gateway snapshots out of the mobile session switcher", async () => {
   runtimeCapabilities.mobile = true;
-  const handler = invoke.getMockImplementation()!;
-  invoke.mockImplementation((cmd, args) => args.action.op === "retiredSnapshots" ? Promise.resolve([{
-    owner: "old", thread: "old-thread", savedAt: 1800000000000, title: "交接记录",
-    lines: ["## 保存的答复", "| 项目 | 结果 |\n|---|---|\n| 归档 | 已完成 |", "引用 · 已保留的资料标题"],
-  }]) : handler(cmd, args));
   await render();
   await click("切换或管理会话");
-  await click("旧网关暂存记录 · 只读");
-  await settleHistory();
-  await act(async () => node.querySelector<HTMLButtonElement>(".bw-retired-snapshot")!.click());
-  const reader = node.querySelector<HTMLElement>('[role="dialog"][aria-label="交接记录"]')!;
-  expect(reader.querySelector(".bw-answer-markdown h2")?.textContent).toBe("保存的答复");
-  expect(reader.querySelector(".cloud-markdown-table")?.textContent).toContain("归档");
-  expect(reader.querySelector(".bw-history-end")?.textContent).toContain("新建个人会话");
-  expect(reader.querySelector(".agent-activity, textarea")).toBeNull();
+  const sheet = node.querySelector('[role="dialog"]')!;
+  expect(sheet.textContent).not.toMatch(/旧网关|会话材料|会话成果|全部会话与搜索/);
+  expect(invoke.mock.calls.some(([, args]) => args.action.op === "retiredSnapshots")).toBe(false);
   await androidBack();
-  expect(node.querySelector(".retired-agent-drafts[open]")).not.toBeNull();
-  expect(invoke.mock.calls.some(([, args]) => ["send", "retry", "update"].includes(args.action.op))).toBe(false);
+  expect(node.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("searches answer text and manages another row without switching the current chat or losing its draft", async () => {
+  runtimeCapabilities.mobile = true;
+  entries.push({ ...entries[0], id: "three", title: "明日安排" });
+  await render();
+  await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
+  await type(node.querySelector("textarea")!, "草稿留在原会话");
+  await click("切换或管理会话");
+  const sheet = node.querySelector('[role="dialog"]')!;
+  const search = sheet.querySelector<HTMLInputElement>('input[type="search"]')!;
+  expect(sheet.querySelector("header h2")?.textContent).toBe("切换会话");
+  expect(sheet.querySelector("footer")?.contains(search)).toBe(true);
+  expect(sheet.querySelector("footer .mobile-session-new")?.textContent).toBe("新会话");
+  expect(sheet.querySelector(".mobile-session-pick[aria-current] .mobile-session-title")?.textContent).toBe("设计复核");
+  await act(async () => search.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+  await type(search, "zheng");
+  await waitSearch();
+  expect(invoke.mock.calls.some(([, args]) => args.action.op === "list" && args.action.query === "zheng")).toBe(false);
+  await type(search, "正文独有词");
+  await act(async () => search.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })));
+  await waitSearch();
+  expect([...sheet.querySelectorAll(".mobile-session-title")].map(el => el.textContent)).toEqual(["设计复核"]);
+  await type(search, "已归档的记录");
+  await waitSearch();
+  expect(sheet.querySelector("h3")?.textContent).toBe("已归档");
+  expect(sheet.querySelector(".mobile-session-title")?.textContent).toBe("已归档的记录");
+  await click("清除搜索");
+  await waitSearch();
+  await click("更多操作，明日安排");
+  const swapped = sheet.querySelector(".mobile-session-row[data-action='menu']")!;
+  expect(swapped.querySelector(".mobile-session-pick")).toBeNull();
+  expect(swapped.querySelector('[aria-label="返回行内容"]')).not.toBeNull();
+  await click("返回行内容");
+  await click("更多操作，明日安排");
+  await click("重命名");
+  const field = () => sheet.querySelector<HTMLInputElement>('[aria-label="会话名称"]')!;
+  expect(field().value).toBe("明日安排");
+  await type(field(), "丢弃这个名称");
+  await act(async () => {
+    field().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape", isComposing: true }));
+    const enter = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", isComposing: true });
+    expect(field().dispatchEvent(enter)).toBe(false);
+  });
+  expect(field()?.value).toBe("丢弃这个名称");
+  await androidBack();
+  expect(sheet.querySelector('[aria-label="会话名称"]')).toBeNull();
+  expect(entries[2].title).toBe("明日安排");
+  await click("更多操作，明日安排");
+  await click("重命名");
+  await type(field(), "新日程");
+  await click("保存");
+  expect(entries[2].title).toBe("新日程");
+  await click("更多操作，新日程");
+  await click("归档会话");
+  expect(entries[2].archived).toBe(true);
+  expect([...sheet.querySelectorAll(".mobile-session-title")].map(el => el.textContent)).toEqual(["设计复核"]);
+  expect(sheet.querySelector(".mobile-session-toast")?.textContent).toContain("新日程");
+  await click("撤销");
+  expect(entries[2].archived).toBe(false);
+  await click("更多操作，新日程");
+  await click("归档会话");
+  await act(async () => sheet.querySelector<HTMLButtonElement>(".mobile-session-archive")!.click());
+  expect(sheet.querySelector("header h2")?.textContent).toBe("已归档会话");
+  await click("恢复会话，新日程");
+  expect(entries[2].archived).toBe(false);
+  await androidBack();
+  expect(sheet.querySelector(".mobile-session-archive")).not.toBeNull();
+  await androidBack();
+  expect(node.querySelector('[role="dialog"]')).toBeNull();
+  expect(node.querySelector("textarea")?.value).toBe("草稿留在原会话");
+  expect(window.history.state?.hubCloudAgentThread).toBe("one");
+  expect(invoke.mock.calls.filter(([, args]) => args.action.op === "update").map(([, args]) => [args.action.thread, args.action.archived]))
+    .toEqual([["three", undefined], ["three", true], ["three", false], ["three", true], ["three", false]]);
 });
 
 it("opens actual material receipts during a run and remembers a manual collapse", async () => {
@@ -591,8 +654,7 @@ it("freezes the process heading at first answer and retains interrupted text sep
   await act(async () => longSummary.querySelector("summary")!.click());
   expect(longSummary.open).toBe(true);
   expect(longSummary.querySelector("p")?.textContent).toBe(summary);
-  await chooseSessionAction("查看会话成果");
-  expect(node.querySelector('[aria-label="会话成果"]')?.textContent).toContain("完成的回答会留在这里");
+  expect(card.querySelector(".bw-answer-receipt-bar")).toBeNull();
 });
 
 it("keeps a pre-answer failure beside its real context receipt, retry and transport details", async () => {
@@ -702,7 +764,7 @@ it("renders zero-hit search and public Markdown in the timeline, with transport 
   expect(invoke.mock.calls.some(([, args]) => args?.action?.op === "send")).toBe(false);
 });
 
-it("shows inline collapsible process, single model trigger, and secondary materials/results views on mobile", async () => {
+it("keeps the process, attached image and answer actions inside the conversation on mobile", async () => {
   runtimeCapabilities.mobile = true;
   const handler = invoke.getMockImplementation()!;
   invoke.mockImplementation((cmd, args) => args.action.op === "read" ? Promise.resolve({ thread: {
@@ -726,18 +788,12 @@ it("shows inline collapsible process, single model trigger, and secondary materi
   expect(node.textContent).toContain("3 秒");
   await act(async () => header.click());
   expect(node.textContent).not.toContain("已读取用户选定的图片。");
-  // Secondary materials/results views remain reachable from the session menu.
-  await chooseSessionAction("查看会话材料");
-  expect(node.querySelector('[aria-label="会话材料"]')?.textContent).toContain("截图.jpg");
-  expect(node.querySelector(".cloud-agents-compose")).toBeNull();
+  expect(node.querySelector(".cloud-agent-attachment")?.textContent).toContain("截图.jpg");
+  expect(node.querySelector(".bw-answer-markdown")?.textContent).toContain("从照片得出的回答");
+  expect(node.querySelector('button[aria-label="复制回答"]')).not.toBeNull();
+  await click("切换或管理会话");
+  expect(node.querySelector('[role="dialog"]')?.textContent).not.toMatch(/查看会话材料|查看会话成果/);
   await androidBack();
-  expect(node.querySelector(".cloud-agents-compose")).not.toBeNull();
-  expect(window.history.state?.hubCloudAgentPane).toBe(false);
-  await chooseSessionAction("查看会话成果");
-  expect(node.querySelector('[aria-label="会话成果"]')?.textContent).toContain("从照片得出的回答");
-  const returned = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
-  await click("返回对话");
-  await act(async () => { await returned; });
   expect(node.querySelector(".cloud-agents-compose")).not.toBeNull();
   expect(invoke.mock.calls.some(([, args]) => args.action.op === "send")).toBe(false);
 });
@@ -851,7 +907,7 @@ it("returns from skills to the same material picker before going back to chat", 
   await androidBack();
   expect(picker.closest("[hidden]")).toBeNull();
   expect(picker.querySelector<HTMLInputElement>('input[aria-label="搜索已下载资料"]')?.value).toBe("本机资料筛选");
-  expect(window.history.state.hubCloudDialog).toBe(owner);
+  await vi.waitFor(() => expect(window.history.state.hubCloudDialog).toBe(owner));
   await androidBack();
   expect(node.querySelector('[role="dialog"]')).toBeNull();
   expect(window.history.state.hubCloudDialog).toBeUndefined();
@@ -865,7 +921,7 @@ it("returns to the list on the first attempt when another visit left stale chat 
   await render();
   await act(async()=>node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
   expect(node.querySelector("textarea")).not.toBeNull();
-  await chooseSessionAction("返回会话列表");
+  await androidBack();
   await act(async()=>{await new Promise(resolve=>setTimeout(resolve,30));});
   expect(node.querySelector(".cloud-agents-home")).not.toBeNull();
   expect(node.querySelector("textarea")).toBeNull();
@@ -1043,7 +1099,7 @@ it("supports manual multi-material selection with hash verification, cloud-only 
   expect(cloudOnlySend.message.material).toBeUndefined();
 });
 
-it("exits cleanly to list from session sheet, and shows each turn's own model", async () => {
+it("returns from session search to the open conversation and shows the turn's own model", async () => {
   runtimeCapabilities.mobile = true;
   const previous = invoke.getMockImplementation()!;
   invoke.mockImplementation(async (cmd, args) => {
@@ -1064,15 +1120,16 @@ it("exits cleanly to list from session sheet, and shows each turn's own model", 
   await click("请求详情");
   expect(node.querySelector(".bw-request-details[open]")?.textContent).toContain("GPT-old Sol");
 
-  // Session sheet -> "全部会话与搜索" cleanly pops both sheet and chat back to list.
   await click("切换或管理会话");
-  expect(node.querySelector('[role="dialog"]')).not.toBeNull();
-  await type(node.querySelector('input[aria-label="搜索会话"]')!, "不存在的会话");
-  expect(node.textContent).toContain("没有符合条件的会话");
-  await click("返回会话列表");
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
+  const sheet = node.querySelector('[role="dialog"]')!;
+  await type(sheet.querySelector('input[aria-label="搜索会话"]')!, "不存在的会话");
+  await waitSearch();
+  expect(sheet.textContent).toContain("没有符合条件的会话");
+  await androidBack();
+  expect(node.querySelector('[role="dialog"]')).toBeNull();
+  expect(node.querySelector("textarea")).not.toBeNull();
+  await androidBack();
   expect(node.querySelector(".cloud-agents-home")).not.toBeNull();
-  expect(node.querySelector("textarea")).toBeNull();
 });
 
 it("prevents late material picker toggle and in-flight outbox write from polluting another session", async () => {

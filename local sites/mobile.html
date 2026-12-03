@@ -12,7 +12,7 @@
     iconScript.onload = () => window.lucide.createIcons();
     document.head.append(iconScript);
   </script>
-  <link rel="stylesheet" href="mobile.css?v=20261203-agent-process" />
+  <link rel="stylesheet" href="mobile.css?v=20261204-session-c" />
   <link rel="stylesheet" href="review.css" />
   <link rel="stylesheet" href="modules/mobile-agent-process.css?v=20261203-agent-process" />
   <script src="modules/mobile-agent-case-data.js?v=20261203-agent-process"></script>
@@ -2062,7 +2062,7 @@
         <!-- Single-Stream Conversation Messages -->
         <div style="display:flex;flex-direction:column;gap:14px;padding-bottom:16px;">
           ${(state.agentMessages.length || !activeApi || isReadOnly) ? "" : '<p class="flow-empty">从一个问题开始</p>'}
-          ${state.agentMessages.length ? "" : '<button type="button" class="agent-examples-link" data-show-agent-examples>浏览 5 个工作过程示例 <span aria-hidden="true">›</span></button>'}
+          ${state.agentMessages.length ? "" : '<button type="button" class="agent-examples-link" id="btn-agent-examples" data-show-agent-examples>浏览 5 个工作过程示例 <span aria-hidden="true">›</span></button>'}
           ${state.agentMessages.map(msg => {
             if (msg.example && msg.role === "assistant") return mobileAgentExamples.render(msg, activeSess);
             if (msg.role === "user") {
@@ -2911,6 +2911,7 @@
     }
     document.getElementById("m-push-body").addEventListener("scroll", rememberVisibleReading, { passive:true });
     let sheetId = null, routeQueued = false, restoring = false;
+    let activeSheetEscapeHandler = null, pendingSheetFocusRestoreId = null;
     const sheets = new Map();
     const routeFields = ["activeTab","agentComposeOpen","pushStack","collectionQuery","searchType","searchQuery","selectedLibIds","selectedFolder",
       "taskFilterStatus","taskFilterSource","taskListFilter","selectedTagFilter","reviewDeck","reviewSubTab","reviewDraftId","reviewSourceId","cardFlipped","insightBucket"];
@@ -2974,6 +2975,11 @@
       else positionReader(view, route.detailY);
       restoring = false;
       history.replaceState(snapshot(),"");
+      if (!route.sheetId && pendingSheetFocusRestoreId) {
+        const focusId = pendingSheetFocusRestoreId;
+        pendingSheetFocusRestoreId = null;
+        document.getElementById(focusId)?.focus({ preventScroll: true });
+      }
     }
     window.addEventListener("popstate", e => restoreRoute(e.state));
     document.addEventListener("click", rememberRoute, true);
@@ -3653,15 +3659,28 @@
     }
     function hideSheet() {
       redrawCapture = null;
+      activeSheetEscapeHandler = null;
       endCaptureSegment();
       sheetId = null;
       const layer = document.getElementById("m-sheet-layer");
       layer.classList.remove("is-open"); layer.setAttribute("aria-hidden","true");
       document.getElementById("m-sheet-content").replaceChildren();
     }
-    function closeSheet() { hideSheet(); scheduleRoute(); }
+    function closeSheet(restoreFocusId = null) {
+      pendingSheetFocusRestoreId = typeof restoreFocusId === "string" ? restoreFocusId : null;
+      hideSheet();
+      scheduleRoute();
+      // A history return rebuilds the header. restoreRoute focuses its replacement.
+      if (pendingSheetFocusRestoreId && !history.state?.sheetId) {
+        const target = document.getElementById(restoreFocusId);
+        if (target) {
+          pendingSheetFocusRestoreId = null;
+          target.focus({ preventScroll: true });
+        }
+      }
+    }
 
-    document.getElementById("m-sheet-scrim").onclick = () => closeSheet();
+    document.getElementById("m-sheet-scrim").onclick = () => closeSheet(pendingSheetFocusRestoreId);
 
     // 1. SCOPE MULTI-SELECT & FOLDER FILTER SHEET (对齐桌面端双轨范围筛选)
     function openScopeFilterSheet() {
@@ -5268,92 +5287,476 @@
     }
 
     // 6. SPACE QUICK MENU & APPEARANCE SHEET + 7. AGENT SESSION SWITCHER SHEET
-    function openAgentSessionSheet(initialGroup = "all") {
+    function openAgentSessionSheet(initialView = "main") {
+      const triggerId = document.activeElement?.id && ["btn-agent-history", "btn-agent-session-sheet", "btn-agent-examples"].includes(document.activeElement.id)
+        ? document.activeElement.id
+        : "btn-agent-session-sheet";
+      let subview = initialView === "examples" ? "examples" : initialView === "archived" ? "archived" : "main";
       let query = "";
-      let group = initialGroup;
+      let menuSessionId = null;
+      let editingSessionId = null;
+      const realSessions = () => state.agentSessions.filter(s => !s.example);
+      const activeRealSessions = () => realSessions().filter(s => !s.archived);
+      const archivedRealSessions = () => realSessions().filter(s => s.archived);
+      const matchSession = (session, rawQuery) => {
+        const q = rawQuery.trim().toLowerCase();
+        if (!q) return { matched: true, byBody: false };
+        if ((session.title || "").toLowerCase().includes(q)) return { matched: true, byBody: false };
+        const byBody = (sessionData(session).agentMessages || []).some(m => (m.text || "").toLowerCase().includes(q));
+        return { matched: byBody, byBody };
+      };
+
       openSheet((box) => {
-        function renderSessList() {
-          box.innerHTML = `
-            <div style="padding:10px 16px;border-bottom:0.5px solid var(--m-hairline);display:flex;align-items:center;justify-content:space-between;">
-              <div>
-                <div style="font-size:15px;font-weight:700;">助手会话列表 (${state.agentSessions.length})</div>
-                <div style="font-size:11px;color:var(--m-ink-3);">归档只收起会话，不删除消息、材料与成果</div>
+        const mySheetId = sheetId;
+        const isSheetAlive = () => sheetId === mySheetId && box.isConnected;
+        pendingSheetFocusRestoreId = triggerId;
+
+        function syncEscapeHandler() {
+          activeSheetEscapeHandler = () => {
+            if (!isSheetAlive()) return false;
+            if (editingSessionId) {
+              const targetId = editingSessionId;
+              editingSessionId = null;
+              renderBody({ type: "more", id: targetId });
+              return true;
+            }
+            if (menuSessionId) {
+              const targetId = menuSessionId;
+              menuSessionId = null;
+              renderBody({ type: "more", id: targetId });
+              return true;
+            }
+            if (subview !== "main") {
+              box.querySelector("#sess-subview-back").click();
+              return true;
+            }
+            return false;
+          };
+        }
+
+        function renderSessionItem(s, byBody = false) {
+          const isCurrent = s.id === state.activeSessionId;
+          const isEditing = editingSessionId === s.id;
+          const isMenuOpen = !isEditing && menuSessionId === s.id;
+          if (isEditing) {
+            return `
+              <div class="m-sess-item is-editing" data-sess-item="${escapeHtml(s.id)}">
+                <form class="m-sess-rename-form" data-rename-form="${escapeHtml(s.id)}">
+                  <input type="text" class="m-sess-rename-input" maxlength="80" aria-label="会话名称" value="${escapeHtml(s.title)}" placeholder="输入会话名称">
+                  <div class="m-sess-rename-actions">
+                    <button type="button" class="m-sess-btn-ghost" data-rename-cancel>取消</button>
+                    <button type="submit" class="m-sess-btn-primary" data-rename-save>保存</button>
+                  </div>
+                </form>
               </div>
-              <button type="button" id="sess-new-btn" class="m-scope-trigger is-filtered">+ 新会话</button>
-            </div>
-            <div style="padding:10px 16px;display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow-y:auto;">
-              <div class="agent-history-filter">
-              <input type="search" aria-label="搜索会话" placeholder="搜索会话" value="${escapeHtml(query)}">
-              <select aria-label="会话范围"><option value="all">全部会话</option><option value="examples">工作过程示例</option><option value="active">未归档</option><option value="archived">已归档</option></select>
-            </div>
-            <p id="agent-history-empty" hidden>没有符合条件的会话</p>
-            ${state.agentSessions.map(s => `
-                <div class="m-card m-card-padded" style="display:flex;align-items:center;justify-content:space-between;gap:8px;border-color:${s.id === state.activeSessionId ? "var(--m-accent)" : "var(--m-hairline)"};">
-                  <button type="button" data-select-sess="${s.id}" style="background:none;border:none;text-align:left;padding:0;flex:1;min-width:0;cursor:pointer;color:inherit;">
-                    <div style="font-size:13.5px;font-weight:600;color:var(--m-ink);display:flex;align-items:center;gap:6px;">
-                      <span class="m-truncate">${escapeHtml(s.title)}</span>
-                      ${s.example ? `<span class="m-source-badge">${mobileAgentExamples.labels[s.example]}</span>` : ""}
-                      ${s.legacyHandoff ? `<span class="m-legacy-badge">历史交接</span>` : ""}
-                      ${s.archived ? `<span class="m-source-badge">已归档</span>` : ""}
-                    </div>
-                    <div style="font-size:11px;color:var(--m-ink-3);margin-top:2px;">更新于 ${escapeHtml(s.updated)}</div>
+            `;
+          }
+          if (isMenuOpen) {
+            return `
+              <div class="m-sess-item is-menu-open" data-sess-item="${escapeHtml(s.id)}">
+                <div class="m-sess-menu" role="group" aria-label="${escapeHtml(s.title)}的操作">
+                  <button type="button" class="m-sess-menu-btn" data-sess-rename="${escapeHtml(s.id)}">
+                    <i data-lucide="pencil" aria-hidden="true"></i><span>重命名</span>
                   </button>
-                  <button type="button" data-toggle-archive-sess="${s.id}" class="m-scope-trigger" style="height:26px;font-size:11px;">
-                    ${s.archived ? "恢复" : "归档"}
+                  <button type="button" class="m-sess-menu-btn is-archive" data-sess-archive="${escapeHtml(s.id)}">
+                    <i data-lucide="archive" aria-hidden="true"></i><span>归档</span>
+                  </button>
+                  <button type="button" class="m-sess-icon-btn" data-sess-back="${escapeHtml(s.id)}" aria-label="返回行内容">
+                    <i data-lucide="x" aria-hidden="true"></i>
                   </button>
                 </div>
-              `).join("")}
-            </div>
-          `;
-          const filter = box.querySelector(".agent-history-filter");
-          const search = filter.querySelector("input");
-          const select = filter.querySelector("select");
-          select.value = group;
-          function filterSessions() {
-            query = search.value;
-            group = select.value;
-            let matches = 0;
-            box.querySelectorAll("[data-select-sess]").forEach(button => {
-              const session = state.agentSessions.find(s => s.id === button.dataset.selectSess);
-              const visible = session.title.toLowerCase().includes(query.trim().toLowerCase())
-                && (group === "all" || (group === "examples" ? Boolean(session.example) : session.archived === (group === "archived")));
-              button.parentElement.style.display = visible ? "flex" : "none";
-              if (visible) matches++;
-            });
-            box.querySelector("#agent-history-empty").hidden = matches > 0;
+              </div>`;
           }
-          search.oninput = select.onchange = filterSessions;
-          filterSessions();
-          box.querySelector("#sess-new-btn").onclick = () => {
-            const newId = "sess-" + Date.now();
-            state.agentSessions.unshift({ id: newId, title: "新会话", updated: "刚刚", archived: false, hasHandoff: false, legacyHandoff: false });
-            state.activeSessionId = newId;
-            state.agentComposeOpen = true;
-            closeSheet();
-            showToast("已新建个人 API 会话");
-            renderAll();
-          };
-          box.querySelectorAll("[data-select-sess]").forEach(btn => {
+          const detail = [s.legacyHandoff && "历史交接只读", byBody && "命中对话内容"].filter(Boolean).join(" · ");
+          return `
+            <div class="m-sess-item${isCurrent && !s.archived ? " is-current" : ""}" data-sess-item="${escapeHtml(s.id)}">
+              <button type="button" class="m-sess-pick" data-select-sess="${escapeHtml(s.id)}" aria-current="${isCurrent ? "true" : "false"}">
+                <span class="m-sess-check-slot" aria-hidden="true">${s.archived || isCurrent
+                  ? `<i data-lucide="${s.archived ? "archive" : "check"}"></i>` : '<span class="m-sess-dot"></span>'}</span>
+                <span class="m-sess-pick-label"><span class="m-sess-title m-truncate">${escapeHtml(s.title)}</span>
+                  ${detail ? `<span class="m-sess-meta m-truncate">${escapeHtml(detail)}</span>` : ""}
+                </span>
+                <span class="m-sess-time">${escapeHtml(s.updated || "刚刚")}</span>
+              </button>
+              ${s.archived
+                ? `<button type="button" class="m-sess-restore" data-sess-restore="${escapeHtml(s.id)}" aria-label="恢复：${escapeHtml(s.title)}">恢复</button>`
+                : `<button type="button" class="m-sess-icon-btn" data-sess-more="${escapeHtml(s.id)}" aria-label="更多操作：${escapeHtml(s.title)}">
+                     <i data-lucide="ellipsis" aria-hidden="true"></i>
+                   </button>`}
+            </div>`;
+        }
+
+        function renderShell() {
+          const isExamples = subview === "examples";
+          const isArchived = subview === "archived";
+          box.innerHTML = `
+            <section class="agent-session-sheet" aria-label="会话管理">
+              <header class="m-sess-header">
+                <div class="m-sess-heading">
+                  <h2>${isExamples ? "工作过程示例" : isArchived ? "已归档会话" : "切换会话"}</h2>
+                  ${isExamples ? '<span class="m-sess-proto-pill">仅原型演示</span>' : '<span class="m-sess-count" id="sess-header-count"></span>'}
+                </div>
+                <div class="m-sess-header-actions">
+                  ${subview === "main"
+                    ? '<button type="button" id="sess-open-archived" class="m-sess-archive-chip"></button>'
+                    : '<button type="button" id="sess-subview-back" class="m-sess-archive-chip is-back" aria-label="返回会话列表">返回</button>'}
+                  <button type="button" id="sess-close" class="m-sess-icon-btn" aria-label="关闭切换器"><i data-lucide="x" aria-hidden="true"></i></button>
+                </div>
+              </header>
+              <div class="m-sess-scroll" id="sess-scroll-body"></div>
+              ${isExamples ? "" : `
+                <footer class="m-sess-thumb-dock">
+                  <div class="m-sess-search-box">
+                    <i data-lucide="search" aria-hidden="true"></i>
+                    <input type="search" id="sess-search-input" aria-label="搜索会话" placeholder="搜索会话…" value="${escapeHtml(query)}">
+                    <button type="button" id="sess-search-clear" class="m-sess-search-clear" aria-label="清除搜索" ${query ? "" : "hidden"}>
+                      <i data-lucide="x" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                  <button type="button" id="sess-new-btn" class="m-sess-new-btn"><i data-lucide="plus" aria-hidden="true"></i><span>新会话</span></button>
+                </footer>`}
+            </section>
+          `;
+
+          syncEscapeHandler();
+
+          box.querySelector("#sess-close").onclick = () => closeSheet(triggerId);
+          const archivedButton = box.querySelector("#sess-open-archived");
+          if (archivedButton) {
+            archivedButton.onclick = () => {
+              subview = "archived";
+              query = "";
+              menuSessionId = null;
+              editingSessionId = null;
+              renderShell();
+            };
+          }
+
+          const newBtn = box.querySelector("#sess-new-btn");
+          if (newBtn) {
+            newBtn.onclick = () => {
+              const newId = "sess-" + Date.now();
+              state.agentSessions.unshift({ id: newId, title: "新会话", updated: "刚刚", archived: false, hasHandoff: false, legacyHandoff: false });
+              state.activeSessionId = newId;
+              state.agentComposeOpen = true;
+              closeSheet("input-agent-prompt");
+              showToast("已新建个人 API 会话");
+              renderAll();
+              focusAgentDraft();
+            };
+          }
+
+          const backBtn = box.querySelector("#sess-subview-back");
+          if (backBtn) {
+            backBtn.onclick = () => {
+              subview = "main";
+              query = "";
+              menuSessionId = null;
+              editingSessionId = null;
+              renderShell();
+              box.querySelector(isExamples ? "#sess-open-examples" : "#sess-open-archived")?.focus({ preventScroll: true });
+            };
+          }
+
+          const searchInput = box.querySelector("#sess-search-input");
+          const clearBtn = box.querySelector("#sess-search-clear");
+          if (searchInput && clearBtn) {
+            const updateSearch = () => {
+              query = searchInput.value;
+              clearBtn.hidden = !query;
+              menuSessionId = null;
+              editingSessionId = null;
+              renderBody();
+            };
+            searchInput.oninput = event => {
+              if (!event.isComposing && !searchInput.closest(".agent-session-sheet")?.dataset.composing) updateSearch();
+            };
+            searchInput.addEventListener("compositionend", updateSearch);
+            clearBtn.onclick = () => {
+              query = "";
+              searchInput.value = "";
+              clearBtn.hidden = true;
+              menuSessionId = null;
+              editingSessionId = null;
+              renderBody();
+              searchInput.focus();
+            };
+          }
+
+          const sheetRoot = box.querySelector(".agent-session-sheet");
+          sheetRoot.addEventListener("compositionstart", () => { sheetRoot.dataset.composing = "true"; });
+          sheetRoot.addEventListener("compositionend", () => { delete sheetRoot.dataset.composing; });
+          sheetRoot.addEventListener("focusout", () => { delete sheetRoot.dataset.composing; });
+          sheetRoot.addEventListener("click", (e) => {
+            if (!menuSessionId) return;
+            if (e.target.closest(".m-sess-menu, [data-sess-more], .m-sess-pick")) return;
+            menuSessionId = null;
+            renderBody();
+          });
+
+          renderBody();
+          box.querySelector("#sess-subview-back, #sess-close").focus({ preventScroll: true });
+        }
+
+        function renderBody(focusTarget = null) {
+          const scrollBody = box.querySelector("#sess-scroll-body");
+          if (!scrollBody) return;
+          const activeList = activeRealSessions();
+          const archivedList = archivedRealSessions();
+          const countEl = box.querySelector("#sess-header-count");
+          if (countEl) countEl.textContent = String(subview === "archived" ? archivedList.length : activeList.length);
+
+          const archivedButton = box.querySelector("#sess-open-archived");
+          if (archivedButton) {
+            archivedButton.hidden = !archivedList.length;
+            archivedButton.textContent = `已归档 ${archivedList.length}`;
+          }
+
+          if (subview === "examples") {
+            const entries = Object.entries(mobileAgentCaseData.cases);
+            scrollBody.innerHTML = `
+              <p class="m-sess-subnote">仅用于原型交互演示，与真实会话列表分离</p>
+              <div class="m-sess-list">
+                ${entries.map(([key, item]) => {
+                  const isCurrent = state.activeSessionId === "case-" + key;
+                  const label = mobileAgentExamples.labels[key] || key;
+                  const meta = `${item.modelShort}${item.readOnly ? " · 只读" : ""}`;
+                  return `
+                    <button type="button" class="m-sess-example-row${isCurrent ? " is-current" : ""}" data-select-example="${escapeHtml(key)}">
+                      <span class="m-sess-example-main">
+                        <span class="m-sess-example-top">
+                          <span class="m-sess-title m-truncate">${escapeHtml(item.title)}</span>
+                          <span class="m-sess-example-tag">${escapeHtml(label)}</span>
+                        </span>
+                        <span class="m-sess-meta">${escapeHtml(meta)}</span>
+                      </span>
+                      <i data-lucide="${isCurrent ? "check" : "chevron-right"}" aria-hidden="true"></i>
+                    </button>
+                  `;
+                }).join("")}
+              </div>
+            `;
+            scrollBody.querySelectorAll("[data-select-example]").forEach(btn => {
+              btn.onclick = () => {
+                pendingSheetFocusRestoreId = null;
+                mobileAgentExamples.openCase(btn.dataset.selectExample);
+              };
+            });
+            if (window.lucide) window.lucide.createIcons();
+            return;
+          }
+
+          const trimmed = query.trim();
+          if (subview === "archived") {
+            const matched = archivedList.map(s => ({ s, ...matchSession(s, trimmed) })).filter(x => x.matched);
+            scrollBody.innerHTML = matched.length
+              ? `<div class="m-sess-list">${matched.map(x => renderSessionItem(x.s, x.byBody)).join("")}</div>`
+              : trimmed
+              ? `<div class="m-sess-empty"><p>未找到「${escapeHtml(trimmed)}」相关会话</p><button type="button" class="m-sess-btn-ghost" id="sess-clear-empty-search">清除搜索</button></div>`
+              : `<div class="m-sess-empty"><p>没有已归档的会话</p><button type="button" class="m-sess-btn-ghost" id="sess-return-main">返回会话列表</button></div>`;
+          } else {
+            if (trimmed) {
+              const matchedActive = activeList.map(s => ({ s, ...matchSession(s, trimmed) })).filter(x => x.matched);
+              const matchedArchived = archivedList.map(s => ({ s, ...matchSession(s, trimmed) })).filter(x => x.matched);
+              if (!matchedActive.length && !matchedArchived.length) {
+                scrollBody.innerHTML = `
+                  <div class="m-sess-empty">
+                    <p>未找到「${escapeHtml(trimmed)}」相关会话</p>
+                    <button type="button" class="m-sess-btn-ghost" id="sess-clear-empty-search">清除搜索</button>
+                  </div>
+                `;
+              } else {
+                scrollBody.innerHTML = `
+                  ${matchedActive.length ? `<div class="m-sess-list">${matchedActive.map(x => renderSessionItem(x.s, x.byBody)).join("")}</div>` : ""}
+                  ${matchedArchived.length ? `
+                    <div class="m-sess-group-label">已归档</div>
+                    <div class="m-sess-list">${matchedArchived.map(x => renderSessionItem(x.s, x.byBody)).join("")}</div>
+                  ` : ""}
+                `;
+              }
+            } else {
+              const currentSess = activeSession();
+              const activeExampleLabel = currentSess?.example ? mobileAgentExamples.labels[currentSess.example] : "";
+              const exampleCount = Object.keys(mobileAgentCaseData.cases).length;
+              scrollBody.innerHTML = `
+                ${activeList.length
+                  ? `<div class="m-sess-list">${activeList.map(s => renderSessionItem(s, false)).join("")}</div>`
+                  : `<div class="m-sess-empty"><p>暂无进行中的会话</p></div>`}
+                <div class="m-sess-secondary">
+                  <button type="button" class="m-sess-nav-row is-proto" id="sess-open-examples">
+                    <span class="m-sess-nav-left"><i data-lucide="flask-conical" aria-hidden="true"></i><span>工作过程示例</span></span>
+                    <span class="m-sess-nav-right"><span>${activeExampleLabel ? `当前：${escapeHtml(activeExampleLabel)} · ${exampleCount}` : `原型 · ${exampleCount}`}</span><i data-lucide="chevron-right" aria-hidden="true"></i></span>
+                  </button>
+                </div>
+              `;
+            }
+          }
+
+          // Wire list & action handlers
+          scrollBody.querySelectorAll("[data-select-sess]").forEach(btn => {
             btn.onclick = () => {
-              state.activeSessionId = btn.getAttribute("data-select-sess");
-              closeSheet();
+              state.activeSessionId = btn.dataset.selectSess;
+              closeSheet("btn-agent-session-sheet");
               renderAll();
               document.getElementById("m-main").scrollTop = 0;
             };
           });
-          box.querySelectorAll("[data-toggle-archive-sess]").forEach(btn => {
-            btn.onclick = () => {
-              const target = state.agentSessions.find(x => x.id === btn.getAttribute("data-toggle-archive-sess"));
-              if (target) {
-                target.archived = !target.archived;
-                renderSessList();
+
+          scrollBody.querySelectorAll("[data-sess-more]").forEach(btn => {
+            btn.onclick = (e) => {
+              e.stopPropagation();
+              const id = btn.dataset.sessMore;
+              editingSessionId = null;
+              menuSessionId = menuSessionId === id ? null : id;
+              renderBody({ type: "actions", id });
+            };
+          });
+
+          scrollBody.querySelectorAll("[data-sess-rename]").forEach(btn => {
+            btn.onclick = (e) => {
+              e.stopPropagation();
+              const id = btn.dataset.sessRename;
+              menuSessionId = null;
+              editingSessionId = id;
+              renderBody({ type: "rename", id });
+            };
+          });
+
+          scrollBody.querySelectorAll("[data-sess-archive]").forEach(btn => {
+            btn.onclick = (e) => {
+              e.stopPropagation();
+              const target = state.agentSessions.find(x => x.id === btn.dataset.sessArchive);
+              if (!target) return;
+              target.archived = true;
+              menuSessionId = null;
+              editingSessionId = null;
+              renderAll();
+              if (isSheetAlive()) {
+                renderBody();
+                box.querySelector("#sess-open-archived")?.focus({ preventScroll: true });
+              }
+              const shortTitle = target.title.length > 14 ? target.title.slice(0, 14) + "…" : target.title;
+              showToast(`已归档「${shortTitle}」`, () => {
+                target.archived = false;
                 renderAll();
+                if (isSheetAlive()) {
+                  if (subview === "archived" && archivedRealSessions().length === 0) {
+                    subview = "main";
+                    renderShell();
+                  } else {
+                    renderBody();
+                  }
+                }
+              });
+            };
+          });
+
+          scrollBody.querySelectorAll("[data-sess-restore]").forEach(btn => {
+            btn.onclick = (e) => {
+              e.stopPropagation();
+              const target = state.agentSessions.find(x => x.id === btn.dataset.sessRestore);
+              if (!target) return;
+              target.archived = false;
+              menuSessionId = null;
+              editingSessionId = null;
+              renderAll();
+              const shortTitle = target.title.length > 14 ? target.title.slice(0, 14) + "…" : target.title;
+              showToast(`已恢复「${shortTitle}」`);
+              if (isSheetAlive()) {
+                if (subview === "archived" && archivedRealSessions().length === 0) {
+                  subview = "main";
+                  renderShell();
+                } else {
+                  renderBody();
+                }
               }
             };
           });
+
+          const renameForm = scrollBody.querySelector("[data-rename-form]");
+          if (renameForm) {
+            const targetId = renameForm.dataset.renameForm;
+            const target = state.agentSessions.find(x => x.id === targetId);
+            const input = renameForm.querySelector(".m-sess-rename-input");
+            const saveBtn = renameForm.querySelector("[data-rename-save]");
+            const cancelBtn = renameForm.querySelector("[data-rename-cancel]");
+            const syncSave = () => { saveBtn.disabled = !input.value.trim(); };
+            syncSave();
+            input.oninput = syncSave;
+            cancelBtn.onclick = () => {
+              editingSessionId = null;
+              renderBody({ type: "more", id: targetId });
+            };
+            renameForm.onsubmit = (e) => {
+              e.preventDefault();
+              if (renameForm.closest(".agent-session-sheet")?.dataset.composing) return;
+              const nextTitle = input.value.trim();
+              if (!nextTitle || !target) return;
+              const changed = nextTitle !== target.title;
+              target.title = nextTitle;
+              editingSessionId = null;
+              renderAll();
+              if (changed) showToast("已重命名会话");
+              if (isSheetAlive()) renderBody({ type: "more", id: targetId });
+            };
+          }
+
+          const rowBack = scrollBody.querySelector("[data-sess-back]");
+          if (rowBack) {
+            rowBack.onclick = () => {
+              menuSessionId = null;
+              renderBody({ type: "more", id: rowBack.dataset.sessBack });
+            };
+          }
+
+          const openExamplesBtn = scrollBody.querySelector("#sess-open-examples");
+          if (openExamplesBtn) {
+            openExamplesBtn.onclick = () => {
+              subview = "examples";
+              menuSessionId = null;
+              editingSessionId = null;
+              renderShell();
+            };
+          }
+
+          const clearEmptyBtn = scrollBody.querySelector("#sess-clear-empty-search");
+          if (clearEmptyBtn) {
+            clearEmptyBtn.onclick = () => {
+              query = "";
+              const searchInput = box.querySelector("#sess-search-input");
+              const clearBtn = box.querySelector("#sess-search-clear");
+              if (searchInput) { searchInput.value = ""; searchInput.focus(); }
+              if (clearBtn) clearBtn.hidden = true;
+              renderBody();
+            };
+          }
+
+          const returnMainBtn = scrollBody.querySelector("#sess-return-main");
+          if (returnMainBtn) {
+            returnMainBtn.onclick = () => {
+              subview = "main";
+              renderShell();
+            };
+          }
+
+          if (window.lucide) window.lucide.createIcons();
+
+          if (focusTarget?.type === "rename") {
+            const input = scrollBody.querySelector(".m-sess-rename-input");
+            if (input) {
+              input.focus();
+              input.select();
+              input.scrollIntoView({ block: "nearest" });
+            }
+          } else if (focusTarget) {
+            const attr = focusTarget.type === "actions" ? "data-sess-rename" : "data-sess-more";
+            const target = scrollBody.querySelector(`[${attr}="${CSS.escape(focusTarget.id)}"]`) || box.querySelector("#sess-close");
+            target.focus({ preventScroll: true });
+          }
         }
-        renderSessList();
-      });
+
+        renderShell();
+      }, "sessions");
     }
 
     function openSpaceMenuSheet() {
@@ -5473,6 +5876,21 @@
 
     // Global Escape & Android Hardware Back Key Simulation (Closes Sheet -> Pops Push Stack)
     window.addEventListener("keydown", (e) => {
+      const sessionSheet = document.querySelector("#m-sheet-layer.is-open .agent-session-sheet");
+      if (sessionSheet && (e.isComposing || e.keyCode === 229 || sessionSheet.dataset.composing)) return;
+      if (sessionSheet && e.key === "Tab") {
+        const controls = [...sessionSheet.querySelectorAll("button:not(:disabled), input:not(:disabled)")];
+        const undo = document.querySelector("#m-toast.is-visible #m-toast-action");
+        if (undo) controls.push(undo);
+        const visible = controls.filter(el => el.getClientRects().length > 0);
+        if (visible.length) {
+          const pos = visible.indexOf(document.activeElement);
+          const next = pos < 0 ? (e.shiftKey ? visible.length - 1 : 0) : (pos + (e.shiftKey ? -1 : 1) + visible.length) % visible.length;
+          e.preventDefault();
+          visible[next].focus();
+        }
+        return;
+      }
       if (e.key === "Escape") {
         if (review.dialogOpen()) return;
         if (state.activeTab === "agents" && document.activeElement?.matches("#input-agent-prompt, #pm-key-input")) {
@@ -5481,6 +5899,10 @@
         }
         const sheetLayer = document.getElementById("m-sheet-layer");
         if (sheetLayer && sheetLayer.classList.contains("is-open")) {
+          if (typeof activeSheetEscapeHandler === "function" && activeSheetEscapeHandler()) {
+            e.preventDefault();
+            return;
+          }
           history.back();
           return;
         }

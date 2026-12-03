@@ -100,6 +100,36 @@ async function type(text: string) {
   });
 }
 
+it.each(["选择模型", "切换或管理会话"])("restores focus to %s after saving a personal provider", async trigger => {
+  configured = trigger === "选择模型";
+  const openai = { ...profile, binding: "personal-api-v1-openai", provider: "openai", model: "test-model" };
+  const original = personal.getMockImplementation()!;
+  let saved = false;
+  personal.mockImplementation(async request => {
+    if (request.op === "config" && saved) return openai;
+    if (request.op === "profiles") return { openai };
+    if (request.op === "models") {
+      const id = request.provider === "openai" ? openai.model : profile.model;
+      return [{ id, name: id, fast: true }];
+    }
+    if (request.op === "connect") { saved = true; return openai; }
+    return original(request);
+  });
+  await renderAssistant();
+  const originalButton = button(trigger);
+  await click(trigger);
+  if (trigger === "选择模型") await click("更换密钥");
+  else await click("新会话");
+  await vi.waitFor(() => expect(button("OpenAI")).toBeTruthy());
+  await click("OpenAI");
+  await click("验证密钥");
+  await click("保存配置");
+  await vi.waitFor(() => {
+    expect(originalButton?.isConnected).toBe(false);
+    expect(document.activeElement).toBe(button(trigger));
+  });
+});
+
 it("navigates from the App browse route to the assistant, opens its only input, and returns through the real tab", async () => {
   configured = false;
   await act(async () => root.render(<App/>));
@@ -209,9 +239,13 @@ it("shrinks the AI action while reading, jumps to the latest message, and stops 
 it("reads an archived thread, then creates an editable new session without writing to the archive", async () => {
   await renderAssistant();
   await click("切换或管理会话");
-  const archived = node.querySelector<HTMLButtonElement>(".bw-session-sheet-card:last-child .bw-session-sheet-pick")!;
-  await act(async () => { archived.click(); await new Promise(resolve => setTimeout(resolve, 40)); });
-  expect(window.history.state.hubCloudAgentThread).toBe("archived");
+  const archiveList = node.querySelector<HTMLButtonElement>(".mobile-session-archive")!;
+  await act(async () => archiveList.click());
+  const archived = node.querySelector<HTMLButtonElement>(".mobile-session-pick")!;
+  await act(async () => archived.click());
+  await act(async () => {
+    await vi.waitFor(() => expect(window.history.state.hubCloudAgentThread).toBe("archived"));
+  });
   expect(composer()).toBeNull();
   await click("新会话");
   expect(window.history.state.hubCloudAgentThread).toBe("new");

@@ -64,7 +64,7 @@ import "./AgentInvestigation.css";
 import "./AgentAssistantRefinement.css";
 import "./CloudAgents.css";
 import { MobileAgentConnections, useMobileAgentLinks } from "./MobileAgentConnections";
-import { RetiredAgentDrafts, type RetiredAgentSnapshot } from "./RetiredAgentDrafts";
+import { MobileSessionSheet } from "./MobileSessionSheet";
 import { mobileTasks, saveMobileTask } from "./MobileInsightTasks";
 import { CloudAgentSheet, CloudAnswerNote, CloudMaterialPicker, currentCloudHistoryState } from "./CloudAgentMaterials";
 import { AgentAnswerActions } from "./AgentAnswerActions";
@@ -265,6 +265,7 @@ export default function CloudAgents({
   openRecentOnEntry = false,
   mobileDock,
   incomingDraft = "",
+  settingsReturnFocus,
   onPersonalSaved,
   embedded = false,
   request,
@@ -284,7 +285,8 @@ export default function CloudAgents({
   openRecentOnEntry?: boolean;
   mobileDock?: MobileAgentNavigation & { expanded: boolean; setExpanded: (expanded: boolean) => void };
   incomingDraft?: string;
-  onPersonalSaved?: (incomingDraft?: string) => void;
+  settingsReturnFocus?: "sessions" | "model";
+  onPersonalSaved?: (incomingDraft: string | undefined, returnFocus: "sessions" | "model") => void;
   embedded?: boolean;
   request?: CloudEmbedRequest;
   onBackToLocal?: () => void;
@@ -308,10 +310,7 @@ export default function CloudAgents({
   const settingsTrigger = useRef<HTMLElement | null>(null);
   const sessionTrigger = useRef<HTMLButtonElement>(null);
   const [sheet, setSheet] = useState<"mode" | "attachments" | "attachment-skills" | "skills" | "sessions">();
-  const [historyRecord, setHistoryRecord] = useState<RetiredAgentSnapshot>();
-  const [showRetiredList, setShowRetiredList] = useState(false);
   const [sessionSearch, setSessionSearch] = useState("");
-  const [sessionScope, setSessionScope] = useState("all");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [catalogQuery, setCatalogQuery] = useState<string>();
@@ -320,6 +319,7 @@ export default function CloudAgents({
   const [rename, setRename] = useState<string>();
   const [updating, setUpdating] = useState(false);
   const [catalog, setCatalog] = useState<Summary[]>([]);
+  const allSessions = useRef<{ binding: string; items: Summary[] } | undefined>(undefined);
   const [selected, setSelected] = useState<string | undefined>(!initialSettings && request?.mode === "thread" ? request.threadId : undefined);
   const lastRequestToken = useRef(request?.token ?? 0);
   const onCatalogUpdatedRef = useRef(onCatalogUpdated);
@@ -409,10 +409,18 @@ export default function CloudAgents({
   const boundSkill = current?.skill;
   const archived = Boolean(current?.archived ?? catalog.find(item => item.id === selected)?.archived);
 
+  const listSearch = mobile && sheet === "sessions" ? sessionSearch : search;
+  useLayoutEffect(() => {
+    if (allSessions.current && allSessions.current.binding !== binding) {
+      allSessions.current = undefined;
+      setCatalog([]);
+      setCatalogQuery(undefined);
+    }
+  }, [binding]);
   useEffect(() => {
-    const timer = setTimeout(() => setQuery(search.trim()), 250);
+    const timer = setTimeout(() => setQuery(listSearch.trim()), 250);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [listSearch]);
   useEffect(() => {
     if (!chatOpen && list.current) list.current.scrollTop = listScroll.current;
   }, [chatOpen, settings]);
@@ -598,10 +606,11 @@ export default function CloudAgents({
       let running = false;
       let cachedAt:number|undefined;
       let cacheWarning:string|undefined;
-      function access(data:CacheState){if(data.accessDenied){setCatalog([]);setSnapshot(undefined);setChatOpen(false);throw new Error(data.error||"个人模型配置不可用。");}if(data.cached)cachedAt=data.cachedAt;cacheWarning=data.cacheWarning||cacheWarning;}
+      function access(data:CacheState){if(data.accessDenied){allSessions.current=undefined;setCatalog([]);setSnapshot(undefined);setChatOpen(false);throw new Error(data.error||"个人模型配置不可用。");}if(data.cached)cachedAt=data.cachedAt;cacheWarning=data.cacheWarning||cacheWarning;}
       const readList = Date.now() >= nextList ? [call<CacheState & { threads: Summary[]; account: Account; threadManagement?: boolean }>("list", { query }).then(data => {
         if (!live) return;
         access(data);
+        if (!query) allSessions.current = {binding: outboxKey, items: data.threads};
         setCatalog(data.threads);
         setManagement(Boolean(data.threadManagement));
         setCatalogQuery(query);
@@ -797,18 +806,28 @@ export default function CloudAgents({
     refresh(value => value + 1);
   }
 
-  async function updateThread(changes: { title?: string; archived?: boolean }) {
-    if (!selected || updating) return;
-    const thread = selected;
+  async function updateThread(changes: { title?: string; archived?: boolean }, sheetThread?: string) {
+    const thread = sheetThread ?? selected;
+    if (!thread || updating) return;
+    const originalBinding = binding;
     setUpdating(true); setNotice("");
     try {
       const result = await call<{ thread: Thread }>("update", { thread, ...changes });
+      if (!mounted.current || bindingRef.current !== originalBinding) return;
+      const directory = allSessions.current;
+      if (directory && directory.binding === originalBinding) {
+        directory.items = directory.items.map(item => item.id === thread ? { ...item, ...changes } : item);
+      }
+      setCatalog(items => items.map(item => item.id === thread ? { ...item, ...changes } : item));
       if (selectedRef.current === thread) {
         setSnapshot(result.thread); setRename(undefined);
-        if (changes.archived) showList();
+        if (changes.archived && !sheetThread) showList();
       }
       refresh(v => v + 1);
-    } catch (error) { setNotice(errorText(error)); }
+    } catch (error) {
+      if (sheetThread) throw error;
+      if (mounted.current && bindingRef.current === originalBinding) setNotice(errorText(error));
+    }
     finally { setUpdating(false); }
   }
 
@@ -1111,9 +1130,6 @@ export default function CloudAgents({
   const rows = catalog.filter(item => (scope === "all" || Boolean(item.archived) === (scope === "archived")) &&
     (management ? item.matches : item.title.toLowerCase().includes(query.toLowerCase())));
 
-  const matchingSessions = catalog.filter(item =>
-    item.title.toLocaleLowerCase().includes(sessionSearch.trim().toLocaleLowerCase()) &&
-    (sessionScope === "all" || Boolean(item.archived) === (sessionScope === "archived")));
   const assistantTitle = "手机助手";
   const directMode = "仅问模型";
   const title = selected ? current?.title || catalog.find(item => item.id === selected)?.title ||
@@ -1337,7 +1353,8 @@ export default function CloudAgents({
       if (source) await saveComposerDraft(connection.binding, "new", { ...source, keepsEmptyText: true });
     }
     if (!connection && mobile) await loadComposerDrafts(next.binding);
-    onPersonalSaved?.(connection?.binding !== next.binding ? text : undefined);
+    onPersonalSaved?.(connection?.binding !== next.binding ? text : undefined,
+      settingsTrigger.current === sessionTrigger.current && sessionTrigger.current ? "sessions" : "model");
   }} onCancel={closeSettings}/>;
   const dockStartsSession = archived || Boolean(connection && !chatOpen);
   const resolvingSavedThread = composeOnEntry.current && selected && !known && catalogQuery !== query;
@@ -1383,69 +1400,15 @@ export default function CloudAgents({
         onClose={() => { setSheet(undefined); setMaterialPicker(false); }}
       />}
     </CloudAgentSheet>}
-    {mobile && sheet === "sessions" && <CloudAgentSheet title={historyRecord?.title ?? `助手会话列表 (${catalog.length})`}
-      subtitle={historyRecord ? "旧网关交接 · 本机只读快照" : "归档只收起会话，保留消息、材料与成果"}
-      headerAction={!historyRecord && <button type="button" className="cloud-agents-primary" disabled={busy || preparing} onClick={() => closeSessionSheet(startNewSession)}><Plus size={15}/>新会话</button>}
-      compact expanded={!!historyRecord} closeInContent={!historyRecord} onBack={historyRecord ? () => setHistoryRecord(undefined) : undefined}
-      onClose={dismissSessionSheet}>
-      {historyRecord ? <article className="bw-history-reading">
-        <div className="bw-answer-markdown">{historyRecord.lines.some(line => line.trim())
-          ? historyRecord.lines.map((line, index) => line.trim() && <div key={index}>{markdown(line)}</div>)
-          : <p>这份快照只保留了会话标题。</p>}</div>
-        <footer className="bw-history-end"><strong>历史快照已读至末尾</strong>
-          <button type="button" disabled={busy || preparing} onClick={() => closeSessionSheet(startNewSession)}>新建个人会话<ChevronRight size={14} aria-hidden="true"/></button>
-        </footer>
-      </article> : <>
-      <div className="bw-session-filter">
-        <input type="search" aria-label="搜索会话" placeholder="搜索会话" value={sessionSearch} onChange={event => setSessionSearch(event.target.value)}/>
-        <select aria-label="会话范围" value={sessionScope} onChange={event => setSessionScope(event.target.value)}>
-          <option value="all">全部会话</option><option value="active">未归档</option><option value="archived">已归档</option>
-        </select>
-      </div>
-      <div className="bw-session-sheet-list">
-        {matchingSessions.length ? matchingSessions.map(item => <div key={item.id} className={`bw-session-sheet-card${item.id === selected ? " is-active" : ""}`}>
-          <button type="button" className="bw-session-sheet-pick" onClick={() => closeSessionSheet(() => select(item.id))}>
-            <strong>{item.title}{item.archived ? "（已归档）" : ""}</strong>
-            <small>{item.status && active({ status: item.status }) ? statusText[item.status] : stamp(item.updated)}</small>
-          </button>
-          {management && <button
-            type="button"
-            className="bw-session-sheet-archive"
-            disabled={updating || (item.id === selected && (Boolean(active(last)) || Boolean(localPending)))}
-            onClick={async () => {
-              if (updating) return;
-              setUpdating(true); setNotice("");
-              try {
-                await call<{ thread: Thread }>("update", { thread: item.id, archived: !item.archived });
-                refresh(v => v + 1);
-              } catch (error) { setNotice(errorText(error)); }
-              finally { setUpdating(false); }
-            }}
-          >{item.archived ? "恢复" : "归档"}</button>}
-        </div>) : <p className="cloud-preferences-note">{catalog.length ? "没有符合条件的会话。" : "还没有保存的会话。"}</p>}
-      </div>
-      {chatOpen && <div className="bw-session-actions">
-        {known && management && <button type="button" disabled={updating} onClick={() => closeSessionSheet(() => setRename(title))}>重命名</button>}
-        <button type="button" onClick={() => closeSessionSheet(() => changeView("materials"))}>查看会话材料</button>
-        <button type="button" onClick={() => closeSessionSheet(() => changeView("results"))}>查看会话成果</button>
-      </div>}
-      <div className="bw-multi-picker-footer">
-        {connection && <button type="button" aria-label="返回会话列表" onClick={() => closeSessionSheet(showList)}>全部会话与搜索</button>}
-        <button type="button" onClick={dismissSessionSheet}>关闭</button>
-      </div>
-      <RetiredAgentDrafts initiallyOpen={showRetiredList} onRead={value => { setShowRetiredList(true); setHistoryRecord(value); }}
-        onNew={() => closeSessionSheet(startNewSession)} onDraft={value => closeSessionSheet(() => {
-        if (binding) {
-          select(crypto.randomUUID(), false, false, true);
-          setText(value);
-        } else if (!text || text === value) {
-          setText(value);
-          mobileDock?.setExpanded(true);
-        } else {
-          setNotice("当前首配草稿已保留。完成模型配置后，可以从会话列表另开历史草稿。");
-        }
-      })}/></>}
-    </CloudAgentSheet>}
+    {mobile && sheet === "sessions" && <MobileSessionSheet
+      items={catalog} allItems={allSessions.current?.binding === binding ? allSessions.current?.items ?? [] : []}
+      selected={selected} search={sessionSearch} onSearch={setSessionSearch}
+      loaded={!binding || catalogQuery === sessionSearch.trim()} management={management}
+      network={network} updating={updating} canCreate={!busy && !preparing}
+      canArchive={item => !(item.status && active({ status: item.status })) && pending?.thread !== item.id && !(item.id === selected && active(last))}
+      onPick={id => closeSessionSheet(() => select(id))}
+      onNew={() => closeSessionSheet(startNewSession)} onClose={dismissSessionSheet}
+      onUpdate={(id, changes) => updateThread(changes, id)} />}
     {(sheet === "skills" || skillsOverMaterials) && <CloudSkillSheet skills={skills} chosen={chosenSkill} paths={skillPaths} bound={boundSkill || (!mobile && localPending?.skill ? { name: localPending.skill.name, version: localPending.skill.version, paths: Object.keys(localPending.skill.files) } : undefined)} loadingError={skillError} onRetry={() => void showSkills()}
       onClose={closeSkills} onChoose={async (skill, paths = []) => { if (skill) await call("prepareSkill", {version:skill.methodVersion,paths}); setSkillVersion(skill?.methodVersion || ""); setSkillPaths(paths); setNotice(""); closeSkills(); }}/>}
     {preview && <CloudAgentSheet title={"data" in preview ? attachmentLabel(preview) : preview.title} compact onClose={() => setPreview(undefined)}>
@@ -1455,10 +1418,10 @@ export default function CloudAgents({
     {mobile && settings && <CloudAgentSheet title="模型与连接" closeLabel="取消" compact onClose={closeSettings}>{settingsForm}</CloudAgentSheet>}
     {mobile ? <header className="bw-agent-toolbar" aria-label="助手">
       <div className="bw-agent-selectors">
-        <button ref={sessionTrigger} type="button" title={`切换会话：${sessionName}`} aria-label="切换或管理会话" aria-description={sessionName} aria-haspopup="dialog" onClick={() => { setSessionSearch(""); setSessionScope("all"); setHistoryRecord(undefined); setShowRetiredList(false); setSheet("sessions"); }}>
+        <button ref={sessionTrigger} autoFocus={settingsReturnFocus === "sessions"} type="button" title={`切换会话：${sessionName}`} aria-label="切换或管理会话" aria-description={sessionName} aria-haspopup="dialog" onClick={() => { setSessionSearch(""); setSheet("sessions"); }}>
           <PanelLeft size={16} aria-hidden="true"/><span>{sessionName}</span><ChevronDown size={13} aria-hidden="true"/>
         </button>
-        <button type="button" title={`模型与连接：${modelDetails}；资料同步：${links.ossError || links.ossText}`} aria-label="选择模型" aria-description={`${modelDetails}；资料同步：${links.ossError || links.ossText}`} aria-haspopup="dialog" onClick={event => { showSettings(event); setOpenModel(Boolean(connection) && !keyRejected); }}>
+        <button type="button" autoFocus={settingsReturnFocus === "model"} title={`模型与连接：${modelDetails}；资料同步：${links.ossError || links.ossText}`} aria-label="选择模型" aria-description={`${modelDetails}；资料同步：${links.ossError || links.ossText}`} aria-haspopup="dialog" onClick={event => { showSettings(event); setOpenModel(Boolean(connection) && !keyRejected); }}>
           <i className="bw-agent-api-dot" data-state={keyRejected ? "error" : apiWarning || !connection ? "warn" : "ready"} aria-hidden="true"/>
           <span className="bw-agent-model-name"><span>{modelName}</span>{modelWarning && <small>{modelWarning}</small>}</span>
           <ChevronDown size={13}/>
