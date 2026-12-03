@@ -82,7 +82,7 @@ it("shows the Markdown tabs by default, collapses independently, and inserts an 
   await undo();
   expect(change.mock.lastCall![0]).toEqual(original);
   await click("信息");
-  expect(host.querySelector("dl")?.textContent).toBe("文档块3页面链接0");
+  expect(host.querySelector("dl")?.textContent).toBe("字数7字符数16不包括空格14区块3页面链接0");
 });
 
 it("formats the live selection, preserves protected groups, and inserts a callout header and editable quote in one undo", async () => {
@@ -92,7 +92,6 @@ it("formats the live selection, preserves protected groups, and inserts a callou
   expect(editor().querySelector("h2")?.textContent).toBe("首段");
   await undo();
   await select(7, 0, 7, 2);
-  await click("样式");
   await click("高亮");
   expect(texts()[0]).toBe("==首段==");
   expect(editor().querySelector("mark")?.textContent).toBe("首段");

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { editableTarget, previewSourceTarget } from "./PreviewEditableBody";
+import { previewSourceTarget } from "./PreviewEditableBody";
 import { normalizeResults } from "./SearchResultNormalization";
 import { prepareQuickSearchResults } from "./QuickSearchGrouping";
 import { editKey, pendingDraft, pendingMessage, startPreviewSync } from "./PreviewEditSync";
@@ -15,7 +15,6 @@ it("keeps the owning page for indexed chunks and expanded submatches", () => {
     subMatches: [{ id: "chunk2", blockId: "paragraph2", contentType: "craft_subpage" }],
   }]);
   const results = prepareQuickSearchResults([hit]);
-  expect(results.map(editableTarget)).toEqual([undefined, undefined]);
   const targets = results.map(previewSourceTarget);
   expect(targets).toHaveLength(2);
   for (const target of targets) expect(target?.pageId).toBe("child");
@@ -26,7 +25,7 @@ it("keeps the owning page for indexed chunks and expanded submatches", () => {
   expect(previewSourceTarget({ ...hit, contentType: "pdf_attachment" })).toBeUndefined();
 });
 
-it("restores a paused conflict and keeps its draft without retrying on startup", async () => {
+it("retains a paused conflict without retrying when the legacy outbox is explicitly opened", async () => {
   vi.useFakeTimers();
   const target = { libraryId: "lib", documentId: "doc", pageId: "doc", provider: "obsidian" } as const;
   const draft = { identity: "file", version: "old", rows: [{ id: 0, text: "local", group: 0 }] };

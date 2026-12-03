@@ -5,6 +5,9 @@ import { CraftCollectionView } from "./CraftCollectionView";
 import { LibraryPreviewDocument } from "./LibraryPreviewDocument";
 import { useHubEditorPages } from "./HubEditorPages";
 import AxisMarkdownPageRow from "./AxisMarkdownPageRow";
+import { axisMarkdownBlocks, protectedHighlights, remarkAxisNotes } from "./AxisProtectedMarkdown";
+import { protectedMarkdown } from "./AxisProtectedSource";
+import type { AxisReadingHost } from "./AxisMarkdownReading";
 import { remarkPageLines } from "./remarkPageLines";
 export { renderableCraftMarkdown } from "./CraftDisplayMarkdown";
 import { CalendarDays, Check, Copy, FileSpreadsheet, FileSymlink, FileText, WrapText } from "lucide-react";
@@ -32,6 +35,9 @@ const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkBlockAnchors];
 const OBSIDIAN_REMARK_PLUGINS = [remarkGfm, remarkMath, remarkInlineTags, remarkBlockAnchors, remarkObsidianHtmlComments, remarkDidaHighlights, remarkPageLines];
 const REHYPE_PLUGINS = [rehypeKatex];
 const OBSIDIAN_BODY_PLUGINS = [...OBSIDIAN_REMARK_PLUGINS, remarkSourceLines];
+const AXIS_REMARK_PLUGINS = [...OBSIDIAN_REMARK_PLUGINS.filter(plugin => plugin !== remarkDidaHighlights), remarkAxisNotes];
+const AXIS_BODY_PLUGINS = [...AXIS_REMARK_PLUGINS, remarkSourceLines];
+const AXIS_REHYPE_PLUGINS = [protectedHighlights, ...REHYPE_PLUGINS];
 const previewUrlTransform = (url: string) => url.startsWith("feishu-media://") ? url : defaultUrlTransform(url);
 
 type MarkdownAstNode = {
@@ -345,16 +351,16 @@ function frontmatterRows(value: unknown, depth = 0): string[] {
 function obsidianFrontmatter(markdown: string): { metadata: string; body: string } | undefined {
   const content = markdown.replace(/^\uFEFF/, "");
   if (!content.startsWith("---\n") && !content.startsWith("---\r\n")) return undefined;
-  const lines = content.split(/\r?\n/);
+  const lines = content.split(/(?<=\n)/);
   const closing = lines.slice(1).findIndex((line) => line.trim() === "---" || line.trim() === "...");
   if (closing < 0) return undefined;
   try {
-    const document = parseDocument(lines.slice(1, closing + 1).join("\n"));
+    const document = parseDocument(lines.slice(1, closing + 1).join(""));
     if (document.errors.length) return undefined;
     const rows = frontmatterRows(document.toJS());
     return {
       metadata: rows.join("\n"),
-      body: lines.slice(closing + 2).join("\n"),
+      body: lines.slice(closing + 2).join(""),
     };
   } catch {
     return undefined;
@@ -364,28 +370,35 @@ function obsidianFrontmatter(markdown: string): { metadata: string; body: string
 export function renderableObsidianMarkdown(markdown: string): string {
   const frontmatter = obsidianFrontmatter(markdown);
   const output = frontmatter ? `${frontmatter.metadata ? `**文档属性**\n\n${frontmatter.metadata}\n\n` : ""}${frontmatter.body}` : markdown;
-  return output
-    .replace(/!\[\[([^\]|]+)(?:\|[^\]]+)?]]/g, (_match, target: string) => {
+  return obsidianBodyMarkdown(output, false);
+}
+
+function obsidianBodyMarkdown(source: string, keepCalloutMarkers: boolean) {
+  return protectedMarkdown(source, false, prose => {
+    const linked = prose
+    .replace(/!\[\[([^\]|\r\n]+)(?:\|[^\]\r\n]+)?]]/g, (_match, target: string) => {
       const cleanTarget = target.trim();
       if (/\.(?:png|jpe?g|webp|gif|bmp|tiff?|mp4|m4v|mov|webm)(?:[#?].*)?$/i.test(cleanTarget)) {
         return `![${cleanTarget}](${encodeURI(cleanTarget)})`;
       }
       return `**附件：${cleanTarget}**`;
     })
-    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?]]/g, (_match, target: string, alias?: string) => {
+    .replace(/\[\[([^\]|\r\n]+)(?:\|([^\]\r\n]+))?]]/g, (_match, target: string, alias?: string) => {
       const label = (alias || target).trim();
       return `[${label}](#obsidian-wikilink=${encodeURIComponent(target.trim())})`;
-    })
-    .replace(/^((?:>\s*)+)\[!([^\]]+)](?:[+-])?\s*(.*)$/gm, (_match, prefix: string, type: string, title: string) =>
-      `${prefix}**${title.trim() || type.toUpperCase()}**`);
+    });
+    return keepCalloutMarkers ? linked : linked.replace(/^((?:>[ \t]*)+)\[!([^\]\r\n]+)](?:[+-])?[ \t]*(.*)$/gm,
+      (_match, prefix: string, type: string, title: string) => `${prefix}**${title.trim() || type.toUpperCase()}**`);
+  });
 }
 
 export type PreviewRendererProps = {
-  selected: SearchResult;
+  selected: Pick<SearchResult, "provider" | "spaceId" | "documentId" | "title"> & Partial<SearchResult>;
   markdown: string;
   matchTerms: string[];
   hasSectionContext: boolean;
   libraryLayout?: boolean;
+  readingHost?: AxisReadingHost;
   onOpenLink: (href?: string, title?: string) => void;
 };
 
@@ -398,9 +411,11 @@ export function previewRendererPropsEqual(left: PreviewRendererProps, right: Pre
     && sameMatchTerms(left.matchTerms, right.matchTerms)
     && left.hasSectionContext === right.hasSectionContext
     && left.libraryLayout === right.libraryLayout
+    && left.readingHost === right.readingHost
     && left.onOpenLink === right.onOpenLink
     && left.selected.provider === right.selected.provider
     && left.selected.spaceId === right.selected.spaceId
+    && left.selected.title === right.selected.title
     && left.selected.documentId === right.selected.documentId
     && left.selected.documentTitle === right.selected.documentTitle;
 }
@@ -544,16 +559,18 @@ function DidaMetadata({ items }: { items: DidaPreviewMetadata[] }) {
   </header>;
 }
 
-function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionContext, libraryLayout, onOpenLink }: PreviewRendererProps) {
-  const pages = useHubEditorPages();
+function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionContext, libraryLayout, onOpenLink, readingHost }: PreviewRendererProps) {
+  const hubPages = useHubEditorPages();
+  const pages = readingHost?.standalone ? readingHost.pages : hubPages;
   const selectedProvider = selected.provider;
   const selectedSpaceId = selected.spaceId;
   const selectedDocumentId = selected.documentId;
   const selectedDocumentTitle = selected.documentTitle;
-  const remarkPlugins = selectedProvider === "craft" ? CRAFT_REMARK_PLUGINS : selectedProvider === "dida365" ? DIDA_REMARK_PLUGINS : selectedProvider === "obsidian" ? OBSIDIAN_REMARK_PLUGINS : REMARK_PLUGINS;
+  const remarkPlugins = selectedProvider === "craft" ? CRAFT_REMARK_PLUGINS : selectedProvider === "dida365" ? DIDA_REMARK_PLUGINS :
+    selectedProvider === "obsidian" ? (readingHost ? AXIS_REMARK_PLUGINS : OBSIDIAN_REMARK_PLUGINS) : REMARK_PLUGINS;
   const components = useMemo<Components>(() => ({
-    p: ({ children, node }) => <p {...sourceLineProps(node)}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></p>,
-    li: ({ children, node }) => <li {...sourceLineProps(node)}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></li>,
+    p: ({ children, node, className }) => <p className={className} {...sourceLineProps(node)}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></p>,
+    li: ({ children, node, className }) => <li className={className} {...sourceLineProps(node)}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></li>,
     summary: ({ children }) => <summary><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></summary>,
     h1: ({ children, node }) => {
       const headingText = typeof children === "string"
@@ -569,19 +586,22 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
     },
     h2: ({ children, node }) => <h2 {...sourceLineProps(node)} id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h2>,
     h3: ({ children, node }) => <h3 {...sourceLineProps(node)} id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h3>,
-    h4: ({ children, node }) => <h4 id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h4>,
-    h5: ({ children, node }) => <h5 id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h5>,
-    h6: ({ children, node }) => <h6 id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h6>,
-    td: ({ children }) => <td><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></td>,
-    th: ({ children }) => <th><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></th>,
+    h4: ({ children, node }) => <h4 {...sourceLineProps(node)} id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h4>,
+    h5: ({ children, node }) => <h5 {...sourceLineProps(node)} id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h5>,
+    h6: ({ children, node }) => <h6 {...sourceLineProps(node)} id={node?.position?.start.line ? `preview-heading-${node.position.start.line}` : undefined}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></h6>,
+    td: ({ children, style }) => <td style={style}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></td>,
+    th: ({ children, style }) => <th style={style}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></th>,
     table: ({ children }) => <div className="preview-table-scroll" role="region" aria-label="表格，可横向滚动" tabIndex={0}><table>{children}</table></div>,
     pre: ({ children }) => <PreviewCodeBlock terms={matchTerms} renderCollectionValue={selectedProvider === "craft" ? value =>
       <ReactMarkdown components={components} remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} urlTransform={previewUrlTransform}>{renderableCraftMarkdown(value)}</ReactMarkdown> : undefined}>{children}</PreviewCodeBlock>,
     code: ({ children, className }) => <code className={className}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></code>,
+    ...(readingHost ? axisMarkdownBlocks(value => <HighlightedChildren terms={matchTerms}>{value}</HighlightedChildren>) : {}),
     a: ({ href, children, node }) => {
-      const localAnchor = href?.startsWith("#obsidian-wikilink=")
-        ? decodeURIComponent(href.slice("#obsidian-wikilink=".length))
-        : href?.replace(/%5E/gi, "^") ?? "";
+      let localAnchor = href?.replace(/%5E/gi, "^") ?? "";
+      if (href?.startsWith("#obsidian-wikilink=")) {
+        try { localAnchor = decodeURIComponent(href.slice("#obsidian-wikilink=".length)); }
+        catch { return <span>{children}</span>; }
+      }
       if (localAnchor.startsWith("#^")) {
         return <a className="preview-text-link" href={href} onClick={(event) => {
           event.preventDefault();
@@ -592,6 +612,7 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
       if (pages && selectedProvider === "obsidian" && node?.properties?.axisPageLine && href?.startsWith("#obsidian-wikilink=")) {
         return <AxisMarkdownPageRow pages={pages} target={localAnchor} alias={label === localAnchor ? null : label} />;
       }
+      if (readingHost?.standalone) return readingHost.link(href, children, label, href?.startsWith("#obsidian-wikilink=") ? localAnchor : undefined);
       const extension = attachmentExtension(label) || attachmentExtension(href ?? "");
       if (href?.startsWith("#preview-highlight=")) {
         const color = decodeURIComponent(href.slice("#preview-highlight=".length)).toLowerCase();
@@ -634,14 +655,14 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
         />
         : <a className="preview-text-link" href={href} onClick={(event) => { event.preventDefault(); onOpenLink(href); }}>{children}</a>;
     },
-    img: ({ src, alt }) => selectedProvider==="hub"?<span className="preview-note">{alt||"图片"} · 在原条目中查看</span>:<PreviewMarkdownMedia
+    img: ({ src, alt }) => readingHost?.standalone ? readingHost.image(src, alt) : selectedProvider==="hub"?<span className="preview-note">{alt||"图片"} · 在原条目中查看</span>:<PreviewMarkdownMedia
       src={typeof src === "string" ? src : undefined}
       alt={alt}
       provider={selectedProvider}
       spaceId={selectedSpaceId}
       documentId={selectedDocumentId}
     />,
-  }), [pages, hasSectionContext, libraryLayout, matchTerms, onOpenLink, selectedDocumentId, selectedDocumentTitle, selectedProvider, selectedSpaceId]);
+  }), [pages, readingHost, hasSectionContext, libraryLayout, matchTerms, onOpenLink, selectedDocumentId, selectedDocumentTitle, selectedProvider, selectedSpaceId]);
 
   const frontmatter = useMemo(() => selectedProvider === "obsidian" ? obsidianFrontmatter(markdown) : null, [markdown, selectedProvider]);
   const didaContent = useMemo(
@@ -649,8 +670,9 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
     [markdown, selectedDocumentTitle, selectedProvider],
   );
   const content = useMemo(
-    () => renderablePreviewMarkdown(selectedProvider, didaContent?.body ?? frontmatter?.body ?? markdown),
-    [didaContent, frontmatter, markdown, selectedProvider],
+    () => selectedProvider === "obsidian" ? obsidianBodyMarkdown(frontmatter?.body ?? markdown, !!readingHost)
+      : renderablePreviewMarkdown(selectedProvider, didaContent?.body ?? markdown),
+    [readingHost, didaContent, frontmatter, markdown, selectedProvider],
   );
   const bodyPlugins = useMemo(() => {
     if (selectedProvider !== "obsidian") return remarkPlugins;
@@ -658,16 +680,17 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
     // Wiki-link and callout presentation can fold multiline input; those render
     // positions cannot address an original line reliably.
     return source === content || source.split("\n").length === content.split("\n").length
-      ? OBSIDIAN_BODY_PLUGINS : remarkPlugins;
-  }, [selectedProvider, remarkPlugins, frontmatter, markdown, content]);
+      ? (readingHost ? AXIS_BODY_PLUGINS : OBSIDIAN_BODY_PLUGINS) : remarkPlugins;
+  }, [selectedProvider, readingHost, remarkPlugins, frontmatter, markdown, content]);
   const headings = useMemo(() => libraryLayout ? [] : previewHeadings(content), [content, libraryLayout]);
-  const body = <div className={`preview-document preview-document-${selectedProvider}`}>
+  const body = <div className={`preview-document preview-document-${selectedProvider}${readingHost ? " axis-markdown-document axis-markdown-reading" : ""}`}>
     {didaContent && <DidaMetadata items={didaContent.metadata} />}
-    {!libraryLayout && <PreviewOutline headings={headings} title={selectedDocumentTitle || selected.title} />}
+    {!libraryLayout && !readingHost?.standalone && <PreviewOutline headings={headings} title={selectedDocumentTitle || selected.title} />}
     {frontmatter?.metadata && <details key={selectedDocumentId} className="preview-properties" open={matchTerms.some(term => term.trim() && frontmatter.metadata.toLocaleLowerCase().includes(term.toLocaleLowerCase())) ? true : undefined}><summary>文档属性</summary><ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={REHYPE_PLUGINS} components={components} urlTransform={previewUrlTransform}>{frontmatter.metadata}</ReactMarkdown></details>}
     <ReactMarkdown
+    skipHtml={!!readingHost}
     remarkPlugins={bodyPlugins}
-    rehypePlugins={REHYPE_PLUGINS}
+    rehypePlugins={readingHost ? AXIS_REHYPE_PLUGINS : REHYPE_PLUGINS}
     components={components}
     urlTransform={previewUrlTransform}
   >{content}</ReactMarkdown>

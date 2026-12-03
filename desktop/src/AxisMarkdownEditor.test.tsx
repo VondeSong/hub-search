@@ -166,12 +166,26 @@ it("checks a task in place, converts its format and moves within the group", asy
 it("renders consecutive protected tables, fenced code and attachment labels in a single immutable block", async () => {
   const host = document.createElement("div");
   const root = createRoot(host);
-  const source = ["<!--internal-->", "| A |", "| --- |", "| B |", "", "| C |", "| --- |", "| D |", "", "```js", "42", "```", "", "![[文件.pdf]]"].join("\n");
+  const code = ["  42", "", "\t![[文件.pdf]] %%原文%%", "<!-- 示例 -->", ""].join("\n");
+  const source = ["<!--internal-->", "| A |", "| --- |", "| **B** |", "", "| C |", "| ---: |", "| ==D== |", "",
+    "~~~~js", code, "~~~~~", "", "正文的 ``a ` %%示例%%``。", "![[文件.pdf]]", "",
+    "![外部图片](https://example.org/image.png)"].join("\n");
   try {
     await act(async () => root.render(<AxisMarkdownEditor documentKey="note" rows={[row(1,source,null)]} onChange={vi.fn()} />));
     const locked = host.querySelector(".axis-markdown-protected")!;
-    expect(locked.querySelectorAll("table")).toHaveLength(2);
-    expect(locked.querySelector("pre code")?.textContent).toContain("42");
+    expect(locked.querySelectorAll(".axis-md-table table")).toHaveLength(2);
+    expect(locked.querySelector("td strong")?.textContent).toBe("B");
+    expect(locked.querySelector("td mark")?.textContent).toBe("D");
+    expect(locked.querySelectorAll("td")[1].style.textAlign).toBe("right");
+    const frame = locked.querySelector(".axis-md-code")!;
+    expect(frame.querySelector("[aria-hidden=true]")?.getAttribute("data-numbers")).toBe("1\n2\n3\n4\n5");
+    expect(frame.querySelector("pre > code.language-js")?.textContent).toBe(code);
+    const range = document.createRange();
+    range.selectNodeContents(frame);
+    expect(range.toString()).toBe(code);
+    expect(locked.querySelector("p code")?.textContent).toBe("a ` %%示例%%");
+    expect(locked.getAttribute("contenteditable")).toBe("false");
+    expect(locked.querySelector("img, a")).toBeNull();
     expect(locked.textContent).toContain("文件.pdf");
     expect(locked.textContent).not.toContain("internal");
   } finally { await act(async () => root.unmount()); }

@@ -37,6 +37,25 @@ impl Notes {
 }
 
 #[test]
+fn directory_shows_only_markdown_siblings_of_the_open_note() {
+    let n = Notes::new();
+    let dir = n.source.parent().unwrap();
+    fs::write(dir.join("B.MARKDOWN"), "B").unwrap();
+    fs::write(dir.join("a.md"), "A").unwrap();
+    fs::write(dir.join("备注.txt"), "text").unwrap();
+    let session = n.session();
+    let notes = session.list_document_directory(&n.source).unwrap();
+    assert_eq!(
+        notes.iter().map(|n| n.target.as_str()).collect::<Vec<_>>(),
+        ["./a.md", "./B.MARKDOWN", "./起点.md"]
+    );
+    assert!(session.list_document_directory(&n.outside).is_err());
+    fs::rename(&n.source, dir.join("old.md")).unwrap();
+    fs::write(&n.source, "原稿").unwrap();
+    assert!(session.list_document_directory(&n.source).is_err());
+}
+
+#[test]
 fn chooses_precise_relative_markdown_and_reopens_the_saved_wikilink() {
     let n = Notes::new();
     let session = n.session();

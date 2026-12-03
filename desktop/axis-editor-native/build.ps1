@@ -13,12 +13,16 @@ $flags = @(
     '-C', 'link-arg=/PDBALTPATH:%_PDB%'
 )
 $previousFlags = $env:CARGO_ENCODED_RUSTFLAGS
+$previousTarget = $env:CARGO_TARGET_DIR
 Push-Location -LiteralPath $native
 try {
     $env:CARGO_ENCODED_RUSTFLAGS = ($flags -join [char]31)
     if ($TestOnly) {
         & cargo test --locked --release --target x86_64-pc-windows-msvc --lib
     } else {
+        # The development Hub opens the Release executable from this checkout.
+        # Keep package builds there even if Hub uses a shared Cargo cache.
+        $env:CARGO_TARGET_DIR = Join-Path $native 'target'
         Push-Location -LiteralPath $desktop
         try {
             & './node_modules/.bin/vite.cmd' build --config vite.axis-editor.config.ts
@@ -35,5 +39,6 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Build command failed ($LASTEXITCODE)." }
 } finally {
     $env:CARGO_ENCODED_RUSTFLAGS = $previousFlags
+    $env:CARGO_TARGET_DIR = $previousTarget
     Pop-Location
 }

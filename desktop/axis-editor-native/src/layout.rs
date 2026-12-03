@@ -2,7 +2,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
-// Compile the desktop editor's actual v4 parser, serializer and regression cases.
+// Share the Hub v3/v4 grammar and opt into the standalone v5 extensions here.
 #[path = "../../src-tauri/src/preview_block_edit/obsidian.rs"]
 mod obsidian;
 
@@ -39,7 +39,12 @@ fn blocks(body: &str, layout_version: Option<u8>) -> Vec<Block> {
     let mut rows = Vec::new();
     let mut end = 0;
     let mut group = 0;
-    for span in obsidian::spans(body, layout_version == Some(4)) {
+    let spans = if layout_version == Some(5) {
+        obsidian::spans_for_layout(body, 5)
+    } else {
+        obsidian::spans(body, layout_version == Some(4))
+    };
+    for span in spans {
         let gap = &body[end..span.start];
         if !gap.trim().is_empty() {
             rows.push(row(end, gap, None));
@@ -88,8 +93,24 @@ fn editable_parts(content: &str) -> Result<(&str, &str), String> {
 }
 
 pub fn parse(content: &str) -> Vec<Block> {
+    parse_layout(content, 5)
+}
+
+fn check_version(version: u8) -> Result<(), String> {
+    match version {
+        4 | 5 => Ok(()),
+        _ => Err("无法识别此草稿的正文布局版本。".into()),
+    }
+}
+
+pub fn parse_version(content: &str, version: u8) -> Result<Vec<Block>, String> {
+    check_version(version)?;
+    Ok(parse_layout(content, version))
+}
+
+fn parse_layout(content: &str, version: u8) -> Vec<Block> {
     match editable_parts(content) {
-        Ok((_, body)) => blocks(body, Some(4)),
+        Ok((_, body)) => blocks(body, Some(version)),
         Err(_) => vec![row(0, content, None)],
     }
 }
@@ -152,6 +173,11 @@ pub(crate) fn page_excerpt(content: &str) -> Option<String> {
 }
 
 pub fn compose(content: &str, rows: &[Block]) -> Result<String, String> {
+    compose_version(content, rows, 5)
+}
+
+pub fn compose_version(content: &str, rows: &[Block], version: u8) -> Result<String, String> {
+    check_version(version)?;
     let (prefix, body) = match editable_parts(content) {
         Ok(parts) => parts,
         Err(_) if matches!(rows, [block] if block.id == 0 && block.group.is_none() && block.text == content) =>
@@ -165,7 +191,11 @@ pub fn compose(content: &str, rows: &[Block]) -> Result<String, String> {
     } else {
         "\n"
     };
-    let changed = obsidian::compose(body, rows, eol, true)?;
+    let changed = if version == 4 {
+        obsidian::compose(body, rows, eol, true)?
+    } else {
+        obsidian::compose_for_layout(body, rows, eol, version)?
+    };
     Ok(with_prefix(prefix, body, &changed, eol))
 }
 
@@ -184,12 +214,17 @@ fn with_prefix(prefix: &str, body: &str, changed: &str, eol: &str) -> String {
 
 /// Hand an unsupported inline edit back to the source editor without rewriting any gaps.
 pub fn source_draft(content: &str, rows: &[Block]) -> Result<String, String> {
-    let error = match compose(content, rows) {
+    source_draft_version(content, rows, 5)
+}
+
+pub fn source_draft_version(content: &str, rows: &[Block], version: u8) -> Result<String, String> {
+    check_version(version)?;
+    let error = match compose_version(content, rows, version) {
         Ok(s) => return Ok(s),
         Err(error) => error,
     };
     let (prefix, body) = editable_parts(content)?;
-    let original = blocks(body, Some(4));
+    let original = blocks(body, Some(version));
     if original.len() != rows.len() {
         return Err(error);
     }
@@ -200,6 +235,8 @@ pub fn source_draft(content: &str, rows: &[Block]) -> Result<String, String> {
             || old.group != row.group
             || old.soft_break_before != row.soft_break_before
             || (old.group.is_none() && old.text != row.text)
+            || (version == 5 && old.text != row.text && row.text.contains(['\r', '\n'])
+                && !obsidian::structured_row(&row.text))
         {
             return Err(error);
         }
@@ -219,6 +256,10 @@ pub fn source_draft(content: &str, rows: &[Block]) -> Result<String, String> {
         },
     ))
 }
+
+#[cfg(test)]
+#[path = "../tests/extended_layout/mod.rs"]
+mod extended_tests;
 
 #[cfg(test)]
 mod tests {

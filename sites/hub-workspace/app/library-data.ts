@@ -5,6 +5,7 @@ export type LibraryNode = {
   id: string; library: LibraryId; parent: string; title: string;
   kind: "folder" | "document" | "page" | "collection" | "attachment" | "taskList" | "taskGroup" | "task" | "note" | "shortcut";
   filename?: string; description?: string; tags?: string[]; sections?: Section[];
+  craftUrl?: string;
   status?: "todo" | "doing" | "done"; priority?: "高" | "中"; due?: string;
   documentType?: "docx" | "sheet" | "bitable"; targetId?: string; access?: "restricted";
   rows?: string[][]; imageSrc?: string;

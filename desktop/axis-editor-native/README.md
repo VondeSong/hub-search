@@ -1,8 +1,18 @@
 # Axis Editor for Windows
 
-Axis Editor 可以直接打开本地 UTF-8 Markdown 文件，使用和 Axis 预览相同的文档编辑组件。安装后可以从开始菜单启动，或在 `.md`、`.markdown` 文件的「打开方式」中选择 Axis Editor。
+Axis Editor 可以直接打开本地 UTF-8 Markdown 文件。安装后可以从开始菜单启动，也可以在 Windows 的 Axis 搜索、收藏或资料库中预览本地 Obsidian 笔记，点击标题旁的「在 Axis Editor 中编辑」打开原件。返回 Axis 时，预览会重新读取保存后的正文。
+
+独立窗口左侧可浏览笔记目录，中间可切换阅读、正文编辑和源码，右侧提供 Markdown 工具。独立窗口的阅读视图与 Axis 的笔记预览共用同一正文渲染组件。选中文字、复制和点击链接可直接在预览中操作。
 
 使用 `Ctrl+O` 打开文件，使用 `Ctrl+S` 保存。文件被其他程序修改时，可将当前编辑另存为副本，再核对两个版本。
+
+## 两端如何共用 Markdown 排版
+
+两端在构建时从同一个仓库引用 [AxisMarkdownReading](../src/AxisMarkdownReading.tsx)。标题、段落、表格和代码块的排版在共用组件和样式中维护。Axis 按需加载阅读入口，向它提供正文、搜索命中和链接跳转。独立客户端也把当前文档交给这个入口，并提供本地附件读取与页面跳转。三栏窗口、输入、撤销和保存由独立客户端加载。
+
+在 Axis 点击「编辑」时，Windows 命令 `open_obsidian_in_axis_editor` 根据资料库和文档标识查到本地文件，再交给独立客户端打开。阅读组件可以在进程内直接调用，电脑离线时也可使用。
+
+调整共用排版时，从同一提交构建两个应用，并运行 [两端阅读回归](../src/AxisMarkdownReading.test.tsx)。已安装的旧版本会继续使用随包附带的组件。
 
 ## 在正文中链接页面
 

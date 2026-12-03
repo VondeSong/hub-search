@@ -9,6 +9,8 @@ pub fn run_m1_projection_acceptance_cli() -> Result<(), String> {
 #[cfg(any(target_os = "android", test))]
 mod android_activity;
 mod attachments;
+#[cfg(windows)]
+mod axis_editor_launcher;
 mod background_workers;
 mod blob_store;
 mod cloud_agents;
@@ -34901,7 +34903,8 @@ pub fn run() {
             > = Box::new(tauri::generate_handler![
                 preview_block_edit::craft::load_craft_preview_blocks,
                 preview_block_edit::load_preview_blocks,
-                preview_block_edit::commit_preview_blocks,
+                #[cfg(windows)]
+                axis_editor_launcher::open_obsidian_in_axis_editor,
                 #[cfg(windows)]
                 editor_attachment_commands::axis_editor_import_attachment,
                 #[cfg(windows)]

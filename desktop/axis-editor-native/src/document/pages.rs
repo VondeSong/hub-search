@@ -10,6 +10,12 @@ const AMBIGUOUS: &str = "同一位置有多个同名 Markdown 页面，请在双
 const INVALID: &str = "页面双链需要本地 Markdown 文件的相对路径。";
 
 #[derive(Debug, Serialize)]
+pub struct DirectoryNote {
+    pub name: String,
+    pub target: String,
+}
+
+#[derive(Debug, Serialize)]
 pub struct PageChoice {
     pub target: String,
     pub title: String,
@@ -229,6 +235,34 @@ impl Session {
         let file = verified_note(source, &grant.version, false)?;
         let id = identity(&file)?;
         Ok((folder, file, id))
+    }
+
+    pub fn list_document_directory(&self, source: &Path) -> Result<Vec<DirectoryNote>, String> {
+        let (_folder, _source, _) = self.page_source(source)?;
+        let entries = fs::read_dir(source.parent().ok_or(INVALID)?).map_err(io_message)?;
+        let mut notes = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(io_message)?;
+            let path = entry.path();
+            if markdown(&path).is_err() {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            {
+                continue;
+            }
+            if let Ok(target) = relative_target(source, &path) {
+                notes.push(DirectoryNote {
+                    name: entry.file_name().to_string_lossy().into_owned(),
+                    target,
+                });
+            }
+        }
+        notes.sort_by_cached_key(|note| (note.name.to_lowercase(), note.name.clone()));
+        Ok(notes)
     }
 
     pub fn choose_page(

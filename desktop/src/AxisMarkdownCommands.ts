@@ -2,7 +2,7 @@
 import { closeHistory } from "@tiptap/pm/history";
 import { AllSelection, NodeSelection, TextSelection, type EditorState } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
-import { allocateId, changeDepth, convertBlock, sibling, stepBlocks, type BlockType } from "./PreviewBlockOperations";
+import { allocateId, changeDepth, convertBlock, inspectBlock, sibling, stepBlocks, type BlockType } from "./PreviewBlockOperations";
 import type { Row } from "./PreviewEditSync";
 import { markdownNode, markdownRows, markdownSchema } from "./AxisMarkdownModel";
 
@@ -16,15 +16,22 @@ export function applyRows(view: EditorView, before: Row[], after: Row[] | null) 
   const positions: number[] = [];
   view.state.doc.forEach((_, pos) => { positions.push(pos); });
   positions.push(view.state.doc.content.size);
-  const sel = view.state.selection.$head;
+  const selection = view.state.selection;
   const tr = closeHistory(view.state.tr).replaceWith(positions[first], positions[end],
     Fragment.fromArray(after.slice(first,end).map(markdownNode)));
-  tr.doc.forEach((node, pos) => {
-    if (node.isTextblock && node.attrs.row.id === sel.parent.attrs.row?.id)
-      tr.setSelection(TextSelection.create(tr.doc, pos + 1 + Math.min(node.content.size, sel.parentOffset)));
-  });
+  if (selection instanceof TextSelection) {
+    let anchor: number | undefined, head: number | undefined;
+    tr.doc.forEach((node, pos) => {
+      if (!node.isTextblock) return;
+      if (node.attrs.row.id === selection.$anchor.parent.attrs.row?.id)
+        anchor = pos + 1 + Math.min(node.content.size, selection.$anchor.parentOffset);
+      if (node.attrs.row.id === selection.$head.parent.attrs.row?.id)
+        head = pos + 1 + Math.min(node.content.size, selection.$head.parentOffset);
+    });
+    if (anchor !== undefined && head !== undefined) tr.setSelection(TextSelection.create(tr.doc, anchor, head));
+  }
   view.dispatch(tr);
-  return true;
+  return view.state.doc.eq(tr.doc);
 }
 export function changeBlock(view: EditorView, id: number, action: BlockType | -1 | 1 | "check" | "insert" | "indent" | "outdent") {
   const rows = markdownRows(view.state.doc);
@@ -49,7 +56,11 @@ export function changeBlock(view: EditorView, id: number, action: BlockType | -1
   return applyRows(view, rows, typeof action === "number" ? stepBlocks(draft,index,action,"obsidian")
     : convertBlock(draft,index,"obsidian",action));
 }
-export function styleSelection(view: EditorView, kind: "bold" | "italic" | "highlight") {
+export type AxisInlineStyle = "bold" | "italic" | "highlight" | "strike" | "code";
+export type AxisTextBlock = BlockType | "h4" | "h5" | "h6";
+const tokens: Record<AxisInlineStyle, string> = { bold: "**", italic: "*", highlight: "==", strike: "~~", code: "`" };
+
+export function styleSelection(view: EditorView, kind: AxisInlineStyle) {
   const { state } = view;
   const { from, to, $from, empty } = state.selection;
   const first = state.selection instanceof AllSelection ? state.doc.firstChild : $from.parent;
@@ -67,7 +78,7 @@ export function styleSelection(view: EditorView, kind: "bold" | "italic" | "high
   const marks = state.storedMarks ?? $from.marks();
   const current = type.isInSet(marks);
   if (blocked || (empty && marks.some(m => m.type !== type || m.attrs.kind !== kind))) return false;
-  const token = kind === "bold" ? "**" : kind === "highlight" ? "==" : "*";
+  const token = tokens[kind];
   const mark = kind === "highlight" ? type.create() : type.create({ kind, open: token, close: token, start: from });
   const tr = closeHistory(state.tr);
   if (empty) {
@@ -95,8 +106,54 @@ export function selectedBlock(state: EditorState): AxisBlockAnchor | undefined {
   if (safe) return { id: row.id, side: node.isTextblock && !node.content.size ? "before" : "after" };
 }
 
+export function sidebarFormat(state: EditorState) {
+  const { selection } = state;
+  const anchor = selectedBlock(state);
+  if (!anchor) return { block: "", mark: "", writable: false, anchored: false };
+  const isText = selection instanceof TextSelection || selection instanceof AllSelection;
+  let block: string | undefined, mark: string | undefined;
+  if (selection.empty && isText) {
+    block = selection.$head.parent.attrs.kind;
+    mark = (state.storedMarks ?? selection.$head.marks())[0]?.attrs.kind;
+  } else {
+    state.doc.nodesBetween(selection.from, selection.to, node => {
+      if (node.isBlock) {
+        const kind = node.isTextblock ? node.attrs.kind : node.type.name;
+        block = block === undefined || block === kind ? kind : "";
+      }
+      if (node.isText) {
+        const kind = node.marks[0]?.attrs.kind ?? "";
+        mark = mark === undefined || mark === kind ? kind : "";
+      }
+    });
+  }
+  return { block: block ?? "", mark: mark ?? "", writable: isText, anchored: true };
+}
+
+export function formatSelectedBlocks(view: EditorView, type: AxisTextBlock) {
+  if (!selectedBlock(view.state)) return false;
+  const selection = view.state.selection, rows = markdownRows(view.state.doc);
+  const first = selection.$from.index(0), last = Math.min(selection.$to.index(0), rows.length - 1);
+  let after = rows;
+  for (let i = first; i <= last; i++) {
+    if (!view.state.doc.child(i).isTextblock) return false;
+    const heading = /^h[1-6]$/.test(type);
+    const next = convertBlock({ rows: after, identity: "", version: "", layoutVersion: 4 }, i, "obsidian",
+      heading ? "h1" : type as BlockType);
+    if (!next) return false;
+    if (heading) {
+      const text = "#".repeat(Number(type[1])) + " " + inspectBlock(after[i], "obsidian").body;
+      if (after[i].text !== text) {
+        after = next.slice();
+        after[i] = { ...after[i], text };
+      }
+    } else after = next;
+  }
+  return after === rows || applyRows(view, rows, after);
+}
+
 export function editSidebarBlock(view: EditorView, anchor: AxisBlockAnchor,
-  kind: "text" | "page" | "divider" | "note" | "replacePage" | "deletePage", pageSource?: string) {
+  kind: "text" | "page" | "divider" | "note" | "codeBlock" | "table" | "replacePage" | "deletePage", pageSource?: string) {
   const { state } = view;
   const rows = markdownRows(state.doc);
   const index = rows.findIndex(row => row.id === anchor.id);
@@ -122,6 +179,7 @@ export function editSidebarBlock(view: EditorView, anchor: AxisBlockAnchor,
     });
     const block = markdownNode(newRow(kind === "note" ? "> [!NOTE]" : kind === "divider" ? "---" : pageSource ?? ""));
     if (kind === "page" && block.type.name !== "pageLink") return false;
+    if ((kind === "codeBlock" || kind === "table") && (block.type.name !== "structuredBlock" || block.attrs.kind !== kind)) return false;
     if (kind === "note") {
       const body = markdownNode({ ...newRow("> "), softBreakBefore: true });
       tr.insert(at, [block, body]);

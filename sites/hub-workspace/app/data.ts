@@ -14,6 +14,7 @@ export type HubItem = {
   title: string;
   kind: ItemKind;
   source: SourceId;
+  craftUrl?: string;
   space: string;
   group: '今天' | '昨天' | '本周' | '上周';
   date: string;

@@ -6,11 +6,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
 import AxisMarkdownEditor from "./AxisMarkdownEditor";
-import { PreviewEditableBody } from "./PreviewEditableBody";
-import { PreviewRenderer } from "./PreviewRenderer";
+import PreviewBlockEditor from "./PreviewBlockEditor";
 import { editKey, getSyncSnapshot, pendingDraft, resolveFromSource, syncNow } from "./PreviewEditSync";
 import type { Draft, Row, Target } from "./PreviewEditSync";
-import type { SearchResult } from "./SearchTypes";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 beforeAll(() => {
@@ -45,22 +43,11 @@ function createHost() {
   const root = createRoot(host);
   return { host, root, async close() { await act(async () => root.unmount()); host.remove(); } };
 }
-function readResult(t: Target) {
-  return { ...t, id: t.documentId, provider: t.provider, title: "Demo", contentType: "note", sourceType: "obsidian_markdown" } as SearchResult;
-}
-async function renderReading(root: ReturnType<typeof createRoot>, t: Target, markdown: string) {
-  const result = readResult(t);
-  await act(async () => root.render(<PreviewEditableBody key={editKey(t)} target={t} result={result}
-    readingMarkdown={markdown} previewTitle="Demo" onOpenOriginal={() => {}}>
-    <PreviewRenderer selected={result} markdown={markdown} matchTerms={[]} hasSectionContext={false} onOpenLink={() => {}} />
-  </PreviewEditableBody>));
-}
-async function clickLine(paragraph: Element, offset: number) {
-  window.getSelection()!.collapse(paragraph.firstChild, offset);
-  await act(async () => {
-    paragraph.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    await vi.dynamicImportSettled();
-  });
+async function renderEditor(root: ReturnType<typeof createRoot>, t: Target, source: Draft, rowIndex: number, offset: number) {
+  const row = source.rows[rowIndex];
+  await act(async () => root.render(<PreviewBlockEditor key={editKey(t)} {...t}
+    initialBlockId={String(row.id)} initialSource={{ identity: source.identity, version: source.version, text: row.text }}
+    initialTextOffset={offset} onClose={() => {}} onOpenOriginal={() => {}} />));
 }
 
 it.each(["typing", "single-line paste", "multi-line paste"])("replaces Ctrl+A with %s and respects protected rows", async mode => {
@@ -101,8 +88,7 @@ it("writes and undoes a cross-paragraph replacement after the v4 sync receipt", 
   const {root,host,close} = createHost();
   const focus = vi.spyOn(EditorView.prototype,"focus");
   try {
-    await renderReading(root,a,initial.rows.map(r=>r.text).join("\n\n"));
-    await clickLine(host.querySelector(".preview-document-obsidian p")!,5);
+    await renderEditor(root,a,initial,0,5);
     const editor = host.querySelector<HTMLElement>(".axis-markdown-document")!;
     const view = focus.mock.contexts.slice(-1)[0] as EditorView;
     await act(async () => {
@@ -143,8 +129,7 @@ it("keeps the caret on the dragged aliased link row after byte offsets are reass
   const {root,host,close} = createHost();
   const focus = vi.spyOn(EditorView.prototype,"focus");
   try {
-    await renderReading(root,a,initial.rows.map(r=>r.text).join("\n\n"));
-    await clickLine(host.querySelector(".preview-document-obsidian p")!,3);
+    await renderEditor(root,a,initial,0,3);
     const editor = host.querySelector<HTMLElement>(".axis-markdown-document")!;
     const view = focus.mock.contexts.slice(-1)[0] as EditorView;
     await act(async () => {
@@ -163,21 +148,14 @@ it("keeps the caret on the dragged aliased link row after byte offsets are reass
   } finally { await close(); resolveFromSource(a); }
 });
 
-it("clicking a later soft line uses the rendered source and matching row", async () => {
+it("places the caret on the requested soft line after formatted text", async () => {
   const a = target("line");
   const initial = { identity: "file", version: "1", layoutVersion: 4,
     rows: [row(2,"First **bold**"), {...row(17,"next row"), softBreakBefore: true}, row(27,"last")] };
   vi.mocked(invoke).mockResolvedValue(initial);
   const {root,host,close} = createHost();
   try {
-    await renderReading(root,a,"---\r\ntitle: Demo\r\n---\r\n\r\n\r\nFirst **bold**\r\nnext row\r\n\r\nlast");
-    const para = host.querySelector(".preview-document-obsidian > p")!;
-    const last = para.lastChild as Text;
-    window.getSelection()!.collapse(last,5);
-    await act(async () => {
-      para.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-      await vi.dynamicImportSettled();
-    });
+    await renderEditor(root,a,initial,1,4);
     expect(host.querySelector(".axis-markdown-document")).toBeTruthy();
     expect(window.getSelection()?.anchorNode?.parentElement?.closest("[data-row-id]")?.getAttribute("data-row-id")).toBe("17");
     expect(window.getSelection()?.anchorOffset).toBe(4);
@@ -200,13 +178,10 @@ it("does not pass an editing draft to a different file", async () => {
   });
   const {root,host,close} = createHost();
   try {
-    await renderReading(root,a,"first note");
-    await clickLine(host.querySelector(".preview-document-obsidian p")!,5);
+    await renderEditor(root,a,sources.get(a.documentId)!,0,5);
     await act(async () => paste(host.querySelector(".axis-markdown-document")!,"!"));
     expect(pendingDraft(a)?.rows[0].text).toBe("first! note");
-    await renderReading(root,b,"second note");
-    expect(host.querySelector(".axis-markdown-document")).toBeNull();
-    await clickLine(host.querySelector(".preview-document-obsidian p")!,6);
+    await renderEditor(root,b,sources.get(b.documentId)!,0,6);
     expect(host.querySelector(".axis-markdown-document")?.textContent).toBe("second note");
     await act(async () => {
       syncNow(a);
@@ -269,8 +244,7 @@ it("does not retarget the caret when an external insertion reuses a byte offset"
   const {root,host,close} = createHost();
   const focus = vi.spyOn(EditorView.prototype,"focus");
   try {
-    await renderReading(root,a,initial.rows.map(r=>r.text).join("\n\n"));
-    await clickLine(host.querySelectorAll(".preview-document-obsidian p")[1],3);
+    await renderEditor(root,a,initial,1,3);
     const editor = host.querySelector<HTMLElement>(".axis-markdown-document")!;
     const view = focus.mock.contexts.slice(-1)[0] as EditorView;
     source = draft(["first","external insertion","target text","last"],"2");
@@ -292,8 +266,7 @@ it("keeps a local draft when Obsidian edits the same row externally", async () =
   });
   const {root,host,close} = createHost();
   try {
-    await renderReading(root,a,initial.rows.map(r=>r.text).join("\n\n"));
-    await clickLine(host.querySelectorAll(".preview-document-obsidian p")[1],3);
+    await renderEditor(root,a,initial,1,3);
     await act(async () => paste(host.querySelector(".axis-markdown-document")!,"!"));
     source = draft(["first","externally changed","last"],"2");
     await act(async () => {
@@ -325,8 +298,7 @@ it("publishes finalized IME text with the verified byte IDs when a receipt lands
   const {root,host,close} = createHost();
   const focus = vi.spyOn(EditorView.prototype,"focus");
   try {
-    await renderReading(root,a,initial.rows.map(r=>r.text).join("\n\n"));
-    await clickLine(host.querySelector(".preview-document-obsidian p")!,2);
+    await renderEditor(root,a,initial,0,2);
     const editor = host.querySelector<HTMLElement>(".axis-markdown-document")!;
     const view = focus.mock.contexts.slice(-1)[0] as EditorView;
     await act(async () => {
@@ -357,17 +329,13 @@ it("publishes finalized IME text with the verified byte IDs when a receipt lands
   } finally { await close(); resolveFromSource(a); }
 });
 
-it("Escape in the full-width paragraph menu suppresses the native dialog cancel action", async () => {
+it("Escape dismisses only the paragraph menu and consumes its native default action", async () => {
   const a = target("menu");
   const initial = draft(["first","second"]);
   vi.mocked(invoke).mockResolvedValue(initial);
   const {root,host,close} = createHost();
   try {
-    await renderReading(root,a,initial.rows.map(r=>r.text).join("\n\n"));
-    const expand = [...host.querySelectorAll("button")].find(button => button.title === "编辑正文块" || button.textContent?.trim() === "编辑正文块")!;
-    await act(async () => expand.click());
-    const dialog = host.querySelector("dialog")!;
-    expect(dialog.dataset.expanded).toBe("true");
+    await renderEditor(root,a,initial,0,0);
     const editor = host.querySelector<HTMLElement>(".axis-markdown-document")!;
     await act(async () => key(editor,"/"));
     const menu = host.querySelector(".axis-markdown-menu")!;
@@ -381,11 +349,11 @@ it("Escape in the full-width paragraph menu suppresses the native dialog cancel 
 
 it("continues keyboard editing after undo removes the row created by Enter", async () => {
   const a = target("undo-split");
-  vi.mocked(invoke).mockResolvedValue(draft(["first"]));
+  const initial = draft(["first"]);
+  vi.mocked(invoke).mockResolvedValue(initial);
   const {root,host,close} = createHost();
   try {
-    await renderReading(root,a,"first");
-    await clickLine(host.querySelector(".preview-document-obsidian p")!,2);
+    await renderEditor(root,a,initial,0,2);
     const editor = host.querySelector<HTMLElement>(".axis-markdown-document")!;
     await act(async () => key(editor,"Enter"));
     expect(pendingDraft(a)?.rows.map(r=>r.text)).toEqual(["fi","rst"]);

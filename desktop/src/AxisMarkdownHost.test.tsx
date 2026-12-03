@@ -4,14 +4,13 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { PreviewEditableBody } from "./PreviewEditableBody";
-import { readingRow } from "./AxisMarkdownHostPosition";
+import PreviewBlockEditor from "./PreviewBlockEditor";
 import { pendingDraft, resolveFromSource } from "./PreviewEditSync";
 import { runtimeCapabilities } from "./RuntimePlatform";
 import type { SearchResult } from "./SearchTypes";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const target = { provider: "obsidian" as const, documentId: "note", pageId: "note", libraryId: "vault" };
-const markdown = "---\r\ntitle: demo\r\n---\r\nSame **text**\r\n\r\nSame **text**";
 const rows = [0, 17].map(id => ({ id, text: "Same **text**", group: 0 }));
 const draft = { rows, identity: "note", version: "1", layoutVersion: 4 };
 afterEach(() => {
@@ -20,54 +19,27 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it("requires the indexed lines to agree with the source and with the selected local row", () => {
-  expect(readingRow(markdown, 3, draft)?.id).toBe(17);
-  expect(readingRow(markdown, 3, { ...draft, rows: [rows[1]] })).toBeUndefined();
-  expect(readingRow(markdown, 3, { ...draft, originalRows: rows,
-    rows: [rows[0], { ...rows[1], text: "Changed locally" }] })).toBeUndefined();
-});
-
-it("opens the second formatted paragraph in place and switches width without replacing its editor", async () => {
+it.each([true, false])("focuses the requested duplicate paragraph only for its verified source (current=%s)", async current => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.mocked(invoke).mockResolvedValue(draft);
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  const click = async (element: HTMLElement) => {
-    await act(async () => { element.click(); await vi.dynamicImportSettled(); });
-  };
   try {
-    await act(async () => root.render(<PreviewEditableBody target={target} result={target as SearchResult}
-      previewTitle="Demo" readingMarkdown={markdown} onOpenOriginal={() => {}}>
-      <div className="preview-document-obsidian">{[1, 3].map(line =>
-        <p key={line} data-axis-source-line={line}>Same <strong>text</strong></p>)}</div>
-    </PreviewEditableBody>));
-    expect(host.querySelector("[contenteditable=true]")).toBeNull();
-    const second = host.querySelectorAll("strong")[1];
-    window.getSelection()!.collapse(second.firstChild, 2);
-    await click(second);
-    const editor = host.querySelector<HTMLElement>(".axis-markdown-document");
+    await act(async () => root.render(<PreviewBlockEditor {...target} initialBlockId="17" initialTextOffset={7}
+      initialSource={{ identity: draft.identity, version: current ? draft.version : "old", text: rows[1].text }}
+      onOpenOriginal={() => {}} onClose={() => {}} />));
+    const editor = host.querySelector(".axis-markdown-document")!;
     expect(editor).toBeTruthy();
-    expect(host.querySelector("dialog")?.dataset.expanded).toBe("false");
-    const selection = window.getSelection()!;
-    expect(selection.anchorNode?.parentElement?.closest("[data-row-id]")?.getAttribute("data-row-id")).toBe("17");
-    expect(selection.anchorOffset).toBe(2);
-    await act(async () => {
-      const event = new Event("paste", { bubbles: true, cancelable: true });
-      Object.defineProperty(event, "clipboardData", { value: { getData: (type: string) => type === "text/plain" ? "X" : "" } });
-      editor!.dispatchEvent(event);
-    });
-    expect(pendingDraft(target)?.rows[1].text).toBe("Same **teXxt**");
-    const action = (name: string) => Array.from(host.querySelectorAll("button")).find(button => button.textContent === name)!;
-    await click(action("全宽编辑"));
-    expect(host.querySelector("dialog")?.dataset.expanded).toBe("true");
-    expect(host.querySelector(".axis-markdown-document")).toBe(editor);
-    expect(editor?.textContent).toContain("teXxt");
-    await click(action("返回预览栏"));
-    expect(host.querySelector(".axis-markdown-document")).toBe(editor);
-    await click(action("返回阅读"));
-    await click(action("编辑正文块"));
-    expect(host.querySelector("dialog")?.dataset.expanded).toBe("true");
-    expect(host.querySelector(".axis-markdown-document")?.textContent).toContain("teXxt");
+    expect(document.activeElement === editor).toBe(current);
+    if (current) {
+      const selection = window.getSelection()!;
+      expect(selection.anchorNode?.parentElement?.closest("[data-row-id]")?.getAttribute("data-row-id")).toBe("17");
+      expect(selection.anchorOffset).toBe(2);
+      const paste = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", { value: { getData: (format: string) => format === "text/plain" ? "X" : "" } });
+      await act(async () => { editor.dispatchEvent(paste); });
+      expect(pendingDraft(target)?.rows.map(row => row.text)).toEqual(["Same **text**", "Same **teXxt**"]);
+    }
   } finally {
     await act(async () => root.unmount());
     resolveFromSource(target);
@@ -75,7 +47,41 @@ it("opens the second formatted paragraph in place and switches width without rep
   }
 });
 
-it("imports to the Obsidian document selected in preview and includes its relative link in the normal outbox", async () => {
+it("leaves reading available while a single Axis Editor launch is pending and after a retryable failure", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const previous = runtimeCapabilities.localVault;
+  runtimeCapabilities.localVault = true;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  let reject!: (reason: Error) => void;
+  vi.mocked(invoke).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }))
+    .mockResolvedValueOnce(undefined);
+  try {
+    await act(async () => root.render(<PreviewEditableBody target={target} result={target as SearchResult}
+      onOpenOriginal={() => {}}><p>原件正文</p></PreviewEditableBody>));
+    const launch = host.querySelector<HTMLButtonElement>('button[aria-label="在 Axis Editor 中编辑"]')!;
+    await act(async () => { launch.click(); launch.click(); });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(launch.disabled).toBe(true);
+    await act(async () => reject(new Error("找不到 Axis Editor")));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("找不到 Axis Editor");
+    expect(host.querySelector("p")?.textContent).toBe("原件正文");
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    expect(vi.mocked(invoke).mock.calls).toEqual(Array(2).fill(["open_obsidian_in_axis_editor", {
+      libraryId: target.libraryId, documentId: target.documentId,
+    }]));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector("dialog,[contenteditable=true]")).toBeNull();
+  } finally {
+    runtimeCapabilities.localVault = previous;
+    await act(async () => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+  }
+});
+
+it("imports an attachment for the editor's document and includes its relative link in the outbox", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const previous = runtimeCapabilities.localVault;
   runtimeCapabilities.localVault = true;
@@ -93,12 +99,7 @@ it("imports to the Obsidian document selected in preview and includes its relati
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<PreviewEditableBody target={target} result={target as SearchResult}
-      previewTitle="Demo" readingMarkdown={markdown} onOpenOriginal={() => {}}>
-      <p data-axis-source-line="1">Same <strong>text</strong></p>
-    </PreviewEditableBody>));
-    const edit = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "编辑正文块")!;
-    await act(async () => { edit.click(); await vi.dynamicImportSettled(); });
+    await act(async () => root.render(<PreviewBlockEditor {...target} onOpenOriginal={() => {}} onClose={() => {}} />));
     const button = Array.from(host.querySelectorAll("button")).find(b => b.textContent === "插入附件")!;
     const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
     const file = new File(["pdf"], "说明.pdf");

@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use axis_editor::{
-    document::{Document, PageChoice, Session},
+    document::{DirectoryNote, Document, PageChoice, Session},
     editor_attachments::{Imported, Upload},
     layout::{self, Block},
 };
@@ -77,6 +77,18 @@ fn page_grants(window: &WebviewWindow) -> Result<PathBuf, String> {
         .app_local_data_dir()
         .map(|dir| dir.join("page-grants-v1"))
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn axis_list_document_directory(
+    window: WebviewWindow,
+    source: PathBuf,
+) -> Result<Vec<DirectoryNote>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        window.state::<Session>().list_document_directory(&source)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -231,18 +243,29 @@ async fn axis_save_document_as(
 }
 
 #[tauri::command]
-async fn axis_layout_document(content: String) -> Result<Vec<Block>, String> {
-    Ok(layout::parse(&content))
+async fn axis_layout_document(
+    content: String,
+    layout_version: Option<u8>,
+) -> Result<Vec<Block>, String> {
+    layout::parse_version(&content, layout_version.unwrap_or(5))
 }
 
 #[tauri::command]
-async fn axis_compose_document(content: String, rows: Vec<Block>) -> Result<String, String> {
-    layout::compose(&content, &rows)
+async fn axis_compose_document(
+    content: String,
+    rows: Vec<Block>,
+    layout_version: Option<u8>,
+) -> Result<String, String> {
+    layout::compose_version(&content, &rows, layout_version.unwrap_or(5))
 }
 
 #[tauri::command]
-async fn axis_source_draft(content: String, rows: Vec<Block>) -> Result<String, String> {
-    layout::source_draft(&content, &rows)
+async fn axis_source_draft(
+    content: String,
+    rows: Vec<Block>,
+    layout_version: Option<u8>,
+) -> Result<String, String> {
+    layout::source_draft_version(&content, &rows, layout_version.unwrap_or(5))
 }
 
 fn main() {
@@ -262,6 +285,7 @@ fn main() {
             axis_startup_document,
             axis_open_document,
             axis_choose_page,
+            axis_list_document_directory,
             axis_resolve_page,
             axis_open_page,
             axis_recover_attachment_access,

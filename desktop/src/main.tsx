@@ -1,5 +1,4 @@
 import { runtimeCapabilities } from "./RuntimePlatform";
-import { checkpointPreviewEdits, startPreviewSync } from "./PreviewEditSync";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -28,7 +27,6 @@ async function finishRequestedExit() {
   try {
     // Before hydration the app has not rendered and cannot own pending edits.
     if (getUserProfileStorageStatus().ready) {
-      if (runtimeCapabilities.desktop) checkpointPreviewEdits();
       await flushUserProfileStorage();
     }
     await invoke("confirm_user_profile_exit", { requestId });
@@ -86,7 +84,6 @@ async function start() {
       if (pending.requestId) { exitRequestId = pending.requestId; void finishRequestedExit(); }
     }
     await initializeUserProfileStorage();
-    if (!quickAssistant && runtimeCapabilities.desktop) startPreviewSync();
     if (!quickAssistant && runtimeCapabilities.desktop && "__TAURI_INTERNALS__" in window && !stopInsightMonitor) {
       const [{startInsightChangeMonitor}, {readInsightSelection, selectedSearchScope}] = await Promise.all([
         import("./InsightChangeMonitor"), import("./InsightSearchScope"),

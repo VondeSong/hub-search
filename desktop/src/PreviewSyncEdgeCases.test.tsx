@@ -27,16 +27,18 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it("opens an Obsidian reading heading at its visible caret while leaving selections and links intact", async () => {
+it("keeps text selectable and links actionable when clicking an Obsidian reading heading", async () => {
+  vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const {PreviewEditableBody} = await import("./PreviewEditableBody");
-  vi.mocked(invoke).mockResolvedValue({...note(["另一段", "## 正文标题"], "r1"), layoutVersion:3});
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
+  const followLink = vi.fn();
   try {
     await act(async () => root.render(createElement(PreviewEditableBody, {
       target:obsidian, result:{id:"file"} as import("./SearchTypes").SearchResult, onOpenOriginal() {},
-      children:<div className="preview-document-obsidian"><h2>正文标题</h2><p><a href="#target">链接</a></p></div>,
+      children:<div className="preview-document-obsidian"><h2>正文标题</h2><p>
+        <a href="#target" onClick={event => { event.preventDefault(); followLink(); }}>链接</a></p></div>,
     })));
     const heading = host.querySelector("h2")!;
     const selection = window.getSelection()!;
@@ -44,15 +46,16 @@ it("opens an Obsidian reading heading at its visible caret while leaving selecti
     range.selectNodeContents(heading);
     selection.removeAllRanges();
     selection.addRange(range);
-    await act(async () => { heading.click(); host.querySelector("a")!.click(); });
-    expect(host.querySelector(".preview-block-editor")).toBeNull();
+    await act(async () => heading.click());
+    expect(selection.toString()).toBe("正文标题");
     selection.collapse(heading.firstChild, 2);
     await act(async () => heading.click());
-    await act(async () => { await vi.dynamicImportSettled(); });
-    const input = host.querySelector("textarea");
-    expect(input?.value).toBe("正文标题");
-    expect(input?.selectionStart).toBe(2);
-    expect(document.activeElement).toBe(input);
+    expect(selection.anchorNode).toBe(heading.firstChild);
+    expect(selection.anchorOffset).toBe(2);
+    await act(async () => host.querySelector("a")!.click());
+    expect(followLink).toHaveBeenCalledOnce();
+    expect(host.querySelector(".preview-block-editor,[contenteditable=true],textarea,dialog")).toBeNull();
+    expect(invoke).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -149,7 +152,7 @@ it.each([false, true])("skips an undone Obsidian write and attributes the versio
   }
 });
 
-it("refreshes the reading body when the same external revision succeeds in refreshing the cache on retry", async () => {
+it("refreshes the Obsidian reading body from the original after a cache retry despite a historical draft", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
@@ -162,6 +165,12 @@ it("refreshes the reading body when the same external revision succeeds in refre
   let body = "Old cache";
   let refreshes = 0;
   const version = note(["New body"], "external");
+  const historical = note(["Unsaved local text"], "old");
+  const legacyKey = "hub.preview-edit." + sync.editKey(obsidian);
+  const outboxKey = "hub.preview-outbox." + sync.editKey(obsidian);
+  const record = JSON.stringify({ target: obsidian, revision: 1, draft: historical });
+  localStorage.setItem(legacyKey, JSON.stringify(historical));
+  localStorage.setItem(outboxKey, record);
   vi.mocked(invoke).mockImplementation(async name => {
     if (name === "local_document") return body;
     if (name === "load_preview_blocks") {
@@ -188,8 +197,12 @@ it("refreshes the reading body when the same external revision succeeds in refre
     await act(async () => vi.advanceTimersByTimeAsync(10000));
     expect(refreshes).toBe(2);
     expect(sync.getSyncSnapshot(obsidian).phase).toBe("synced");
-    console.info("Cache retry evidence", {phase:sync.getSyncSnapshot(obsidian).phase, cache:body, preview:host.querySelector("output")?.textContent});
     expect(host.querySelector("output")?.textContent).toBe("New body");
+    expect(invoke).toHaveBeenCalledWith("load_preview_blocks", expect.objectContaining({ ...obsidian, refreshCache: true, layoutVersion: 4 }));
+    expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "commit_preview_blocks")).toBe(false);
+    expect(sync.pendingDraft(obsidian)).toBeUndefined();
+    expect(localStorage.getItem(legacyKey)).toBe(JSON.stringify(historical));
+    expect(localStorage.getItem(outboxKey)).toBe(record);
   } finally {
     await act(async () => root.unmount());
     host.remove();

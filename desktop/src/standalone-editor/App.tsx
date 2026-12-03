@@ -1,18 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Code2, FilePlus2, FolderOpen, Paperclip, PencilLine, Save, SaveAll } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, FilePlus2, Folder, FolderOpen, PanelLeft, PanelRight, Paperclip, Save, SaveAll } from "lucide-react";
 import AxisMarkdownEditor from "../AxisMarkdownEditor";
+import { appearanceStyle, useMarkdownAppearance } from "../AxisMarkdownAppearance";
+import { nativeAxisAttachments } from "../AxisAttachmentSource";
+import axisIcon from "../../axis-editor-native/icons/icon.ico?url";
 import type { AxisPageChoice, AxisPageLinks } from "../AxisPageLinks";
 import { startDraftSession, type DraftSession, type Recoverable } from "./drafts";
 import { isDirty, richDocument, sourceInput, textareaValue, type DiskFile, type WorkingDocument } from "./document";
 import { deferRecoveredAttachments, native } from "./native";
+import { folderName, NoteNavigator, noteTitle } from "./NoteNavigator";
 import "./editor.css";
 
 type PageAction = "choosePage" | { target: string; source: string | null };
-type Action = PageAction | "new" | "open" | "save" | "saveAs" | "close" | "source" | "rich" | "recover" | "retryAttachments" | "discardDraft";
+type Action = PageAction | "new" | "open" | "save" | "saveAs" | "close" | "source" | "rich" | "read" | "recover" | "retryAttachments" | "discardDraft";
 type Choice = { title: string; detail: string; options: { label: string; value: string }[] };
 const cancel = { label: "取消", value: "cancel" };
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const nameOf = (doc: WorkingDocument | null) => doc?.file?.name ?? "未命名.md";
+const initialPositions = () => ({ rich: 0, read: 0, source: 0, start: 0, end: 0, direction: "none" as HTMLTextAreaElement["selectionDirection"] });
 
 function Prompt({ choice, answer }: { choice: Choice; answer: (value: string) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -48,11 +53,37 @@ export default function App() {
   const resolveChoice = useRef<((value: string) => void) | null>(null);
   const selectStart = useRef<number | undefined>(undefined);
   const workspace = useRef<HTMLElement>(null);
+  const fileMenu = useRef<HTMLDetailsElement>(null);
+  const [inspectorHost, setInspectorHost] = useState<HTMLDivElement | null>(null);
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(true);
+  const [appearance, setAppearance] = useMarkdownAppearance();
+  const [compact, setCompact] = useState(() => window.matchMedia?.("(max-width: 860px)").matches ?? false);
+  const [drawer, setDrawer] = useState<"left" | "right" | null>(null);
+  const [reader, setReader] = useState<{ markdown: string; View: typeof import("../AxisMarkdownReading").default } | null>(null);
+  const reading = reader?.markdown ?? null;
+  const positions = useRef(initialPositions());
+  const readingAnchor = useRef<{ element: HTMLElement; top: number } | null>(null);
   const attachmentPicker = useRef<HTMLInputElement>(null);
   const importing = useRef<Promise<void> | null>(null);
   const dispatch = useRef<(action: Action) => void>(() => {});
   const pageAction = useRef<(action: PageAction) => Promise<AxisPageChoice | null>>(async () => null);
   const dirty = !!doc && isDirty(doc);
+  function focusWorkspace() {
+    workspace.current?.querySelector<HTMLElement>('.axis-reading-page, .page:not([hidden]) .ProseMirror, .source-page:not([hidden]) textarea')?.focus({ preventScroll: true });
+  }
+  function rememberPosition() {
+    const source = workspace.current?.querySelector<HTMLTextAreaElement>(".source-page:not([hidden]) textarea");
+    if (source) Object.assign(positions.current, { source: source.scrollTop, start: source.selectionStart,
+      end: source.selectionEnd, direction: source.selectionDirection });
+    else positions.current[reading === null ? "rich" : "read"] = workspace.current?.scrollTop ?? 0;
+  }
+  function resetPosition() {
+    positions.current = initialPositions();
+    if (workspace.current) workspace.current.scrollTop = 0;
+    setReader(null);
+    setDrawer(null);
+  }
 
   function assign(next: WorkingDocument) {
     current.current = next;
@@ -98,6 +129,7 @@ export default function App() {
     await journal.current?.change(null);
     finishAttachmentRecovery(null);
     assign(richDocument(file, content, rows));
+    resetPosition();
     nextGeneration(n => n + 1);
   }
   async function save(as = false): Promise<boolean> {
@@ -165,11 +197,20 @@ export default function App() {
         if (active) await save(action === "saveAs");
       } else if (action === "retryAttachments") {
         if (active) await allowRecoveredAttachments(active);
-      } else if (action === "rich" || action === "source") {
-        if (!active || active.body.mode === action) return null;
+      } else if (action === "read" || action === "rich" || action === "source") {
+        if (!active || (reading === null ? active.body.mode : "read") === action) return null;
+        rememberPosition();
+        setDrawer(null);
+        if (action === "read") {
+          const [markdown, module] = await Promise.all([native.serialize(active, true), import("../AxisMarkdownReading")]);
+          setReader({ markdown, View: module.default });
+          return null;
+        }
+        if (active.body.mode === action) { setReader(null); return null; }
         const content = await native.serialize(active, true);
         edit(action === "rich" ? richDocument(active.file, content, await native.layout(content)) :
           { file: active.file, body: { mode: "source", content } });
+        setReader(null);
       } else if (action === "discardDraft" && candidate) {
         const confirmed = await ask({ title: "删除「" + candidate.name + "」的恢复草稿？",
           detail: "此操作将永久删除这份未保存的草稿。", options: [cancel, { label: "删除草稿", value: "delete" }] });
@@ -188,6 +229,7 @@ export default function App() {
           const restored: WorkingDocument | null = await journal.current.recover(candidate.owner);
           if (restored) {
             finishAttachmentRecovery(null);
+            if (restored.body.mode === "rich") restored.body.layoutVersion ??= 4;
             // Newly inserted rows can contain links absent from the saved Markdown.
             // Native confirms only references found by the Save As Markdown parser.
             if (restored.file && (restored.body.content.includes("axis-attachments") ||
@@ -195,6 +237,7 @@ export default function App() {
               recoveryAccess.current = deferRecoveredAttachments();
             }
             assign(restored);
+            resetPosition();
             nextGeneration(n => n + 1);
             await allowRecoveredAttachments(restored);
           } else setError("这份草稿已在其他窗口处理。");
@@ -210,7 +253,7 @@ export default function App() {
     } finally {
       locked.current = false;
       setBusy(false);
-      requestAnimationFrame(() => workspace.current?.querySelector<HTMLElement>('[role="textbox"], textarea')?.focus({ preventScroll: true }));
+      requestAnimationFrame(focusWorkspace);
     }
     return null;
   }
@@ -267,24 +310,92 @@ export default function App() {
     };
   }, []);
   const name = nameOf(doc);
+  const mode = reading === null ? doc?.body.mode : "read";
+  const showLeft = compact ? drawer === "left" : leftOpen;
+  const showRight = mode === "rich" && (compact ? drawer === "right" : rightOpen);
+  function togglePanel(side: "left" | "right") {
+    if (compact) { setDrawer(value => value === side ? null : side); return; }
+    const main = workspace.current;
+    if (main && main.scrollTop > 0) {
+      const rect = main.getBoundingClientRect();
+      const element = document.elementFromPoint?.(rect.left + rect.width / 2, rect.top + 12)
+        ?.closest<HTMLElement>("[data-row-id], [data-axis-source-line]");
+      if (element && main.contains(element)) readingAnchor.current = { element, top: element.getBoundingClientRect().top };
+    }
+    if (side === "left") setLeftOpen(value => !value);
+    else setRightOpen(value => !value);
+  }
+  useLayoutEffect(() => {
+    const anchor = readingAnchor.current;
+    if (anchor && workspace.current?.contains(anchor.element)) {
+      workspace.current.scrollTop += anchor.element.getBoundingClientRect().top - anchor.top;
+    }
+    readingAnchor.current = null;
+  }, [showLeft, showRight]);
+  useEffect(() => {
+    const media = window.matchMedia?.("(max-width: 860px)");
+    const resize = () => { setCompact(media.matches); setDrawer(null); };
+    const dismiss = (event: PointerEvent) => {
+      if (fileMenu.current && !fileMenu.current.contains(event.target as Node)) fileMenu.current.open = false;
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (fileMenu.current?.open) { fileMenu.current.open = false; fileMenu.current.querySelector("summary")?.focus(); }
+      setDrawer(null);
+    };
+    media?.addEventListener("change", resize);
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      media?.removeEventListener("change", resize);
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const main = workspace.current;
+    if (!main) return;
+    const source = main.querySelector<HTMLTextAreaElement>(".source-page:not([hidden]) textarea");
+    if (source) {
+      source.setSelectionRange(positions.current.start, positions.current.end, positions.current.direction);
+      source.scrollTop = positions.current.source;
+    } else main.scrollTop = positions.current[mode === "read" ? "read" : "rich"];
+  }, [mode, generation]);
   useEffect(() => { document.title = (dirty ? "* " : "") + name + " — Axis Editor";
     void native.title(document.title).catch(() => {}); }, [dirty, name]);
   useEffect(() => {
-    if (!busy) workspace.current?.querySelector<HTMLElement>('[role="textbox"], textarea')?.focus({ preventScroll: true });
+    if (!busy) focusWorkspace();
   }, [generation, busy]);
-  const mode = doc?.body.mode;
-  return <div className="window">
+  const folder = folderName(doc?.file?.path);
+  return <div className="window axis-editor-window" data-left={showLeft} data-right={showRight}>
     <header className="toolbar" aria-label="文件操作">
-      <div className="file-actions">
-        <button title="新建 (Ctrl+N)" disabled={busy} onClick={() => void run("new")}><FilePlus2 />新建</button>
-        <button title="打开 (Ctrl+O)" disabled={busy} onClick={() => void run("open")}><FolderOpen />打开</button>
-        <button title="保存 (Ctrl+S)" disabled={busy || !doc} onClick={() => void run("save")}><Save />保存</button>
-        <button title="另存为 (Ctrl+Shift+S)" disabled={busy || !doc} onClick={() => void run("saveAs")}><SaveAll />另存为</button>
-        {mode === "rich" && <button disabled={busy || !!attachmentError} onClick={() => attachmentPicker.current?.click()}><Paperclip />插入附件</button>}
+      <div className="axis-top-left">
+        <details ref={fileMenu} className="axis-file-menu">
+          <summary aria-label="文件菜单" title="文件菜单"><span aria-hidden="true" style={{ backgroundImage: "url(" + axisIcon + ")" }} /></summary>
+          <div className="file-actions" onClick={() => { if (fileMenu.current) fileMenu.current.open = false; }}>
+            <button title="新建 (Ctrl+N)" disabled={busy} onClick={() => void run("new")}><FilePlus2 />新建</button>
+            <button title="打开 (Ctrl+O)" disabled={busy} onClick={() => void run("open")}><FolderOpen />打开</button>
+            <button title="另存为 (Ctrl+Shift+S)" disabled={busy || !doc} onClick={() => void run("saveAs")}><SaveAll />另存为</button>
+            {mode === "rich" && <button disabled={busy || !!attachmentError} onClick={() => attachmentPicker.current?.click()}><Paperclip />插入附件</button>}
+          </div>
+        </details>
+        <button className="axis-panel-button" aria-label="笔记导航" title="笔记导航" aria-expanded={showLeft} aria-controls="axis-note-nav"
+          onMouseDown={event => event.preventDefault()} onClick={() => togglePanel("left")}><PanelLeft /><ChevronDown /></button>
       </div>
-      <div className="mode-switch" role="group" aria-label="编辑模式">
-        <button aria-pressed={mode === "rich"} disabled={busy || !doc} onClick={() => void run("rich")}><PencilLine />正文</button>
-        <button aria-pressed={mode === "source"} disabled={busy || !doc} onClick={() => void run("source")}><Code2 />源码</button>
+      <div className="axis-breadcrumb" title={doc?.file?.path ?? name} aria-label={doc?.file?.path ?? name}>
+        {folder && <><Folder aria-hidden="true" /><span>{folder}</span><i aria-hidden="true">/</i></>}
+        <strong>{noteTitle(name)}</strong>
+      </div>
+      <div className="axis-top-right">
+        <div className="mode-switch" role="group" aria-label="编辑模式">
+          <button aria-pressed={mode === "read"} disabled={busy || !doc} onClick={() => void run("read")}>阅读</button>
+          <button aria-pressed={mode === "rich"} disabled={busy || !doc} onClick={() => void run("rich")}>编辑</button>
+          <button aria-pressed={mode === "source"} disabled={busy || !doc} onClick={() => void run("source")}>源码</button>
+        </div>
+        <button className="axis-save" title="保存 (Ctrl+S)" aria-label="保存" disabled={busy || !doc} onClick={() => void run("save")}>
+          <Save /><span className="axis-sr-only">保存</span>{dirty && <i aria-hidden="true" />}</button>
+        <button className="axis-panel-button" aria-label="编辑工具" title="编辑工具" disabled={mode !== "rich"} aria-controls="axis-inspector"
+          aria-expanded={showRight} onMouseDown={event => event.preventDefault()} onClick={() => togglePanel("right")}><PanelRight /><ChevronDown /></button>
       </div>
     </header>
     {(error || storageError) && <div className="alert" role="alert">{[error, storageError].filter(Boolean).join(" ")}</div>}
@@ -296,13 +407,20 @@ export default function App() {
         <button disabled={busy} onClick={() => void run("recover", item)}>恢复</button>
         <button disabled={busy} onClick={() => void run("discardDraft", item)}>删除</button>
       </div>)}</aside>}
-    <main ref={workspace} inert={busy} onCompositionStartCapture={() => { composing.current = true; }}
+    <div className="axis-editor-workspace">
+    <NoteNavigator doc={doc} reading={reading} dirty={dirty} busy={busy} hidden={!showLeft} workspace={workspace}
+      browse={() => void run("open")} openSibling={target => void run({ source: pageSource, target })}
+      onJump={() => { if (compact) { setDrawer(null); requestAnimationFrame(focusWorkspace); } }} />
+    {compact && drawer && <button className="axis-drawer-shade" aria-label="收起侧栏" onClick={() => setDrawer(null)} />}
+    <main className="axis-scroll" ref={workspace} style={appearanceStyle(appearance)} data-wide={appearance.wide}
+      inert={busy || (compact && !!drawer)} onCompositionStartCapture={() => { composing.current = true; }}
       onCompositionEndCapture={() => { composing.current = false; }}>
-      {doc && <div className={"page " + (mode === "rich" ? "rich-page" : "source-page")} key={generation}>
+      {doc && <div className={"page " + (doc.body.mode === "rich" ? "rich-page" : "source-page")} key={generation} hidden={reading !== null}
+        data-empty={doc.body.mode === "rich" && doc.body.rows.length === 1 && !doc.body.rows[0].text}>
         {doc.body.mode === "rich" ? <>
-          {doc.body.rows.length === 1 && doc.body.rows[0].text === "" && <span className="placeholder" aria-hidden="true">开始写作…</span>}
           <AxisMarkdownEditor documentKey={String(generation)} sourceVersion={doc.file?.version ?? "new"}
-            pages={pages}
+            sidebarHost={inspectorHost} documentTitle={noteTitle(name)} layoutVersion={doc.body.layoutVersion ?? 4} pages={pages}
+            appearance={appearance} onAppearanceChange={setAppearance}
             attachments={{
               picker: attachmentPicker, pending: importing, backend: recoveryAccess.current?.backend,
               target: () => current.current?.file ? { path: current.current.file.path } : null,
@@ -328,9 +446,14 @@ export default function App() {
               edit({ ...active, body: { mode: "source", content } });
             }} />}
       </div>}
+      {doc && reader && <div className="axis-reading-page" tabIndex={0} aria-label="阅读正文">
+        <reader.View markdown={reader.markdown} title={noteTitle(name)} pages={pages}
+          attachmentTarget={doc.file ? { path: doc.file.path } : undefined}
+          attachmentBackend={recoveryAccess.current?.backend ?? nativeAxisAttachments} />
+      </div>}
     </main>
-    <footer><span className="file-path" title={doc?.file?.path}>{doc?.file?.path ?? name}</span>
-      <span role="status" className={dirty ? "modified" : ""}>{!doc ? busy ? "正在打开…" : "未打开文档" : dirty ? "未保存" : doc.file ? "已保存" : "新文档"}</span></footer>
+    <div ref={setInspectorHost} id="axis-inspector" className="axis-inspector" hidden={!showRight} inert={busy} />
+    </div>
     {choice && <Prompt choice={choice} answer={answer} />}
   </div>;
 }

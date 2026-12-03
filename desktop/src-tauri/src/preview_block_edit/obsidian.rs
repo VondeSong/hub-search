@@ -3,22 +3,43 @@ use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-// A row contains its literal Markdown prefix. The parser establishes context so text
-// inside a code fence, table, callout, complex list or reference stays protected.
+// A row contains its literal Markdown prefix. Context determines whether it
+// can stand alone, belongs to a structured block or must stay protected.
 static LINE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:(?:#{1,3}|>) | *(?:[-+*]|[0-9]{1,9}[.)]) (?:\[[ xX]\] )?)?(.*)$").unwrap()
 });
 
-fn supported_line(line: &str, rich: bool) -> bool {
+fn line_content(line: &str, extended: bool) -> Option<&str> {
+    if extended {
+        for marker in ["#### ", "##### ", "###### "] {
+            if let Some(content) = line.strip_prefix(marker) {
+                return Some(content);
+            }
+        }
+    }
+    Some(LINE.captures(line)?.get(1)?.as_str())
+}
+
+fn supported_line(line: &str, rich: bool, extended: bool) -> bool {
     if rich && line == "> [!NOTE]" {
         return true;
     }
-    let Some(parts) = LINE.captures(line) else {
+    let Some(content) = line_content(line, extended) else {
         return false;
     };
-    let content = parts.get(1).unwrap().as_str();
-    content.trim() == content
-        && !content.chars().any(char::is_control)
+    if content.trim() != content || content.chars().any(char::is_control) {
+        return false;
+    }
+    // A code span can quote otherwise protected syntax literally. Its exact
+    // delimiter range must still match the parser event in inline_matches.
+    let literal;
+    let content = if extended && content.contains('`') {
+        literal = CODE_TOKEN.replace_all(content, "code");
+        literal.as_ref()
+    } else {
+        content
+    };
+    !(extended && (line.trim_start().starts_with('|') || line.trim_start().starts_with("```")))
         && (!rich || !content.contains("![") || image_line(line))
         && (rich || !(content.contains("[[") || content.contains("]]")))
         && (rich || !content.contains("=="))
@@ -54,12 +75,25 @@ static INLINE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-fn unmarked(gap: &str) -> bool {
-    !gap.contains(['*', '[', ']']) && !gap.contains("==")
+static CODE_TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`\r\n]+`").unwrap());
+static EXTENDED_INLINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"{}|~~[^~\r\n]+~~|{}",
+        INLINE.as_str(),
+        CODE_TOKEN.as_str()
+    ))
+    .unwrap()
+});
+
+fn unmarked(gap: &str, extended: bool) -> bool {
+    !gap.contains(['*', '[', ']'])
+        && !gap.contains("==")
+        && !(extended && (gap.contains('`') || gap.contains("~~")))
 }
 
-fn inline_matches(line: &str, start: usize, parsed: &[Range<usize>]) -> bool {
-    let content = LINE.captures(line).unwrap().get(1).unwrap();
+fn inline_matches(line: &str, start: usize, parsed: &[Range<usize>], extended: bool) -> bool {
+    let content = line_content(line, extended).unwrap();
+    let prefix_len = line.len() - content.len();
     let first = parsed.partition_point(|r| r.start < start);
     let mut ranges = parsed[first..]
         .iter()
@@ -70,11 +104,12 @@ fn inline_matches(line: &str, start: usize, parsed: &[Range<usize>]) -> bool {
             && ranges.next() == Some(&(start..start + line.len()))
             && ranges.next().is_none();
     }
-    let mut end = content.start();
-    for token in INLINE.find_iter(content.as_str()) {
-        let pos = content.start() + token.start();
-        let next = content.start() + token.end();
-        if !unmarked(&line[end..pos]) {
+    let mut end = prefix_len;
+    let tokens = if extended { &EXTENDED_INLINE } else { &INLINE };
+    for token in tokens.find_iter(content) {
+        let pos = prefix_len + token.start();
+        let next = prefix_len + token.end();
+        if !unmarked(&line[end..pos], extended) {
             return false;
         }
         if let Some(marked) = token.as_str().strip_prefix("==") {
@@ -90,14 +125,14 @@ fn inline_matches(line: &str, start: usize, parsed: &[Range<usize>]) -> bool {
             {
                 return false;
             }
-        } else if token.as_str().contains("==")
+        } else if (token.as_str().contains("==") && !token.as_str().starts_with('`'))
             || ranges.next() != Some(&(start + pos..start + next))
         {
             return false;
         }
         end = next;
     }
-    ranges.next().is_none() && unmarked(&line[end..])
+    ranges.next().is_none() && unmarked(&line[end..], extended)
 }
 
 // Unaliased wiki links are page rows only when they own the physical line.
@@ -136,6 +171,77 @@ pub(super) fn comment_ranges(body: &str) -> Vec<Range<usize>> {
 }
 
 pub(super) fn spans(body: &str, rich: bool) -> Vec<Range<usize>> {
+    spans_for_layout(body, if rich { 4 } else { 3 })
+}
+
+// The standalone editor represents these exact top-level shapes as one row.
+// Check the source as well as the parser tag: GFM accepts ragged tables and
+// CommonMark also accepts longer, indented and unterminated fences.
+fn fenced_code(source: &str) -> bool {
+    let mut lines = source.lines();
+    let Some(language) = lines.next().and_then(|line| line.strip_prefix("```")) else {
+        return false;
+    };
+    language
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b"_.+#-".contains(&c))
+        && lines.next_back() == Some("```")
+        && lines.all(|line| {
+            let text = line.trim_start_matches(' ');
+            let indent = line.len() - text.len();
+            let ticks = text.trim_end_matches([' ', '\t']);
+            !(indent <= 3 && ticks.len() >= 3 && ticks.bytes().all(|b| b == b'`'))
+        })
+}
+
+fn pipe_table(source: &str) -> bool {
+    let mut width = 0;
+    let mut count = 0;
+    for (i, line) in source.lines().enumerate() {
+        let Some(inner) = line.strip_prefix('|').and_then(|s| s.strip_suffix('|')) else {
+            return false;
+        };
+        let mut columns = 0;
+        for cell in inner.split('|') {
+            columns += 1;
+            if i == 1 {
+                let cell = cell.trim();
+                let cell = cell.strip_prefix(':').unwrap_or(cell);
+                let dashes = cell.strip_suffix(':').unwrap_or(cell);
+                if dashes.len() < 3 || !dashes.bytes().all(|b| b == b'-') {
+                    return false;
+                }
+            } else if cell.contains(['<', '>'])
+                || cell.contains("%%")
+                || cell.ends_with('\\')
+                || cell.chars().any(char::is_control)
+            {
+                return false;
+            }
+        }
+        if i != 0 && columns != width {
+            return false;
+        }
+        width = columns;
+        count += 1;
+    }
+    count >= 2
+}
+
+pub(super) fn structured_row(source: &str) -> bool {
+    !source.ends_with('\n')
+        && !source
+            .as_bytes()
+            .iter()
+            .enumerate()
+            .any(|(i, b)| *b == b'\r' && source.as_bytes().get(i + 1) != Some(&b'\n'))
+        && ((source.starts_with("```") && fenced_code(source))
+            || (source.starts_with('|') && pipe_table(source)))
+}
+
+pub(super) fn spans_for_layout(body: &str, version: u8) -> Vec<Range<usize>> {
+    let rich = matches!(version, 4 | 5);
+    let extended = version == 5;
     let protected = comment_ranges(body);
     let overlaps_comment = |span: &Range<usize>| {
         protected
@@ -164,6 +270,23 @@ pub(super) fn spans(body: &str, rich: bool) -> Vec<Range<usize>> {
                         ) && body[start..offset.end].lines().next() == Some("> [!NOTE]")
                             && (start == 0 || body.as_bytes()[start - 1] == b'\n');
                     item_depths.clear();
+                    if extended
+                        && matches!(&tag, Tag::CodeBlock(_) | Tag::Table(_))
+                        && (start == 0 || body.as_bytes()[start - 1] == b'\n')
+                        && !overlaps_comment(&offset)
+                    {
+                        let raw = &body[offset.clone()];
+                        let source = raw
+                            .strip_suffix("\r\n")
+                            .or_else(|| raw.strip_suffix('\n'))
+                            .unwrap_or(raw);
+                        let end = start + source.len();
+                        if matches!(body.as_bytes().get(end), None | Some(b'\n' | b'\r'))
+                            && structured_row(source)
+                        {
+                            spans.push(start..end);
+                        }
+                    }
                 }
                 if matches!(tag, Tag::List(_)) {
                     list_depth += 1;
@@ -181,6 +304,7 @@ pub(super) fn spans(body: &str, rich: bool) -> Vec<Range<usize>> {
                 let rich_token = rich
                     && match &tag {
                         Tag::Strong | Tag::Emphasis => true,
+                        Tag::Strikethrough => extended,
                         Tag::Image {
                             link_type: pulldown_cmark::LinkType::Inline,
                             dest_url,
@@ -243,6 +367,10 @@ pub(super) fn spans(body: &str, rich: bool) -> Vec<Range<usize>> {
                             let typed = match tag {
                                 TagEnd::Heading(_) => {
                                     ["# ", "## ", "### "].iter().any(|s| line.starts_with(s))
+                                        || (extended
+                                            && ["#### ", "##### ", "###### "]
+                                                .iter()
+                                                .any(|s| line.starts_with(s)))
                                 }
                                 TagEnd::BlockQuote(_) => line.starts_with("> "),
                                 TagEnd::List(_) => list_line(trimmed),
@@ -250,10 +378,10 @@ pub(super) fn spans(body: &str, rich: bool) -> Vec<Range<usize>> {
                                 _ => false,
                             };
                             if !typed
-                                || !supported_line(line, rich)
+                                || !supported_line(line, rich, extended)
                                 || (rich
                                     && !(note && pos == start)
-                                    && !inline_matches(line, pos, &inline))
+                                    && !inline_matches(line, pos, &inline, extended))
                             {
                                 allowed = false;
                                 break;
@@ -298,6 +426,7 @@ pub(super) fn spans(body: &str, rich: bool) -> Vec<Range<usize>> {
                 }
             }
             Event::Text(_) | Event::SoftBreak | Event::TaskListMarker(_) => (),
+            Event::Code(_) if extended => inline.push(offset),
             _ => allowed = false,
         }
     }
@@ -312,7 +441,18 @@ pub(super) fn compose(
     default_eol: &str,
     rich: bool,
 ) -> Result<String, String> {
-    let layout = Some(if rich { 4 } else { 3 });
+    compose_for_layout(body, rows, default_eol, if rich { 4 } else { 3 })
+}
+
+pub(super) fn compose_for_layout(
+    body: &str,
+    rows: &[Block],
+    default_eol: &str,
+    version: u8,
+) -> Result<String, String> {
+    let extended = version == 5;
+    let rich = matches!(version, 4 | 5);
+    let layout = Some(version);
     let original = super::blocks(body, layout);
     let by_id: HashMap<_, _> = original.iter().map(|row| (row.id, row)).collect();
     let mut used = HashSet::new();
@@ -327,7 +467,10 @@ pub(super) fn compose(
         } else if row.id < FIRST_NEW_ID || row.group.is_none() {
             return Err("新增段落身份无效".into());
         }
-        if row.group.is_some() && !supported_line(&row.text, rich) {
+        if row.group.is_some()
+            && !(supported_line(&row.text, rich, extended)
+                || (extended && structured_row(&row.text)))
+        {
             return Err("段落包含不支持的 Markdown 内容".into());
         }
     }
@@ -379,7 +522,8 @@ pub(super) fn compose(
                     && !list_line(&row.text)
                     && !row.text.starts_with("> ")
                     && !row.text.starts_with('#')
-                    || (rich && (row.text == "---" || row.text == "> [!NOTE]"));
+                    || (rich && (row.text == "---" || row.text == "> [!NOTE]"))
+                    || (extended && (row.text.starts_with('|') || prev.text.starts_with('|')));
                 let numbered_after_text = !["1. ", "1) "]
                     .iter()
                     .any(|p| row.text.trim_start().starts_with(p))
@@ -394,8 +538,14 @@ pub(super) fn compose(
                         .first()
                         .is_some_and(u8::is_ascii_digit);
                 if let Some(gap) = preserved.filter(|gap| {
-                    by_id.get(&prev.id).is_some_and(|a| a.text == prev.text)
-                        && by_id.get(&row.id).is_some_and(|b| b.text == row.text)
+                    let same_boundary = |current: &Block| {
+                        by_id.get(&current.id).is_some_and(|old| {
+                            old.text == current.text
+                                || (extended && ["|", "```", "# ", "## ", "### ", "#### ", "##### ", "###### "]
+                                    .iter().any(|p| current.text.starts_with(p) && old.text.starts_with(p)))
+                        })
+                    };
+                    same_boundary(prev) && same_boundary(row)
                         || !(needs_blank || numbered_after_text)
                         || gap.bytes().filter(|&b| b == b'\n').count() >= 2
                 }) {
@@ -429,10 +579,29 @@ pub(super) fn compose(
     // Reparse before writing. Newly typed Markdown must remain editable and
     // must never absorb or reinterpret a protected source line.
     let parsed = super::blocks(&result, layout);
-    if signature(rows) != signature(&parsed) {
+    let stable = if extended {
+        structured_signature(rows).eq(structured_signature(&parsed))
+    } else {
+        signature(rows) == signature(&parsed)
+    };
+    if !stable {
         return Err("修改改变了受保护的 Markdown 结构".into());
     }
     Ok(result)
+}
+
+// A table or fence has a single row identity, including every internal line
+// ending. Only outer blank separators and empty editor placeholders can vary.
+fn structured_signature(rows: &[Block]) -> impl Iterator<Item = (bool, &str)> {
+    rows.iter().filter_map(|row| {
+        let editable = row.group.is_some();
+        let text = if editable {
+            row.text.as_str()
+        } else {
+            row.text.trim_matches(['\r', '\n'])
+        };
+        (!text.is_empty()).then_some((editable, text))
+    })
 }
 
 fn list_line(line: &str) -> bool {

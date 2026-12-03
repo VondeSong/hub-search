@@ -3,11 +3,11 @@ import type { Row } from "../PreviewEditSync";
 export type DiskFile = { path: string; name: string; content: string; version: string };
 export type Body =
   | { mode: "source"; content: string }
-  | { mode: "rich"; content: string; initialRows: Row[]; rows: Row[]; savedRows?: Row[] };
+  | { mode: "rich"; content: string; initialRows: Row[]; rows: Row[]; savedRows?: Row[]; layoutVersion?: 4 | 5 };
 export type WorkingDocument = { file: DiskFile | null; body: Body };
 
 export function richDocument(file: DiskFile | null, content: string, rows: Row[]): WorkingDocument {
-  return { file, body: { mode: "rich", content, initialRows: rows, rows } };
+  return { file, body: { mode: "rich", content, initialRows: rows, rows, layoutVersion: 5 } };
 }
 
 export function rowsChanged(body: Extract<Body, { mode: "rich" }>, baseline = body.initialRows) {

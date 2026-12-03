@@ -106,6 +106,7 @@ it.each(["已取消读取。", "CONFLICT:原文件已变更。"])("preserves a r
   expect(authorize).not.toHaveBeenCalled();
   await click("恢复");
   const editor = host.querySelector<HTMLElement>('[aria-label="文档正文"]')!;
+  expect(bridge.invoke).toHaveBeenCalledWith("axis_source_draft", expect.objectContaining({ layoutVersion: 4 }));
   expect(authorize).toHaveBeenCalledWith({ path, expectedVersion: "v1", content: original.content + "\n\n" + image });
   expect(editor.textContent).toContain("甲");
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(reason.startsWith("CONFLICT:") ? "请确认原笔记的位置和版本后重试" : reason);
@@ -248,7 +249,7 @@ it("keeps a dirty source through a missing target, cancelled navigation and a sa
   await render();
   await click("源码");
   await source("未保存的正文\n\n" + pageMarkdown);
-  await click("正文");
+  await click("编辑");
   open.mockRejectedValueOnce("找不到这个页面。");
   await visitPage();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("找不到这个页面");
@@ -341,7 +342,7 @@ it("backspaces the intended CRLF between two differently terminated blank lines"
     path, expectedVersion: "v1", content: "first\nsecond",
   });
 });
-it("sends an actual rich-editor change through v4 composition before Ctrl+S", async () => {
+it("sends an actual rich-editor change through the current layout version before Ctrl+S", async () => {
   await render();
   const editor = host.querySelector<HTMLElement>('[aria-label="文档正文"]')!;
   await act(async () => {
@@ -352,7 +353,7 @@ it("sends an actual rich-editor change through v4 composition before Ctrl+S", as
   expect(editor.textContent).toBe("新甲");
   await keyboard("s");
   expect(bridge.invoke).toHaveBeenCalledWith("axis_compose_document", {
-    content: "甲", rows: [{ id: 0, group: 0, text: "新甲" }],
+    content: "甲", rows: [{ id: 0, group: 0, text: "新甲" }], layoutVersion: 5,
   });
   expect(bridge.invoke).toHaveBeenCalledWith("axis_save_document", { path, content: "新甲", expectedVersion: "v1" });
 });
@@ -435,7 +436,7 @@ it("asks for the location of an untitled note before following a typed wikilink"
   await render();
   await click("源码");
   await source(pageMarkdown);
-  await click("正文");
+  await click("编辑");
   saveAs.mockResolvedValueOnce(null);
   await visitPage();
   expect(open).not.toHaveBeenCalled();
@@ -444,4 +445,96 @@ it("asks for the location of an untitled note before following a typed wikilink"
   expect(open).toHaveBeenCalledWith({ source: path, target: pageTarget });
   expect(host.querySelector("footer")?.textContent).toContain(linked.path);
   expect(host.querySelector("dialog")).toBeNull();
+});
+
+it("reveals a heading and a subpage without moving the rich selection, resetting undo or following the link", async () => {
+  startup = { ...original, content: "# 起点\n\n段落\n\n## 第二节\n\n" + pageMarkdown };
+  const { open } = stubPages();
+  await render();
+  const editor = host.querySelector<HTMLElement>('[aria-label="文档正文"]')!;
+  await act(async () => {
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", { value: { getData: () => "改" } });
+    editor.dispatchEvent(paste);
+  });
+  const top = host.querySelector<HTMLElement>("main")!;
+  vi.spyOn(editor.querySelector("h2")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 500, 100, 20));
+  const selection = document.getSelection()!;
+  const before = [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset];
+  const nav = host.querySelector("#axis-note-nav")!;
+  const navButton = (text: string) => [...nav.querySelectorAll("button")].find(button => button.textContent === text)!;
+  await act(async () => navButton("第二节").click());
+  expect(top.scrollTop).toBe(480);
+  await act(async () => navButton("目标").click());
+  expect(open).not.toHaveBeenCalled();
+  expect([selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset]).toEqual(before);
+  expect(host.querySelector(".axis-inspector .axis-md-tools")).toBeTruthy();
+  expect(top.querySelector(".axis-md-tools")).toBeNull();
+  await act(async () => { editor.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })); });
+  expect(editor.textContent).not.toContain("改");
+});
+
+it("lists only the native directory entries and opens one through the existing unsaved-file flow", async () => {
+  const { open } = stubPages();
+  const fallback = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (cmd, args) => cmd === "axis_list_document_directory" ?
+    [{ name: original.name, target: "./" + original.name }, { name: linked.name, target: "./" + linked.name }] : fallback(cmd, args));
+  await render();
+  await click("源码");
+  await source("保留原稿");
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="浏览文件目录"]')!.click());
+  expect(bridge.invoke).toHaveBeenCalledWith("axis_list_document_directory", { source: path });
+  await click(linked.name);
+  expect(open).toHaveBeenCalledWith({ source: path, target: "./" + linked.name });
+  await click("取消");
+  expect(host.querySelector("textarea")?.value).toBe("保留原稿");
+  await click(linked.name);
+  await click("放弃更改");
+  expect(host.querySelector(".file-path")?.textContent).toBe(linked.path);
+});
+
+it("navigates headings in mixed-EOL source without changing the textarea range or Markdown", async () => {
+  startup = { ...original, content: "# 甲\r\n\n正文\r\n\r\n## 第 2 节" };
+  await render();
+  await click("源码");
+  const source = host.querySelector("textarea")!;
+  source.setSelectionRange(3, 7, "backward");
+  await click("第 2 节");
+  expect([source.selectionStart, source.selectionEnd, source.selectionDirection]).toEqual([3, 7, "backward"]);
+  expect(host.querySelector(".axis-nav-line[aria-current]")?.textContent).toBe("第 2 节");
+  expect(host.querySelector("footer")?.textContent).toContain("已保存");
+});
+
+it("reads the unsaved document using the shared renderer and returns to the same editor and undo stack", async () => {
+  await render();
+  const editor = host.querySelector<HTMLElement>(".ProseMirror")!;
+  const paste = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, "clipboardData", { value: { getData: () => "未保存" } });
+  await act(async () => { editor.dispatchEvent(paste); });
+  await click("阅读");
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(host.querySelector(".axis-reading-page .axis-markdown-reading")?.textContent).toContain("未保存甲");
+  expect(host.querySelector(".rich-page")?.hasAttribute("hidden")).toBe(true);
+  expect(host.querySelector(".axis-inspector")?.hasAttribute("hidden")).toBe(true);
+  expect(bridge.invoke.mock.calls.some(([cmd]) => cmd === "axis_save_document")).toBe(false);
+  await click("编辑");
+  expect(host.querySelector(".ProseMirror")).toBe(editor);
+  await act(async () => { editor.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })); });
+  expect(editor.textContent).toBe("甲");
+  expect(host.querySelector("footer")?.textContent).toContain("已保存");
+});
+
+it("returns to the same unsaved source and selection after reading", async () => {
+  await render();
+  await click("源码");
+  await source("# 临时标题\n\n这一段保留选区。");
+  const input = host.querySelector("textarea")!;
+  input.setSelectionRange(7, 11, "backward");
+  await click("阅读");
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(host.querySelector(".axis-reading-page")?.textContent).toContain("临时标题");
+  await click("源码");
+  expect(host.querySelector("textarea")).toBe(input);
+  expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([7, 11, "backward"]);
+  expect(host.querySelector("footer")?.textContent).toContain("未保存");
 });

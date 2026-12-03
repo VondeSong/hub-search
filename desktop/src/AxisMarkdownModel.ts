@@ -1,19 +1,12 @@
 import { Schema, type Node as DocNode, type DOMOutputSpec, type Mark } from "@tiptap/pm/model";
 import { Plugin, type Transaction } from "@tiptap/pm/state";
+import { protectedMarkdown } from "./AxisProtectedSource";
+export { protectedMarkdown } from "./AxisProtectedSource";
 import { inspectBlock } from "./PreviewBlockOperations";
 import { parseAxisAttachment } from "./AxisAttachmentSource";
+import { parseStructuredMarkdown } from "./AxisMarkdownStructure";
 import type { Row } from "./PreviewEditSync";
 
-// Keep examples inside code literal. Elsewhere, the editing view omits source
-// comments while the protected node retains the exact string for saving.
-export function protectedMarkdown(source: string, describeEmbeds = false) {
-  const parts = /(^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\2[\t ]*$|(?![\s\S])))|(`+)[^`\n]*?\3|<!--[\s\S]*?(?:-->|(?![\s\S]))|%%[\s\S]*?(?:%%|(?![\s\S]))|!\[\[([^\]]+)\]\]/gm;
-  return source.replace(parts, (token, fence, _delimiter, ticks, embed) => {
-    if (fence || ticks) return token;
-    if (embed !== undefined) return describeEmbeds ? "附件：" + embed : token;
-    return "";
-  });
-}
 
 function protectedDOM(row: Row): DOMOutputSpec {
   return ["div", { contenteditable: "false", class: "axis-markdown-protected", "data-row-id": row.id }, protectedMarkdown(row.text, true)];
@@ -38,16 +31,21 @@ function validHighlightText(text: string) {
 
 export const markdownSchema = new Schema({
   nodes: {
-    doc: { content: "(row | protected | attachment | pageLink | divider | callout)*" },
+    doc: { content: "(row | protected | attachment | pageLink | divider | callout | structuredBlock)*" },
     row: {
       content: "text*", attrs: { row: {}, prefix: {}, kind: {} },
       toDOM(node): DOMOutputSpec {
         const { row, prefix, kind } = node.attrs;
-        const tag = /^h[123]$/.test(kind) ? kind : kind === "quote" ? "blockquote" : "p";
+        const tag = /^h[1-6]$/.test(kind) ? kind : kind === "quote" ? "blockquote" : "p";
         const marker = kind === "task" ? (/\[x\]/i.test(prefix) ? "☑" : "☐") :
           kind === "bullet" ? "•" : kind === "numbered" ? prefix.trim() : "";
+        const indent = prefix.length - prefix.trimStart().length;
+        const style = [
+          indent ? "margin-inline-start:" + indent + "ch" : "",
+          kind === "numbered" ? "--axis-marker-width:" + (marker.length + 1) + "ch" : "",
+        ].filter(Boolean).join(";");
         return [tag, { "data-row-id": row.id, "data-kind": kind, "data-marker": marker,
-          style: "margin-inline-start:" + (prefix.length - prefix.trimStart().length) + "ch" }, 0];
+          "data-soft-break": row.softBreakBefore ? "true" : null, style: style || null }, 0];
       },
     },
     protected: {
@@ -70,6 +68,10 @@ export const markdownSchema = new Schema({
       attrs: { row: {} }, atom: true,
       toDOM: n => ["div", { contenteditable: "false", "data-row-id": n.attrs.row.id, "data-kind": "callout" }, "提示"],
     },
+    structuredBlock: {
+      attrs: { row: {}, kind: {} }, atom: true, isolating: true,
+      toDOM: n => ["div", { contenteditable: "false", "data-row-id": n.attrs.row.id, "data-kind": n.attrs.kind }, n.attrs.row.text],
+    },
     text: { group: "inline" },
   },
   marks: {
@@ -79,7 +81,7 @@ export const markdownSchema = new Schema({
       inclusive: true,
       toDOM(mark): DOMOutputSpec {
         const { kind, target } = mark.attrs;
-        return [kind === "bold" ? "strong" : kind === "italic" ? "em" : "span",
+        return [kind === "bold" ? "strong" : kind === "italic" ? "em" : kind === "strike" ? "del" : kind === "code" ? "code" : "span",
           kind === "link" ? { class: "axis-markdown-link", title: target } : {}, 0];
       },
     },
@@ -92,7 +94,13 @@ export const markdownSchema = new Schema({
 });
 
 export function markdownNode(row: Row) {
+  return markdownNodeForVersion(row, true);
+}
+
+export function markdownNodeForVersion(row: Row, extended: boolean) {
   if (row.group !== null && !row.editKind) {
+    const block = extended && parseStructuredMarkdown(row.text);
+    if (block) return markdownSchema.nodes.structuredBlock.create({ row, kind: block.kind });
     if (row.text === "---") return markdownSchema.nodes.divider.create({ row });
     if (row.text === "> [!NOTE]") return markdownSchema.nodes.callout.create({ row });
     const page = parseMarkdownPageLink(row.text);
@@ -102,13 +110,14 @@ export function markdownNode(row: Row) {
   }
   const { body, type, indent, marker } = inspectBlock(row, "obsidian");
   const locked = () => markdownSchema.nodes.protected.create({ row });
-  if (row.group === null || row.editKind || /[\r\n]|!\[|<!--|%%|^\s*\||^#{4}|^\s*(?:~~~|```)/.test(row.text)) return locked();
-  const pattern = /\[\[([^\[\]|]+)(?:\|([^\[\]|]+))?\]\]|\[([^\[\]]+)\]\(([^()\s]+)\)|(\*\*|__|\*|_)([^*_]+?)\5|==(.+?)==/g;
+  if (row.group === null || row.editKind || /[\r\n]|!\[|<!--|%%|^\s*\||^\s*(?:~~~|```)/.test(row.text) ||
+      (/^\s*#{4}/.test(row.text) && !(extended && /^#{4,6} /.test(row.text)))) return locked();
+  const pattern = /\[\[([^\[\]|]+)(?:\|([^\[\]|]+))?\]\]|\[([^\[\]]+)\]\(([^()\s]+)\)|(\*\*|__|\*|_)([^*_]+?)\5|==(.+?)==|~~([^~]+?)~~|`([^`]+?)`/g;
   const nodes: DocNode[] = [];
   let end = 0;
   let m: RegExpExecArray | null;
   while ((m = pattern.exec(body)) !== null) {
-    const [raw, wiki, alias, label, url, delimiter, styled, highlight] = m;
+    const [raw, wiki, alias, label, url, delimiter, styled, highlight, strike, code] = m;
     // CommonMark treats intraword underscores in identifiers as literal text.
     if (delimiter?.startsWith("_") && (/\p{L}|\p{N}/u.test(body[m.index - 1] ?? "") ||
         /\p{L}|\p{N}/u.test(body[m.index + raw.length] ?? ""))) {
@@ -119,6 +128,15 @@ export function markdownNode(row: Row) {
     const before = body.slice(end, m.index);
     if (before.includes("==")) return locked();
     if (before) nodes.push(markdownSchema.text(before));
+    if (strike !== undefined || code !== undefined) {
+      if (!extended) return locked();
+      const value = strike ?? code, token = strike === undefined ? "`" : "~~";
+      nodes.push(markdownSchema.text(value, [markdownSchema.marks.sourceMark.create({
+        open: token, close: token, kind: strike === undefined ? "code" : "strike", start: m.index,
+      })]));
+      end = m.index + raw.length;
+      continue;
+    }
     if (highlight !== undefined) {
       if (!validHighlightText(highlight)) return locked();
       nodes.push(markdownSchema.text(highlight, [markdownSchema.marks.highlight.create({ start: m.index })]));
@@ -138,7 +156,8 @@ export function markdownNode(row: Row) {
   const tail = body.slice(end);
   if (tail.includes("==")) return locked();
   if (tail) nodes.push(markdownSchema.text(tail));
-  return markdownSchema.nodes.row.create({ row, prefix: indent + marker, kind: type }, nodes);
+  const kind = /^#{4,6} /.test(marker) ? "h" + marker.trim().length : type;
+  return markdownSchema.nodes.row.create({ row, prefix: indent + marker, kind }, nodes);
 }
 
 function markedText(text: string, mark?: Mark) {

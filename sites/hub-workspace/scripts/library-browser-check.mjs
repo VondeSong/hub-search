@@ -11,7 +11,7 @@ check("节点身份唯一，父节点属于同一库，层级无循环",()=>{
  for(const n of libraryNodes){assert.ok(n.parent===libraries[n.library].root||nodeById[n.parent]?.library===n.library);const seen=new Set();let current=n;while(current){assert.ok(!seen.has(current.id));seen.add(current.id);current=nodeById[current.parent];}}
  assert.deepEqual(ancestorsOf("c-pin").map(n=>n.id),["c-harness","c-guide","c-circuit","c-pin"]);
 });
-check("目录列表只包含直接子项",()=>{assert.deepEqual(childrenOf("c-harness").map(n=>n.id),["c-guide","c-checks","c-projects"]);});
+check("目录列表只包含直接子项",()=>{assert.deepEqual(childrenOf("c-harness").map(n=>n.id),["c-guide","c-checks","c-wiring","c-projects"]);});
 check("范围搜索包含深层页面，排除范围外内容",()=>{
  assert.ok(searchLibrary("craft","孔位","c-harness").some(n=>n.id==="c-pin"));
  assert.equal(searchLibrary("craft","孔位","c-reference").length,0);

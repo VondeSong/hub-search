@@ -3,9 +3,9 @@
   "site": "workspace",
   "project_id": "appgprj_6aeffedbff408191858a4bbb6643e4f6",
   "site_url": "https://hub-workspace-von11.song02211368537057.chatgpt.site",
-  "source_commit": "6c477fff90614e0c0d4b0a362250460c983bec6d",
-  "published_version": 173,
-  "deployment_id": "appgdep_6b0fb4a5a0708191995263c77b13b2d9",
+  "source_commit": "3aa3d5ccad45f270a7554360a1b4cbef7d2903c9",
+  "published_version": 174,
+  "deployment_id": "appgdep_6b11323fb5e4819199f469ebf7816b6d",
   "files": {
     ".gitignore": {
       "sha256": "ca0e1575efb181d784f15bf6c86e3c012fd5c7ede4daa34b924d0d8b590d4e77",
@@ -208,9 +208,9 @@
       "bytes": 24776
     },
     "app/LibraryBrowser.tsx": {
-      "sha256": "0ff5c3ceb2d7721eeb001af7bcf506ee3df5476d0975e45174983a8ed1ca8aee",
+      "sha256": "74c36970666b4a7b089181e849f7592a04633fe8a7f788c159524f76cdf0d273",
       "mode": "100644",
-      "bytes": 44893
+      "bytes": 43848
     },
     "app/LocalFolderSource.tsx": {
       "sha256": "1ae0bdf427803aa7f572b9e550ea7c00f48527d370371172e3c663602818e972",
@@ -223,9 +223,9 @@
       "bytes": 5909
     },
     "app/PreviewBlockDemo.tsx": {
-      "sha256": "db41c3779e957b0be7afbb8fe26ef1e4430adfc1ff1c1bce48dd1394b7bca11a",
+      "sha256": "38406032466bfe29e84d13df93d3950b83223b88d929eed6f76b93384c26a269",
       "mode": "100644",
-      "bytes": 24069
+      "bytes": 2547
     },
     "app/PreviewTheme.tsx": {
       "sha256": "bac617a8f1f00ad0f41e3405d4944f958967bd3e3aef4bd9f2d52cef8deab3af",
@@ -418,9 +418,9 @@
       "bytes": 13367
     },
     "app/data.ts": {
-      "sha256": "936d814f216403b2cc04e88620b3895c07a25d42d1ac1e3ef1a64aea49755638",
+      "sha256": "d9887963ba2f6c737abb56e7854a6d17655f8e3aacfea5e821d90d4f9c53af1e",
       "mode": "100644",
-      "bytes": 32138
+      "bytes": 32159
     },
     "app/flashcard-demo.ts": {
       "sha256": "c258092e52d0fbd423dd2daf791ff74921b049b365f7e1ca1d787dc32d101b25",
@@ -583,9 +583,9 @@
       "bytes": 28321
     },
     "app/library-data.ts": {
-      "sha256": "3b08624f2e6cbc68c12f8fdc5191f52b5ba04f349bc64a61b2abe7931a02fc34",
+      "sha256": "beb444d23bc5bde40f225131d7a8740493698a2c663165465c547814fadbaddc",
       "mode": "100644",
-      "bytes": 23799
+      "bytes": 23820
     },
     "app/local-folder-source.css": {
       "sha256": "7d4650a13dc1fd219bc34e8f792e40a761e75bb46608dc43b691465f39e748c9",
@@ -608,9 +608,9 @@
       "bytes": 12137
     },
     "app/page.tsx": {
-      "sha256": "a0b40cc3c5c8448504b659552c6539b4d0b74f54085dca6737d2fc326adca5b0",
+      "sha256": "f286f8fe4cc7ef532e603aa705d55754470b34d2fe9c7bf73e231b59aca5cf0e",
       "mode": "100644",
-      "bytes": 81707
+      "bytes": 82083
     },
     "app/pdf-preview-model.ts": {
       "sha256": "e1f72df40daff0d29d0c63cd3552edbfc47d851a2a5d0bbe3184e0371f178970",
@@ -1458,9 +1458,9 @@
       "bytes": 5688
     },
     "scripts/library-browser-check.mjs": {
-      "sha256": "d1a2263526b48dff6117076c330f110dfaef8c8b9d83578447a5ea5bdb37fc61",
+      "sha256": "caf983198eb2744722e5666da9ca6ba8e7e447e20d1a79e8b73bec0d89bf9f19",
       "mode": "100644",
-      "bytes": 5515
+      "bytes": 5526
     },
     "scripts/memo-check.mjs": {
       "sha256": "b167a3cadd66ef90053531cdce5ef4644fa3bb5182e086add7dab398defb44d2",
@@ -1558,5 +1558,5 @@
       "bytes": 1303
     }
   },
-  "imported_at": "2026-12-02T06:04:08.635312+00:00"
+  "imported_at": "2026-12-03T09:12:15.585946+00:00"
 }

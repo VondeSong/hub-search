@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { LibraryBrowse } from "./LibraryBrowse";
 import { PreviewPane, type PreviewPaneProps } from "./PreviewPane";
+import { runtimeCapabilities } from "./RuntimePlatform";
 import { TaskWorkspace } from "./TaskWorkspace";
 import { UnifiedTaskProvider } from "./UnifiedTaskData";
 import type { LibrarySummary, SearchResult } from "./SearchTypes";
@@ -436,6 +437,60 @@ describe("Phase 1 preview & split integration", () => {
 });
 
 
+it.each([{}, { favoritesLayout: true }, { libraryLayout: true }])("opens the local Obsidian note only from its Windows preview title %j", async layout => {
+  const original = { ...runtimeCapabilities };
+  Object.assign(runtimeCapabilities, { platform: "windows", desktop: true, mobile: false, localVault: true });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const selected = baseResult({
+    provider: "obsidian", sourceType: "obsidian_markdown", contentType: "markdown_section",
+    libraryId: "vault-id", documentId: "file-id", id: "search-hit", blockId: "matched-paragraph",
+  });
+  const openSelectedResult = vi.fn();
+  const launchCalls = () => vi.mocked(invoke).mock.calls.filter(([name]) => name === "open_obsidian_in_axis_editor");
+  try {
+    const props = basePreviewProps({ ...layout, selected, openSelectedResult,
+      renderedPreviewMarkdown: <div className="preview-document-obsidian"><p>原件正文</p></div>,
+    });
+    await act(async () => root.render(<PreviewPane {...props} />));
+    const paragraph = host.querySelector<HTMLElement>(".preview-document-obsidian p")!;
+    await act(async () => { host.querySelector<HTMLElement>(".preview-title-row h1")!.click(); paragraph.click(); });
+    expect(host.querySelector("dialog,[contenteditable=true],textarea")).toBeNull();
+    expect(launchCalls()).toEqual([]);
+    expect(openSelectedResult).not.toHaveBeenCalled();
+    const launch = host.querySelector<HTMLButtonElement>('.preview-title-row [aria-label="在 Axis Editor 中编辑"]')!;
+    await act(async () => launch.click());
+    expect(launchCalls()).toEqual([["open_obsidian_in_axis_editor", { libraryId: "vault-id", documentId: "file-id" }]]);
+    expect(paragraph.isConnected).toBe(true);
+    expect(host.querySelector("dialog,[contenteditable=true],textarea")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    Object.assign(runtimeCapabilities, original);
+  }
+});
+
+it("reads an Obsidian note on Android without a Windows editor action", async () => {
+  const original = { ...runtimeCapabilities };
+  Object.assign(runtimeCapabilities, { platform: "android", desktop: false, mobile: true, localVault: false });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<PreviewPane {...basePreviewProps({
+      selected: baseResult({ provider: "obsidian", sourceType: "obsidian_markdown" }),
+    })} />));
+    const paragraph = host.querySelector<HTMLElement>(".preview-content p")!;
+    expect(paragraph.textContent).toBe("测试正文");
+    await act(async () => paragraph.click());
+    expect(host.querySelector('[aria-label="在 Axis Editor 中编辑"],dialog,[contenteditable=true],textarea')).toBeNull();
+    expect(vi.mocked(invoke).mock.calls.some(([name]) => name === "open_obsidian_in_axis_editor")).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    Object.assign(runtimeCapabilities, original);
+  }
+});
+
 it.each([{}, { favoritesLayout: true }, { libraryLayout: true }])("opens the selected Craft source from a read-only preview %j", async layout => {
   const host = document.body.appendChild(document.createElement("div"));
   containers.push(host);
@@ -451,7 +506,7 @@ it.each([{}, { favoritesLayout: true }, { libraryLayout: true }])("opens the sel
       host.querySelector<HTMLElement>(".preview-title-row h1")!.click();
       host.querySelector<HTMLElement>(".preview-document-craft p")!.click();
     });
-    expect(host.querySelector('.preview-block-editor, .preview-edit-status, .preview-inline-title, [aria-label="编辑正文块"]')).toBeNull();
+    expect(host.querySelector('.preview-block-editor, .preview-edit-status, .preview-inline-title, [aria-label="在 Axis Editor 中编辑"], [contenteditable=true]')).toBeNull();
     expect(openSelectedResult).not.toHaveBeenCalled();
     await act(async () => host.querySelector<HTMLButtonElement>('.library-paper-edit[aria-label="在 Craft 中打开"]')!.click());
     expect(openSelectedResult).toHaveBeenCalledWith({ ...selected, pageId: selected.documentId }, "preview");

@@ -96,7 +96,7 @@ import { browseSubpage, LibraryBrowse, useLibraryBrowseNavigation } from "./Libr
 import { PreviewPane } from "./PreviewPane";
 import { markReadingEntry } from "./ReadingPerformance";
 import { journalDataVersion, useJournalData } from "./useJournalData";
-const LazyPreviewRenderer = lazy(() => import("./PreviewRenderer").then((module) => ({ default: module.PreviewRenderer })));
+const LazyPreviewRenderer = lazy(() => import("./AxisMarkdownReading").then((module) => ({ default: module.HubPreviewDocument })));
 const LazyMobileQuickCapture = lazy(() => import("./MobileQuickCapture").then(m => ({ default: m.MobileQuickCapture })));
 const LazySettingsOverlay = lazy(() => import("./AppSettingsOverlay").then((module) => ({ default: module.AppSettingsOverlay })));
 const LazyMobileInsights = lazy(() => import("./MobileInsightTasks").then(m=>({default:m.MobileInsightList})));

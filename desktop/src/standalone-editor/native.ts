@@ -39,15 +39,18 @@ export function deferRecoveredAttachments() {
 export const native = {
   startup: () => invoke<DiskFile | null>("axis_startup_document"),
   open: () => invoke<DiskFile | null>("axis_open_document"),
+  directory: (source: string) => invoke<{ name: string; target: string }[]>("axis_list_document_directory", { source }),
   choosePage: (source: string) => invoke<AxisPageChoice | null>("axis_choose_page", { source }),
   resolvePage: (source: string, target: string) => invoke<AxisPageChoice | null>("axis_resolve_page", { source, target }),
   openPage: (source: string, target: string) => invoke<DiskFile | null>("axis_open_page", { source, target }),
   recoverAttachmentAccess: (file: DiskFile, content: string) =>
     invoke<void>("axis_recover_attachment_access", { path: file.path, expectedVersion: file.version, content }),
-  layout: (content: string) => invoke<Row[]>("axis_layout_document", { content }),
+  layout: (content: string) => invoke<Row[]>("axis_layout_document", { content, layoutVersion: 5 }),
   serialize: ({ body }: WorkingDocument, forSource = false): Promise<string> =>
     body.mode === "source" || !rowsChanged(body) ? Promise.resolve(body.content) :
-      invoke<string>(forSource ? "axis_source_draft" : "axis_compose_document", { content: body.content, rows: body.rows }),
+      invoke<string>(forSource ? "axis_source_draft" : "axis_compose_document", {
+        content: body.content, rows: body.rows, layoutVersion: body.layoutVersion ?? 4,
+      }),
   save: (file: DiskFile, content: string) => invoke<DiskFile>("axis_save_document", {
     path: file.path, expectedVersion: file.version, content,
   }),
