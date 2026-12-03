@@ -2,7 +2,7 @@ import { publicWebHref } from "./AgentWebSources";
 import { invoke } from "@tauri-apps/api/core";
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Database, Ellipsis, FileText, Layers, Play, Shield, TriangleAlert } from "lucide-react";
-import { ActivityIcon, ActivityIdentity, WebsiteIcon, activityLabel, activityOperation, activityServiceTitle, operationLabels, type ActivityOperation } from "./AgentActivityIdentity";
+import { ActivityIcon, ActivityIdentity, WebsiteIcon, activityLabel, activityOperation, activityServiceTitle, localActivityOperation, operationLabels, type ActivityOperation } from "./AgentActivityIdentity";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AgentToolResult, type ToolResultRef, type ToolResultScope } from "./AgentToolResult";
@@ -10,12 +10,14 @@ import { AgentImagePreview } from "./AgentFileInputs";
 import { AgentAnswerActions } from "./AgentAnswerActions";
 import { AgentMarkdownCode, AgentMarkdownTable } from "./AgentMarkdownCode";
 
+export type OpenActivitySource = (runId:string, recordId:string)=>void;
+const SourceOpening = createContext<OpenActivitySource | undefined>(undefined);
 type ActivitySource = {url:string;title?:string|null;query?:string|null};
 type PatchPreview = {patch?:string|null;truncated?:boolean; added?:number|null; removed?:number|null};
 type FileChange = PatchPreview & {path:string};
 export type ActivityEvent = {
   reasoningField?: "reasoning_content";
-  id: string; sequence?:number; updatedAt?:number; operation?:string|null; serviceId?:string|null; serviceTitle?:string|null; toolName?:string|null; agentIds?:string[]|null; agentStates?:Record<string,{status:string}>|null; origin?:string; truncated?:boolean; kind: "answer" | "context" | "message" | "reasoning" | "plan" | "unpublishedAnswer" | "webSearch" | "skill" | "tool" | "status"; state: string; label: string; detail?: string | null; url?:string|null; actionId?: string; resultRef?: ToolResultRef; readSpan?: {title:string;start:number;end:number;total:number}; createdAt: number; finishedAt?: number; exitCode?:number|null; commandOutput?:string|null; outputTruncated?:boolean; fileChanges?:FileChange[]|null; imageCount?:number; action?:string|null; queries?:string[]|null; pattern?:string|null; sourceRefs?:ActivitySource[]|null; resultCount?:number|null; errorCount?:number|null; errors?:{refId:string;url?:string|null;reason?:string|null}[]|null; omittedSourceCount?:number|null };
+  id: string; sequence?:number; updatedAt?:number; operation?:string|null; serviceId?:string|null; serviceTitle?:string|null; toolName?:string|null; agentIds?:string[]|null; agentStates?:Record<string,{status:string}>|null; origin?:string; truncated?:boolean; kind: "answer" | "context" | "message" | "reasoning" | "plan" | "unpublishedAnswer" | "webSearch" | "skill" | "tool" | "status"; state: string; label: string; detail?: string | null; url?:string|null; actionId?: string; resultRef?: ToolResultRef; sourceRecordId?:string|null; materialLocator?:object|null; readSpan?: {title:string;start:number;end:number;total:number}; createdAt: number; finishedAt?: number; exitCode?:number|null; commandOutput?:string|null; outputTruncated?:boolean; fileChanges?:FileChange[]|null; imageCount?:number; action?:string|null; queries?:string[]|null; pattern?:string|null; sourceRefs?:ActivitySource[]|null; resultCount?:number|null; errorCount?:number|null; errors?:{refId:string;url?:string|null;reason?:string|null}[]|null; omittedSourceCount?:number|null };
 export type ActivityRun = { workId?:string;currentWorkRevision?:number;authorizationVersion?:number;runId: string; revision: number; state: string; running: boolean; native?:boolean; capabilities?:{externalTools?:{server:string;tools:string[];writeRepository?:string|null}[];webSearch?:string;nativeCapabilities?:{workspace:boolean;multiAgent:boolean}}|null; measurement?:{turnTokens?:{inputTokens?:number|null;cachedInputTokens?:number|null;uncachedInputTokens?:number|null;outputTokens?:number|null}}; canSteer?:boolean; timingUnavailable?:boolean; startedAt: number; finishedAt?: number | null; steps: number; events: ActivityEvent[]; workspaceChanges?: (PatchPreview & {files:number})|null; validity?: string };
 
 const DisclosureContext=createContext<{
@@ -192,11 +194,23 @@ function eventStateLabel(event:ActivityEvent) {
   return ({failed:"未完成",running:"进行中",interrupted:"已中断",queued:"等待执行"} as Record<string,string>)[event.state] ?? "";
 }
 
-function RecordedToolActivity({event, resultRef, scope, runId}: {event:ActivityEvent;resultRef:ToolResultRef;scope:ToolResultScope;runId:string}) {
+function ReadingSource({event, runId}: {event:ActivityEvent; runId:string}) {
+  const open = useContext(SourceOpening);
+  if (event.state !== "completed" || operationFailed(event)) return null;
+  if (!event.sourceRecordId) return event.readSpan || event.materialLocator
+    ? <p className="agent-note">此回执没有可核验的原文位置。</p> : null;
+  if (!open) return null;
+  const recordId = event.sourceRecordId;
+  return <button type="button" data-activity-source={recordId} onClick={e=>{e.currentTarget.focus({preventScroll:true});open(runId, recordId);}}>查看原文</button>;
+}
+
+function RecordedToolActivity({event, resultRef, scope, runId}: {event:ActivityEvent;resultRef?:ToolResultRef;scope:ToolResultScope;runId:string}) {
   const [open,setOpen]=useActivityDisclosure(`tool:${runId}:${event.id}`,false);
   const [technicalOpen,setTechnicalOpen]=useActivityDisclosure(`technical:${runId}:${event.id}`,false);
   const [scriptOpen,setScriptOpen]=useActivityDisclosure(`script:${runId}:${event.id}`,false);
   const duration=eventDuration(event);
+  const toolName=event.operation==="loadSkill" || event.operation==="readSkillReference"
+    ? `hub_${event.operation}` : event.toolName;
   return <div className={`agent-activity-step agent-step-${event.state}`}>
     <details className="agent-tool-activity agent-script-step" open={open} onToggle={change=>setOpen(change.currentTarget.open)}>
       <summary title={event.label}>
@@ -207,9 +221,11 @@ function RecordedToolActivity({event, resultRef, scope, runId}: {event:ActivityE
       </summary>
       {open && <>
         {event.detail && event.detail!=="脚本执行成功" && <p>{event.detail}</p>}
-        {event.toolName && event.toolName!==event.label && <p className="agent-note">工具 · {event.toolName}</p>}
-        <AgentToolResult value={resultRef} scope={scope} embedded scriptState={["analyzeFiles","compute"].includes(event.operation??"") ? event.state : undefined}
-          disclosure={{technicalOpen,setTechnicalOpen,scriptOpen,setScriptOpen}}/>
+        <ReadingSource event={event} runId={runId}/>
+        {toolName && toolName!==event.label && <p className="agent-note">工具 · {toolName}</p>}
+        {toolName!==event.toolName && event.toolName && <p className="agent-note">技能 · {event.toolName}</p>}
+        {resultRef && <AgentToolResult value={resultRef} scope={scope} embedded scriptState={["analyzeFiles","compute"].includes(event.operation??"") ? event.state : undefined}
+          disclosure={{technicalOpen,setTechnicalOpen,scriptOpen,setScriptOpen}}/>}
         {duration && <p className="agent-note">耗时 {duration}</p>}
       </>}
     </details>
@@ -295,7 +311,7 @@ function reasoningPreview(event:ActivityEvent) {
 function ActivityEventView({ event, scope, runId, contextContent }: { event: ActivityEvent; scope: ToolResultScope | null; runId:string; contextContent?:ReactNode }) {
   const [detailOpen,setDetailOpen]=useActivityDisclosure(`detail:${runId}:${event.id}`,false);
   const [commandOpen,setCommandOpen]=useActivityDisclosure(`command:${runId}:${event.id}`,false);
-  const span=event.readSpan;
+  const span=event.state==="completed" && !operationFailed(event) ? event.readSpan : undefined;
   event={
     ...event,
     label:span?.title ? `读取原文 · ${span.title}` : toolActivityLabel(event),
@@ -304,7 +320,8 @@ function ActivityEventView({ event, scope, runId, contextContent }: { event: Act
   if (event.label === "核对任务状态（内部）" && event.state === "completed") return <details className="agent-reasoning"><summary>已核对任务状态</summary><div>{event.resultRef && scope && <AgentToolResult value={event.resultRef} scope={scope}/>}</div></details>;
   if (event.kind === "unpublishedAnswer") return <UnpublishedAnswer text={event.label} truncated={event.truncated}/>;
   if (event.kind === "webSearch") return <WebActivity event={event} runId={runId} workId={scope?.workId}/>;
-  if (event.kind==="tool" && (event.operation || event.toolName) && !event.agentIds?.length && event.resultRef && scope) {
+  const localDetails = localActivityOperation(event) && (event.detail || event.toolName);
+  if ((event.kind==="tool" || event.kind==="skill") && (event.operation || event.toolName) && !event.agentIds?.length && (event.resultRef || localDetails) && scope) {
     return <RecordedToolActivity event={event} resultRef={event.resultRef} scope={scope} runId={runId}/>;
   }
   if (event.kind === "plan") return <details className="agent-reasoning"><summary>工作计划<ChevronDown className="agent-reasoning-chevron" size={13} aria-hidden="true"/></summary><div><PublicText text={event.label}/></div></details>;
@@ -320,7 +337,7 @@ function ActivityEventView({ event, scope, runId, contextContent }: { event: Act
     const Icon = rule ? Shield : contextContent ? Layers : FileText;
     return <div className="agent-activity-step agent-context-event" data-rule={rule || undefined}>
       {receipt ? <Icon size={13} aria-hidden="true"/> : <ActivityIcon event={event}/>}
-      {event.detail || contextContent ? <details open={detailOpen} onToggle={change=>setDetailOpen(change.currentTarget.open)}><summary><span>{event.label}</span><ChevronDown className="agent-reasoning-chevron" size={12} aria-hidden="true"/></summary>{event.detail && <p>{event.detail}</p>}{detailOpen && contextContent}</details> : <span>{event.label}</span>}
+      {event.detail || contextContent || event.materialLocator ? <details open={detailOpen} onToggle={change=>setDetailOpen(change.currentTarget.open)}><summary><span>{event.label}</span><ChevronDown className="agent-reasoning-chevron" size={12} aria-hidden="true"/></summary>{event.detail && <p>{event.detail}</p>}{detailOpen && <><ReadingSource event={event} runId={runId}/>{contextContent}</>}</details> : <span>{event.label}</span>}
     </div>;
   }
   if (event.kind === "message") return <div className="agent-commentary"><PublicText text={event.label}/></div>;
@@ -473,6 +490,23 @@ function mixedPhaseOverview(operations:ActivityEvent[]) {
   return {title:parts.join("、"), icon:([...services.values(),...actions.values()])[0][0]};
 }
 
+function localPhaseOverview(operations:ActivityEvent[]) {
+  if (operations.length < 2 || !operations.every(event=>localActivityOperation(event))) return undefined;
+  const successful = operations.filter(event=>event.state==="completed" && !operationFailed(event));
+  const reads = successful.filter(event=>localActivityOperation(event)==="read" && event.readSpan?.title);
+  if (!reads.length) return undefined;
+  const titles = [...new Set(reads.map(event=>event.readSpan!.title))];
+  const methods = successful.filter(event=>event.kind==="skill");
+  const searches = successful.filter(event=>localActivityOperation(event)==="search" && event.resultCount!=null);
+  const parts = [];
+  if (methods.length) parts.push(`查阅方法 ${methods.length} 次`);
+  if (searches.length) parts.push(`搜索 ${searches.length} 次`);
+  parts.push(`读取${titles.slice(0,2).map(title=>`「${title}」`).join("、")}${titles.length>2?"等":""}${reads.length>1?` · ${reads.length} 次`:""}`);
+  const other = operations.length - methods.length - searches.length - reads.length;
+  if (other) parts.push(`另有 ${other} 项操作`);
+  return parts.join("，");
+}
+
 const activityPageSize=8;
 
 function OperationPhase({events,scope,current,live,segmented,settled,runId}:{events:ActivityEvent[];scope:ToolResultScope|null;current?:ActivityEvent;live:boolean;segmented:boolean;settled:boolean;runId:string}) {
@@ -497,17 +531,21 @@ function OperationPhase({events,scope,current,live,segmented,settled,runId}:{eve
   const mixed = mixedPhaseOverview(operations);
   const summaryIcon=mixed?.icon ?? (labels.length>1 && !webPhase
     ? {...operations[0],kind:"tool" as const,operation:"mixed"} : operations[0]);
-  const readSpan=operations.length===1 ? operations[0].readSpan : undefined;
+  const readSpan=operations.length===1 && operations[0].state==="completed" && !operationFailed(operations[0]) ? operations[0].readSpan : undefined;
   const attachmentTitle=operations.length===1 && operations[0].operation==="analyzeFiles"
     ? activityLabel(operations[0]) : undefined;
   const complete=operations.every(event=>event.state==="completed"&&!event.errorCount);
   const commandBatch=operations.length>1 && labels.length===1 && labels[0]===operationLabels.command;
   const summaryOnly=operations.length===0;
   const rules=materialGroup ? events.filter(isWorkspaceRule).length : 0;
-  const contextLabel = ["已载入上下文", ...(events.length>rules ? [`${events.length-rules} 项材料回执`] : []), ...(rules ? [`${rules} 条规则`] : [])].join(" · ");
+  const materialCount=new Set(events.filter(event=>event.materialLocator && event.state==="completed" && !operationFailed(event)).map(event=>JSON.stringify(event.materialLocator))).size;
+  const contextLabel = materialCount ? [`随对话带入 ${materialCount} 份资料`, ...(rules ? [`${rules} 条规则`] : [])].join(" · ") : ["已载入上下文", ...(events.length>rules ? [`${events.length-rules} 项材料回执`] : []), ...(rules ? [`${rules} 条规则`] : [])].join(" · ");
+  const single = operations.length===1 ? operations[0] : undefined;
+  const localSummary = single?.kind==="skill" ? single.label
+    : single && localActivityOperation(single) && single.resultCount!=null ? single.label : undefined;
   const overview=materialGroup ? contextLabel : summaryOnly ? reasoningPreview(events[0]) : webOverview ? `${webTitle} · ${operations.length} 步`
     : commandBatch ? `${complete?"已运行命令":"运行命令"} · ${operations.length} 条`
-    : mixed?.title ?? externalPhaseTitle(operations) ?? (complete?"已":"")+(attachmentTitle ?? labels.join("、"))+(readSpan?.title ? ` · ${readSpan.title}` : "");
+    : localPhaseOverview(operations) ?? localSummary ?? mixed?.title ?? externalPhaseTitle(operations) ?? (complete?"已":"")+(attachmentTitle ?? labels.join("、"))+(readSpan?.title ? ` · ${readSpan.title}` : "");
   const latest=webOverview || materialGroup ? undefined : current ?? (!commandBatch && live && operations.length>1 ? operations[operations.length-1] : undefined);
   let summary=overview;
   if(latest) {
@@ -523,7 +561,7 @@ function OperationPhase({events,scope,current,live,segmented,settled,runId}:{eve
     {events.slice(firstInHeading ? 1 : 0,visibleCount).map(event=><ActivityEventView key={event.id} event={event} scope={scope} runId={runId}/>)}
     {visibleCount<events.length && <button type="button" className="agent-show-more" onClick={()=>setVisible(count=>count+activityPageSize)}>显示更多 · 另 {events.length-visibleCount} 项</button>}
   </div>;
-  if(!segmented && operations.length===events.length && operations.every(event=>event.kind==="tool" && (event.operation || event.toolName)))return steps;
+  if(!segmented && operations.length===events.length && operations.every(event=>(event.kind==="tool" || event.kind==="skill") && (event.operation || event.toolName)))return steps;
   const headingIcon = latest ?? (summaryIcon && {...summaryIcon,state:"completed",errorCount:0});
   return <details className={`agent-operation-group${active?" agent-operation-active":""}`} open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary title={summary}>
@@ -595,8 +633,8 @@ function RuntimePermissions({capabilities,events}:{capabilities:NonNullable<Acti
   </div>;
 }
 
-export function AgentActivity({ value, onRecheck, requestText, showLiveAnswer = true, extraOptions, mobile = false, contextReceipt }: {
-  value: ActivityRun; onRecheck?: () => void; requestText?:string; showLiveAnswer?:boolean; extraOptions?:ReactNode; mobile?:boolean; contextReceipt?:ContextReceipt;
+export function AgentActivity({ value, onRecheck, requestText, showLiveAnswer = true, extraOptions, mobile = false, contextReceipt, onOpenActivitySource }: {
+  value: ActivityRun; onRecheck?: () => void; requestText?:string; showLiveAnswer?:boolean; extraOptions?:ReactNode; mobile?:boolean; contextReceipt?:ContextReceipt; onOpenActivitySource?:OpenActivitySource;
 }) {
   const hasNativeSegments = value.native && !value.validity && value.events.some(event=>event.kind==="message") && value.events.some(segmentedOrigin);
   const readingCompletedAnswer = mobile && value.state === "completed" && value.events.some(event => event.kind === "answer" && event.label.trim());
@@ -697,7 +735,7 @@ export function AgentActivity({ value, onRecheck, requestText, showLiveAnswer = 
     </div>}
     {webIssue && <p className="agent-process-failure agent-web-warning" role="status"><TriangleAlert size={14} aria-hidden="true"/><span>{webIssue.label}{webIssue.detail ? ` · ${webIssue.detail}` : ""}</span></p>}
     {processOpen && (hasTimeline || canDisclose) && <div id={detailsId} className="agent-activity-events" aria-label="完整工作过程" onClickCapture={()=>{if(!reviewing)setReviewing(true);}} onFocusCapture={()=>{if(!reviewing)setReviewing(true);}}>
-      {hasTimeline ? <ActivityTimeline running={processing} segmented={!!value.native} settled={!value.running} events={processEvents} scope={value.validity ? null : scope} runId={value.runId} contextReceipt={contextReceipt}/>
+      {hasTimeline ? <SourceOpening.Provider value={value.validity || !scope ? undefined : onOpenActivitySource}><ActivityTimeline running={processing} segmented={!!value.native} settled={!value.running} events={processEvents} scope={value.validity ? null : scope} runId={value.runId} contextReceipt={contextReceipt}/></SourceOpening.Provider>
         : <p className="agent-activity-empty">本轮暂无可回看的公开过程。</p>}
     </div>}
     {!expanded && lastToolIssue && <p className="agent-process-failure" role="status" aria-label="工具操作未完成"><TriangleAlert size={14} aria-hidden="true"/><span>{toolIssues.length>1&&`${toolIssues.length} 项工具操作未完成 · `}{lastToolIssue.label} · {eventStateLabel(lastToolIssue)}{lastToolIssue.detail ? `：${lastToolIssue.detail}` : ""}</span></p>}

@@ -15,6 +15,31 @@ beforeEach(()=>{Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});host=d
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();});
 const event=(patch:Partial<ActivityEvent>={}):ActivityEvent=>({id:"search",kind:"tool",operation:"search",label:"读取（旧标题）",state:"completed",createdAt:3000,sequence:1,...patch});
 const run=(events:ActivityEvent[]):ActivityRun=>({runId:"r",revision:1,state:"completed",running:false,startedAt:0,finishedAt:5000,steps:events.length,events});
+it("updates the same open local receipt when the result arrives",async()=>{
+ const pending=event({operation:"capability",toolName:"hub_search_notes",label:"搜索相关笔记",state:"running"});
+ const props={...run([pending]),native:true,running:true,workId:"local",currentWorkRevision:1,authorizationVersion:1};
+ const render=(events:ActivityEvent[])=>act(async()=>root.render(<AgentActivity value={{...props,events}}/>));
+ await render([pending]);
+ const group=host.querySelector<HTMLDetailsElement>(".agent-operation-group")!;
+ await act(async()=>group.querySelector("summary")!.click());
+ const row=group.querySelector<HTMLDetailsElement>(".agent-tool-activity")!;
+ await act(async()=>row.querySelector("summary")!.click());
+ expect(row.open).toBe(true);
+ expect(invoke).not.toHaveBeenCalled();
+ await render([{...pending,state:"completed",resultCount:0,label:"搜索相关笔记 · 返回 0 条候选",resultRef:{recordId:"saved",sha256:"a".repeat(64)}}]);
+ expect(group.querySelector(".agent-tool-activity")).toBe(row);
+ expect(group.open && row.open).toBe(true);
+ expect(group.querySelector(".agent-phase-label")?.textContent).toContain("返回 0 条候选");
+ expect(row.querySelector("[data-activity-icon]")?.getAttribute("data-activity-icon")).toBe("search");
+ expect(invoke).toHaveBeenCalledTimes(1);
+});
+it.each([
+ ["hub_search_notes","search"],["hub_read_note","read"],["hub_list_libraries","directory"],
+ ["hub_list_note_sources","sourceList"],["hub_resolve_link","resolveLink"],["unknown","tool"],
+])("classifies shared Hub capability %s by its actual name", (toolName,expected)=>{
+ expect(activityOperation(event({operation:"capability",toolName}))).toBe(expected);
+ expect(activityOperation(event({operation:"mcp",toolName}))).toBe("mcp");
+});
 it("uses the structured operation icon in the timeline and leaves the timer independent",async()=>{
  const e=event();expect(activityOperation(e)).toBe("search");
  await act(async()=>root.render(<AgentActivity value={run([e])}/>));

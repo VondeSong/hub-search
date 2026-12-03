@@ -1,5 +1,5 @@
-import {useRef} from "react";
-import {ArrowUp, FileText, Plus} from "lucide-react";
+import {useLayoutEffect, useRef, type ReactNode, type RefObject} from "react";
+import {ArrowUp, FileText, Plus, X} from "lucide-react";
 import type {AgentMaterial} from "./AgentMaterials";
 import type {InsightCandidate,InsightSource} from "./InsightTypes";
 import {findingSections} from "./InsightFindingText";
@@ -24,6 +24,30 @@ export function QuestionCitations({items,label,onRead}:{
     <blockquote>{s.quote||s.excerpt.content.slice(0,280)}</blockquote>
     <button type="button" onClick={()=>onRead(s.excerpt)}>查看原文位置</button>
   </details>)}</>;
+}
+
+export function QuestionDialog({title, onClose, children, footer, returnFocus}: {title:string; onClose:()=>void; children:ReactNode; footer?:ReactNode; returnFocus?:RefObject<HTMLElement|null>}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const node = ref.current!;
+    const trigger = document.activeElement;
+    if (node.showModal) node.showModal(); else node.open = true;
+    const first = node.querySelector<HTMLElement>('input[type="search"]:not(:disabled), [data-dialog-focus]');
+    (first ?? node.querySelector("button"))?.focus({preventScroll:true});
+    return () => {
+      node.close?.();
+      const target = returnFocus?.current ?? trigger;
+      if (target instanceof HTMLElement && target.isConnected) target.focus({preventScroll:true});
+    };
+  }, [returnFocus]);
+  return <dialog ref={ref} className="insights-dialog insight-question-dialog" aria-label={title}
+    onKeyDown={e=>{if(e.key==="Escape"&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();e.stopPropagation();onClose();}}}
+    onCancel={e=>{e.preventDefault();onClose();}}
+    onClick={e=>{if(e.target===e.currentTarget){const rect=e.currentTarget.getBoundingClientRect(); if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)onClose();}}}>
+    <header><h2>{title}</h2><button type="button" className="icon-button" aria-label="关闭对话框" onClick={onClose}><X size={18}/></button></header>
+    <div className="insight-question-dialog-body">{children}</div>
+    {footer&&<footer>{footer}</footer>}
+  </dialog>;
 }
 
 export function InsightQuestionComposer({value, setValue, busy, hasAnswer, hasTarget, sources,

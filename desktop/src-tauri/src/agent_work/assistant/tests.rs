@@ -459,6 +459,31 @@ fn execute_budget(
 }
 
 #[test]
+fn lens_skills_reach_the_provider_as_optional_current_turn_context() {
+    let f = Fixture::new();
+    let prompt = "简单回答今天先看哪项记录";
+    let view = ui(&f.root, &json!({"action":"create","goal":prompt,"successCriteria":"","anchor":null,"grant":{"libraryIds":[],"notes":[],"readingItemKeys":[]}})).unwrap();
+    let id = view["work"]["id"].as_str().unwrap();
+    ui(&f.root, &json!({"action":"message","id":id,"initialRequest":true,"expectedRevision":1,"setLibraryIds":[],"clientMessageId":"lens-request","text":prompt,"lensSkillNames":["hub-research","missing-method","hub-statistics"]})).unwrap();
+    let run = "test-lens-input";
+    let work = store::claim(&f.root, id, run).unwrap();
+    let mut calls = 0;
+    execute(&f, &work, run, |input, _| {
+        calls += 1;
+        let material = host(input);
+        assert_eq!(material["goal"], prompt);
+        assert_eq!(material["conversation"]["currentRequest"], prompt);
+        assert_eq!(material["conversation"]["lensSkillPreference"]["names"], json!(["hub-research","hub-statistics"]));
+        assert!(!input.contains("missing-method"));
+        Ok(json!({"rationale":"","requests":[],"report":{"status":"completed","markdown":"可以先看今天需要回复的记录。","citations":[],"questions":[],"limitations":[],"waitCondition":""}}))
+    }).unwrap();
+    assert_eq!(calls, 1);
+    assert!(store::records(&f.root, id, "toolCall", 8)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
 fn structured_agent_selects_skill_then_reference_and_activity_uses_real_results() {
     let (f, id, w, run) = setup();
     let mut call = 0;

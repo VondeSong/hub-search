@@ -1,7 +1,12 @@
-import { useId, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEventHandler, type ReactNode } from "react";
+import type { GalleryReturnTarget } from "./StandaloneAgentLauncher";
+import { useLayoutEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEventHandler, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
 import { userProfileStorage } from "./UserProfileStorage";
-import { categories, lenses, type GalleryCategory, type InsightGalleryLens } from "./InsightGalleryHome.catalog";
+import { categories, type GalleryCategory, type InsightGalleryLens } from "./InsightGalleryHome.catalog";
+import { defaultFields, lensFields, saveFeatured, useGalleryPreferences, type GalleryLens } from "./InsightGalleryPreferences";
+import { GalleryCardMenu } from "./InsightGalleryCardMenu";
+import { GalleryEditorDialog } from "./InsightGalleryEditor";
+import { GalleryFeaturedDialog } from "./InsightGalleryFeatured";
 import "./InsightGalleryHome.css";
 
 export type { InsightGalleryLens } from "./InsightGalleryHome.catalog";
@@ -9,35 +14,65 @@ export type InsightGalleryFinding = { id: string; title: string; summary?: strin
 
 type Props = {
   findings: readonly InsightGalleryFinding[];
-  onAsk: (question: string) => void | boolean | Promise<void | boolean>;
-  onFinding: (id: string) => void;
-  onLens: (lens: InsightGalleryLens) => void;
+  onAsk: (question: string, trigger: HTMLTextAreaElement) => void | boolean | Promise<void | boolean>;
+  onFinding: (id: string, trigger: HTMLButtonElement) => void;
+  onLens: (lens: InsightGalleryLens, trigger: HTMLButtonElement) => void;
   disabled?: boolean;
   loading?: boolean;
   assistantError?: string;
   findingsError?: string;
   onRetryFindings?: () => void;
-  onResume?: () => void;
+  returnTarget?: GalleryReturnTarget;
+  onReturned?:()=>void;
+  resumeTitle?: string;
+  onResume?: (trigger: HTMLButtonElement) => void;
   headerActions?: ReactNode;
   onTitleMouseDown?: MouseEventHandler<HTMLDivElement>;
 };
 
 const draftKey = "hub.insights.gallery.draft";
+type EditorMode = "new" | "edit" | "copy" | "reset";
+type Settings = { kind: "editor"; mode: EditorMode; lens: GalleryLens; initialFeatured: boolean }
+  | { kind: "featured"; initial: string[] };
 
 export function InsightGalleryHome({
   findings, onAsk, onFinding, onLens, disabled, loading, assistantError, findingsError,
-  onRetryFindings, onResume, headerActions, onTitleMouseDown,
+  onRetryFindings, returnTarget, onReturned, resumeTitle, onResume, headerActions, onTitleMouseDown,
 }: Props) {
   const id = useId();
   const [draft, setDraft] = useState(() => {
     try { return userProfileStorage.getItem(draftKey) ?? ""; } catch { return ""; }
   });
   const [category, setCategory] = useState<GalleryCategory>("featured");
+  const { all, featured, error: preferenceError } = useGalleryPreferences();
   const [explainedId, setExplainedId] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ lens: GalleryLens; trigger: HTMLButtonElement } | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [notice, setNotice] = useState("");
+  const returnFocus = useRef<HTMLElement | null>(null);
   const [sendError, setSendError] = useState("");
   const [sending, setSending] = useState(false);
   const draftRevision = useRef(0);
   const pending = useRef(false);
+
+  const home=useRef<HTMLElement>(null);
+  useLayoutEffect(()=>{
+    if(!returnTarget || disabled || (returnTarget.key.startsWith("finding:") && loading))return;
+    if(returnTarget.key.startsWith("lens:")){
+      const lensId=returnTarget.key.slice(5);
+      const lens=all.find(item=>item.id===lensId);
+      const dest=lens && (returnTarget.category==="featured" && featured.includes(lensId) ? "featured" : lens.category);
+      if(dest && dest!==category){setCategory(dest);return;}
+    }
+    const frame=requestAnimationFrame(()=>{
+      const targets=Array.from(home.current?.querySelectorAll<HTMLElement>("[data-gallery-key]")??[]);
+      const target=targets.find(el=>el.dataset.galleryKey===returnTarget.key) ?? home.current?.querySelector("textarea");
+      target?.scrollIntoView?.({block:"nearest",inline:"nearest"});
+      target?.focus({preventScroll:true});
+      onReturned?.();
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[returnTarget,disabled,loading,all,featured,category,findings,onReturned]);
 
   function changeDraft(text: string) {
     draftRevision.current += 1;
@@ -57,7 +92,8 @@ export function InsightGalleryHome({
     pending.current = true;
     setSending(true);
     try {
-      const accepted = await onAsk(question);
+      const input = event.currentTarget.querySelector("textarea")!;
+      const accepted = await onAsk(question, input);
       if (accepted !== false && submittedRevision === draftRevision.current) {
         // Another mounted home may already be editing a different draft.
         try {
@@ -77,6 +113,38 @@ export function InsightGalleryHome({
   function selectCategory(next: GalleryCategory) {
     setCategory(next);
     setExplainedId(null);
+    setMenu(null);
+    setNotice("");
+  }
+
+  function openEditor(mode: EditorMode, lens: GalleryLens, trigger: HTMLElement) {
+    returnFocus.current = trigger;
+    setMenu(null);
+    setNotice("");
+    setSettings({ kind: "editor", mode, lens,
+      initialFeatured: mode === "new" ? category === "featured" : mode !== "copy" && featured.includes(lens.id) });
+  }
+
+  function createLens(trigger: HTMLElement) {
+    const target = category === "featured" ? "review" : category;
+    const template = all.find(lens => lens.category === target) ?? all[0];
+    openEditor("new", { ...template, category: target }, trigger);
+  }
+
+  function manageFeatured(trigger: HTMLElement) {
+    returnFocus.current = trigger;
+    setSettings({ kind: "featured", initial: featured });
+    setMenu(null);
+    setNotice("");
+  }
+
+  function toggleFeatured(lens: GalleryLens) {
+    const included = featured.includes(lens.id);
+    try {
+      saveFeatured(featured, included ? featured.filter(item => item !== lens.id) : [...featured, lens.id]);
+      setNotice(included ? `「${lens.name}」已移出精选。` : `「${lens.name}」已加入精选。`);
+      if (included && category === "featured") document.getElementById(`${id}-tab-featured`)?.focus();
+    } catch (reason) { setNotice(reason instanceof Error ? reason.message : "没能保存精选，请再试一次。"); }
   }
 
   function navigateTabs(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -94,8 +162,10 @@ export function InsightGalleryHome({
     document.getElementById(`${id}-tab-${nextCategory}`)?.focus();
   }
 
-  const cards = lenses.filter(lens => category === "featured" ? lens.featured : lens.category === category);
-  return <section className="insight-gallery-home" aria-labelledby={`${id}-title`}>
+  const cards = category === "featured"
+    ? featured.flatMap(lensId => all.find(lens => lens.id === lensId) ?? [])
+    : all.filter(lens => lens.category === category);
+  return <section ref={home} className="insight-gallery-home" aria-labelledby={`${id}-title`}>
     <div className="gallery-heading" onMouseDown={onTitleMouseDown}>
       <span className="gallery-mark" aria-hidden="true">A</span>
       <h1 id={`${id}-title`}>Axis 洞察</h1>
@@ -103,7 +173,7 @@ export function InsightGalleryHome({
     </div>
 
     <form className="gallery-composer" onSubmit={submit}>
-      <textarea rows={1} aria-label="给 Axis 助手发消息" placeholder="接着聊，或者问点别的…"
+      <textarea data-gallery-key="input" rows={1} aria-label="给 Axis 助手发消息" placeholder="问一个新问题…"
         value={draft} onChange={event => changeDraft(event.currentTarget.value)}
         onKeyDown={event => {
           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -114,7 +184,7 @@ export function InsightGalleryHome({
     </form>
     {disabled && <p className="gallery-message" role="status">正在打开对话…</p>}
     {(assistantError || sendError) && <p className="gallery-message" role="alert">{assistantError || sendError}</p>}
-    {onResume && <button type="button" className="gallery-resume" disabled={disabled} onClick={onResume}>继续这段对话</button>}
+    {onResume && <button type="button" className="gallery-resume" data-gallery-key="resume" disabled={disabled} onClick={event => onResume(event.currentTarget)}>继续上次对话 · {resumeTitle || "洞察对话"}</button>}
 
     <section className="gallery-findings" aria-labelledby={`${id}-recent`} aria-busy={loading}>
       <h2 id={`${id}-recent`}>最近的发现</h2>
@@ -124,8 +194,8 @@ export function InsightGalleryHome({
       </div>}
       {findings.length > 0
         ? <div className="gallery-capsules">{findings.map(finding =>
-            <button type="button" className="gallery-capsule" key={finding.id} disabled={disabled}
-              title={[finding.title, finding.summary].filter(Boolean).join("\n")} onClick={() => onFinding(finding.id)}>
+            <button type="button" className="gallery-capsule" key={finding.id} data-gallery-key={"finding:"+finding.id} disabled={disabled}
+              title={[finding.title, finding.summary].filter(Boolean).join("\n")} onClick={event => onFinding(finding.id, event.currentTarget)}>
               <span className="gallery-dot" aria-hidden="true"/>
               <span className="gallery-capsule-title">{finding.title}</span>
               {finding.summary && finding.summary !== finding.title && <small>{finding.summary}</small>}
@@ -134,7 +204,13 @@ export function InsightGalleryHome({
     </section>
 
     <section className="gallery-lenses" aria-labelledby={`${id}-lenses`}>
-      <h2 id={`${id}-lenses`}>AI 洞察视角</h2>
+      <div className="gallery-lenses-header">
+        <h2 id={`${id}-lenses`}>AI 洞察视角</h2>
+        <button type="button" disabled={disabled} onClick={event => manageFeatured(event.currentTarget)}>调整精选</button>
+        <button type="button" disabled={disabled} onClick={event => createLens(event.currentTarget)}>新建视角</button>
+      </div>
+      {preferenceError && <p className="gallery-message" role="alert">{preferenceError}</p>}
+      {notice && <p className="gallery-message" role="status">{notice}</p>}
       <div className="gallery-tabs" role="tablist" aria-label="洞察视角分类">
         {categories.map((item, index) =>
           <button type="button" key={item.id} id={`${id}-tab-${item.id}`} role="tab" className="gallery-tab"
@@ -147,21 +223,53 @@ export function InsightGalleryHome({
           const expanded = explainedId === lens.id;
           const moreId = `${id}-details-${lens.id}`;
           return <article key={lens.id} className={`gallery-card gallery-${lens.category}`}>
-            <button type="button" className="gallery-card-open" disabled={disabled} onClick={() => onLens(lens)}>
+            <button type="button" className="gallery-card-open" data-gallery-key={"lens:"+lens.id} data-gallery-category={category} disabled={disabled} onClick={event => onLens(lens, event.currentTarget)}>
               <Icon size={21} strokeWidth={1.8} className="gallery-lens-icon" aria-hidden="true"/>
               <strong>{lens.name}</strong>
               <span>{lens.description}</span>
+              {lens.recommendedSkills.length > 0 && <small>推荐 {lens.recommendedSkills.length} 个技能</small>}
             </button>
-            <button type="button" className="gallery-card-more" aria-label={`了解「${lens.name}」`}
-              title="看看会怎么问" aria-expanded={expanded} aria-controls={expanded ? moreId : undefined}
-              onClick={() => setExplainedId(expanded ? null : lens.id)}
-              onKeyDown={event => { if (event.key === "Escape") setExplainedId(null); }}>
+            <button type="button" id={`${id}-more-${lens.id}`} className="gallery-card-more" aria-label={`管理「${lens.name}」`}
+              disabled={disabled} title="管理视角" aria-haspopup="menu" aria-expanded={menu?.lens.id === lens.id}
+              aria-controls={menu?.lens.id === lens.id ? `${id}-card-menu` : undefined}
+              onClick={event => setMenu(menu?.lens.id === lens.id ? null : { lens, trigger: event.currentTarget })}>
               <Ellipsis size={16} aria-hidden="true"/>
             </button>
-            {expanded && <p id={moreId} className="gallery-lens-preview"><b>开场问题</b>{lens.prompt}</p>}
+            {expanded && <div id={moreId} className="gallery-lens-preview"><b>开场问题</b>{lens.prompt}
+              <button type="button" onClick={event => openEditor("edit", lens, event.currentTarget)}>编辑这个视角</button>
+            </div>}
           </article>;
         })}
+        {!cards.length && <div className="gallery-empty">
+          <p>{category === "featured" ? "还没有放进精选的视角。" : "这个分类里还没有视角。"}</p>
+          <button type="button" onClick={event => category === "featured" ? manageFeatured(event.currentTarget) : createLens(event.currentTarget)}>
+            {category === "featured" ? "去挑几个精选" : "新建一个视角"}
+          </button>
+        </div>}
       </div>
+      {menu && <GalleryCardMenu id={`${id}-card-menu`} trigger={menu.trigger} close={() => setMenu(null)} actions={[
+        { label: explainedId === menu.lens.id ? "收起开场问题" : "看看会怎么问",
+          run: () => setExplainedId(explainedId === menu.lens.id ? null : menu.lens.id) },
+        { label: "编辑视角", run: () => openEditor("edit", menu.lens, menu.trigger) },
+        { label: featured.includes(menu.lens.id) ? "移出首页精选" : "加入首页精选", run: () => toggleFeatured(menu.lens) },
+        { label: "复制一份", run: () => openEditor("copy", menu.lens, menu.trigger) },
+        ...(menu.lens.id === menu.lens.baseId && JSON.stringify(lensFields(menu.lens)) !== JSON.stringify(defaultFields(menu.lens.baseId))
+          ? [{ label: "恢复默认", run: () => openEditor("reset", menu.lens, menu.trigger) }] : []),
+      ]}/>}
+      {settings?.kind === "featured" && <GalleryFeaturedDialog all={all} initial={settings.initial}
+        returnFocus={returnFocus} onClose={() => setSettings(null)}/>}
+      {settings?.kind === "editor" && <GalleryEditorDialog mode={settings.mode} lens={settings.lens} all={all}
+        initialFeatured={settings.initialFeatured} returnFocus={returnFocus} onClose={() => setSettings(null)}
+        onSaved={(savedId, fields, isFeatured) => {
+          selectCategory(category === "featured" && isFeatured ? "featured" : fields.category);
+          setSettings(null);
+          setNotice(`已保存「${fields.name}」。`);
+          requestAnimationFrame(() => document.getElementById(`${id}-more-${savedId}`)?.focus({preventScroll:true}));
+        }}
+        onDelete={() => {
+          setSettings(null); setExplainedId(null); setNotice("视角已删除。");
+          requestAnimationFrame(() => document.getElementById(`${id}-tab-${category}`)?.focus({preventScroll:true}));
+        }}/>}
     </section>
   </section>;
 }

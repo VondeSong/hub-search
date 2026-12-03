@@ -6,7 +6,18 @@ import type {ActivityEvent} from "./AgentActivity";
 import github from "./assets/agent-services/github.svg";
 import notion from "./assets/agent-services/notion.svg";
 
-export type ActivityOperation="search"|"read"|"command"|"compute"|"edit"|"imageInput"|"viewImage"|"readChat"|"renameChat"|"skill"|"context"|"delegate"|"mcp"|"browser"|"download"|"webSearch"|"webOpen"|"webFind"|"webUnknown"|"tool";
+const localOperations = new Map<string,ActivityOperation>([
+  ["search","search"],["hub_search_notes","search"],["read","read"],["hub_read_note","read"],
+  ["hub_read_analysis_snapshot","read"],["list_libraries","directory"],["hub_list_libraries","directory"],
+  ["hub_list_note_sources","sourceList"],["links","links"],["changes","changes"],["hub_resolve_link","resolveLink"],
+  ["loadSkill","skill"],["readSkillReference","skill"],
+]);
+export type ActivityOperation="search"|"read"|"directory"|"sourceList"|"links"|"changes"|"resolveLink"|"command"|"compute"|"edit"|"imageInput"|"viewImage"|"readChat"|"renameChat"|"skill"|"context"|"delegate"|"mcp"|"browser"|"download"|"webSearch"|"webOpen"|"webFind"|"webUnknown"|"tool";
+export function localActivityOperation(event:ActivityEvent) {
+  if(event.kind!=="tool" && event.kind!=="skill")return undefined;
+  const name=event.operation==="capability" ? event.toolName : event.operation;
+  return localOperations.get(name ?? "");
+}
 /** The same resolver feeds rows and collapsed groups. Labels are legacy only. */
 export function activityOperation(event:ActivityEvent):ActivityOperation {
   const operation=event.operation;
@@ -21,8 +32,9 @@ export function activityOperation(event:ActivityEvent):ActivityOperation {
     }
     return "webUnknown";
   }
-  if (operation === "search") return "search";
-  if(event.kind==="skill" || operation==="loadSkill" || operation==="readSkillReference")return "skill";
+  const local = localActivityOperation(event);
+  if(local)return local;
+  if(event.kind==="skill")return "skill";
   if(operation==="fetchFile")return "download";
   if(operation==="compute"||operation==="analyzeFiles")return "compute";
   if(operation==="command")return "command";
@@ -40,7 +52,7 @@ export function activityOperation(event:ActivityEvent):ActivityOperation {
   if(/读取|原文|材料/.test(event.label))return "read";
   return "tool";
 }
-export const operationLabels:Record<ActivityOperation,string>={search:"搜索资料",read:"读取资料",command:"运行命令",compute:"运行计算脚本",edit:"编辑文件",imageInput:"原图资料",viewImage:"查看图像",readChat:"读取聊天",renameChat:"重命名聊天",skill:"使用技能",context:"整理上下文",delegate:"协调子代理",mcp:"使用外部工具",browser:"操作浏览器",download:"获取资料文件",webSearch:"搜索网页",webOpen:"打开网页",webFind:"在网页内查找",webUnknown:"处理网页",tool:"调用工具"};
+export const operationLabels:Record<ActivityOperation,string>={search:"搜索资料",read:"读取资料",directory:"查看可查资料库",sourceList:"列出授权材料",links:"查找资料关联",changes:"核对资料变化",resolveLink:"核对链接指向",command:"运行命令",compute:"运行计算脚本",edit:"编辑文件",imageInput:"原图资料",viewImage:"查看图像",readChat:"读取聊天",renameChat:"重命名聊天",skill:"读取技能方法",context:"整理上下文",delegate:"协调子代理",mcp:"使用外部工具",browser:"操作浏览器",download:"获取资料文件",webSearch:"搜索网页",webOpen:"打开网页",webFind:"在网页内查找",webUnknown:"处理网页",tool:"调用工具"};
 export function activityLabel(event:ActivityEvent) {
   if (event.kind==="tool" && event.operation==="analyzeFiles" && event.label==="分析数据并生成文件") return "分析附件";
   return event.kind==="tool" && event.operation==="compute" ? operationLabels.compute : event.label;
@@ -59,7 +71,7 @@ export function ActivityIcon({event}:{event:ActivityEvent}) {
       <img src={brand.src} alt="" width={16} height={16}/>
     </span>;
   }
-  const icons={search:Search,read:ReadMaterialIcon,command:SquareTerminal,compute:SquareTerminal,edit:FilePenLine,imageInput:Images,viewImage:Images,readChat:MessagesSquare,renameChat:FilePenLine,skill:BookOpen,context:Shrink,delegate:Network,mcp:Globe2,browser:AppWindow,download:Download,webSearch:Search,webOpen:Globe2,webFind:FileSearch,webUnknown:Globe2,tool:Wrench};
+  const icons={search:Search,read:ReadMaterialIcon,directory:BookOpen,sourceList:BookOpen,links:Network,changes:FileSearch,resolveLink:FileSearch,command:SquareTerminal,compute:SquareTerminal,edit:FilePenLine,imageInput:Images,viewImage:Images,readChat:MessagesSquare,renameChat:FilePenLine,skill:BookOpen,context:Shrink,delegate:Network,mcp:Globe2,browser:AppWindow,download:Download,webSearch:Search,webOpen:Globe2,webFind:FileSearch,webUnknown:Globe2,tool:Wrench};
   const Icon=event.state==="failed"||event.errorCount?TriangleAlert:event.state==="interrupted"?Circle:icons[operation];
   return <Icon size={16} aria-hidden="true" data-activity-icon={event.state==="failed"?"failed":operation}/>;
 }

@@ -17,9 +17,10 @@ export type InsightGalleryLens = {
   id: string;
   name: string;
   prompt: string;
+  recommendedSkills?: readonly string[];
 };
 
-type CatalogLens = InsightGalleryLens & {
+export type CatalogLens = InsightGalleryLens & {
   category: Exclude<GalleryCategory, "featured">;
   description: string;
   icon: LucideIcon;
@@ -34,6 +35,7 @@ export const lenses: readonly CatalogLens[] = [
   },
   {
     id: "weekly-review", category: "review", icon: Fan, featured: true,
+    recommendedSkills: ["hub-research", "hub-statistics"],
     name: "回看这几次", description: "把几次相似的经历放在一起，看看哪次顺利，哪次卡住了。",
     prompt: "帮我从近期记录里找几次可比较的经历，看看哪次顺利、哪次卡住了，有没有例外？",
   },
@@ -49,6 +51,7 @@ export const lenses: readonly CatalogLens[] = [
   },
   {
     id: "sat-vs-sun", category: "decision", icon: Scale, featured: true,
+    recommendedSkills: ["hub-research"],
     name: "比较两个选择", description: "并排看两个选择各自的好处，以及还缺哪条消息才能定。",
     prompt: "我近期的记录里，有哪两个还在考虑的选择？把各自的好处和仍需确认的条件放在一起看看。",
   },
@@ -79,6 +82,7 @@ export const lenses: readonly CatalogLens[] = [
   },
   {
     id: "signal-noise", category: "awareness", icon: Link2,
+    recommendedSkills: ["hub-research"],
     name: "哪些记录用得上", description: "有的记录已经过时，有的只记了一半。看看这次能参考哪些。",
     prompt: "选一件我近期正在判断的事，帮我辨认哪些资料仍然适用，哪些已经过时或不够完整。",
   },

@@ -8,7 +8,7 @@ import { filterMobileFavorites, matchesMobileCollection } from "./MobileCollecti
 import { invoke } from "@tauri-apps/api/core";
 import { OPEN_QUICK_JOURNAL } from "./QuickJournalEvents";
 import type { QuickJournalSaved } from "./QuickJournal";
-import { AgentPanelProvider } from "./StandaloneAgentLauncher";
+import { AgentPanelProvider, galleryReturnEvent, type GalleryReturnTarget } from "./StandaloneAgentLauncher";
 import { useMobileOverlayHistory } from "./useMobileOverlayHistory";
 import { useAgentConditionNotices } from "./useAgentConditionNotices";
 import { useMarkdownLinkOpening } from "./useMarkdownLinkOpening";
@@ -247,6 +247,8 @@ function AppContent() {
   const [pendingTaskTarget, setPendingTaskTarget] = useState<{ taskId: string; libraryId: string; insightId?: string } | null>(null);
   const [pendingInsightId, setPendingInsightId] = useState<string>("");
   const [insightLaunch, setInsightLaunch] = useState<{ materials: AgentMaterial[]; launchKey: string }>();
+  const [galleryReturn,setGalleryReturn]=useState<GalleryReturnTarget>();
+  const finishGalleryReturn=useCallback(()=>setGalleryReturn(undefined),[]);
   const moduleQueries = useRef<Partial<Record<DesktopSidebarView, string>>>({});
   const selectDesktopSidebarView = useCallback((view: DesktopSidebarView) => {
     if (view === desktopSidebarView) return;
@@ -258,6 +260,18 @@ function AppContent() {
     setSelectedIndex(0);
     setSpaceMenuOpen(false);
   }, [desktopSidebarView, query]);
+
+  useEffect(()=>{
+    const returnToGallery=(event:Event)=>{
+      setFlashcardsStandaloneOpen(false);
+      setInsightLaunch(undefined);
+      setPendingInsightId("");
+      setGalleryReturn((event as CustomEvent<GalleryReturnTarget>).detail);
+      selectDesktopSidebarView("insights");
+    };
+    window.addEventListener(galleryReturnEvent,returnToGallery);
+    return ()=>window.removeEventListener(galleryReturnEvent,returnToGallery);
+  },[selectDesktopSidebarView]);
 
   const openHubSearch = useCallback(() => {
     setCommandPaletteOpen(false);
@@ -1710,6 +1724,7 @@ useEffect(() => {
       preview={browsingPreview && <PreviewPane {...workspaceProps.previewPaneProps} libraryLayout label="文档预览" onClose={() => setLibraryPreview(undefined)} />}
     /> : insightsActive ? <Suspense fallback={<div className="workspace-lazy-loading">正在打开洞察…</div>}>{isMobileLayout && !advancedInsights ? <LazyMobileInsights advanced={()=>pushMobileRoute("insight-tools")} openTask={id=>{window.history.pushState({hubMobileRoute:"tasks",hubInsightTask:id},"");applyMobileRoute("tasks");}}/> : <LazyInsightsWorkspace
       libraries={spaces}
+      galleryReturn={galleryReturn} onGalleryReturned={finishGalleryReturn}
       initialLaunch={insightLaunch}
       onLaunchHandled={()=>setInsightLaunch(undefined)}
       initialInsightId={pendingInsightId || undefined}

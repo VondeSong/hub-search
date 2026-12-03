@@ -1,6 +1,7 @@
 //! Conversation requests remain distinct from confirmed decisions. Replies are
 //! read through the same version checks as other durable deliveries.
 use super::*;
+pub(super) mod lens_skills;
 
 pub(in crate::agent_work) fn steer(root: &Path, id: &str, value: &Value) -> Result<(), String> {
     write(root, |c| steer_on(c, id, value))
@@ -72,6 +73,7 @@ pub(in crate::agent_work) fn message_on(
     let add_images = images::selection(value, "addImages")?;
     let remove_images = images::selection(value, "removeImages")?;
     let initial_request = value["initialRequest"] == true;
+    let lens_names = lens_skills::names(value)?;
     let work = load(c, id)?;
     if work.state == "revoked" {
         return Err("该对话的来源授权已撤回".into());
@@ -85,6 +87,7 @@ pub(in crate::agent_work) fn message_on(
             && previous.get("addImages").cloned().unwrap_or(json!([])) == json!(add_images)
             && previous.get("removeImages").cloned().unwrap_or(json!([])) == json!(remove_images)
             && (previous["initialRequest"] == true) == initial_request
+            && previous.get("lensSkillNames") == lens_names.as_ref()
             && previous
                 .get("setLibraryIds")
                 .cloned()
@@ -147,6 +150,9 @@ pub(in crate::agent_work) fn message_on(
     }
     let mut body = json!({"text":content,"author":"user","revision":work.revision+1,"clientMessageId":client_id,"addNotes":additions,"removeNotes":removals,"addImages":add_images,"removeImages":remove_images});
     body["presentation"] = crate::agent_work::skills::request_presentation(&content);
+    if let Some(names) = lens_names {
+        body["lensSkillNames"] = names;
+    }
     if initial_request {
         body["initialRequest"] = json!(true);
     }
@@ -488,6 +494,14 @@ pub(in crate::agent_work) fn context_with_images(
     root: &Path,
     work: &Work,
 ) -> Result<(Value, Vec<images::ImageGrant>), String> {
+    context_for_turn(root, work, None)
+}
+
+pub(in crate::agent_work) fn context_for_turn(
+    root: &Path,
+    work: &Work,
+    skills: Option<&crate::hub_capabilities::Session>,
+) -> Result<(Value, Vec<images::ImageGrant>), String> {
     super::tasks::refresh(root, &work.id)?;
     let c = read(root)?;
     c.execute_batch("BEGIN DEFERRED")
@@ -598,6 +612,11 @@ pub(in crate::agent_work) fn context_with_images(
     };
     let mut context = json!({"currentRequest":request,"currentRequestMaterials":request_materials,"goalState":super::goal::completion::context_on(root,&c,&current)?,"goalBinding":super::goal::binding_on(&c, &current)?,"messages":messages,"earlierMessagesOmitted":omitted,"historyCursor":conversation["nextCursor"],"handoffPolicy":"当前目标和最新修订以goalState为准；进度与问题见capabilities.workingState，保存以businessActionRecords为准。历史不完整时可调用conversationHistory按页或recordId补读；不得把摘要、助手旧回答或准备中的草稿当作完成事实。","policy":"普通用户消息是本轮要求，不自动成为确认事实或长期记忆；助手历史回答本身不是事实证据。Hub 笔记的精确编号引用只能选择本轮 quoteCatalog，并核验当前授权和版本，不能沿用历史编号。公开网页来源可复用同一原生会话中已实际读取且仍适用的内容，以具名 HTTPS 链接引用；总结、解释和启示类追问材料足够时直接回答，不为重复引用而联网。新增事实、时效变化、证据冲突、上下文缺失或用户要求复核时再查证。普通延伸追问不等于否定此前事实。"});
     super::report_continuation::context_on(root, &c, &current, &mut context)?;
+    if let (Some(id), Some(skills)) = (latest_request.and_then(|m| m["id"].as_str()), skills) {
+        if let Some(preference) = lens_skills::for_turn(&c, id, skills)? {
+            context["lensSkillPreference"] = preference;
+        }
+    }
     Ok((context, request_images))
 }
 

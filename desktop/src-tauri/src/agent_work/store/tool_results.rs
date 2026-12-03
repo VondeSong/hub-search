@@ -446,18 +446,19 @@ fn read_page(
         &mut HashSet::new(),
         &mut HashSet::new(),
     )?;
-    let source_preview = value["excerpt"]["content"].as_str().map(|content| json!({
-        "title":value["excerpt"]["title"],"content":content.chars().take(4000).collect::<String>(),
-        "totalChars":content.chars().count(),"truncated":content.chars().count()>4000
-    }));
-    let method_preview = if value["kind"] == "skillInstructions" {
-        value["instructions"].as_str().map(|content| json!({
-            "title":value["skill"]["title"], "content":content.chars().take(4000).collect::<String>(),
-            "totalChars":content.chars().count(), "truncated":content.chars().count()>4000
-        }))
-    } else {
-        None
+    let preview = |title: &Value, content: &str| {
+        let total = content.chars().count();
+        json!({"title":title,"content":content.chars().take(4000).collect::<String>(),
+            "totalChars":total,"truncated":total>4000})
     };
+    let source = value.get("excerpt").or_else(|| value.get("readEvidence"));
+    let source_preview = source.and_then(|s| Some(preview(&s["title"], s["content"].as_str()?)));
+    let method_text = match value["kind"].as_str() {
+        Some("skillInstructions") => value["instructions"].as_str(),
+        Some("skillReference") => value["content"].as_str(),
+        _ => None,
+    };
+    let method_preview = method_text.map(|s| preview(&value["skill"]["title"], s));
     let text = value.to_string();
     let total = text.chars().count();
     if start > total {

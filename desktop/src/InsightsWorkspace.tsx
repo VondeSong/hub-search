@@ -18,7 +18,7 @@ import {findingSections} from "./InsightFindingText";
 import type {Insight,InsightCandidates,InsightDelivery,InsightEvent,InsightSource} from "./InsightTypes";
 import type {LibrarySummary} from "./SearchTypes";
 import type {WorkSummary} from "./AgentConversationHistoryData";
-import {AgentPanelContext} from "./StandaloneAgentLauncher";
+import {AgentPanelContext,type GalleryReturnTarget} from "./StandaloneAgentLauncher";
 import {AgentCitationPreview} from "./AgentCitationPreview";
 import {WorkspaceHeaderContext} from "./WorkspaceChrome";
 import {userProfileStorage} from "./UserProfileStorage";
@@ -340,6 +340,7 @@ function findingPreview(text:string){
 }
 
 export type InsightsWorkspaceProps = {
+ galleryReturn?:GalleryReturnTarget; onGalleryReturned?:()=>void;
  initialLaunch?: { materials: AgentMaterial[]; launchKey: string };
  onLaunchHandled?: () => void;
  libraries?: LibrarySummary[];
@@ -358,6 +359,7 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
  const handledLaunch=useRef(initialLaunch?.launchKey);
  const data=useInsights(),openAgent=useContext(AgentPanelContext),chrome=useContext(WorkspaceHeaderContext);
  const galleryAssistant=useInsightGalleryAssistant();
+ useEffect(()=>{if(props.galleryReturn)setSection("home");},[props.galleryReturn]);
  const [filter,setFilter]=useState<Insight["processingState"]|"all">(desktop?"all":"attention"),[query,setQuery]=useState(""),[days,setDays]=useState(0),[picker,setPicker]=useState<{target?:Insight}|null>(null);
  const [discovery,setDiscovery]=useState<{target?:Insight}|null>(null);
  const [recall,setRecall]=useState(false),[decisions,setDecisions]=useState(false),[snooze,setSnooze]=useState<Insight|null>(null),[snoozeDate,setSnoozeDate]=useState("");
@@ -406,10 +408,10 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
    const {title,body}=findingPreview(item.snapshot!.text);
    return {id:item.id,title,summary:body};
   }),[data.items]);
- const askAboutFinding=(id:string)=>{
+ const askAboutFinding=(id:string,trigger:HTMLButtonElement)=>{
   const item=data.items.find(row=>row.id===id);
   if(item?.snapshot&&!item.checking&&item.validity==="available"){
-   void galleryAssistant.ask("",item);
+   void galleryAssistant.ask("",item,trigger);
   }
  };
  const ask=(target?:Insight, materials?:AgentMaterial[], question?:string)=>{
@@ -574,7 +576,9 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
    {!desktop&&topbar}
    {section==="home"&&
     <InsightGalleryHome findings={galleryFindings} loading={data.loading} disabled={galleryAssistant.busy}
-     onAsk={text=>galleryAssistant.ask(text)} onFinding={askAboutFinding} onLens={lens=>{void galleryAssistant.ask(lens.prompt);}}
+     returnTarget={props.galleryReturn} onReturned={props.onGalleryReturned} resumeTitle={galleryAssistant.resumeTitle}
+     onAsk={galleryAssistant.askNew} onFinding={askAboutFinding}
+     onLens={(lens,trigger)=>{void galleryAssistant.askLens(lens.prompt,lens.recommendedSkills ?? [],lens.name,trigger,lens.id);}}
      onResume={galleryAssistant.resume} onTitleMouseDown={chrome?.onMouseDown}
      assistantError={galleryAssistant.error} findingsError={data.error} onRetryFindings={()=>void data.refresh()}
      headerActions={<><button type="button" className="insights-home-link" onClick={()=>navigate("discoveries")}>全部发现</button>{mainActions}</>}/>}

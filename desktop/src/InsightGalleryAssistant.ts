@@ -8,7 +8,7 @@ import {runtimeCapabilities} from "./RuntimePlatform";
 import {subscribeUserProfileStorage, userProfileStorage} from "./UserProfileStorage";
 
 type Status = Parameters<typeof startDiscoveryRun>[1] & {work:{grant:Parameters<typeof withinGalleryScope>[0]; authorizationVersion:number}};
-type Session = {id:string; scope:string; finding?:FindingRef};
+type Session = {id:string; scope:string; finding?:FindingRef; entryLabel?:string; title?:string};
 type Pending = {id:string; scope:string; fingerprint:string; clientMessageId:string; initial:boolean; queued:boolean};
 type Stored = {last?:Session; pending?:Pending};
 function storageKey() {
@@ -39,7 +39,9 @@ export function useInsightGalleryAssistant() {
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
 
-  const enter = async (question:string, finding?:Insight, resume=false):Promise<boolean> => {
+  const enter = async (question:string, {finding,resume,recommendedSkills=[],lensName,lensId,fresh,trigger}:{
+    finding?:Insight; resume?:boolean; recommendedSkills?:readonly string[]; lensName?:string; lensId?:string; fresh?:boolean; trigger?:HTMLElement;
+  }):Promise<boolean> => {
     const text = question.trim();
     if (lock.current || (!text && !finding && !resume)) return false;
     lock.current = true;
@@ -57,7 +59,7 @@ export function useInsightGalleryAssistant() {
       const state = stored(account);
       const save = () => userProfileStorage.setItem(account,JSON.stringify(state));
       const selected = finding ? {id:finding.id,revision:finding.headRevision,workId:finding.workId} : undefined;
-      const ref = selected ?? (state.last?.scope === scopeKey ? state.last.finding : undefined);
+      const ref = selected ?? (!fresh && state.last?.scope === scopeKey ? state.last.finding : undefined);
       let context:Awaited<ReturnType<typeof readGalleryFinding>>|undefined;
       if(ref) {
         try {context=await readGalleryFinding(ref,scope);}
@@ -68,9 +70,21 @@ export function useInsightGalleryAssistant() {
           save();
         }
       }
+      const entryLabel = lensName ? '视角 · '+lensName : '自由提问';
       const show = (id:string) => {
         ensureAccount();
-        open({workId:id, gallery:true, ...((selected || resume) && ref ? {question:{id:crypto.randomUUID(),text:"",finding:ref}} : {})});
+        const findingPosition = context?.pointer?.match(/^\/report\/findings\/(\d+)$/)?.[1];
+        const label = (selected || resume) && ref
+          ? (findingPosition === undefined ? "最近的发现" : '第 '+(Number(findingPosition)+1)+' 条发现')
+          : resume ? (typeof state.last?.entryLabel==='string' ? state.last.entryLabel : '洞察对话') : entryLabel;
+        open({workId:id, gallery:{label,trigger,target:{key:resume ? "resume" : selected ? "finding:"+selected.id : lensName ? "lens:"+(lensId??lensName) : "input",category:trigger?.dataset.galleryCategory},
+          onDetach:()=>{const latest=stored(account);
+            if(account===storageKey() && latest.last?.id===id && ref && latest.last.finding?.id===ref.id){
+              delete latest.last.finding;
+              latest.last.entryLabel="洞察对话";
+              userProfileStorage.setItem(account,JSON.stringify(latest));
+            }
+          }}, ...((selected || resume) && ref ? {question:{id:crypto.randomUUID(),text:"",finding:ref}} : {})});
       };
       if (selected || resume) {
         const id = selected?.workId ?? state.last?.id;
@@ -80,13 +94,16 @@ export function useInsightGalleryAssistant() {
           if(status.work.state==="revoked" || !withinGalleryScope(status.work.grant,scope)) throw Error("这段对话的资料已不在当前查找范围。");
         }
         show(id);
-        if (selected) {state.last = {id,scope:scopeKey,finding:selected}; save();}
+        if (selected) {state.last = {id,scope:scopeKey,finding:selected,title:finding?.workTitle || "发现对话 · "+id.slice(0,8)}; save();}
         return true;
       }
       const message = context ? questionWithFinding(text,context) : text;
-      const identity = await fingerprint(message);
+      const skillNames = [...new Set(recommendedSkills)].sort();
+      const identity = fresh ? "new:"+await fingerprint(JSON.stringify([lensId ?? lensName ?? null,message,skillNames])) : skillNames.length
+        ? "lens:" + await fingerprint(JSON.stringify([message, skillNames]))
+        : await fingerprint(message);
       const retry = state.pending?.scope===scopeKey && state.pending.fingerprint===identity ? state.pending : undefined;
-      const id = retry?.id ?? (state.last?.scope===scopeKey ? state.last.id : undefined);
+      const id = retry?.id ?? (!fresh && state.last?.scope===scopeKey ? state.last.id : undefined);
       if([...message].length > (id ? 4000 : 2000)) throw Error(id ? "这次提问有些长，请缩短到 4000 字以内。" : "开场的问题请放在 2000 字以内，其余内容可以接着聊。");
       ensureAccount();
       let status:Status;
@@ -107,13 +124,16 @@ export function useInsightGalleryAssistant() {
       state.pending = pending;
       save();
       ensureAccount();
+      if(JSON.stringify(await readGalleryScope())!==scopeKey) throw Error("查找范围已变化，请重新提问。");
+      ensureAccount();
       const queued = pending.queued;
-      const request = {id:pending.id,text:message,clientMessageId:pending.clientMessageId};
+      const request = {id:pending.id,text:message,clientMessageId:pending.clientMessageId,
+        ...(skillNames.length ? {lensSkillNames:skillNames} : {})};
       status = await galleryCommand<Status>(queued
         ? {...request,action:"followup",deliveryMode:"queue",expectedAuthorizationVersion:status.work.authorizationVersion}
         : {...request,action:"message",expectedRevision:status.work.revision,...(pending.initial ? {initialRequest:true,setLibraryIds:scope.libraryIds,addSources:scope.readingItemKeys.map(itemKey=>({kind:"reading",itemKey}))} : {})});
       committed = true;
-      state.last = {id:pending.id, scope:scopeKey};
+      state.last = {id:pending.id, scope:scopeKey,entryLabel,title:lensName || text.slice(0,60)};
       delete state.pending;
       save();
       show(pending.id);
@@ -128,7 +148,11 @@ export function useInsightGalleryAssistant() {
       return committed;
     } finally {lock.current=false;setBusy(false);}
   };
-  let hasSession = false;
-  try {hasSession = !!(saved && (JSON.parse(saved) as Stored).last?.id);} catch { /* Invalid preferences cannot open a conversation. */ }
-  return {ask:(question:string,finding?:Insight)=>enter(question,finding), resume:hasSession ? ()=>{void enter("",undefined,true);} : undefined,busy,error};
+  let last:Session|undefined;
+  try {last = saved ? (JSON.parse(saved) as Stored).last : undefined;} catch { /* Invalid preferences cannot open a conversation. */ }
+  return {ask:(question:string,finding?:Insight,trigger?:HTMLElement)=>enter(question,{finding,trigger}),
+    askNew:(question:string,trigger?:HTMLElement)=>enter(question,{fresh:true,trigger}),
+    askLens:(prompt:string,recommendedSkills:readonly string[],name:string,trigger?:HTMLElement,lensId?:string)=>enter(prompt,{fresh:true,recommendedSkills,lensName:name,lensId,trigger}),
+    resumeTitle:last?.title || last?.entryLabel || (last?.id ? "洞察对话 · "+last.id.slice(0,8) : undefined),
+    resume:last?.id ? (trigger?:HTMLElement)=>{void enter("",{resume:true,trigger});} : undefined,busy,error};
 }

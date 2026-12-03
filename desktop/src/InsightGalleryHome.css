@@ -190,6 +190,73 @@
   border-top: 1px solid var(--gallery-line);
 }
 
+.gallery-lenses-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.insight-gallery-home .gallery-lenses-header h2 { margin-inline-end: auto; }
+.gallery-lenses-header button, .gallery-lens-preview button, .gallery-empty button {
+  min-height: 32px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--gallery-muted);
+  font: inherit;
+  font-size: 13px;
+}
+.gallery-lenses-header button:hover, .gallery-lens-preview button:hover, .gallery-empty button:hover {
+  background: var(--hub-bg-hover);
+  color: var(--gallery-ink);
+}
+.gallery-card-open small {
+  margin-top: auto;
+  padding-top: 3px;
+  color: var(--gallery-muted);
+  font-size: 12px;
+}
+.gallery-lens-preview button { display: block; margin-top: 4px; color: var(--hub-accent); }
+.gallery-empty {
+  grid-column: 1 / -1;
+  padding: 20px;
+  text-align: center;
+  border: 1px dashed var(--gallery-line);
+  border-radius: 14px;
+  color: var(--gallery-muted);
+}
+.gallery-empty p { margin: 0; }
+.gallery-empty button { color: var(--hub-accent); }
+.gallery-card-menu {
+  position: fixed;
+  inset: auto;
+  z-index: 10;
+  margin: 0;
+  min-width: 146px;
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  background: var(--hub-content-surface, #fff);
+  color: var(--hub-text-primary);
+  border: 1px solid var(--hub-separator);
+  border-radius: 10px;
+  padding: 4px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .12);
+}
+.gallery-card-menu button {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  text-align: start;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+}
+.gallery-card-menu button:is(:hover, :focus-visible) { background: var(--hub-bg-hover); }
+
 .insight-gallery-home .gallery-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -326,4 +393,9 @@
   .insight-gallery-home .gallery-card-open { min-height: auto; }
   .insight-gallery-home .gallery-tabs { column-gap: 10px; }
   .insight-gallery-home .gallery-header-actions { flex-wrap: wrap; justify-content: flex-end; }
+}
+html:not([data-runtime-platform="android"]) .agent-panel .agent-panel-header > button.agent-gallery-return {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }

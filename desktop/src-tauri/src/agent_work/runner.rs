@@ -876,7 +876,8 @@ fn investigate_loop(
             return Err("这次调查使用的资料库已停用或不可访问".into());
         }
         let decisions = store::records(root, &work.id, "userDecision", 32)?;
-        let (conversation, request_images) = store::conversation::context_with_images(root, work)?;
+        let (conversation, request_images) =
+            store::conversation::context_for_turn(root, work, context.skills.as_ref())?;
         let continuation = store::review_trigger(root, run)?;
         if let Some(delta) = continuation
             .as_ref()
@@ -1122,7 +1123,8 @@ fn investigate_loop(
                 .verify_bundle(&context.excerpts, &context.candidates)?;
             // Historical replies have their own source dependencies, including
             // sources not re-read in this run. Recheck before every request.
-            let conversation = store::conversation::context(root, work)?;
+            let (conversation, _) =
+                store::conversation::context_for_turn(root, work, context.skills.as_ref())?;
             if let Some(skills) = &context.skills {
                 skills.verify()?;
             }

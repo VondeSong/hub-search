@@ -11,6 +11,10 @@ const changes = [{kind: "changed", locator: {kind: "note", libraryId: "周末", 
 let outcome: string | null, tried: boolean, failedImport: boolean, page: number;
 const requests = (action: string) => invoke.mock.calls.map(([, p]) => p.args).filter(args => args.action === action);
 const check = () => checkInsightChanges(scope, () => true);
+const prefsKey = "hub.insights.gallery.preferences.v1";
+const progressKey = "hub.insights.auto-discover.progress.v1";
+const editedLens = {id: "weekly-review", baseId: "weekly-review", category: "review", name: "核对班次",
+  description: "", prompt: "这次改道会影响我的返程吗？", recommendedSkills: ["compare-routes"]};
 
 function originalReview(result: "found" | "noFinding" | "incomplete" | "different") {
   const original = invoke.getMockImplementation()!;
@@ -49,6 +53,7 @@ it("re-checks a correction in its owning work and recovers the saved revision wi
   expect(await check()).toBe("more");
   expect(await check()).toBe("running");
   expect(requests("insightDiscoveryPrepare")[1]).toMatchObject({id:target.workId,targetInsightId:target.id,targetRevision:3,expectedRevision:8,searchScope:scope});
+  expect(requests("insightDiscoveryPrepare")[1]).not.toHaveProperty("lensHints");
   expect(run.mock.calls.map(c=>c[0])).toEqual(["work",target.workId]);
   await check();await check();await check();await check();
   expect(requests("insightUpdate")).toHaveLength(1);
@@ -146,6 +151,111 @@ beforeEach(() => {
   run.mockImplementation(async () => {tried = true;});
 });
 afterEach(() => {vi.useRealTimers();});
+
+it("includes edited and unfeatured lenses in the existing change request regardless of featured order", async () => {
+  const copy = {...editedLens, id: "custom-return", name: "末班车", prompt: "还能赶上末班车吗？", recommendedSkills: []};
+  const rows = [];
+  outcome = "noFinding";
+  for (const featured of [[], ["custom-return", "weekly-review"]]) {
+    localStorage.removeItem(progressKey);
+    localStorage.setItem(prefsKey, JSON.stringify({changes: [editedLens, copy], featured}));
+    await check();
+    expect(await check()).toBe("idle");
+    const request = requests("insightDiscoveryPrepare").pop();
+    expect(request).toEqual({action: "insightDiscoveryPrepare", operationId: expect.any(String), question:
+      "看看这些变化，和我正在做的事有什么值得知道的联系？自行决定去哪里查、何时停。", searchScope: scope, changeClues: changes, lensHints: expect.any(Array)});
+    rows.push(request.lensHints);
+  }
+  expect(rows[1]).toEqual(rows[0]);
+  expect(rows[0]).toContainEqual([editedLens.name, editedLens.prompt, "compare-routes"]);
+  expect(rows[0]).toContainEqual([copy.name, copy.prompt]);
+  expect(rows[0]).toContainEqual(["上次的经验", expect.any(String)]);
+  expect(rows[0].flat()).not.toContain("回看这几次");
+});
+
+it("editing a lens neither enables observation nor creates a change batch on a silent source", async () => {
+  vi.useFakeTimers();
+  setAutoDiscoveryEnabled(false);
+  const stop = startInsightChangeMonitor(() => scope);
+  try {
+    localStorage.setItem(prefsKey, JSON.stringify({changes: [editedLens]}));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(invoke).not.toHaveBeenCalled();
+    setAutoDiscoveryEnabled(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requests("insightChanges")).toHaveLength(1);
+    localStorage.removeItem(prefsKey);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(requests("insightChanges")).toHaveLength(1);
+    expect(requests("insightDiscoveryPrepare")).toHaveLength(0);
+    expect(run).not.toHaveBeenCalled();
+  } finally {stop();}
+});
+
+it("replays the journalled lens data after a lost prepare even when preferences have changed", async () => {
+  localStorage.setItem(prefsKey, JSON.stringify({changes: [editedLens]}));
+  await check();
+  const original = invoke.getMockImplementation()!;
+  invoke.mockImplementation((command, payload) => payload.args.action === "insightDiscoveryPrepare" ?
+    Promise.reject(Error("回执未送达")) : original(command, payload));
+  await check();
+  localStorage.removeItem(prefsKey);
+  invoke.mockImplementation(original);
+  await check();
+  const prepares = requests("insightDiscoveryPrepare");
+  expect(prepares).toHaveLength(2);
+  expect(prepares[0].lensHints).toContainEqual([editedLens.name, editedLens.prompt, "compare-routes"]);
+  expect(prepares[1]).toEqual(prepares[0]);
+  expect(run).toHaveBeenCalledOnce();
+});
+
+it("replays pre-upgrade batches without adding new fields and tolerates unreadable optional preferences", async () => {
+  await check();
+  const old = JSON.parse(localStorage.getItem(progressKey)!);
+  old.pending = {changes, operationId: "old-prepare"};
+  localStorage.setItem(progressKey, JSON.stringify(old));
+  localStorage.setItem(prefsKey, JSON.stringify({changes: [editedLens]}));
+  await check();
+  expect(requests("insightDiscoveryPrepare")[0]).not.toHaveProperty("lensHints");
+  outcome = "noFinding";
+  await check();
+  localStorage.removeItem(progressKey);
+  localStorage.setItem(prefsKey, "{broken");
+  await check(); await check();
+  expect(requests("insightDiscoveryPrepare")[1]).not.toHaveProperty("lensHints");
+  expect(localStorage.getItem(prefsKey)).toBe("{broken");
+  expect(requests("insightImport")).toHaveLength(0);
+});
+
+it("bounds each batch and reaches later custom lenses on real changes using the host's admitted row count", async () => {
+  const copies = Array.from({length: 40}, (_, i) => ({...editedLens, id: "copy-" + i, name: "线路" + i,
+    prompt: "🌿".repeat(2000), recommendedSkills: ["bad name", "a".repeat(65), "compare", "compare", "trace", "check", "extra"]}));
+  localStorage.setItem(prefsKey, JSON.stringify({changes: copies}));
+  const original = invoke.getMockImplementation()!;
+  let checkpoint = 0;
+  invoke.mockImplementation((command, payload) => {
+    if (payload.args.action === "insightChanges" && payload.args.checkpoint)
+      return {baseline: false, checkpoint: String(++checkpoint), changes, remaining: 0};
+    if (payload.args.action === "insightDiscoveryPrepare") return {workId: "work", config: {lensHintCount: 4}};
+    return original(command, payload);
+  });
+  outcome = "noFinding";
+  await check();
+  const admitted = new Set<string>();
+  for (let i = 0; i < copies.length / 4; i++) {
+    await check();
+    const rows: string[][] = requests("insightDiscoveryPrepare").pop().lensHints;
+    expect(rows.reduce((sum, row) => sum + 1 + Array.from(JSON.stringify(row)).length, 0)).toBeLessThanOrEqual(1024);
+    for (const [name, prompt, ...skills] of rows.slice(0, 4)) {
+      admitted.add(name);
+      expect(prompt).toBe("🌿".repeat(95) + "…");
+      expect(skills).toEqual(["compare", "trace", "check"]);
+    }
+  }
+  expect([...admitted]).toEqual(copies.map(copy => copy.name));
+  expect(requests("insightImport")).toHaveLength(0);
+});
 
 it("starts with a baseline and resumes the same batch across reloads and lost save receipts", async () => {
   expect(await check()).toBe("idle");

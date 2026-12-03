@@ -31,6 +31,84 @@ pub(in crate::agent_work) fn source(
     Ok(json!({"excerpt":excerpt}))
 }
 
+/// Select only host evidence from an actual read or a host-selected material receipt.
+pub(in crate::agent_work) fn reading_evidence<'a>(
+    kind: &str,
+    body: &'a Value,
+) -> Option<&'a Value> {
+    if !body["error"].is_null() {
+        return None;
+    }
+    let request = &body["request"];
+    match (kind, request["operation"].as_str()) {
+        ("toolResult", Some("capability"))
+            if request["name"] == "hub_read_note" && body["_hubTrace"]["schemaVersion"] == 1 =>
+        {
+            body.get("readEvidence")
+        }
+        ("evidence", Some("read"))
+            if request["stepId"].is_string() || body["origin"] == "hostSearchRead" =>
+        {
+            body.get("excerpt")
+        }
+        ("evidence", None) if body["origin"] == "hostSelectedRead" => body.get("excerpt"),
+        _ => None,
+    }
+}
+
+pub(in crate::agent_work) fn activity_source(
+    root: &Path,
+    id: &str,
+    run: &str,
+    record: &str,
+) -> Result<Value, String> {
+    let c = read(root)?;
+    c.execute_batch("BEGIN DEFERRED")
+        .map_err(|e| e.to_string())?;
+    let work = load(&c, id)?;
+    if work.state == "revoked" {
+        return Err("来源授权已撤回".into());
+    }
+    let (kind, raw, revision): (String, String, i64) = c.query_row(
+        "SELECT r.kind,r.body_json,u.base_revision FROM agent_records r JOIN agent_runs u ON u.id=r.run_id AND u.work_id=r.work_id WHERE r.work_id=?1 AND r.run_id=?2 AND r.id=?3 AND u.authorization_version=?4",
+        params![id,run,record,work.authorization_version], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))
+    ).map_err(|_| "回执不属于当前工作或授权已失效")?;
+    let body: Value = serde_json::from_str(&raw).map_err(|_| "读取回执损坏")?;
+    let value = reading_evidence(&kind, &body).ok_or("回执没有可核对的原文位置")?;
+    if body["_hubTrace"]["schemaVersion"] == 1 {
+        super::tool_results::raw(&body)?;
+    }
+    let saved: EvidenceExcerpt =
+        serde_json::from_value(value.clone()).map_err(|_| "原文定位已失效")?;
+    if !grant_at(&c, &work, revision)?.contains(&saved.locator)
+        || !work.grant.contains(&saved.locator)
+    {
+        return Err("资料已不在当前授权范围".into());
+    }
+    let length = saved
+        .end_char
+        .checked_sub(saved.start_char)
+        .filter(|&len| len > 0)
+        .ok_or("读取回执没有原文区间")?;
+    let reader = work.grant.reader(root)?;
+    reader.verify_in_transaction(&c, std::slice::from_ref(&saved))?;
+    drop(c);
+    let excerpt = reader.read(
+        &saved.locator,
+        saved.start_char,
+        length,
+        Some(&saved.version),
+    )?;
+    let current = load(&read(root)?, id)?;
+    if current.state == "revoked"
+        || current.authorization_version != work.authorization_version
+        || !current.grant.contains(&saved.locator)
+    {
+        return Err("查看期间资料授权已改变".into());
+    }
+    Ok(json!({"excerpt":excerpt}))
+}
+
 // Message attachments describe the user's selection, never evidence that it was read.
 pub(super) fn message_cards(
     root: &Path,

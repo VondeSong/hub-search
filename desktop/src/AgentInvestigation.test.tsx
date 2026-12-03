@@ -1,6 +1,7 @@
-import { AgentPanelProvider, StandaloneAgentLauncher,AgentFlashcardMaterial,AgentCitationBody,AgentBrowsingContext,AgentCitationContext } from "./StandaloneAgentLauncher";
+import { AgentPanelContext, AgentPanelProvider, StandaloneAgentLauncher,AgentFlashcardMaterial,AgentCitationBody,AgentBrowsingContext,AgentCitationContext } from "./StandaloneAgentLauncher";
 // @vitest-environment jsdom
 import { act } from "react";
+import { InsightGalleryHome } from "./InsightGalleryHome";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentInvestigation, ReadingInvestigation, StandaloneInvestigation, ExistingWorkInvestigation, investigationAnchor } from "./AgentInvestigation";
@@ -2561,6 +2562,53 @@ it("keeps file-only followup and typed draft through a send failure, then sends 
  read.mockRestore();
 });
 
+it("returns to the originating control and reopens the gallery draft without repeating its first question",async()=>{
+ current.conversation={hasEarlier:false,messages:[{id:"first",role:"user",text:current.work.goal,revision:1,createdAt:1}]};
+ await act(async()=>root.render(<AgentPanelProvider><AgentPanelContext.Consumer>{open=>
+   <InsightGalleryHome findings={[]} onAsk={()=>false} onFinding={()=>{}} onLens={(lens,trigger)=>open?.({workId:"work-1",gallery:{label:"视角 · "+lens.name,trigger}})}/>
+ }</AgentPanelContext.Consumer></AgentPanelProvider>));
+ const tab=host.querySelector<HTMLButtonElement>('[role="tab"][id$="-decision"]')!;
+ await act(async()=>tab.click());
+ const homeInput=host.querySelector("textarea")!;
+ await act(async()=>{
+   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(homeInput,"尚未发送的首页草稿");
+   homeInput.dispatchEvent(new Event("input",{bubbles:true}));
+ });
+ const trigger=host.querySelector<HTMLButtonElement>(".gallery-card-open")!;
+ const label="视角 · "+trigger.querySelector("strong")!.textContent;
+ await act(async()=>trigger.click());
+ const panel=document.querySelector<HTMLElement>(".agent-panel:not([hidden])")!;
+ expect(panel.contains(document.activeElement)).toBe(true);
+ expect(panel.querySelector(".agent-chat-title")?.textContent).toContain(label);
+ expect(panel.querySelector(".agent-user-message-content")?.textContent).toContain(current.work.goal);
+ await fill("investigationGoal","待发追问");
+ await act(async()=>panel.querySelector<HTMLButtonElement>(".agent-chat-title")!.click());
+ await new Promise(resolve=>requestAnimationFrame(resolve));
+ expect(document.activeElement).toBe(trigger);
+ expect(tab.getAttribute("aria-selected")).toBe("true");
+ expect(homeInput.value).toBe("尚未发送的首页草稿");
+ expect(panel.hidden).toBe(true);
+ await act(async()=>trigger.click());
+ expect(panel.hidden).toBe(false);
+ expect(panel.contains(document.activeElement)).toBe(true);
+ expect(panel.querySelector("textarea")?.value).toBe("待发追问");
+ expect(panel.querySelectorAll(".agent-user-message-content")).toHaveLength(1);
+ expect(invoke.mock.calls.some(([,v])=>["create","message","respond","resume","followup"].includes(v?.args?.action))).toBe(false);
+});
+
+it("names a finding from its verified current revision when entering the conversation",async()=>{
+ const fallback=invoke.getMockImplementation()!;
+ const finding={id:"finding",revision:2,workId:"work-1"};
+ invoke.mockImplementation(async(command,payload)=>{
+   if(payload.args.action==="insightDetail") return {workId:"work-1",headRevision:2,validity:"available",snapshot:{text:"## 发现\n**检查动作变少了。**",sourceCitations:[{evidenceId:"record"}]}};
+   if(payload.args.action==="insightSource") return {excerpt:{title:"本周记录"}};
+   return fallback(command,payload);
+ });
+ await act(async()=>root.render(<ExistingWorkInvestigation workId="work-1" question={{id:"select",text:"",finding}} galleryLabel="第 4 条发现"/>));
+ expect(document.querySelector(".agent-chat-title")?.textContent).toContain("第 4 条发现 · 检查动作变少了。");
+ expect(invoke.mock.calls.some(([,v])=>["message","respond","followup"].includes(v?.args?.action))).toBe(false);
+});
+
 it("closes the existing assistant over the gallery and reopens it with its unsent draft",async()=>{
  const dismiss=vi.fn();
  await act(async()=>root.render(<ExistingWorkInvestigation workId="work-1" onDismiss={dismiss}/>));
@@ -2605,4 +2653,17 @@ it.each([false,true])("preserves user process collapse=%s through focus revalida
  if(!collapsed)expect(document.querySelector(".agent-activity-step")?.textContent).toContain("读取原文");
  expect(document.body.textContent).toContain("历史记录要求保持 M6");
  expect(invoke.mock.calls.some(([,v])=>v.args.action==="respond")).toBe(false);
+});
+
+it("opens a gallery citation in front of the conversation and restores its reading position",async()=>{
+ current={...makeView(),conversation:{messages:[{id:"answer",role:"assistant",runId:"run-cited",report,evidence:makeView().evidence,createdAt:1}],hasEarlier:false}};
+ const handler=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(cmd,payload)=>payload.args.action==="source" ? {excerpt:current.evidence[0]} : handler(cmd,payload));
+ await act(async()=>root.render(<AgentPanelProvider><main><AgentCitationBody/></main><ExistingWorkInvestigation workId="work-1" galleryLabel="视角 · 回看本周"/></AgentPanelProvider>));
+ await click("查看引用原文");
+ expect(document.querySelector(".agent-panel .agent-source-preview mark")?.textContent).toBe("保持 M6");
+ expect(document.querySelector("main .agent-citation-preview")).toBeNull();
+ await click("返回回答");
+ expect(document.querySelector(".agent-source-preview")).toBeNull();
+ expect(document.querySelector<HTMLElement>(".agent-panel")?.hidden).toBe(false);
 });

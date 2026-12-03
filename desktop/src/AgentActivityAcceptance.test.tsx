@@ -52,8 +52,8 @@ it("only the paused run receives the recovery controls and its own unverified dr
 it.each([
  ["search","搜索资料","search"],["read","读取资料","read"],
  ["command","运行命令","command"],["compute","运行计算脚本","compute"],
- ["edit","编辑文件","edit"],["loadSkill","使用技能","skill"],
- ["readSkillReference","使用技能","skill"],["delegate","协调子代理","delegate"],
+ ["edit","编辑文件","edit"],["loadSkill","读取技能方法","skill"],
+ ["readSkillReference","读取技能方法","skill"],["delegate","协调子代理","delegate"],
  ["mcp","使用外部工具","mcp"],["future-operation","调用工具","tool"],
 ])("AC01 %s keeps the same semantic icon in its group and row",async(operation,title,icon)=>{
  await render([event({operation,label:"Search 修改 运行 — a misleading bilingual title",detail:"真实回执"})],true,{native:true});

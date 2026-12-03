@@ -18,7 +18,9 @@ const Existing = lazy(() => import("./AgentInvestigation").then(m => ({ default:
 const Extra = lazy(() => import("./AgentInvestigation").then(m => ({default:m.ExtraInvestigation})));
 export type Entry = { result:SearchResult } | { itemKey:string; title?:string } | null;
 export type AgentQuestion={id:string;text:string;finding?:FindingRef};
-type WorkEntry={workId:string;question?:AgentQuestion;gallery?:boolean};
+export type GalleryReturnTarget={key:string;category?:string};
+export const galleryReturnEvent="hub:return-insight-gallery";
+type WorkEntry={workId:string;question?:AgentQuestion;gallery?:{label:string;trigger?:HTMLElement;target?:GalleryReturnTarget;onDetach?:()=>void}};
 type PanelEntry=Entry|WorkEntry;
 export type TextMaterial={kind:"text"|"flashcard"|"conversation";title:string;text:string;file?:boolean;conversationId?:string;selectedFromChat?:true};
 export type ExtraAgentControls = {add: (entry: TextMaterial) => boolean; focus: () => void};
@@ -38,6 +40,9 @@ export function AgentPanelProvider({children}:{children:ReactNode}) {
  const [owner,setOwner]=useState("initial");
  const [entries,setEntries]=useState<Record<string,PanelEntry|undefined>>({});
  const [galleryEntries,setGalleryEntries]=useState<Record<string,WorkEntry>>({});
+ const galleryDrafts=useRef(new Map<string,string>());
+ const galleryDeparted=useRef(new Set<string>());
+ const [galleryGenerations,setGalleryGenerations]=useState<Record<string,number>>({});
  const [galleryOwner,setGalleryOwner]=useState<string|null>(null);
  const [extraEntries,setExtraEntries] = useState<Record<string, ExtraAgentEntry>>({});
  const routes=useRef(new Map<string,string>());
@@ -75,6 +80,8 @@ export function AgentPanelProvider({children}:{children:ReactNode}) {
  },[owner,entry]);
  const open=(next:PanelEntry)=>{
   if(next && 'workId' in next && next.gallery){
+   const draftKey=JSON.stringify([owner,next.workId]);
+   if(galleryDeparted.current.delete(draftKey)) setGalleryGenerations(values=>({...values,[owner]:(values[owner]??0)+1}));
    setGalleryEntries(values=>({...values,[owner]:next}));
    setGalleryOwner(owner);
   }else{
@@ -133,7 +140,26 @@ export function AgentPanelProvider({children}:{children:ReactNode}) {
    {value&&'result' in value?<Source result={value.result} initiallyOpen startFresh={freshOwners.current.has(key)}/>:value&&'itemKey' in value?<Reading itemKey={value.itemKey} initiallyOpen startFresh={freshOwners.current.has(key)}/>:value&&'workId' in value?<Existing key={value.workId} workId={value.workId} question={value.question}/>:<Standalone initiallyOpen startFresh={freshOwners.current.has(key)}/>}
   </Suspense></div></AgentAccountVisibleContext.Provider>)}
   {runtimeCapabilities.desktop && Object.entries(galleryEntries).map(([key,value])=><AgentAccountVisibleContext.Provider key={key} value={key===owner && galleryOwner===key}><div hidden={key!==owner || galleryOwner!==key} className="agent-global-owner"><Suspense fallback={<p role="status">正在打开助手…</p>}>
-    <Existing key={value.workId} workId={value.workId} question={value.question} onDismiss={()=>setGalleryOwner(null)}/>
+    <Existing key={JSON.stringify([value.workId,galleryGenerations[key]])} workId={value.workId} question={value.question} galleryLabel={value.gallery?.label}
+      initialDraft={galleryDrafts.current.get(JSON.stringify([key,value.workId]))}
+      onGalleryDraft={draft=>galleryDrafts.current.set(JSON.stringify([key,value.workId]),draft)}
+      onGalleryDeparture={()=>galleryDeparted.current.add(JSON.stringify([key,value.workId]))}
+      onDetach={value.gallery?.onDetach}
+      onReturn={()=>{
+        setGalleryOwner(null);
+        const {trigger,target}=value.gallery??{};
+        if(target || !trigger?.isConnected){
+          window.dispatchEvent(new CustomEvent(galleryReturnEvent,{detail:target??{key:"input"}}));
+        } else {
+          requestAnimationFrame(()=>{if(trigger.isConnected)trigger.focus({preventScroll:true});});
+        }
+      }} onDismiss={()=>{
+      setGalleryOwner(null);
+      const trigger=value.gallery?.trigger;
+      requestAnimationFrame(()=>{
+        if(trigger?.isConnected && trigger.getClientRects().length) trigger.focus({preventScroll:true});
+      });
+    }}/>
   </Suspense></div></AgentAccountVisibleContext.Provider>)}
   {runtimeCapabilities.desktop && Object.entries(extraEntries).map(([key,value]) =>
     <AgentAccountVisibleContext.Provider key={key} value={key===owner}><AgentCitationContext.Provider value={null}>

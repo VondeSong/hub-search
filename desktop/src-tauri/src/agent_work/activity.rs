@@ -88,12 +88,16 @@ fn operation_result_summary(body: &Value) -> Option<String> {
 
 fn title(request: &Value, catalog: &mut Option<Value>) -> String {
     match request["operation"].as_str().unwrap_or_default() {
+        "list_libraries" => "查看可查资料库".into(),
+        "links" => "查找资料关联".into(),
+        "changes" => "核对资料变化".into(),
         "search" => format!(
             "搜索相关{}",
             match request["sourceKind"].as_str() {
                 Some("task") => "任务",
                 Some("reading") => "阅读材料",
-                _ => "笔记",
+                Some("note") => "笔记",
+                _ => "资料",
             }
         ),
         "read" => "读取原文".into(),
@@ -102,10 +106,7 @@ fn title(request: &Value, catalog: &mut Option<Value>) -> String {
         "compute" => "运行计算脚本".into(),
         "goalState" => "核对任务状态（内部）".into(),
         "loadSkill" => "读取技能说明".into(),
-        "toolSchema" => format!(
-            "读取工具定义：{}",
-            request["name"].as_str().unwrap_or("工具")
-        ),
+        "toolSchema" => "查看工具用法".into(),
         "readSkillReference" => "读取技能参考资料".into(),
         "traceResult" => "查看已保存的工具结果".into(),
         "mcp"
@@ -149,6 +150,10 @@ fn title(request: &Value, catalog: &mut Option<Value>) -> String {
         }
         .into(),
         "workingState" => "整理工作记录".into(),
+        "capability" if request["name"] == "hub_search_notes" => "搜索相关笔记".into(),
+        "capability" if request["name"] == "hub_read_note" => "读取原文".into(),
+        "capability" if request["name"] == "hub_list_libraries" => "查看可查资料库".into(),
+        "capability" if request["name"] == "hub_resolve_link" => "核对链接指向".into(),
         "capability" => catalog.get_or_insert_with(crate::hub_capabilities::catalog)["tools"]
             .as_array()
             .and_then(|tools| tools.iter().find(|t| t["name"] == request["name"]))
@@ -166,6 +171,61 @@ fn title(request: &Value, catalog: &mut Option<Value>) -> String {
         "importFlashcards" => "导入闪卡收件箱".into(),
         "prepareArchive" => "准备归档方案".into(),
         _ => "调用工具".into(),
+    }
+}
+
+// Count the returned page only. A missing array carries no count, even on success.
+fn local_page_count(body: &Value) -> Option<(usize, &'static str)> {
+    let request = &body["request"];
+    let (items, unit) = match (request["operation"].as_str()?, request["name"].as_str()) {
+        ("search", _) => (&body["search"]["candidates"], "条候选"),
+        ("capability", Some("hub_search_notes")) => (&body["candidates"], "条候选"),
+        ("list_libraries", _) | ("capability", Some("hub_list_libraries")) => {
+            (&body["libraries"], "个资料库")
+        }
+        ("capability", Some("hub_list_note_sources")) => (&body["notes"], "份材料"),
+        ("links", _) => (&body["relations"], "条关联"),
+        ("changes", _) if body["baseline"] == false => (&body["changes"], "条变化"),
+        _ => return None,
+    };
+    Some((items.as_array()?.len(), unit))
+}
+
+fn project_local_receipt(event: &mut Value, body: &Value, excerpt: Option<&EvidenceExcerpt>) {
+    let request = &body["request"];
+    if let Some((count, unit)) = local_page_count(body) {
+        let label = event["label"].as_str().unwrap_or("查询资料");
+        event["label"] = json!(format!("{label} · 返回 {count} {unit}"));
+        event["resultCount"] = json!(count);
+    }
+    match request["operation"].as_str() {
+        Some("changes") if body["baseline"] == true => event["label"] = json!("建立资料变化基线"),
+        Some("search") => {
+            if let Some(error) = body["readError"].as_str() {
+                event["errorCount"] = json!(1);
+                event["detail"] = json!(format!(
+                    "候选原文未读入：{}",
+                    error.chars().take(200).collect::<String>()
+                ));
+            }
+        }
+        Some("read") => {
+            if let Some(source) = excerpt {
+                event["readSpan"] = json!({"title":source.title,"start":source.start_char,
+                    "end":source.end_char,"total":source.total_chars});
+            }
+        }
+        Some("capability")
+            if request["name"] == "hub_read_note" && body["_hubTrace"]["schemaVersion"] == 1 =>
+        {
+            // verify_embedded_on checked this captured excerpt against the original grant.
+            let source = &body["readEvidence"];
+            if source.is_object() {
+                event["readSpan"] = json!({"title":source["title"],"start":source["startChar"],
+                    "end":source["endChar"],"total":source["totalChars"]});
+            }
+        }
+        _ => {}
     }
 }
 pub(super) fn read_on(root: &Path, c: &Connection, w: &Work) -> Result<Value, String> {
@@ -330,7 +390,8 @@ pub(super) fn read_on(root: &Path, c: &Connection, w: &Work) -> Result<Value, St
                         let read = body["read"] == true;
                         events.push(json!({"id":sequence.to_string(),"kind":"context","origin":"hub-context",
                             "state":if read {"completed"} else {"failed"},
-                            "label":format!("{}「{title}」",if read {"已读取数据预览"} else {"未能读取数据"}),
+                            "materialLocator":if read {body["locator"].clone()} else {Value::Null},
+                            "label":format!("{}「{title}」",if read {"随对话带入数据预览"} else {"未能读取数据"}),
                             "detail":body["readError"],"createdAt":time,"finishedAt":time}));
                     }
                 }
@@ -352,6 +413,12 @@ pub(super) fn read_on(root: &Path, c: &Connection, w: &Work) -> Result<Value, St
                             valid = false;
                         }
                     }
+                    let reading = store::materials::reading_evidence(&kind, &body);
+                    let source_ref = reading.and_then(|value| {
+                        let locator: EvidenceLocator = serde_json::from_value(value["locator"].clone()).ok()?;
+                        let nonempty = value["endChar"].as_u64()? > value["startChar"].as_u64()?;
+                        (nonempty && w.grant.contains(&locator)).then_some(&record_id)
+                    });
                     let excerpt = if kind == "evidence" {
                         serde_json::from_value::<EvidenceExcerpt>(body["excerpt"].clone()).ok()
                     } else {
@@ -369,9 +436,18 @@ pub(super) fn read_on(root: &Path, c: &Connection, w: &Work) -> Result<Value, St
                                 && source.facts["fileManifest"] != true
                                 && !legacy_file
                             {
-                                events.push(json!({"id":sequence.to_string(),"kind":"context","state":"completed","origin":"hub-context",
-                                    "label":if body["origin"] == "hostSelectedRead" {format!("{}「{}」",if source.truncated {"已读取部分资料"} else {"已读取资料"},source.title)} else {format!("已载入材料「{}」",source.title)},
-                                    "detail":if body["origin"] == "hostSelectedRead" {json!(format!("已读取 {}–{} / {} 字符，模型自行判断是否采用",source.start_char,source.end_char,source.total_chars))} else {Value::Null},"createdAt":time,"finishedAt":time}));
+                                if body["origin"] == "hostSearchRead" && body["request"]["operation"] == "read" {
+                                    events.push(json!({"id":sequence.to_string(),"kind":"tool","state":"completed",
+                                        "operation":"read","origin":"hostSearchRead","label":"读取候选原文","sourceRecordId":source_ref,
+                                        "readSpan":{"title":source.title,"start":source.start_char,"end":source.end_char,"total":source.total_chars},
+                                        "createdAt":time,"finishedAt":time}));
+                                } else {
+                                    events.push(json!({"id":sequence.to_string(),"kind":"context","state":"completed","origin":"hub-context",
+                                        "label":if body["origin"] == "hostSelectedRead" {format!("随对话带入「{}」",source.title)} else {format!("已留存原文节选「{}」",source.title)},
+                                        "materialLocator":if body["origin"] == "hostSelectedRead" {json!(source.locator)} else {Value::Null},
+                                        "sourceRecordId":source_ref,
+                                        "detail":if body["origin"] == "hostSelectedRead" && source.end_char > source.start_char {json!(format!("{} {}–{} / {} 字符",if source.truncated {"已读取部分资料"} else {"已读取"},source.start_char+1,source.end_char,source.total_chars))} else {Value::Null},"createdAt":time,"finishedAt":time}));
+                                }
                             }
                     }
                     if let Some(id) = body["request"]["stepId"].as_str() {
@@ -393,19 +469,13 @@ pub(super) fn read_on(root: &Path, c: &Connection, w: &Work) -> Result<Value, St
                                     }
                                 }
                             }
-                            if body["request"]["operation"] == "read" && !body["error"].is_string() {
-                                if let Some(source) = &excerpt {
-                                    events[index]["readSpan"] = json!({
-                                        "title": source.title,
-                                        "start": source.start_char,
-                                        "end": source.end_char,
-                                        "total": source.total_chars,
-                                    });
-                                }
-                            }
                             if body["serviceTitle"].is_string() {events[index]["serviceTitle"]=body["serviceTitle"].clone();}
                             if body["sourceRefs"].is_array() {events[index]["sourceRefs"]=body["sourceRefs"].clone();}
                             if !body["error"].is_string() {
+                                project_local_receipt(&mut events[index], &body, excerpt.as_ref());
+                                if let Some(reference) = source_ref {
+                                    events[index]["sourceRecordId"] = json!(reference);
+                                }
                                 if let Some(summary) = operation_result_summary(&body) {
                                     events[index]["detail"] = json!(summary);
                                 }
@@ -437,7 +507,7 @@ pub(super) fn read_on(root: &Path, c: &Connection, w: &Work) -> Result<Value, St
                                     }
                                 ));
                             }
-                            if matches!(
+                            if !body["error"].is_string() && matches!(
                                 body["kind"].as_str(),
                                 Some("skillInstructions" | "skillReference")
                             ) {
@@ -447,7 +517,7 @@ pub(super) fn read_on(root: &Path, c: &Connection, w: &Work) -> Result<Value, St
                                     json!(if body["kind"] == "skillReference" {
                                         format!("已读取「{title}」参考资料")
                                     } else {
-                                        format!("已读取「{title}」技能")
+                                        format!("已读取「{title}」技能说明")
                                     });
                                 let origin = if body["skill"]["origin"] == "builtin" {
                                     "Hub 内置"

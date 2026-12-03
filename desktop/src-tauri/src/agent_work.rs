@@ -469,6 +469,12 @@ pub(crate) fn ui(root: &Path, args: &Value) -> Result<Value, String> {
                 &text(args, "quote", 4000)?,
             )
         }
+        "activitySource" => store::materials::activity_source(
+            root,
+            &text(args, "id", 150)?,
+            &text(args, "runId", 150)?,
+            &text(args, "recordId", 150)?,
+        ),
         "messageMaterialSource" => {
             store::materials::source(root, &text(args, "id", 150)?, &args["locator"])
         }

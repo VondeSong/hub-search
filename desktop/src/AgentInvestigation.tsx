@@ -24,6 +24,7 @@ import { AgentTopics, type TopicWorkSource } from "./AgentTopics";
 import { useAgentPopover } from "./useAgentPopover";
 import { useAgentPanelResize } from "./useAgentPanelResize";
 import {useInsightWork} from "./useInsights";
+import {findingSections} from "./InsightFindingText";
 import {questionWithFinding,readGalleryFinding,readGalleryScope,useGalleryFinding} from "./InsightGalleryContext";
 import { CodexAccountBadge, CodexAccountContext, CodexAccountDialog } from "./CodexAccountsSettings";
 import { authorizeCodexConversation, getCodexAccountSnapshot, refreshCodexAccounts } from "./CodexAccounts";
@@ -144,9 +145,10 @@ export function StandaloneInvestigation({ initiallyOpen=false, startFresh=false,
   const [generation,setGeneration]=useState(0);
   return runtimeCapabilities.desktop ? <Investigation key={generation} anchor={null} libraryName="" initialOpen={initiallyOpen || generation>0} startNew={startFresh||generation>0} onDismiss={onDismiss} onNewConversation={()=>setGeneration(value=>value+1)}/> : null;
 }
-export function ExistingWorkInvestigation({workId,question,onDismiss}:{workId:string;question?:AgentQuestion;onDismiss?:()=>void}){
+type GalleryControls = {galleryLabel?:string; onReturn?:()=>void; onDetach?:()=>void; onGalleryDraft?:(draft:string)=>void; onGalleryDeparture?:()=>void};
+export function ExistingWorkInvestigation({workId,question,onDismiss,initialDraft,...gallery}:{workId:string;question?:AgentQuestion;onDismiss?:()=>void;initialDraft?:string} & GalleryControls){
  const {source,error}=useInsightWork(workId);
- return error?<p role="alert">{error}</p>:source?<Investigation key={source.id} anchor={source.anchor} libraryName="" initialOpen initialWorkId={source.id} suggestedQuestion={question} onDismiss={onDismiss}/>:<p role="status">正在打开原事项…</p>;
+ return error?<><p role="alert">{error}</p>{gallery.galleryLabel&&<><button type="button" onClick={gallery.onReturn}>返回洞察</button><button type="button" onClick={onDismiss}>关闭助手</button></>}</>:source?<Investigation key={source.id} anchor={source.anchor} libraryName="" initialOpen initialWorkId={source.id} suggestedQuestion={question} initialDraft={initialDraft} {...gallery} onDismiss={onDismiss}/>:<p role="status">正在打开原事项…</p>;
 }
 export function ReadingInvestigation({itemKey,title}:{itemKey:string;title?:string}) {
  const open=useContext(AgentPanelContext);
@@ -167,7 +169,7 @@ export function ExtraInvestigation({entry,onClose}: {entry: ExtraAgentEntry; onC
 }
 const selectableChatText = ".agent-user-message-content,.agent-report,.agent-commentary";
 
-function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pageLibraryName, sourceTitle: pageTitle, canEditNote: pageCanEditNote = false, compact = false, initialOpen = false, initialWorkId, initialDraft, suggestedQuestion, startNew=false, onDismiss, onNewConversation, onOpenTopicWork, onTopicBack, onPin, newSource, extra }: { onPreviewCitation?: (value: CitationLocation | null) => void; anchor: InvestigationLocator|null; libraryName: string; sourceTitle?: string; canEditNote?: boolean; compact?: boolean; initialOpen?: boolean; initialWorkId?:string; initialDraft?:string; suggestedQuestion?:AgentQuestion; startNew?:boolean; onDismiss?:()=>void; onNewConversation?:()=>void; onOpenTopicWork?:(id:string,source:TopicWorkSource,originId?:string,draft?:string)=>void; onTopicBack?:()=>void; onPin?: () => void; newSource?: { title: string; use: () => void }; extra?: ExtraAgentEntry }) {
+function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pageLibraryName, sourceTitle: pageTitle, canEditNote: pageCanEditNote = false, compact = false, initialOpen = false, initialWorkId, initialDraft, suggestedQuestion, galleryLabel, onReturn, onDetach, onGalleryDraft, onGalleryDeparture, startNew=false, onDismiss, onNewConversation, onOpenTopicWork, onTopicBack, onPin, newSource, extra }: { onPreviewCitation?: (value: CitationLocation | null) => void; anchor: InvestigationLocator|null; libraryName: string; sourceTitle?: string; canEditNote?: boolean; compact?: boolean; initialOpen?: boolean; initialWorkId?:string; initialDraft?:string; suggestedQuestion?:AgentQuestion; startNew?:boolean; onDismiss?:()=>void; onNewConversation?:()=>void; onOpenTopicWork?:(id:string,source:TopicWorkSource,originId?:string,draft?:string)=>void; onTopicBack?:()=>void; onPin?: () => void; newSource?: { title: string; use: () => void }; extra?: ExtraAgentEntry } & GalleryControls) {
   const browsing=useContext(AgentBrowsingContext);
   const tagRequest=useContext(AgentTagRequestContext);
   const textMaterials=useContext(AgentTextMaterialContext);
@@ -339,7 +341,7 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
   const [sourceError, setSourceError] = useState("");
   const [sourceLoading, setSourceLoading] = useState(false);
   const globalCitation=useContext(AgentCitationContext);
-  onPreviewCitation = onPreviewCitation ?? globalCitation?.show;
+  onPreviewCitation = onPreviewCitation ?? (galleryLabel ? undefined : globalCitation?.show);
   const citationOpen = sourceVisible || !!sourcePreview || !!sourceError || sourceLoading;
   const sourcePreviewElement = useRef<HTMLElement>(null);
   const sourceSequence = useRef(0);
@@ -394,6 +396,13 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
   const titleQuestion=(view?.work.goal||questionText).replace(/^(?:\$[a-z0-9]+(?:-[a-z0-9]+)*(?:\s+|$))+/g, "").trim();
   const chatTitle = (view ? view.conversationTitle : draftTitle) || (titleQuestion || "新聊天").replace(/\s+/g, " ");
   const titleScope = view?.work.id ?? draftSession;
+  const onOriginalWork=!!view && view.work.id===initialWorkId;
+  useEffect(()=>{if(onOriginalWork)onGalleryDraft?.(goal);},[onOriginalWork,goal,onGalleryDraft]);
+  const galleryTitle = galleryLabel && (onOriginalWork && (!suggestedQuestion?.finding || suggestedQuestion.id!==usedQuestion) ? galleryLabel : chatTitle);
+  const findingHeading = galleryTitle && galleryFinding?.value && view?.work.state!=="revoked"
+    ? findingSections(galleryFinding.value.text).body.split("\n",1)[0].replace(/\*\*/g,"").slice(0,90) : "";
+  const galleryCaption = findingHeading ? galleryTitle+" · "+findingHeading : galleryTitle;
+  const editTitle = () => setTitleEdit({id:titleScope,value:chatTitle.slice(0,100)});
   useEffect(() => {
     if (!accountVisible || extra) return;
     document.body.classList.toggle("agent-sidebar-open", open && docked);
@@ -465,14 +474,15 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
   const isReading = anchor?.kind === "reading";
   const currentObjectLabel = !anchor ? "未添加资料" : isReading ? "这一阅读条目" : anchor?.kind === "task" ? "当前任务" : anchor?.kind === "attachment" ? "当前附件文字片段" : "当前笔记页面";
   const entryLabel = !anchor ? "Hub 助手" : isReading ? "调查这篇阅读材料" : anchor?.kind === "task" ? "调查这项任务" : anchor?.kind === "attachment" ? "调查这个附件片段" : "调查这篇笔记";
-  const closePanel = () => {
+  const dismissPanel = (dismiss?:()=>void) => {
     if (!extra) {
       clearSourcePreview();
       setSourceVisible(false);
       setOpen(false);
     }
-    onDismiss?.();
+    dismiss?.();
   };
+  const closePanel = () => dismissPanel(onDismiss);
   useEffect(() => {
     if (!open || extra) return;
     const dismiss = (event: KeyboardEvent) => {
@@ -484,7 +494,7 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
     };
     document.addEventListener("keydown", dismiss, true);
     return () => document.removeEventListener("keydown", dismiss, true);
-  }, [open, onPreviewCitation, !!extra]);
+  }, [open, onDismiss, onPreviewCitation, !!extra]);
   useEffect(() => { setReportReading(false); }, [view?.work.id, open]);
   useEffect(() => { if (active || view?.work.state==="revoked") {citationReturn.current=null;setReportReading(false);} }, [active, view?.work.state]);
   useEffect(() => {
@@ -514,6 +524,11 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
   useLayoutEffect(() => { if(sourcePreview || sourceError || sourceLoading) sourcePreviewElement.current?.querySelector<HTMLButtonElement>("button")?.focus({preventScroll:true}); },[sourcePreview,sourceError,sourceLoading]);
   useEffect(() => { if (!open && loaded.current && accountVisible) floatingLauncher.current?.focus(); }, [open, accountVisible]);
   useEffect(() => { if (open && (!view || initialDraft) && !busy && !detailsMenu.current?.open) goalInput.current?.focus(); }, [open, view?.work.id, busy, initialDraft]);
+  useEffect(() => {
+    if (!open || !galleryTitle || panel.current?.contains(document.activeElement)) return;
+    const target = goalInput.current && !goalInput.current.disabled ? goalInput.current : panel.current?.querySelector<HTMLButtonElement>(".agent-chat-title");
+    target?.focus({preventScroll:true});
+  }, [open, galleryTitle, view?.work.id]);
   const latestAction = view?.actions?.items[0];
   const actionLabel = latestAction?.kind === "obsidianEdit" ? "笔记修改" : latestAction?.kind === "archiveCopy" ? "归档" : latestAction?.kind === "flashcardDrafts" ? "闪卡提交" : latestAction?.kind === "pluginWrite" ? "GitHub 评论" : "补标提交";
   const pendingLabel = pendingAction?.includes("ObsidianEdit") || (!pendingAction && latestAction?.kind === "obsidianEdit") ? "正在处理笔记修改…" : pendingAction?.includes("Archive") || (!pendingAction && latestAction?.kind === "archiveCopy") ? "正在处理归档动作…" : pendingAction?.includes("Flashcards") || (!pendingAction && latestAction?.kind === "flashcardDrafts") ? "正在处理闪卡草稿…" : pendingAction?.includes("PluginWrite") || (!pendingAction && latestAction?.kind === "pluginWrite") ? "正在处理 GitHub 评论…" : "正在处理补标建议…";
@@ -663,6 +678,7 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
   const openHistoryWork = async (work: WorkSummary, draft = "") => {
     if(detailsMenu.current)detailsMenu.current.open=false;
     if(work.id===view?.work.id)return;
+    onGalleryDeparture?.();
     setTitleEdit(null);
     setLibraryDraft(null);setError("");setGoal(draft);setMaterials([]);setDropped([]);setSnippets([]);resetImageDraft();setRemovals([]);clearSourcePreview();
     setBusy(true);setLoadingConversation(true);
@@ -1355,6 +1371,7 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
     setDropped(current=>current.some(m=>JSON.stringify(m.locator)===key)?current:[...current,{locator,title:(entry.title||entry.result?.title||"阅读条目").slice(0,200)}]);
   };
   const newInvestigation = (preserveHistory=false) => {
+    onGalleryDeparture?.();
     setTitleEdit(null);
     setDraftTitle("");
     setDraftSession(crypto.randomUUID());
@@ -1474,6 +1491,7 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
           <div className="agent-inspector-body">
           <section className="agent-inspector-card" hidden={taskStatusOnly}>
             <h3>视图与工具</h3>
+            {galleryTitle && <button type="button" className="agent-detail-link" disabled={busy||!!active} onClick={()=>{detailsPopover.close();editTitle();}}>重命名对话</button>}
             <button type="button" className="agent-inspector-switch" role="switch" aria-checked={reportReading} disabled={!report||view?.work.state==="revoked"} onClick={()=>{if(!reportReading)readingOrigin.current={scope:sourceScopeKey,scrollTop:conversationScroll.element.current?.scrollTop||0,focus:detailsReturn.current||goalInput.current};clearSourcePreview();setReportReading(current=>!current);}}><span>只看最新回复</span><span aria-hidden="true"/></button>
             <AgentAssistantOptions workId={view?.work.id} section="connection" inspector value={view?view.assistantOptions||defaultAssistantOptions:assistantOptions} disabled={busy||!!active} canAuto={anchor?.kind==="note"} onSave={saveAssistantOptions}/>
           </section>
@@ -1536,7 +1554,8 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
           ? <input autoFocus className="agent-chat-title" aria-label="对话标题" maxLength={100} value={titleEdit.value}
               onChange={event=>setTitleEdit({...titleEdit,value:event.target.value})} onBlur={event=>void saveConversationTitle(event.currentTarget.value)}
               onKeyDown={event=>{if(event.nativeEvent.isComposing)return;if(event.key==="Enter"){event.preventDefault();event.currentTarget.blur();}if(event.key==="Escape"){event.preventDefault();event.stopPropagation();setTitleEdit(null);}}}/>
-          : <button type="button" className="agent-chat-title" title={chatTitle} aria-label="重命名对话" disabled={busy||!!active} onClick={()=>setTitleEdit({id:titleScope,value:chatTitle.slice(0,100)})}><span>{chatTitle}</span></button>}
+          : galleryTitle ? <button type="button" className="agent-chat-title agent-gallery-return" title={"返回洞察 · "+galleryCaption} onClick={()=>dismissPanel(onReturn??onDismiss)}><span>‹ 返回洞察 · {galleryCaption}</span></button>
+          : <button type="button" className="agent-chat-title" title={chatTitle} aria-label="重命名对话" disabled={busy||!!active} onClick={editTitle}><span>{chatTitle}</span></button>}
         <div className="agent-header-end">
         <AgentTaskMode activeTopic={research?.topic} onUnpinTopic={async topic=>{const scope=selectionScope.current;const saved=await call<ResearchTopic>({action:"saveResearchTopic",topic:{...topic,pinned:false}});if(alive.current&&selectionScope.current===scope&&research?.topic.id===saved.id)setResearch({...research,topic:{...research.topic,revision:saved.revision,pinned:false}});}} title={chatTitle} disabled={busy || !!active} tagMode={tagMode} goalMode={goalMode} goalDisabled={(scopeOptions.model ?? runtime.settings)?.provider === "deepseek"} onGeneral={()=>void changeTaskMode(false)} onGoal={()=>void changeTaskMode(true)} onTag={enableTagMode} selectedSkills={selectedSkills.map(token=>token.slice(1))} onTopics={()=>{setRequestedTopic(undefined);setTopicSave(false);setTopicsOpen(true);}} onTopic={topic=>{setRequestedTopic(topic.id);setTopicSave(false);setTopicsOpen(true);}} onUsage={()=>{detailsReturn.current=document.getElementById(panelId)?.querySelector<HTMLElement>(".agent-task-mode>summary")||null;setTaskStatusOnly(true);setHistoryExpanded(false);if(detailsMenu.current)detailsMenu.current.open=true;if(workControls.current)workControls.current.open=true;setTimeout(()=>{if(detailsMenu.current?.open)detailsMenu.current.querySelector<HTMLButtonElement>(".agent-details-heading button")?.focus();},0);}}/>
           <button ref={detailsTrigger} type="button" title="对话详情与工具" aria-label="对话详情" aria-expanded={detailsOpen&&!historyExpanded&&!taskStatusOnly} onClick={event=>{if(detailsMenu.current?.open&&!historyExpanded){detailsPopover.close();event.currentTarget.focus();return;}windowLayout.close();detailsReturn.current=event.currentTarget;setTaskStatusOnly(false);setHistoryExpanded(false);if(detailsMenu.current)detailsMenu.current.open=true;
@@ -1605,7 +1624,7 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
         {!view.conversation && <p className="agent-goal">{view.work.goal}</p>}
         {(view.validity || (!failedRunWithDraft && view.run?.error)) && <p className="agent-notice">{view.validity || view.run?.error}</p>}
         {!failedRunWithDraft && view.run?.error && ["failed","interrupted"].includes(view.work.state) && <section className="agent-notice" aria-label="本轮恢复说明"><p>问题与资料选择保留在本对话中。可从输入框下方的“资料”核对范围，处理失败原因后再继续；不会自动反复重试。</p>{view.activity?.some(run=>run.runId===view.run?.id && run.events.some(event=>event.kind==="unpublishedAnswer")) && <p>模型答复已保留在本轮工作过程中，但尚未完成交付核验，不能当作已保存成果。</p>}</section>}
-        {view.conversation && <AgentConversation workId={view.work.id} recordVersion={view.recordVersion} conversation={view.conversation} revoked={view.work.state==="revoked"} onOpenCitation={(...args)=>void openCitation(...args)} onOpenMaterial={item=>void openMaterial(item)} onEdit={!busy&&!active?editMessage:undefined} onRecheck={!businessDisabled&&!saveOnly&&!questionText.trim()&&view.work.state!=="revoked"?prepareSourceRecheck:undefined} onLoadEarlier={()=>void loadEarlier()} earlierLoading={historyLoadingScope===historyScope.current} earlierError={historyNotice?.scope===historyScope.current ? historyNotice.text : ""} renderAfter={inlineOutcomes} renderActions={message=>message.role==="assistant"&&message.report&&message.runId&&view&&<AgentAnswerSave workId={view.work.id} runId={message.runId} current={saveTarget} disabled={businessDisabled||!!active||!!view.lifecycle?.requiresExplicitResume||message.artifactState==="unavailable"} records={view.answerSaves} onChanged={()=>void refresh(view.work.id)}/>} activity={view.activity}/> }
+        {view.conversation && <AgentConversation workId={view.work.id} recordVersion={view.recordVersion} conversation={view.conversation} revoked={view.work.state==="revoked"} onOpenCitation={(...args)=>void openCitation(...args)} onOpenMaterial={item=>void openMaterial(item)} onEdit={!busy&&!active?editMessage:undefined} onRecheck={!businessDisabled&&!saveOnly&&!questionText.trim()&&view.work.state!=="revoked"?prepareSourceRecheck:undefined} onLoadEarlier={()=>void loadEarlier()} earlierLoading={historyLoadingScope===historyScope.current} earlierError={historyNotice?.scope===historyScope.current ? historyNotice.text : ""} renderAfter={inlineOutcomes} renderActions={message=>message.role==="assistant"&&message.report&&message.runId&&view&&<AgentAnswerSave workId={view.work.id} runId={message.runId} current={saveTarget} disabled={businessDisabled||!!active||!!view.lifecycle?.requiresExplicitResume||message.artifactState==="unavailable"} records={view.answerSaves} onChanged={()=>void refresh(view.work.id)}/>} onOpenActivitySource={(runId,recordId)=>void openSource({action:"activitySource",runId,recordId},"")} activity={view.activity}/> }
         {view.work.state!=="revoked" && view.activity?.filter(run=>!view.conversation?.messages.some(message=>message.runId===run.runId || message.revision===run.revision)).map(run=><AgentActivity key={run.runId} value={run}/>)}
         {recovery && !recoveryInTimeline && <AgentRecoveryCard controls={recovery}/>}
         {view.work.state!=="revoked" && view.nativeInputs?.map(input=><AgentNativeInput key={input.key} value={input} disabled={busy||stopping||(!running&&input.delivery!=="async")} onAnswer={async(answers,cancel)=>{
@@ -1715,7 +1734,7 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
 
           {galleryRef && suggestedQuestion && <section className="agent-note" aria-label="正在聊的发现">
             {galleryFinding?.value ? <><p>{galleryFinding.value.text}</p>{galleryFinding.value.sources.map((source,sourceIndex)=><button key={sourceIndex} type="button" onClick={()=>void openSource({action:"insightSource",insightId:galleryRef.id,revision:galleryRef.revision,sourceIndex},source.quote??"")}>{source.excerpt.title}</button>)}</> : <p role="status">{galleryFinding?.error??"正在读取这条发现…"}</p>}
-            <button type="button" onClick={()=>setUsedQuestion(suggestedQuestion.id)}>聊点别的</button>
+            <button type="button" onClick={()=>{onDetach?.();setUsedQuestion(suggestedQuestion.id);goalInput.current?.focus();}}>换个话题</button>
           </section>}
           {suggestedQuestion&&!suggestedQuestion.finding&&usedQuestion!==suggestedQuestion.id&&view?.work.id===initialWorkId&&<div className="agent-note"><p>关联核对提问已准备，不会自动发送。{goal.trim()?"先保留当前输入，再使用这条提问。":"可先检查资料范围，再开始核对。"}</p><button type="button" disabled={busy||!!active||!!goal.trim()} onClick={()=>{setGoal(suggestedQuestion.text);setUsedQuestion(suggestedQuestion.id);goalInput.current?.focus();}}>使用关联核对提问</button><button type="button" onClick={()=>setUsedQuestion(suggestedQuestion.id)}>忽略这条提问</button></div>}
           {relatedMatches.length>0&&<section className="agent-related-conversations" aria-label="相关旧对话">

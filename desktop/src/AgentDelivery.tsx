@@ -11,7 +11,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Element, Root, Text } from "hast";
 import { AgentMarkdownCode, AgentMarkdownTable } from "./AgentMarkdownCode";
-import { AgentActivity, type ActivityRun } from "./AgentActivity";
+import { AgentActivity, type ActivityRun, type OpenActivitySource } from "./AgentActivity";
 import type { ImageGrant } from "./AgentImages";
 export type Citation = { evidenceId: string; quote: string };
 export type Evidence = { title: string; sourcePath: string; content: string; startChar: number; endChar: number; totalChars: number; truncated: boolean };
@@ -211,7 +211,7 @@ export function AgentDelivery({ report, evidence, progress, history = [], runnin
   </>;
 }
 
-export function AgentConversation({ conversation, revoked, onOpenCitation, onOpenMaterial, onEdit, onRecheck, renderAfter, renderActions, activity=[], workId, recordVersion, onLoadEarlier, earlierLoading=false, earlierError="" }: Reopening & { conversation: Conversation; revoked: boolean; onOpenCitation: CitationOpening; onOpenMaterial?:(item:MessageMaterial)=>void; onEdit?:(message:ConversationMessage)=>void; onRecheck?:()=>void; onLoadEarlier?: () => void; earlierLoading?: boolean; earlierError?: string; renderAfter?: (message: ConversationMessage) => ReactNode; renderActions?: (message:ConversationMessage)=>ReactNode; activity?:ActivityRun[] }) {
+export function AgentConversation({ conversation, revoked, onOpenCitation, onOpenMaterial, onOpenActivitySource, onEdit, onRecheck, renderAfter, renderActions, activity=[], workId, recordVersion, onLoadEarlier, earlierLoading=false, earlierError="" }: Reopening & { conversation: Conversation; revoked: boolean; onOpenCitation: CitationOpening; onOpenMaterial?:(item:MessageMaterial)=>void; onOpenActivitySource?:OpenActivitySource; onEdit?:(message:ConversationMessage)=>void; onRecheck?:()=>void; onLoadEarlier?: () => void; earlierLoading?: boolean; earlierError?: string; renderAfter?: (message: ConversationMessage) => ReactNode; renderActions?: (message:ConversationMessage)=>ReactNode; activity?:ActivityRun[] }) {
   if (revoked) return null;
   return <div className="agent-messages" aria-label="对话记录">
     {conversation.hasEarlier && (onLoadEarlier && conversation.nextCursor ? <button type="button" disabled={earlierLoading} onClick={onLoadEarlier}>{earlierLoading ? "正在读取更早记录…" : "查看更早记录"}</button> : <p className="agent-note">这里只显示最近的对话，较早记录仍已保存。</p>)}
@@ -230,7 +230,7 @@ export function AgentConversation({ conversation, revoked, onOpenCitation, onOpe
       const combinedValidity = message.artifactState === "unavailable" && messageRuns.some(run=>run.validity) ? message.validity : undefined;
       const runs = messageRuns.map(run => {
         const request=conversation.messages.slice(0,index+1).reverse().find(item=>item.role==="user" && item.kind!=="decision" && item.kind!=="scope" && item.revision===run.revision);
-        return <AgentActivity key={`run:${run.runId}`} value={combinedValidity && run.validity ? {...run,validity:combinedValidity} : run} onRecheck={onRecheck} requestText={request?.displayText ?? request?.text}/>;
+        return <AgentActivity key={`run:${run.runId}`} value={combinedValidity && run.validity ? {...run,validity:combinedValidity} : run} onOpenActivitySource={workId===run.workId && message.artifactState!=="unavailable" ? onOpenActivitySource : undefined} onRecheck={onRecheck} requestText={request?.displayText ?? request?.text}/>;
       });
       const body = <section key={`message:${message.id}`} className={`agent-message agent-message-${message.role}`} aria-label={message.role === "user" ? "你的消息" : "助手回答"}>
       {message.role === "user" ? <><div className="agent-user-message-content"><AgentRequestContent message={message} onOpenMaterial={onOpenMaterial}/></div><div className="agent-user-message-actions">

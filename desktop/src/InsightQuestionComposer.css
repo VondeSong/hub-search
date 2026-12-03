@@ -11,3 +11,9 @@
 .insight-question-options button { text-align: left; white-space: normal; }
 .insight-question-result blockquote { margin: 4px 0; padding: 0 10px; border-left: 2px solid var(--hub-separator); white-space: pre-wrap; }
 .insight-question-result summary { cursor: pointer; font-size: 12px; color: var(--hub-text-secondary); }
+.insights-dialog.insight-question-dialog { width: min(560px, calc(100vw - 24px)); max-height: min(78dvh, 740px); }
+.insight-question-dialog .insight-question-dialog-body { min-height: 0; padding: 0 24px 24px; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+@media (max-width: 540px) {
+  .insight-question-dialog .insight-question-dialog-body { padding: 0 14px 16px; }
+  .insights-dialog.insight-question-dialog { max-height: calc(100dvh - 24px); }
+}

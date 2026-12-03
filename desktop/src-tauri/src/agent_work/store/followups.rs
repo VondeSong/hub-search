@@ -39,9 +39,11 @@ fn payload(root: &Path, c: &Connection, work: &Work, args: &Value) -> Result<Val
             versions.push(json!({"locator":note,"version":excerpt.version}));
         }
     }
-    Ok(
-        json!({"text":content,"addNotes":notes.iter().filter(|n|matches!(n,EvidenceLocator::Note{..})).collect::<Vec<_>>(),"addSources":notes.iter().filter(|n|!matches!(n,EvidenceLocator::Note{..})).collect::<Vec<_>>(),"addImages":images,"versions":versions}),
-    )
+    let mut data = json!({"text":content,"addNotes":notes.iter().filter(|n|matches!(n,EvidenceLocator::Note{..})).collect::<Vec<_>>(),"addSources":notes.iter().filter(|n|!matches!(n,EvidenceLocator::Note{..})).collect::<Vec<_>>(),"addImages":images,"versions":versions});
+    if let Some(names) = conversation::lens_skills::names(args)? {
+        data["lensSkillNames"] = names;
+    }
+    Ok(data)
 }
 fn validate_materials(
     root: &Path,
@@ -100,7 +102,10 @@ pub(in crate::agent_work) fn save(root: &Path, args: &Value) -> Result<(), Strin
         }
         let existing = rows(c, &id)?;
         // Compare the original request before normalizing already-authorized attachments.
-        let request = json!({"text":args["text"],"addNotes":args.get("addNotes").cloned().unwrap_or(json!([])),"addSources":args.get("addSources").cloned().unwrap_or(json!([])),"addImages":args.get("addImages").cloned().unwrap_or(json!([])),"deliveryMode":mode});
+        let mut request = json!({"text":args["text"],"addNotes":args.get("addNotes").cloned().unwrap_or(json!([])),"addSources":args.get("addSources").cloned().unwrap_or(json!([])),"addImages":args.get("addImages").cloned().unwrap_or(json!([])),"deliveryMode":mode});
+        if let Some(names) = conversation::lens_skills::names(args)? {
+            request["lensSkillNames"] = names;
+        }
         if let Some(old) = existing.iter().find(|m| m["clientMessageId"] == key) {
             return if old["request"] == request {
                 Ok(())

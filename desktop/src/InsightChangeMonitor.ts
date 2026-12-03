@@ -1,6 +1,7 @@
 import {invoke} from "@tauri-apps/api/core";
 import {emitTo, listen} from "@tauri-apps/api/event";
 import {lifecycleRequest} from "./AgentLifecycle";
+import {readObservationLenses} from "./InsightGalleryPreferences";
 import type {startDiscoveryRun} from "./InsightDiscovery";
 import type {InsightSearchScope} from "./InsightSearchScope";
 import {insightSourceChanged, type InsightCandidates, type InsightReviewTarget} from "./InsightTypes";
@@ -15,8 +16,8 @@ type Status = Parameters<typeof startDiscoveryRun>[1];
 type Change = {kind: string; locator: unknown; fingerprint?: string | null};
 type Changes = {checkpoint: string; baseline: boolean; changes: Change[]; remaining: number};
 type Review = {target: InsightReviewTarget; pointer: string; question: string; operationId: string; prepared?: boolean; save?: Record<string, unknown>};
-type Batch = {changes: Change[]; operationId: string; workId?: string; review?: Review; handled?: string[]; reviewNotice?: {text:string;workId:string}};
-type Journal = {scope: string; checkpoint?: string; pending?: Batch; notice?: string; noticeWork?: string; more?: boolean};
+type Batch = {changes: Change[]; operationId: string; lensHints?: string[][]; workId?: string; review?: Review; handled?: string[]; reviewNotice?: {text:string;workId:string}};
+type Journal = {scope: string; checkpoint?: string; lensOffset?: number; pending?: Batch; notice?: string; noticeWork?: string; more?: boolean};
 type View = {config: {operationId: string}; turnAttempted?: boolean | null; discoveryOutcome?: "found" | "noFinding" | "incomplete" | null; results: InsightCandidates | null};
 // These exact reasons come from store::load, insights::work_on and discovery::read_on.
 // An unavailable library, database or transport is retryable. Replaying prepare
@@ -28,6 +29,35 @@ const closedWorkReasons = new Set([
 ]);
 const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
 const call = <T,>(args: Record<string, unknown>) => invoke<T>("agent_investigation", {args});
+
+function excerpt(value: string, limit: number) {
+  const chars = Array.from(value.slice(0, 2 * limit + 1));
+  if (chars.length > limit) chars.splice(limit - 1, chars.length, "…");
+  // An imported unpaired UTF-16 surrogate cannot be transported by serde_json.
+  return chars.join("").replace(/[\uD800-\uDFFF]/gu, "�");
+}
+
+function observationHints(offset: number) {
+  const lenses = readObservationLenses();
+  const rows: string[][] = [];
+  // Leave room for the original question and the host's explanation within 1200 characters.
+  let remaining = 1024;
+  for (let i = 0; i < lenses.length; i++) {
+    const lens = lenses[(offset + i) % lenses.length];
+    const skills: string[] = [];
+    for (const name of lens.recommendedSkills) {
+      if (name.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) && !skills.includes(name)) skills.push(name);
+      if (skills.length === 3) break;
+    }
+    const row = [excerpt(lens.name, 32), excerpt(lens.prompt, 96), ...skills];
+    const cost = 1 + Array.from(JSON.stringify(row).replace(/\$/g, "\\u0024")).length;
+    if (cost > remaining) break;
+    rows.push(row);
+    remaining -= cost;
+  }
+  return rows;
+}
+
 export const autoDiscoveryEnabled = () => userProfileStorage.getItem(optIn) === "true";
 export function setAutoDiscoveryEnabled(value: boolean) {
   userProfileStorage.setItem(optIn, String(value));
@@ -184,7 +214,8 @@ export async function checkInsightChanges(scope: InsightSearchScope, current: ()
       state.checkpoint = page.checkpoint;
       state.more = page.remaining > 0;
       if (!page.baseline && page.changes.length) {
-        state.pending = {changes: page.changes, operationId: crypto.randomUUID()};
+        const lensHints = observationHints(state.lensOffset ?? 0);
+        state.pending = {changes: page.changes, operationId: crypto.randomUUID(), ...(lensHints.length ? {lensHints} : {})};
         delete state.notice;
         delete state.noticeWork;
       }
@@ -196,10 +227,10 @@ export async function checkInsightChanges(scope: InsightSearchScope, current: ()
     const batch = state.pending;
     if (batch.review) return await reviewChange(state,scope,current);
     if (!batch.workId) {
-      let prepared: {workId?: string; prepareState?: string};
+      let prepared: {workId?: string; prepareState?: string; config?: {lensHintCount?: number}};
       try {
         prepared = await call({action: "insightDiscoveryPrepare", operationId: batch.operationId,
-          question, searchScope: scope, changeClues: batch.changes});
+          question, searchScope: scope, changeClues: batch.changes, ...(batch.lensHints && {lensHints: batch.lensHints})});
       } catch (error) {
         if (errorText(error).startsWith("INSIGHT_PREPARE_REJECTED: ")) return closeBatch();
         throw error;
@@ -208,6 +239,7 @@ export async function checkInsightChanges(scope: InsightSearchScope, current: ()
       if (["superseded", "conflict", "committedUnavailable"].includes(prepared?.prepareState ?? "")) return closeBatch();
       if (!prepared?.workId || prepared.prepareState) throw Error("还没有取得有效的调查回执");
       batch.workId = prepared.workId;
+      if (batch.lensHints) state.lensOffset = (state.lensOffset ?? 0) + Math.max(1, prepared.config?.lensHintCount ?? 0);
       write(state);
     }
     const id = batch.workId;

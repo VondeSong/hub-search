@@ -89,6 +89,105 @@ fn script_preview_joins_the_admitted_call_and_verified_result_for_the_ui() {
 }
 
 #[test]
+fn local_activity_projects_admitted_calls_and_their_distinct_receipts() {
+    let (f, w, run) = setup();
+    let activity =
+        || crate::agent_work::activity::read_on(&f.root, &f.c(), &w).unwrap()[0]["events"].clone();
+    let save = |request: Value, raw: Value| {
+        record(&f.root, &run, "toolCall", &request).unwrap();
+        capture(&f.root, &w.id, &run, &request, &raw).unwrap()
+    };
+    let mut session =
+        crate::hub_capabilities::Session::for_discovery(&f.root, w.grant.scope().unwrap()).unwrap();
+    let method = session.load("hub-research", "核对已授权资料").unwrap();
+    save(
+        json!({"operation":"loadSkill","name":"hub-research","stepId":"method"}),
+        method,
+    );
+    save(
+        json!({"operation":"search","stepId":"empty"}),
+        json!({"search":{"candidates":[]},"reads":[]}),
+    );
+    save(
+        json!({"operation":"capability","name":"hub_search_notes","stepId":"hit"}),
+        json!({"candidates":[{}],"count":1}),
+    );
+    save(
+        json!({"operation":"search","stepId":"failed"}),
+        json!({"error":"检索不可用"}),
+    );
+    let source = w
+        .grant
+        .reader(&f.root)
+        .unwrap()
+        .read(w.anchor.as_ref().unwrap(), 1, 3, None)
+        .unwrap();
+    let request = json!({"operation":"capability","name":"hub_read_note","stepId":"read"});
+    record(&f.root, &run, "toolCall", &request).unwrap();
+    let before = activity();
+    let pending = before.as_array().unwrap().last().unwrap();
+    assert_eq!(pending["state"], "running");
+    assert!(pending.get("readSpan").is_none() && pending.get("resultRef").is_none());
+    let reference = capture(
+        &f.root,
+        &w.id,
+        &run,
+        &request,
+        &json!({"readEvidence":source,"content":source.content}),
+    )
+    .unwrap();
+    let after = activity();
+    let events = after.as_array().unwrap();
+    assert_eq!(events.len(), 5);
+    assert_eq!(events[0]["kind"], "skill");
+    assert!(events[0].get("readSpan").is_none());
+    assert_eq!(events[1]["label"], "搜索相关资料 · 返回 0 条候选");
+    assert_eq!(events[2]["label"], "搜索相关笔记 · 返回 1 条候选");
+    assert_eq!(events[3]["state"], "failed");
+    assert!(events[3].get("resultCount").is_none());
+    assert_eq!(events[4]["id"], pending["id"]);
+    assert_eq!(events[4]["state"], "completed");
+    assert_eq!(events[4]["readSpan"]["start"], 1);
+    assert_eq!(events[4]["readSpan"]["end"], 4);
+    let page = reload(&f, &w, &reference, 0, 4000).unwrap();
+    assert_eq!(page["sourcePreview"]["content"], source.content);
+    assert!(page["methodPreview"].is_null());
+    assert!(events
+        .iter()
+        .all(|e| !e.to_string().contains(&source.content)));
+
+    let explicit = save(
+        json!({"operation":"read","stepId":"direct"}),
+        json!({"evidenceId":"e1","excerpt":source}),
+    );
+    let direct = activity();
+    assert_eq!(
+        direct.as_array().unwrap().last().unwrap()["readSpan"],
+        events[4]["readSpan"]
+    );
+    assert_eq!(
+        reload(&f, &w, &explicit, 0, 4000).unwrap()["sourcePreview"],
+        page["sourcePreview"]
+    );
+    save(
+        json!({"operation":"search","stepId":"legacy"}),
+        json!({"search":{}}),
+    );
+    save(
+        json!({"operation":"search","stepId":"partial"}),
+        json!({"search":{"candidates":[{}]},"reads":[],"readError":"候选版本已改变"}),
+    );
+    record(&f.root,&run,"evidence",&json!({"origin":"hostSearchRead","request":{"operation":"read"},"excerpt":source,"evidenceId":"e1"})).unwrap();
+    let more = activity();
+    assert!(more[6].get("resultCount").is_none());
+    assert_eq!(more[7]["resultCount"], 1);
+    assert_eq!(more[7]["errorCount"], 1);
+    assert!(more[7].get("readSpan").is_none());
+    assert_eq!(more[8]["kind"], "tool");
+    assert_eq!(more[8]["readSpan"], events[4]["readSpan"]);
+}
+
+#[test]
 fn trace_skill_preview_is_historical_bounded_and_preserves_original_json() {
     let (f, w, r) = setup();
     let request = call(&f, &r, "skill-preview");
@@ -108,6 +207,11 @@ fn trace_skill_preview_is_historical_bounded_and_preserves_original_json() {
     assert_eq!(page["currentEvidence"], false);
     assert_eq!(reference["sha256"], sha(&original));
     assert_eq!(count(&f, "toolCall"), 1);
+    let request = call(&f, &r, "reference-preview");
+    let method = capture(&f.root,&w.id,&r,&request,&json!({"kind":"skillReference","skill":{"title":"研究方法"},"path":"references/check.md","content":"检查方法"})).unwrap();
+    let page = reload(&f, &w, &method, 0, 4000).unwrap();
+    assert_eq!(page["methodPreview"]["content"], "检查方法");
+    assert!(page["sourcePreview"].is_null());
     ui(&f.root, &json!({"action":"revoke","id":w.id})).unwrap();
     assert!(reload(&f, &w, &reference, 0, 4000).is_err());
 }
@@ -605,4 +709,31 @@ fn analysis_snapshot_cached_create_and_read_revalidate_expiry_instead_of_bypassi
     assert!(verify_for_replay(&f.root, &w, &r, "frozen-read", &b)
         .unwrap_err()
         .contains("snapshot_expired"));
+}
+
+#[test]
+fn activity_source_opens_only_the_recorded_range_of_the_authorized_version() {
+    let (f, work, run) = setup();
+    let excerpt = work
+        .grant
+        .reader(&f.root)
+        .unwrap()
+        .read(work.anchor.as_ref().unwrap(), 3, 6, None)
+        .unwrap();
+    let receipt = json!({"origin":"hostSelectedRead","excerpt":excerpt});
+    record(&f.root, &run, "evidence", &receipt).unwrap();
+    let id: String = f.c().query_row(
+        "SELECT id FROM agent_records WHERE run_id=?1 AND kind='evidence' ORDER BY rowid DESC LIMIT 1",
+        [&run], |row| row.get(0)).unwrap();
+    let open =
+        |run_id: &str| super::super::materials::activity_source(&f.root, &work.id, run_id, &id);
+    let result = open(&run).unwrap();
+    assert_eq!(result["excerpt"]["startChar"], 3);
+    assert_eq!(result["excerpt"]["endChar"], 9);
+    assert_eq!(result["excerpt"]["content"], receipt["excerpt"]["content"]);
+    assert!(open("other-run").is_err());
+    f.note("notes", "current", "已经变更的内容");
+    assert!(open(&run).is_err());
+    super::super::revoke(&f.root, &work.id).unwrap();
+    assert!(open(&run).is_err());
 }
