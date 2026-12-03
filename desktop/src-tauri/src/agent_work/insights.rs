@@ -239,9 +239,15 @@ fn candidates_on(root: &Path, c: &Connection, work: &Work, record: &str) -> Resu
                     }
                 }
             }
-            Ok::<_, String>(
-                json!({"findingPointer":pointer,"text":text,"sourceCitations":sources,"methodDependencies":methods,"reviewDependency":review,"eligibility":"verifiedSources","requiresDependencyConfirmation":true}),
-            )
+            let target = finding["revises"]
+                .as_str()
+                .map(|id| state::automatic::delivery_target(root, c, work, record, id, &sources))
+                .transpose()?;
+            let mut row = json!({"findingPointer":pointer,"text":text,"sourceCitations":sources,"methodDependencies":methods,"reviewDependency":review,"eligibility":"verifiedSources","requiresDependencyConfirmation":true});
+            if let Some(target) = target {
+                row["reviewTarget"] = target;
+            }
+            Ok::<_, String>(row)
         })();
         candidates.push(match checked {
             Ok(candidate) => candidate,

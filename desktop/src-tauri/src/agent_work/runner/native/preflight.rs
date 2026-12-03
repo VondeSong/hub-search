@@ -40,12 +40,13 @@ pub(super) fn evaluate(
             else {
                 return Err("当前具体余量计划只支持已授权笔记".into());
             };
-            crate::hub_capabilities::Session::new(session.root, Some(session.work.grant.scope()?))?
-                .call(
-                    "hub_read_note",
-                    &json!({"libraryId":library_id,"documentId":document_id,"maxChars":6000}),
-                    "host material preflight; not model reading",
-                )?
+            let discovery =
+                crate::agent_work::insights::is_scoped_discovery_turn(session.root, session.work)?;
+            super::super::scoped_capabilities(session.root, session.work, discovery)?.call(
+                "hub_read_note",
+                &json!({"libraryId":library_id,"documentId":document_id,"maxChars":6000}),
+                "host material preflight; not model reading",
+            )?
         };
         if item.saved_result.is_none() {
             raw["readEvidence"] = json!(current);

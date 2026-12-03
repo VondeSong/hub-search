@@ -19,6 +19,7 @@ fn evidence_tools_keep_one_native_budgeted_dispatch_each() {
     );
     let mut steps = 0;
     for (name, args) in [
+        ("hub_list_libraries", json!({})),
         ("hub_search", json!({"query":"买菜"})),
         (
             "hub_search",
@@ -47,7 +48,7 @@ fn evidence_tools_keep_one_native_budgeted_dispatch_each() {
             decode(&f.root, "valid-input", &specs, &call, &mut steps, 24)
                 .unwrap()
                 .unwrap(),
-            Tool::Search { .. } | Tool::Read { .. }
+            Tool::ListLibraries {} | Tool::Search { .. } | Tool::Read { .. }
         ));
     }
 }

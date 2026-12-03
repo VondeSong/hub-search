@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import {act} from "react";
+import {act,StrictMode} from "react";
 import {createRoot,type Root} from "react-dom/client";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {InsightDiscovery} from "./InsightDiscovery";
-import {previousFindings,type InsightQuestionIntent} from "./InsightQuestionComposer";
+import type {InsightQuestionIntent} from "./InsightQuestionComposer";
 import type {Insight} from "./InsightTypes";
 import type {useInsights} from "./useInsights";
 import type {AgentMaterial} from "./AgentMaterials";
@@ -28,7 +28,7 @@ async function type(value:string){
 }
 async function mount(intent:InsightQuestionIntent={},target?:Insight,onDraftChange?:(draft:InsightQuestionIntent)=>void){
  const data={items,more:null,unresolved:null,saveCandidate:save} as unknown as ReturnType<typeof useInsights>;
- await act(async()=>root.render(<InsightDiscovery data={data} target={target} intent={intent} onDraftChange={onDraftChange} onShowFollowedChanges={followed} onOpenWork={()=>{}} onView={()=>{}}/>));
+ await act(async()=>root.render(<StrictMode><InsightDiscovery data={data} target={target} intent={intent} onDraftChange={onDraftChange} onShowFollowedChanges={followed} onOpenWork={()=>{}} onView={()=>{}}/></StrictMode>));
 }
 beforeEach(()=>{
  Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});
@@ -57,11 +57,11 @@ beforeEach(()=>{
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();});
 it("does not resume unrelated work or run a model to list changes",async()=>{
  localStorage.setItem("hub.insights.discovery.last.v1","other");
- await mount({question:"我关注的事情最近有什么变化？"});await click("提问");
+ await mount({question:"/关注"});await click("提问");
  expect(followed).toHaveBeenCalledOnce();expect(invoke).not.toHaveBeenCalled();
- await type("周六在哪见？");await click("提问");
- expect(host.textContent).toContain("请选择本次要分析的资料");
- expect(invoke.mock.calls.map(([,v])=>v.args.action)).not.toContain("respond");
+ await type("我关注的事情最近有什么变化？");await click("提问");
+ expect(workConfig).toMatchObject({question:"我关注的事情最近有什么变化？",scopePolicy:"workspace",notes:[],id:""});
+ expect(invoke.mock.calls.filter(([,v])=>v.args.action==="respond")).toHaveLength(1);
 });
 it("starts from a question in the remembered scope and keeps that Work's grant for follow-ups",async()=>{
  localStorage.setItem("hub.insights.search-scope.v1",JSON.stringify({libraries:[{id:"notes",name:"笔记"}],readings:[{id:"reading-1",name:"预约公告"}]}));
@@ -72,11 +72,17 @@ it("starts from a question in the remembered scope and keeps that Work's grant f
  localStorage.setItem("hub.insights.search-scope.v1",JSON.stringify({libraries:[{id:"other",name:"其他库"}],readings:[]}));
  await type("再看看周六的安排");await click("发送");
  expect(workConfig.id).toBe("work");expect(workConfig.searchScope).toBeUndefined();
+ const heading=host.querySelector('h2[aria-label="本次问题"]')!;
+ const findings=host.querySelector('.idd-results')!, followup=host.querySelector('textarea')!;
+ expect(heading.textContent).toBe("再看看周六的安排");
+ expect(heading.compareDocumentPosition(findings)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ expect(findings.compareDocumentPosition(followup)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
 });
-it("ignores an unreadable scope preference",async()=>{
+it("stops on an unreadable scope preference",async()=>{
  localStorage.setItem("hub.insights.search-scope.v1",'{"libraries":"all","readings":[]}');
  await mount({question:"这周有什么变化？"});await click("提问");
- expect(host.textContent).toContain("请选择本次要分析的资料");
+ expect(host.textContent).toContain("上次限定的资料范围无法读取");
  expect(invoke.mock.calls.some(([,v])=>v?.args?.action==="insightDiscoveryPrepare")).toBe(false);
 });
 it("lets the user correct a rejected scope but preserves an unanswered request for an exact retry",async()=>{
@@ -120,8 +126,8 @@ it("hides a committed preparation when its source grant has changed",async()=>{
 it("compares a matched real locator in the original Work, exposes quotes, and updates once",async()=>{
  const oldText="## 发现\n原计划在公园野餐。\n## 适用条件\n天气晴朗时适用。";
  items=[{...saved,snapshot:{...saved.snapshot!,text:oldText}}];
- await mount({materials:[material],question:"这会改变我上次的判断吗？"});
- expect(invoke).not.toHaveBeenCalled();await click("提问");
+ await mount({materials:[material],question:"这会改变我上次的判断吗？"},items[0]);
+ expect(invoke.mock.calls.filter(([,v])=>v.args.action==="insightDiscoveryPrepare")).toHaveLength(0);await click("提问");
  expect(workConfig).toMatchObject({id:"work",targetInsightId:saved.id,targetRevision:5,notes:[material.locator]});
  expect(host.textContent).toContain("场地改到活动室");expect(host.textContent).toContain("人数尚未确认");
  expect(host.querySelector(".idd-compare-grid section")?.textContent).toContain("原计划在公园野餐");
@@ -141,10 +147,49 @@ it("asks which candidate to retain, then carries the saved identity into a real 
  expect(workConfig).toMatchObject({id:"work",question:"那人数有没有变化？",targetInsightId:saved.id,targetRevision:5});
  expect(invoke.mock.calls.filter(([,v])=>v.args.action==="respond")).toHaveLength(2);
 });
-it("matches source identities without matching titles across libraries or disclosing unavailable findings",()=>{
- expect(previousFindings([saved], [material])).toEqual([saved]);
- expect(previousFindings([{...saved,validity:"unavailable"}], [material])).toEqual([]);
- expect(previousFindings([saved], [{...material,locator:{...material.locator,libraryId:"other"}}])).toEqual([]);
+it("uses the selected page as the starting point exactly once for a shortcut",async()=>{
+ const selected={...material,locator:{...material.locator,pageId:"chapter-2"}};
+ await mount({materials:[selected],launchKey:"command-one"});
+ const calls=invoke.mock.calls.map(([,v])=>v.args);
+ expect(calls.filter(c=>c.action==="insightDiscoveryPrepare")).toHaveLength(1);
+ expect(workConfig).toMatchObject({id:"",operationId:"command-one",notes:[selected.locator],scopePolicy:"workspace"});
+ expect(workConfig.targetInsightId).toBeUndefined();
+ expect(calls.filter(c=>c.action==="respond")).toHaveLength(1);
+ expect(host.querySelector("textarea")).toBeNull();expect(host.textContent).toContain("野餐改在活动室");
+ await click("进一步核对");expect(host.querySelector("textarea")).toBeTruthy();
+});
+it("continues a saved shortcut finding with the original work and sources",async()=>{
+ await mount({materials:[material],launchKey:"follow-shortcut"});
+ await click("保留这条发现");await click("加入后续记录");
+ expect(host.querySelector("textarea")).toBeTruthy();
+ await type("再核对一下集合地点");await click("提问");
+ expect(workConfig).toMatchObject({id:"work",targetInsightId:saved.id,targetRevision:5,question:"再核对一下集合地点"});
+ expect(workConfig.scopePolicy).toBeUndefined();
+ expect(invoke.mock.calls.filter(([,v])=>v.args.action==="respond")).toHaveLength(2);
+});
+it("keeps a recovered investigation distinct and starts the requested shortcut in one click afterwards",async()=>{
+ const deferred={...material,title:"新选中的笔记",locator:{...material.locator,documentId:"new-note"}};
+ const oldQuestion="原先在核对哪一天？";
+ localStorage.setItem("hub.insights.discovery.prepare.v1",JSON.stringify({operationId:"recover-A",action:"insightDiscoveryPrepare",id:"",question:oldQuestion,notes:[material.locator]}));
+ await mount({materials:[deferred],launchKey:"start-B"});
+ expect(invoke.mock.calls.some(([,v])=>v.args.action==="respond")).toBe(false);
+ await click("核对上次准备并继续");
+ expect(host.querySelector('[aria-label="本次问题"]')?.textContent).toBe(oldQuestion);
+ expect(host.querySelector('[aria-label="查找起点"]')?.textContent).toBe(material.title);
+ expect(workConfig.operationId).toBe("recover-A");
+ await click("从「新选中的笔记」开始新发现");
+ expect(workConfig).toMatchObject({id:"",operationId:"start-B",notes:[deferred.locator],scopePolicy:"workspace"});
+ expect(invoke.mock.calls.filter(([,v])=>v.args.action==="respond")).toHaveLength(2);
+});
+it("does not infer a previous finding from a question or matching source",async()=>{
+ items=[saved];await mount({materials:[material],question:"这会改变我上次的判断吗？"});await click("提问");
+ expect(workConfig).toMatchObject({id:"",question:"这会改变我上次的判断吗？"});
+ expect(workConfig.targetInsightId).toBeUndefined();
+});
+it("opens optional material selection with a command without running the model",async()=>{
+ await mount({question:"/资料"});await click("提问");expect(host.querySelector(".idd-materials")).toBeTruthy();
+ await type("/资料");await click("提问");expect(host.querySelector(".idd-materials")).toBeTruthy();
+ expect(invoke.mock.calls.some(([,v])=>v.args.action==="respond")).toBe(false);
 });
 it("explicitly restores a delivered finding without running or duplicating an already saved origin",async()=>{
  localStorage.setItem("hub.insights.discovery.last.v1","work");finished=true;

@@ -24,17 +24,26 @@ impl EvidenceReader {
                 "SELECT space_id,id,content_hash,blob_hash,title,path FROM documents
              WHERE space_id IN (SELECT value FROM json_each(?1))
                AND provider IN ('craft','obsidian','feishu')
-             ORDER BY space_id,id LIMIT 5001",
+             ORDER BY space_id,id",
             )
             .map_err(|error| error.to_string())?;
         let mut rows = query
             .query([libraries])
             .map_err(|error| error.to_string())?;
         let mut entries = Vec::new();
+        let exclusions = path_exclusions::PathExclusions::load(c, &visible)?;
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
             self.checkpoint()?;
+            let library: String = row.get(0).map_err(|e| e.to_string())?;
+            let path: String = row.get(5).map_err(|e| e.to_string())?;
+            if exclusions.excludes(&library, &path) {
+                continue;
+            }
+            if entries.len() == 5000 {
+                return Err("定时复查最多比较 5000 篇笔记，请缩小资料库范围".into());
+            }
             let locator = EvidenceLocator::Note {
-                library_id: row.get(0).map_err(|e| e.to_string())?,
+                library_id: library,
                 document_id: row.get(1).map_err(|e| e.to_string())?,
                 page_id: None,
             };
@@ -42,12 +51,9 @@ impl EvidenceReader {
                 row.get::<_, String>(2).map_err(|e| e.to_string())?,
                 row.get::<_, Option<String>>(3).map_err(|e| e.to_string())?,
                 row.get::<_, String>(4).map_err(|e| e.to_string())?,
-                row.get::<_, String>(5).map_err(|e| e.to_string())?,
+                path,
             );
             entries.push((locator, fingerprint(&json!(fields))));
-        }
-        if entries.len() > 5000 {
-            return Err("定时复查最多比较 5000 篇笔记，请缩小资料库范围".into());
         }
         Ok(entries)
     }
@@ -64,6 +70,7 @@ impl EvidenceReader {
             return Err("自动复查只支持 1–64 个已知依赖".into());
         }
         let visible = self.visible(c)?;
+        let exclusions = path_exclusions::PathExclusions::load(c, &visible)?;
         let mut hints = Vec::new();
         for locator in locators {
             self.checkpoint()?;
@@ -90,6 +97,7 @@ impl EvidenceReader {
                         None
                     } else {
                         c.query_row("SELECT content_hash,blob_hash,title,path FROM documents WHERE space_id=?1 AND id=?2",params![library_id,document_id],|r|Ok(json!([r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?]))).optional().map_err(|e|e.to_string())?
+                            .filter(|v| !exclusions.excludes(library_id,v[3].as_str().unwrap_or_default()))
                     }
                 }
                 EvidenceLocator::Reading { item_key } => {

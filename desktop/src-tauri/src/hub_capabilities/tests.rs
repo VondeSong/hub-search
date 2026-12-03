@@ -271,7 +271,8 @@ fn mcp_and_embedded_catalogs_have_identical_shared_definitions_and_one_domain_ex
     let mut a = external.tools().unwrap();
     let b = internal.tools().unwrap();
     // Work exports the corresponding budgeted operations in its native catalog.
-    for name in ["hub_search", "hub_read"] {
+    let native_tools = ["hub_search", "hub_read", "hub_links", "hub_changes"];
+    for name in native_tools {
         assert!(a["tools"]
             .as_array()
             .unwrap()
@@ -286,7 +287,7 @@ fn mcp_and_embedded_catalogs_have_identical_shared_definitions_and_one_domain_ex
     a["tools"]
         .as_array_mut()
         .unwrap()
-        .retain(|t| t["name"] != "hub_search" && t["name"] != "hub_read");
+        .retain(|t| !native_tools.contains(&t["name"].as_str().unwrap()));
     let definitions = |v: &Value| {
         v["tools"].as_array().unwrap().iter().map(|t|json!({"name":t["name"],"schema":t["inputSchema"],"description":t["description"]})).collect::<Vec<_>>()
     };

@@ -21,11 +21,17 @@ pub(super) fn schema() -> Value {
         "quoteIds":{"type":"array","minItems":1,"maxItems":40,
             "items":{"type":"string","minLength":1,"maxLength":180}}
     }));
+    let mut revision = finding.clone();
+    revision["properties"]["revises"] = json!({"type":"string","minLength":1,"maxLength":100,"description":"仅用于实质更正同一个事件，填写本次调查提供的原发现编号。"});
+    revision["required"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("revises"));
     object(json!({
         "outcome":{"type":"string","enum":["found","noFinding","incomplete"]},
         "summary":{"type":"string","minLength":1,"maxLength":4000,
             "description":"简短回答问题，或说明为何没有发现、为何还不能下结论。"},
-        "findings":{"type":"array","maxItems":12,"items":finding}
+        "findings":{"type":"array","maxItems":12,"items":{"anyOf":[finding,revision]}}
     }))
 }
 
@@ -65,7 +71,11 @@ pub(super) fn normalize(
                 .iter()
                 .map(|id| json!({"quoteId":id}))
                 .collect();
-            Ok::<_, String>(json!({"text":finding["text"],"citations":citations}))
+            let mut stored = json!({"text":finding["text"],"citations":citations});
+            if let Some(target) = finding.get("revises") {
+                stored["revises"] = target.clone();
+            }
+            Ok::<_, String>(stored)
         })
         .collect::<Result<_, _>>()?;
     turn["report"] = json!({

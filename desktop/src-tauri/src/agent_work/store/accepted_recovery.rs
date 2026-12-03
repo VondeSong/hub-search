@@ -173,8 +173,25 @@ pub(in crate::agent_work) fn recover(root: &Path, args: &Value) -> Result<Value,
         if candidates.len() > 64 {
             return Err("来源依赖超过恢复容量".into());
         }
-        let mut skills = crate::hub_capabilities::Session::new(root, Some(work.grant.scope()?))?
-            .controlled(control.clone());
+        let discovery = super::super::insights::is_scoped_discovery_turn(root, &work)?;
+        let mut skills =
+            runner::scoped_capabilities(root, &work, discovery)?.controlled(control.clone());
+        let saved_rules = last(&c, &run, "libraryRules")?;
+        if discovery {
+            // Reopen only the rule scopes that the original run had consulted at startup.
+            let initial = saved_rules
+                .as_array()
+                .ok_or("初始规则依据损坏")?
+                .iter()
+                .map(|r| {
+                    json!({
+                        "request":{"libraryId":r["libraryId"],"documentId":r["documentId"]},
+                        "fingerprint":r["fingerprint"]
+                    })
+                })
+                .collect::<Vec<_>>();
+            skills.inherit_rules(&json!(initial))?;
+        }
         if let Some((binding, version)) = super::super::topics::version_on(&c, &work)? {
             let original = last(&c, &run, "topicRunBinding")?;
             for key in [
@@ -194,7 +211,7 @@ pub(in crate::agent_work) fn recover(root: &Path, args: &Value) -> Result<Value,
         }
         verify_material_identity(
             &last(&c, &run, "skillCatalog")?["catalog"],
-            &last(&c, &run, "libraryRules")?,
+            &saved_rules,
             &skills.metadata(),
             &skills.guidance(),
         )?;

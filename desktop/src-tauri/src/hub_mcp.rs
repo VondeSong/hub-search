@@ -3,6 +3,7 @@ use crate::flashcard_validation::normalize_flashcard_media;
 #[path = "hub_mcp/tag_governance_generate.rs"]
 mod tag_governance_generate;
 use super::*;
+use source_evidence::library_directory::connected_directory as hub_list_libraries;
 use std::io::{BufRead, Write};
 pub(crate) mod agent_tags;
 pub(super) mod tag_assignment;
@@ -225,26 +226,10 @@ fn open_active_hub_search_index(
     source_evidence::open_search_index(data_root, connection)
 }
 
-fn hub_list_libraries(data_root: &Path) -> Result<Value, String> {
+pub(crate) fn connected_library_ids(data_root: &Path) -> Result<Vec<String>, String> {
     let database = hub_mcp_database(data_root)?;
     let connection = open_database(&database)?;
-    let mut statement = connection.prepare(
-        "SELECT id,provider,name,COALESCE(location,'') FROM libraries WHERE enabled=1 ORDER BY name COLLATE NOCASE,id",
-    ).map_err(|error| format!("无法准备 Hub 资料库列表：{error}"))?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok(json!({
-                "libraryId": row.get::<_, String>(0)?,
-                "provider": row.get::<_, String>(1)?,
-                "name": row.get::<_, String>(2)?,
-                "location": row.get::<_, String>(3)?,
-            }))
-        })
-        .map_err(|error| format!("无法读取 Hub 资料库：{error}"))?;
-    let libraries = rows
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("无法收集 Hub 资料库：{error}"))?;
-    Ok(json!({"libraries": libraries, "count": libraries.len()}))
+    visible_library_ids(&database, &connection)
 }
 
 fn hub_tag_catalog(data_root: &Path, arguments: &Value) -> Result<Value, String> {
@@ -4269,7 +4254,7 @@ pub(crate) fn domain_tools() -> Value {
     let mut catalog = json!({"tools":[
         {
             "name":"hub_list_libraries",
-            "description":"列出 Hub 中已启用的 Craft、Obsidian 等资料库及其稳定 libraryId。只读。",
+            "description":source_evidence::library_directory::DESCRIPTION,
             "inputSchema":{"type":"object","properties":{},"additionalProperties":false},
             "annotations":{"title":"列出 Hub 资料库","readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}
         },
@@ -5092,6 +5077,8 @@ mod tests {
             "hub_list_libraries",
             "hub_search",
             "hub_read",
+            "hub_links",
+            "hub_changes",
             "hub_search_notes",
             "hub_read_note",
             "hub_tag_catalog",

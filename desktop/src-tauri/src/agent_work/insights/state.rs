@@ -1,5 +1,6 @@
 //! User-owned state survives delivery cleanup; all commands use the database writer.
 use super::*;
+pub(super) mod automatic;
 #[cfg(test)]
 mod tests;
 mod workspace;
@@ -552,6 +553,41 @@ fn ui_on(root: &Path, c: &Connection, args: &Value, now: i64) -> Result<Value, S
             return Ok(json!({"committed":true,"existingOrigin":true,"item":result}));
         }
         let mut candidate = selected(root, c, &work, args)?;
+        if let Some(binding) = candidate.get("reviewTarget") {
+            if action != "insightUpdate"
+                || binding["id"] != args["insightId"]
+                || binding["rowRevision"] != args["expectedRevision"]
+            {
+                return Err("这条变更必须在指定原发现的同一调查中重新核对".into());
+            }
+        } else if action == "insightImport" && item.is_none() {
+            if let Some(existing) = automatic::exact_repeat(root, c, &work, &record, &candidate)? {
+                let head = existing["headRevision"].as_i64().ok_or("原发现版本缺失")?;
+                c.execute(
+                    "INSERT INTO insight_origins VALUES(?1,?2,?3,?4,?5,?6)",
+                    params![
+                        work.id,
+                        record,
+                        pointer,
+                        args["deliveryHash"].as_str(),
+                        existing["id"].as_str(),
+                        head
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+                event(
+                    c,
+                    &op,
+                    args,
+                    &existing,
+                    "existingOrigin",
+                    &json!({"originRevision":head}),
+                    head,
+                    now,
+                )?;
+                return Ok(json!({"committed":true,"existingOrigin":true,"item":existing}));
+            }
+        }
         if action == "insightUpdate" {
             let current = item.as_ref().ok_or("更新目标缺失")?;
             expected(current, args)?;

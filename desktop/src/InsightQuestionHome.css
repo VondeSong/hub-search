@@ -1,8 +1,8 @@
 .insight-question-home { flex:1; min-height:0; overflow:auto; }
-.insight-question-home > header, .insight-question-home > .insight-discovery-flow, .insight-question-findings {
+.insight-question-home > .insight-discovery-flow, .insight-question-findings {
   width:min(740px, calc(100% - 40px)); margin-inline:auto; box-sizing:border-box;
 }
-.insight-question-home > header { padding-top:clamp(20px,5vh,54px); }
+.insight-question-home .insight-discovery-flow { padding-top:clamp(20px,5vh,54px); }
 .insight-question-home h2 { margin:0 0 12px; font-size:clamp(22px,2.6vw,30px); line-height:1.3; }
 .insight-question-links { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
 .insight-question-links button, .insight-question-findings button { border:1px solid var(--hub-separator); border-radius:8px; padding:6px 10px; background:var(--hub-content-surface); color:inherit; cursor:pointer; }
@@ -11,4 +11,5 @@
 .insight-question-findings button { display:block; width:100%; margin-block:5px; text-align:left; }
 .insight-question-findings button span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .insight-question-findings small { color:var(--hub-text-secondary); }
-.insight-question-home > .insight-discovery-flow { padding:0 0 32px; }
+.insight-question-home > .insight-discovery-flow { padding-inline:0; padding-bottom:32px; }
+.insight-question-home .idd-result-heading { font-size:clamp(18px,2vw,24px); line-height:1.45; overflow-wrap:anywhere; }

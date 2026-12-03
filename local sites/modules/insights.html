@@ -1443,7 +1443,8 @@
         });
       };
       window.addEventListener('message', event => {
-        if (embedded && event.source === window.parent && event.origin === location.origin &&
+        const localFile = location.protocol === 'file:' && event.origin === 'null';
+        if (embedded && event.source === window.parent && (localFile || event.origin === location.origin) &&
             event.data?.type === 'axis-insight-question') open(event.data);
       });
       window.addEventListener('storage', event => {
@@ -2302,7 +2303,7 @@
           const mod = e.metaKey || e.ctrlKey;
           if (!mod) return;
           const k = e.key.toLowerCase();
-          if (k === 'k' || k === '\\' || k === 'j' || (e.key >= '1' && e.key <= '7')) {
+          if (k === 'k' || k === 'p' || k === '\\' || k === 'j' || (e.key >= '1' && e.key <= '7')) {
             e.preventDefault();
             e.stopPropagation();
             try {

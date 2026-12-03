@@ -1,11 +1,11 @@
 import {useRef} from "react";
 import {ArrowUp, FileText, Plus} from "lucide-react";
 import type {AgentMaterial} from "./AgentMaterials";
-import type {Insight,InsightCandidate,InsightSource} from "./InsightTypes";
+import type {InsightCandidate,InsightSource} from "./InsightTypes";
 import {findingSections} from "./InsightFindingText";
 import "./InsightQuestionComposer.css";
 
-export type InsightQuestionIntent = {question?: string; materials?: AgentMaterial[]};
+export type InsightQuestionIntent = {question?: string; materials?: AgentMaterial[]; launchKey?: string};
 export type FindingCommand = "keep" | "maintain" | "revise";
 
 // Only explicit save requests take action. Questions and ordinary prose always go to the model.
@@ -16,19 +16,10 @@ export function findingCommand(value: string): FindingCommand | undefined {
   if (/^(保留(?:这条(?:发现|判断|洞察)?)?|保存这条(?:发现|判断|洞察)?)$/.test(command)) return "keep";
 }
 
-export function previousFindings(items:Insight[], materials:AgentMaterial[]) {
-  return items.filter(item=>item.snapshot&&!item.checking&&item.validity!=="unavailable" &&
-    [...item.snapshot.sourceCitations,...item.snapshot.contextDependencies].some(({excerpt})=>{
-      const note=excerpt.locator as Partial<AgentMaterial["locator"]>|null;
-      return note?.kind==="note"&&materials.some(({locator})=>note.libraryId===locator.libraryId&&
-        note.documentId===locator.documentId&&(note.pageId??null)===(locator.pageId??null));
-    }));
-}
-
 export function QuestionCitations({items,label,onRead}:{
   items:InsightSource[];label:string;onRead:(source:InsightSource["excerpt"])=>void;
 }) {
-  return <>{items.map((s,index)=><details className="insight-question-result" key={s.evidenceId+index} open>
+  return <>{items.map((s,index)=><details className="insight-question-result" key={s.evidenceId+index}>
     <summary>{label} · {s.excerpt.title}</summary>
     <blockquote>{s.quote||s.excerpt.content.slice(0,280)}</blockquote>
     <button type="button" onClick={()=>onRead(s.excerpt)}>查看原文位置</button>
@@ -38,22 +29,27 @@ export function QuestionCitations({items,label,onRead}:{
 export function InsightQuestionComposer({value, setValue, busy, hasAnswer, hasTarget, sources,
   onMaterials, onSubmit, message, choices, onChoose}: {
   value: string; setValue: (v:string)=>void; busy:boolean; hasAnswer:boolean; hasTarget:boolean;
-  sources:string[]; onMaterials:()=>void; onSubmit:()=>void; message:string;
+  sources:string[]; onMaterials:(open?:boolean)=>void; onSubmit:()=>void; message:string;
   choices:InsightCandidate[]; onChoose:(candidate:InsightCandidate)=>void;
 }) {
   const composing = useRef(false);
+  function submit() {
+    if (busy || !value.trim()) return;
+    if (value.trim() === "/资料") {setValue(""); onMaterials(true); return;}
+    onSubmit();
+  }
   return <section className="insight-question-panel" aria-label="向资料提问">
     <label htmlFor="insight-question-input">{hasAnswer ? "继续追问" : hasTarget ? "想核对这条判断的哪一点？" : "你的问题"}</label>
-    <form onSubmit={event=>{event.preventDefault();if (!busy && value.trim()) onSubmit();}}>
+    <form onSubmit={event=>{event.preventDefault();submit();}}>
       <textarea id="insight-question-input" aria-label="洞察问题" rows={2} maxLength={1200} value={value} disabled={busy}
-        placeholder={hasAnswer ? "继续问，也可以输入「保留这条」或「更新这条」" : "输入你关心的问题"}
+        placeholder={hasAnswer ? "还想核对什么？" : "你想弄清什么？"}
         onChange={event=>setValue(event.target.value)}
         onCompositionStart={()=>{composing.current=true;}} onCompositionEnd={()=>{composing.current=false;}}
         onKeyDown={event=>{if(event.key==="Enter" && !event.shiftKey && !event.nativeEvent.isComposing && !composing.current && event.keyCode!==229) {
-          event.preventDefault();if(!busy&&value.trim()) onSubmit();
+          event.preventDefault();submit();
         }}}/>
       <div className="insight-question-actions">
-        <button type="button" disabled={busy} onClick={onMaterials}><Plus size={14}/>选择资料</button>
+        <button type="button" disabled={busy} onClick={()=>onMaterials()} title="添加资料线索（/资料）"><Plus size={14}/>添加线索</button>
         <button type="submit" className="insights-primary" disabled={busy||!value.trim()}><ArrowUp size={14}/>{hasAnswer ? "发送" : "提问"}</button>
       </div>
     </form>

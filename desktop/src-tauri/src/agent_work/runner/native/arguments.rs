@@ -63,7 +63,10 @@ pub(super) fn decode(
             .unwrap()
             .iter()
             .any(|t| t["name"] == name)
-            && !matches!(operation, "loadSkill" | "readSkillReference")
+            && !matches!(
+                operation,
+                "list_libraries" | "loadSkill" | "readSkillReference"
+            )
         {
             input = json!({"operation":"capability","name":name,"arguments":args});
         }

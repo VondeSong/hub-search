@@ -53,7 +53,7 @@ it("saves a manually chosen library and individual readings and prepares only th
     return match!;
   };
   async function openScope() {
-    const summary = [...host.querySelectorAll("summary")].find(item => item.textContent?.startsWith("洞察可以查哪里"));
+    const summary = [...host.querySelectorAll("summary")].find(item => item.textContent?.startsWith("查找设置"));
     await act(async () => {summary!.click(); await new Promise(resolve => setTimeout(resolve, 0));});
     const reading = [...host.querySelectorAll("summary")].find(item => item.textContent?.startsWith("允许查阅的阅读条目"));
     await act(async () => reading!.click());

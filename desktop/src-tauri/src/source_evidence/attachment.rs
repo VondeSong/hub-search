@@ -19,10 +19,20 @@ impl EvidenceReader {
         if !self.scope.permits_source(locator) {
             return Err("附件不在本次授权范围".into());
         }
-        let source:Option<(String,Option<String>,String,String)>=c.query_row("SELECT s.status,s.blob_hash,s.title,d.path FROM source_items s JOIN documents d ON d.space_id=s.space_id AND d.id=s.document_id WHERE s.id=?1 AND s.space_id=?2 AND s.document_id=?3 AND s.status NOT IN ('unavailable','removed','missing')",params![source_item_id,library_id,document_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(|e|e.to_string())?;
-        let Some((status, blob, title, path)) = source else {
+        let source:Option<(String,Option<String>,String,String,Option<String>)>=c.query_row("SELECT s.status,s.blob_hash,s.title,d.path,CASE WHEN s.provider='obsidian' AND json_valid(s.metadata_json) THEN json_extract(s.metadata_json,'$.localRelativePath') END FROM source_items s JOIN documents d ON d.space_id=s.space_id AND d.id=s.document_id WHERE s.id=?1 AND s.space_id=?2 AND s.document_id=?3 AND s.status NOT IN ('unavailable','removed','missing')",params![source_item_id,library_id,document_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional().map_err(|e|e.to_string())?;
+        let Some((status, blob, title, path, local_path)) = source else {
             return Ok(None);
         };
+        let exclusions =
+            path_exclusions::PathExclusions::load(c, std::slice::from_ref(library_id))?;
+        if exclusions.excludes(library_id, &path)
+            || exclusions.rules().contains_key(library_id)
+                && local_path
+                    .as_deref()
+                    .is_none_or(|path| exclusions.excludes(library_id, path))
+        {
+            return Ok(None);
+        }
         let input = crate::attachment_evidence::input_on(c, library_id, source_item_id).ok();
         let chunk:Option<Value>=c.query_row("SELECT source_hash,input_version,heading,page_number,content_type FROM content_items WHERE id=?1 AND source_item_id=?2 AND space_id=?3 AND document_id=?4",params![chunk_id,source_item_id,library_id,document_id],|r|Ok(json!({"textHash":r.get::<_,String>(0)?,"input":r.get::<_,Option<String>>(1)?,"heading":r.get::<_,String>(2)?,"page":r.get::<_,Option<i64>>(3)?,"type":r.get::<_,String>(4)?}))).optional().map_err(|e|e.to_string())?;
         let ready = input.as_ref().is_some_and(|i| {

@@ -45,6 +45,13 @@ impl EvidenceReader {
             }
         }
         let Some(value) = value else { return Ok(None) };
+        if value["provider"] == PROVIDER_OBSIDIAN {
+            let patterns = crate::library_excluded_paths(c, library)?;
+            if path_exclusions::excludes_path(value["path"].as_str().unwrap_or_default(), &patterns)
+            {
+                return Ok(None);
+            }
+        }
         let links = self.task_links(c, library, source)?;
         let hub:Option<String>=c.query_row("SELECT hub_task_id FROM unified_task_bindings WHERE library_id=?1 AND source_id=?2",params![library,source],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
         let conflicts:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM task_sync_events WHERE hub_task_id=?1 AND status='review' AND action='conflict')",[hub.as_deref().unwrap_or("")],|r|r.get(0)).map_err(|e|e.to_string())?;
@@ -74,6 +81,7 @@ impl EvidenceReader {
             return Err("任务对应来源超过复查预算".into());
         }
         let visible = self.visible(c)?;
+        let exclusions = path_exclusions::PathExclusions::load(c, &visible)?;
         let mut result = Vec::new();
         for locator in rows {
             let EvidenceLocator::Task {
@@ -85,6 +93,24 @@ impl EvidenceReader {
             };
             if !self.scope.permits_source(&locator) || !visible.contains(library_id) {
                 continue;
+            }
+            if let Some((doc, _)) = source_id.rsplit_once(":line:") {
+                if exclusions.rules().contains_key(library_id) {
+                    let path: Option<String> = c
+                        .query_row(
+                            "SELECT path FROM documents WHERE space_id=?1 AND id=?2",
+                            params![library_id, doc],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .map_err(|e| e.to_string())?;
+                    if path
+                        .as_deref()
+                        .is_none_or(|path| exclusions.excludes(library_id, path))
+                    {
+                        continue;
+                    }
+                }
             }
             let present:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM dida_tasks WHERE library_id=?1 AND task_id=?2) OR EXISTS(SELECT 1 FROM craft_task_blocks b WHERE b.space_id=?1 AND b.block_id=?2 AND NOT EXISTS(SELECT 1 FROM task_sync_craft_trash_documents t WHERE t.library_id=b.space_id AND t.document_id=b.document_id)) OR EXISTS(SELECT 1 FROM documents d WHERE d.space_id=?1 AND (instr(?2,d.id||':line:')=1 OR ?2='craft-project-page:'||d.id)) OR EXISTS(SELECT 1 FROM content_items ci WHERE ci.space_id=?1 AND ?2='craft-project-page:'||ci.page_id)",params![library_id,source_id],|r|r.get(0)).map_err(|e|e.to_string())?;
             if present {

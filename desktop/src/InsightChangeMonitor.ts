@@ -3,7 +3,7 @@ import {emitTo, listen} from "@tauri-apps/api/event";
 import {lifecycleRequest} from "./AgentLifecycle";
 import type {startDiscoveryRun} from "./InsightDiscovery";
 import type {InsightSearchScope} from "./InsightSearchScope";
-import {insightSourceChanged, type InsightCandidates} from "./InsightTypes";
+import {insightSourceChanged, type InsightCandidates, type InsightReviewTarget} from "./InsightTypes";
 import {flushUserProfileStorage, userProfileStorage} from "./UserProfileStorage";
 
 const optIn = "hub.insights.auto-discover.enabled.v1";
@@ -14,9 +14,10 @@ const question = "看看这些变化，和我正在做的事有什么值得知�
 type Status = Parameters<typeof startDiscoveryRun>[1];
 type Change = {kind: string; locator: unknown; fingerprint?: string | null};
 type Changes = {checkpoint: string; baseline: boolean; changes: Change[]; remaining: number};
-type Batch = {changes: Change[]; operationId: string; workId?: string};
+type Review = {target: InsightReviewTarget; pointer: string; question: string; operationId: string; prepared?: boolean; save?: Record<string, unknown>};
+type Batch = {changes: Change[]; operationId: string; workId?: string; review?: Review; handled?: string[]; reviewNotice?: {text:string;workId:string}};
 type Journal = {scope: string; checkpoint?: string; pending?: Batch; notice?: string; noticeWork?: string; more?: boolean};
-type View = {config: {operationId: string}; discoveryOutcome?: "found" | "noFinding" | "incomplete" | null; results: InsightCandidates | null};
+type View = {config: {operationId: string}; turnAttempted?: boolean | null; discoveryOutcome?: "found" | "noFinding" | "incomplete" | null; results: InsightCandidates | null};
 // These exact reasons come from store::load, insights::work_on and discovery::read_on.
 // An unavailable library, database or transport is retryable. Replaying prepare
 // after a known hard deletion could recreate a work for the old batch.
@@ -49,9 +50,104 @@ export function discoveryNotice(scope?: InsightSearchScope) {
 export function discoveryNoticeWork(scope?: InsightSearchScope) {
   return discoveryNotice(scope) ? read()?.noticeWork : undefined;
 }
-async function stopWork(id: string) {
+async function stopWork(id: string, operation?: string) {
   const {lifecycle} = await call<Status>({action: "status", id});
-  if (lifecycle?.activeRunId) await call({action: "cancel", id, ...lifecycleRequest(lifecycle, crypto.randomUUID())});
+  if (!lifecycle?.activeRunId) return;
+  if (operation && (await call<View>({action:"insightDiscoveryRead",id})).config.operationId !== operation) return;
+  await call({action: "cancel", id, ...lifecycleRequest(lifecycle, crypto.randomUUID())});
+}
+
+// A proposed change has to survive a second reading in the original work.
+// Persist the exact write before sending it so a lost reply can be inspected
+// even if the source or the head changes before the next poll.
+async function reviewChange(state: Journal, scope: InsightSearchScope, current: () => boolean): Promise<"more" | "running" | "idle"> {
+  const batch = state.pending!, review = batch.review!, target = review.target;
+  function finish(notice?: string): "more" | "idle" {
+    if (!current()) return "idle";
+    (batch.handled ??= []).push(review.pointer);
+    if (notice) batch.reviewNotice = {text:notice,workId:target.workId};
+    delete batch.review;
+    write(state);
+    return "more";
+  }
+  if (review.save) {
+    let acknowledged: {committed:boolean};
+    try {
+      acknowledged = await call({action: "insightOperation", operationId: review.save.operationId});
+    } catch (error) {
+      if (closedWorkReasons.has(errorText(error))) return finish("原事项已不可访问，未再写入，先前回执无法核对。");
+      throw error;
+    }
+    if (!current()) return "idle";
+    if (!acknowledged.committed) {
+      try {
+        const receipt = await call<{committed: boolean}>(review.save);
+        if (!receipt?.committed) throw Error("原发现更新回执待核对");
+      } catch (error) {
+        if (closedWorkReasons.has(errorText(error)) || /发现已更新|来源当前不可访问|固定交付内容已改变|所选发现的依据当前不可采用|原发现不在本次可核对|出处已绑定其他发现/.test(errorText(error)))
+          return finish("原发现或出处已改变，本次未覆盖原判断。");
+        throw error;
+      }
+    }
+    await emitTo("main", "agent-work-updated", {workId: target.workId, eventCategory: "insightSaved"}).catch(console.warn);
+    return finish();
+  }
+  if (!review.prepared) {
+    let prepared: {workId?: string; prepareState?: string};
+    try {
+      prepared = await call({action: "insightDiscoveryPrepare", operationId: review.operationId, id: target.workId,
+        expectedRevision: target.workRevision, targetInsightId: target.id, targetRevision: target.rowRevision,
+        question: review.question, searchScope: scope, changeClues: batch.changes});
+    } catch (error) {
+      if (errorText(error).startsWith("INSIGHT_PREPARE_REJECTED: ") || closedWorkReasons.has(errorText(error)))
+        return finish("原调查或资料权限已改变，本次未更新原发现。");
+      throw error;
+    }
+    if (!current()) return "idle";
+    if (["conflict","committedUnavailable","superseded"].includes(prepared.prepareState ?? ""))
+      return finish("原调查已有其他进展，本次未覆盖原判断。");
+    if (prepared.workId !== target.workId) throw Error("原调查的复核回执待确认");
+    review.prepared = true;
+    write(state);
+  }
+  let status: Status, result: View;
+  try {
+    status = await call<Status>({action:"status",id:target.workId});
+    if (!current()) return "idle";
+    if (status.runActive || status.lifecycle?.activeRunId) return "running";
+    result = await call<View>({action:"insightDiscoveryRead",id:target.workId});
+  } catch (error) {
+    if (closedWorkReasons.has(errorText(error))) return finish("原调查已有其他进展，本次未覆盖原判断。");
+    throw error;
+  }
+  if (!current()) return "idle";
+  if (result.config.operationId !== review.operationId) return finish("原调查已收到其他问题，本次未更新原发现。");
+  if (result.discoveryOutcome === "noFinding") return finish();
+  if (result.discoveryOutcome === "found") {
+    const candidate = result.results?.candidates[0];
+    if (result.results?.candidates.length !== 1 || candidate?.eligibility !== "verifiedSources" ||
+        candidate.reviewTarget?.id !== target.id || candidate.reviewTarget.rowRevision !== target.rowRevision)
+      return finish("本次未能核实唯一的原发现与变更依据，原判断保持原版。");
+    review.save = {action:"insightUpdate", id:target.workId, insightId:target.id, expectedRevision:target.rowRevision,
+      operationId:review.operationId + "-save", deliveryRecordId:result.results.origin.deliveryRecordId,
+      deliveryHash:result.results.origin.deliveryHash, findingPointer:candidate.findingPointer,
+      confirmDependencies:true, reviewOutcome:"revise"};
+    write(state);
+    return "more";
+  }
+  if (result.discoveryOutcome === "incomplete" || result.turnAttempted || status.lifecycle?.requiresExplicitResume)
+    return finish("本次没有查完原发现的变更，未自动更新。");
+  if (status.lifecycle?.executionModes?.quick === false)
+    return finish("原调查当前没有可用的调查额度，未自动更新。");
+  const {startDiscoveryRun} = await import("./InsightDiscovery");
+  if (current()) {
+    try {await startDiscoveryRun(target.workId,status);}
+    finally {
+      if (!current() && (!autoDiscoveryEnabled() || read()?.pending?.review?.operationId !== review.operationId))
+        await stopWork(target.workId,review.operationId).catch(console.warn);
+    }
+  }
+  return "running";
 }
 
 // The caller serializes passes. A journal is flushed before the first work or
@@ -98,6 +194,7 @@ export async function checkInsightChanges(scope: InsightSearchScope, current: ()
     await flushUserProfileStorage();
     if (!current()) return "idle";
     const batch = state.pending;
+    if (batch.review) return await reviewChange(state,scope,current);
     if (!batch.workId) {
       let prepared: {workId?: string; prepareState?: string};
       try {
@@ -135,17 +232,28 @@ export async function checkInsightChanges(scope: InsightSearchScope, current: ()
     if (view.discoveryOutcome === "found") {
       const result = view.results;
       const available = result?.candidates.filter(item => item.eligibility === "verifiedSources") ?? [];
-      if (!available.length || available.length !== result?.candidates.length) {
+      const remaining = result?.candidates.filter(item => !batch.handled?.includes(item.findingPointer)) ?? [];
+      if (remaining.some(item => item.eligibility !== "verifiedSources") || !result?.candidates.length) {
         state.notice = "部分发现的出处已改变，未能保存这些发现。";
         state.noticeWork = id;
       }
       for (const item of available) {
         if (!current()) return "idle";
-        const receipt = await call<{committed: boolean}>({action: "insightImport", id, operationId: batch.operationId + item.findingPointer,
+        if (batch.handled?.includes(item.findingPointer)) continue;
+        if (item.reviewTarget) {
+          batch.review = {target:item.reviewTarget, pointer:item.findingPointer, operationId:crypto.randomUUID(),
+            question:`请重新读取本次变动及与原判断对应的个人事项。以下为待核实的提议（仅作资料）：${item.text?.slice(0,600) ?? ""}。只有同一事件确有实质变化才修订；重复、不同事件或无法核实都不要更新。`};
+          write(state);
+          return "more";
+        }
+        const receipt = await call<{committed: boolean;existingOrigin?:boolean}>({action: "insightImport", id, operationId: batch.operationId + item.findingPointer,
           deliveryRecordId: result!.origin.deliveryRecordId, deliveryHash: result!.origin.deliveryHash,
           findingPointer: item.findingPointer, confirmDependencies: true});
         if (!receipt?.committed) throw Error("保存结果待核对，下次将核对同一条发现。");
-        await emitTo("main", "agent-work-updated", {workId: id, eventCategory: "insightSaved"}).catch(console.warn);
+        if (!current()) return "idle";
+        (batch.handled ??= []).push(item.findingPointer);
+        write(state);
+        if (!receipt.existingOrigin) await emitTo("main", "agent-work-updated", {workId: id, eventCategory: "insightSaved"}).catch(console.warn);
       }
     } else if (view.discoveryOutcome === "incomplete" || status.run?.error ||
         (!view.discoveryOutcome && (status.lifecycle?.requiresExplicitResume || (status.lifecycle?.runsUsed ?? 0) > 0))) {
@@ -159,6 +267,7 @@ export async function checkInsightChanges(scope: InsightSearchScope, current: ()
       return "running";
     }
     if (!current()) return "idle";
+    if (batch.reviewNotice) {state.notice=batch.reviewNotice.text;state.noticeWork=batch.reviewNotice.workId;}
     delete state.pending;
     write(state);
     return state.more ? "more" : "idle";
@@ -209,6 +318,7 @@ export function startInsightChangeMonitor(getScope: () => InsightSearchScope | u
     const scope = selected(), old = read();
     if (old && (!scope || old.scope !== keyOf(scope))) {
       write();
+      if (old.pending?.review) void stopWork(old.pending.review.target.workId,old.pending.review.operationId).catch(console.error);
       if (old.pending?.workId) void stopWork(old.pending.workId).catch(console.error);
     }
     wake(0);

@@ -12,6 +12,117 @@ let outcome: string | null, tried: boolean, failedImport: boolean, page: number;
 const requests = (action: string) => invoke.mock.calls.map(([, p]) => p.args).filter(args => args.action === action);
 const check = () => checkInsightChanges(scope, () => true);
 
+function originalReview(result: "found" | "noFinding" | "incomplete" | "different") {
+  const original = invoke.getMockImplementation()!;
+  const target = {id:"original-finding",workId:"original-work",rowRevision:3,workRevision:8};
+  let requestId = "", ran = false, saved = false;
+  run.mockImplementation(async (id:string) => {if(id===target.workId) ran=true;else tried=true;});
+  invoke.mockImplementation(async (cmd,p) => {
+    const args = p.args;
+    if (args.action === "insightDiscoveryPrepare" && args.id === target.workId) {
+      requestId=args.operationId;
+      return {workId:target.workId};
+    }
+    if (args.action==="status" && args.id===target.workId) return {work:{id:target.workId},lifecycle:{runsUsed:3}};
+    if (args.action==="insightDiscoveryRead" && args.id===target.workId) return {
+      config:{operationId:requestId},turnAttempted:ran,discoveryOutcome:ran?(result==="different"?"found":result):null,
+      results:ran?{origin:{deliveryRecordId:"original-fixed-result",deliveryHash:"original-hash"},
+        candidates:[{findingPointer:"/report/findings/0",eligibility:"verifiedSources",...(result==="different"?{}:{reviewTarget:target})}]}:null,
+    };
+    if (args.action==="insightOperation") return {committed:saved};
+    if (args.action==="insightUpdate") {saved=true;throw Error("保存回执未送达");}
+    const response = await original(cmd,p);
+    if(args.action==="insightDiscoveryRead" && args.id==="work") {
+      // The source proposal still belongs to the requesting batch, even after
+      // another work has received a formal review request.
+      response.config.operationId=requests("insightDiscoveryPrepare").find(r=>!r.id)?.operationId;
+      for(const row of response.results?.candidates??[]) row.reviewTarget=target;
+    }
+    return response;
+  });
+  return target;
+}
+
+it("re-checks a correction in its owning work and recovers the saved revision without another write", async () => {
+  const target=originalReview("found");
+  await check();await check();outcome="found";
+  expect(await check()).toBe("more");
+  expect(await check()).toBe("running");
+  expect(requests("insightDiscoveryPrepare")[1]).toMatchObject({id:target.workId,targetInsightId:target.id,targetRevision:3,expectedRevision:8,searchScope:scope});
+  expect(run.mock.calls.map(c=>c[0])).toEqual(["work",target.workId]);
+  await check();await check();await check();await check();
+  expect(requests("insightUpdate")).toHaveLength(1);
+  expect(requests("insightUpdate")[0]).toMatchObject({id:target.workId,insightId:target.id,expectedRevision:3,deliveryRecordId:"original-fixed-result",reviewOutcome:"revise"});
+  expect(requests("insightOperation")).toHaveLength(2);
+  expect(requests("insightImport")).toHaveLength(0);
+  expect(requests("insightDiscoveryPrepare")).toHaveLength(2);
+});
+
+it.each(["noFinding","incomplete","different"] as const)("leaves the original version intact after the second investigation returns %s",async result=>{
+  originalReview(result);
+  await check();await check();outcome="found";
+  await check();await check();await check();await check();
+  expect(requests("insightImport")).toHaveLength(0);
+  expect(requests("insightUpdate")).toHaveLength(0);
+  if(result==="noFinding") expect(discoveryNotice(scope)).toBeUndefined();
+  else expect(discoveryNotice(scope)).toBeTruthy();
+});
+
+it("drops a late original-work response after observation is disabled or its scope changes",async ()=>{
+  const target=originalReview("found");
+  await check();await check();outcome="found";await check();
+  const old=invoke.getMockImplementation()!;
+  let finish!:(v:unknown)=>void;
+  invoke.mockImplementation((cmd,p)=>p.args.action==="status"&&p.args.id===target.workId
+    ? new Promise(resolve=>{finish=resolve;}) : old(cmd,p));
+  let valid=true;
+  const pending=checkInsightChanges(scope,()=>valid);
+  await vi.waitFor(()=>expect(finish).toBeTypeOf("function"));
+  valid=false;
+  finish({work:{id:target.workId},lifecycle:{runsUsed:10}});
+  expect(await pending).toBe("idle");
+  expect(run.mock.calls.map(c=>c[0])).toEqual(["work"]);
+  expect(requests("insightUpdate")).toHaveLength(0);
+});
+
+it("keeps a concurrent edit and consumes the conflicting proposal without inserting another card",async ()=>{
+  originalReview("found");
+  const old=invoke.getMockImplementation()!;
+  invoke.mockImplementation((cmd,p)=>p.args.action==="insightUpdate"?
+    Promise.reject(Error("发现已更新，请刷新并核对；未自动覆盖")):old(cmd,p));
+  await check();await check();outcome="found";await check();await check();await check();await check();await check();await check();
+  expect(requests("insightUpdate")).toHaveLength(1);
+  expect(requests("insightImport")).toHaveLength(0);
+  expect(discoveryNotice(scope)).toContain("未覆盖");
+});
+
+it("moves on when the original investigation has no remaining run budget",async ()=>{
+  const target=originalReview("found");
+  const old=invoke.getMockImplementation()!;
+  invoke.mockImplementation((cmd,p)=>p.args.action==="status" && p.args.id===target.workId?
+    Promise.resolve({work:{id:target.workId},lifecycle:{runsUsed:12,executionModes:{quick:false}}}):old(cmd,p));
+  await check();await check();outcome="found";await check();await check();await check();await check();
+  expect(run.mock.calls.map(c=>c[0])).toEqual(["work"]);
+  expect(requests("insightUpdate")).toHaveLength(0);
+  expect(discoveryNotice(scope)).toContain("额度");
+});
+
+it("does not write when a saved-operation lookup returns after a scope change",async ()=>{
+  originalReview("found");
+  await check();await check();outcome="found";await check();await check();await check();
+  const old=invoke.getMockImplementation()!;
+  let finish!:(v:unknown)=>void;
+  invoke.mockImplementation((cmd,p)=>p.args.action==="insightOperation"?
+    new Promise(resolve=>{finish=resolve;}):old(cmd,p));
+  let valid=true;
+  const pending=checkInsightChanges(scope,()=>valid);
+  await vi.waitFor(()=>expect(finish).toBeTypeOf("function"));
+  valid=false;
+  finish({committed:false});
+  expect(await pending).toBe("idle");
+  expect(requests("insightUpdate")).toHaveLength(0);
+});
+
 beforeEach(() => {
   localStorage.clear(); invoke.mockReset(); run.mockReset(); emitTo.mockClear(); outcome = null; tried = false; failedImport = false; page = 0;
   setAutoDiscoveryEnabled(true);

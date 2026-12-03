@@ -365,6 +365,77 @@ fn note_locator(library: &str, document: &str) -> EvidenceLocator {
 }
 
 #[test]
+fn paused_obsidian_exclusions_hide_cached_evidence_before_reindex() {
+    let f = Fixture::new();
+    f.note("notes", "start", "[[private-a/pay]] [[public/plan]]");
+    f.note("notes", "public/plan", "visible-marker [[start]]");
+    f.note(
+        "notes",
+        "private-a/pay",
+        "secretmarker [[start]]\n- [ ] secretmarker followup",
+    );
+    f.c()
+        .execute_batch(
+            "INSERT INTO folders(space_id,id,name,path) VALUES
+        ('notes','secret','private-a','private-a'),('notes','ok','public','public')",
+        )
+        .unwrap();
+    f.index();
+    let r = f.reader(&["notes"], &[]);
+    let secret = note_locator("notes", "private-a/pay");
+    let cached = r.read(&secret, 0, 100, None).unwrap();
+    let query = json!({"query":"secretmarker","libraryId":"notes"});
+    let request: search::SearchRequest = serde_json::from_value(query).unwrap();
+    let hits = request.run(&r, 10).unwrap();
+    assert!(hits.candidates.iter().any(|item| item.locator == secret));
+    let task = hits
+        .candidates
+        .iter()
+        .find(|item| matches!(item.locator, EvidenceLocator::Task { .. }))
+        .unwrap()
+        .locator
+        .clone();
+    let baseline = r.changes(&json!({})).unwrap();
+    crate::library_runtime::control(&f.root, "notes", "pause").unwrap();
+    f.c()
+        .execute(
+            "UPDATE libraries SET metadata_json=?1 WHERE id='notes'",
+            [json!({"excludedPaths":["PRIVATE-?"]}).to_string()],
+        )
+        .unwrap();
+    assert!(r.read(&secret, 0, 100, None).is_err());
+    assert!(r.verify(&cached).is_err());
+    assert!(r.read(&task, 0, 100, None).is_err());
+    assert!(request.run(&r, 10).unwrap().candidates.is_empty());
+    let hints = r.change_hints(&[secret.clone(), task]).unwrap();
+    assert!(hints
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|h| h["available"] == false));
+    assert!(!r
+        .library_directory(false)
+        .unwrap()
+        .to_string()
+        .contains("private-a"));
+    let relations = r
+        .links(&json!({"locator":note_locator("notes","start")}))
+        .unwrap();
+    assert!(relations.to_string().contains("public/plan"));
+    assert!(!relations.to_string().contains("private-a"));
+    assert_eq!(
+        r.resolve_link("obsidian://open?vault=Notes&file=private-a%2Fpay")
+            .unwrap()["status"],
+        "notInAuthorizedScope"
+    );
+    assert!(r
+        .changes(&json!({"checkpoint":baseline["checkpoint"]}))
+        .is_err());
+    let inventory = r.scheduled_library_inventory(&f.c()).unwrap();
+    assert!(!inventory.iter().any(|(loc, _)| loc == &secret));
+}
+
+#[test]
 fn production_search_read_followup_and_verification_preserve_scope_and_unicode_ranges() {
     let f = Fixture::new();
     f.note(

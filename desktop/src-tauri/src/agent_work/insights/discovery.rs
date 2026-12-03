@@ -142,8 +142,20 @@ fn read_on(root: &Path, c: &Connection, id: &str) -> Result<Value, String> {
         .as_ref()
         .map(|(record, _)| candidates_on(root, c, &work, record))
         .transpose()?;
+    let attempted: Option<bool> = config["baseRevision"]
+        .as_i64()
+        .map(|base| {
+            c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_runs WHERE work_id=?1 AND base_revision=?2)",
+                params![id, base],
+                |r| r.get(0),
+            )
+        })
+        .transpose()
+        .map_err(|e| e.to_string())?;
     Ok(
-        json!({"workId":id,"workRevision":work.revision,"config":config,"sources":sources,"results":results,"discoveryOutcome":discovery_outcome}),
+        json!({"workId":id,"workRevision":work.revision,"config":config,"sources":sources,"results":results,
+        "discoveryOutcome":discovery_outcome,"turnAttempted":attempted}),
     )
 }
 
@@ -225,7 +237,19 @@ pub(super) fn ui(root: &Path, args: &Value) -> Result<Value, String> {
             if superseded(c, &id, row, config["searchScope"].is_object())? {
                 return Ok(json!({"prepareState":"superseded","workId":id}));
             }
-            return read_on(root, c, &id);
+            return match read_on(root, c, &id) {
+                Err(error)
+                    if matches!(
+                        error.as_str(),
+                        LIBRARIES_UNAVAILABLE
+                            | crate::source_evidence::NOTE_PATH_EXCLUDED
+                            | crate::source_evidence::NOTE_UNAVAILABLE
+                    ) =>
+                {
+                    Ok(json!({"prepareState":"committedUnavailable","workId":id}))
+                }
+                result => result,
+            };
         }
         // Only explicit domain refusals after the receipt check release pending preparation.
         // Transport, SQLite, and post-commit checkpoint errors must preserve the operation ID.
@@ -253,7 +277,23 @@ pub(super) fn ui(root: &Path, args: &Value) -> Result<Value, String> {
                 })
             })
             .transpose()?;
-        let requested = SearchScope::parse(args.get("searchScope")).map_err(rejected)?;
+        let mut requested = SearchScope::parse(args.get("searchScope")).map_err(rejected)?;
+        let workspace = match args.get("scopePolicy") {
+            None => false,
+            Some(value) if value == "workspace" => true,
+            Some(_) => return Err(rejected("无法识别资料范围")),
+        };
+        if workspace && (work.is_some() || args.get("changeClues").is_some()) {
+            return Err(rejected("仅手动发起的新调查可以使用工作区范围"));
+        }
+        if workspace && args.get("searchScope").is_none() {
+            let libraries = crate::source_evidence::library_directory::workspace_ids(root, c)?;
+            if libraries.is_empty() {
+                return Err(rejected("当前没有可供洞察查找的资料库"));
+            }
+            let scope = json!({"libraryIds":libraries});
+            requested = SearchScope::parse(Some(&scope)).map_err(rejected)?;
+        }
         let mut grant = work.as_ref().map(|w| w.grant.clone()).unwrap_or_default();
         let search_scope = if let Some(w) = &work {
             if w.state == "revoked" {
@@ -431,6 +471,18 @@ pub(super) fn ui(root: &Path, args: &Value) -> Result<Value, String> {
                 "\n请比较以下旧判断与这次实际查到的依据，说明是否仍然适用：\n{previous_text}"
             ));
         }
+        let comparisons = if let Some(scope) = search_scope.as_ref().filter(|_| !clues.is_empty()) {
+            state::automatic::comparisons(
+                root,
+                c,
+                scope,
+                &clues,
+                &mut instruction,
+                target.as_ref(),
+            )?
+        } else {
+            Vec::new()
+        };
         if instruction.chars().count() > 4000 {
             return Err(rejected(
                 "本次问题与原判断超过单轮容量，请收窄问题或回原分析核对",
@@ -444,6 +496,10 @@ pub(super) fn ui(root: &Path, args: &Value) -> Result<Value, String> {
         )?;
         let current = store::load(c, &w.id)?;
         let mut config = json!({"authorizationVersion":current.authorization_version,"operationId":op,"requestHash":hash,"question":question,"targetInsightId":args["targetInsightId"],"targetRevision":target.as_ref().map(|t|t["rowRevision"].clone()),"previousText":previous_text,"createdAt":store::stamp()});
+        config["baseRevision"] = json!(current.revision);
+        if !comparisons.is_empty() {
+            config["comparisonTargets"] = json!(comparisons);
+        }
         if let Some(scope) = search_scope {
             config["searchScope"] = json!(scope);
             config["seedNotes"] = json!(current.grant.notes);
@@ -468,6 +524,192 @@ pub(super) fn ui(root: &Path, args: &Value) -> Result<Value, String> {
 mod tests {
     use super::*;
     use crate::source_evidence::tests::Fixture;
+
+    #[test]
+    fn workspace_discovery_loads_rules_only_when_reading_a_source() {
+        let f = Fixture::new();
+        let c = f.c();
+        c.execute(
+            "UPDATE libraries SET location=?1 WHERE id='private'",
+            [f.root
+                .join("offline-vault-marker")
+                .to_string_lossy()
+                .as_ref()],
+        )
+        .unwrap();
+        c.execute_batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<65)
+            INSERT INTO libraries(id,name,provider,enabled,added_at) SELECT 'extra'||i,'Extra '||i,'craft',1,1 FROM n").unwrap();
+        for (library, rule) in [
+            ("notes", "ConsultedLibraryRuleMarker"),
+            ("extra1", "UnrelatedLibraryRuleMarker"),
+        ] {
+            let path = crate::knowledge_rules::managed_directory(&f.root, library);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("AGENTS.md"), rule).unwrap();
+        }
+        f.note("notes", "hours", "图书馆周六九点开门。");
+        let request = json!({"action":"insightDiscoveryPrepare","scopePolicy":"workspace","question":"周末能去图书馆吗？","operationId":"lazy-rules"});
+        let result = ui(&f.root, &request).unwrap();
+        let id = result["workId"].as_str().unwrap();
+        let run = "workspace-lazy-rules";
+        let work = store::claim(&f.root, id, run).unwrap();
+        let control = Control::default();
+        let session = assistant::Session {
+            root: &f.root,
+            work: &work,
+            run,
+            control: &control,
+            operation: None,
+            selection: json!({}),
+            app: None,
+        };
+        let mut turns = 0;
+        runner::investigate_assistant(&f.root,&work,run,&control,assistant::budget("quick").unwrap(),&session,|prompt,_| {
+            turns += 1;
+            assert!(!prompt.contains("UnrelatedLibraryRuleMarker") && !prompt.contains("offline-vault-marker"));
+            if turns == 1 {
+                assert!(!prompt.contains("ConsultedLibraryRuleMarker"));
+                return Ok(json!({"rationale":"核对开放时间","requests":[{"operation":"read","locator":{"kind":"note","libraryId":"notes","documentId":"hours","pageId":null},"startChar":0,"maxChars":100,"expectedVersion":null}],"report":null}));
+            }
+            assert!(prompt.contains("ConsultedLibraryRuleMarker"));
+            Ok(json!({"rationale":"","requests":[],"report":{"outcome":"incomplete","summary":"还要确认特别开放安排。","findings":[]}}))
+        }).unwrap();
+        assert_eq!(turns, 2);
+    }
+
+    #[test]
+    fn workspace_discovery_replay_reports_a_committed_unavailable_library() {
+        let f = Fixture::new();
+        let request = json!({"action":"insightDiscoveryPrepare","scopePolicy":"workspace","question":"附近周末有什么活动？","operationId":"lost-receipt"});
+        let first = ui(&f.root, &request).unwrap();
+        f.c()
+            .execute("UPDATE libraries SET enabled=0 WHERE id='notes'", [])
+            .unwrap();
+        assert_eq!(
+            ui(&f.root, &request).unwrap(),
+            json!({"prepareState":"committedUnavailable","workId":first["workId"]})
+        );
+    }
+
+    #[test]
+    fn discovery_replay_distinguishes_an_excluded_seed_from_a_database_error() {
+        let f = Fixture::new();
+        f.note("notes", "private-a/hours", "开放时间");
+        let request = json!({"action":"insightDiscoveryPrepare","scopePolicy":"workspace","question":"何时开放？",
+            "notes":[{"kind":"note","libraryId":"notes","documentId":"private-a/hours","pageId":null}],"operationId":"lost-note-receipt"});
+        let first = ui(&f.root, &request).unwrap();
+        crate::library_runtime::control(&f.root, "notes", "pause").unwrap();
+        f.c()
+            .execute(
+                "UPDATE libraries SET metadata_json=?1 WHERE id='notes'",
+                [json!({"excludedPaths":["private-a"]}).to_string()],
+            )
+            .unwrap();
+        let unavailable = json!({"prepareState":"committedUnavailable", "workId":first["workId"]});
+        assert_eq!(ui(&f.root, &request).unwrap(), unavailable);
+        f.c()
+            .execute(
+                "UPDATE libraries SET metadata_json='{}' WHERE id='notes'",
+                [],
+            )
+            .unwrap();
+        let c = f.c();
+        c.execute(
+            "UPDATE documents SET title=x'FF' WHERE space_id='notes' AND id='private-a/hours'",
+            [],
+        )
+        .unwrap();
+        assert!(ui(&f.root, &request).is_err());
+        c.execute("UPDATE documents SET title='private-a/hours' WHERE space_id='notes' AND id='private-a/hours'", []).unwrap();
+        assert_eq!(ui(&f.root, &request).unwrap()["workId"], first["workId"]);
+        c.execute(
+            "DELETE FROM documents WHERE space_id='notes' AND id='private-a/hours'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(ui(&f.root, &request).unwrap(), unavailable);
+    }
+
+    #[test]
+    fn workspace_discovery_binds_visible_libraries_once_and_offers_directory_on_demand() {
+        let f = Fixture::new();
+        f.c()
+            .execute("UPDATE libraries SET enabled=0 WHERE id='private'", [])
+            .unwrap();
+        f.c().execute("INSERT INTO folders(space_id,id,name,path) VALUES ('notes','dir','周末活动资料目录','周末活动资料目录')", []).unwrap();
+        f.note("notes", "library-hours", "不应预先送入模型的正文");
+        f.note("private", "secret", "不应向模型公开的私库内容");
+        f.reading("unselected", "未选中的阅读收藏");
+        let request = json!({"action":"insightDiscoveryPrepare","scopePolicy":"workspace","question":"周末去哪里？","operationId":"workspace"});
+        let prepared = ui(&f.root, &request).unwrap();
+        let id = prepared["workId"].as_str().unwrap();
+        assert_eq!(
+            prepared["config"]["searchScope"]["libraryIds"],
+            json!(["craft", "dida", "notes"])
+        );
+        assert_eq!(
+            prepared["config"]["searchScope"]["readingItemKeys"],
+            json!([])
+        );
+        assert_eq!(prepared["sources"], json!([]));
+        f.c()
+            .execute("UPDATE libraries SET enabled=1 WHERE id='private'", [])
+            .unwrap();
+        assert_eq!(ui(&f.root, &request).unwrap(), prepared);
+        let work = store::claim(&f.root, id, "workspace-run").unwrap();
+        let reader = work.grant.reader(&f.root).unwrap();
+        assert!(reader
+            .read(
+                &EvidenceLocator::Reading {
+                    item_key: "unselected".into()
+                },
+                0,
+                1,
+                None
+            )
+            .is_err());
+        let mut turns = 0;
+        runner::investigate(&f.root,&work,"workspace-run",&Control::default(),|prompt,_|{
+            turns+=1;
+            assert!(!prompt.contains("不应预先送入模型的正文"));
+            assert!(!prompt.contains("不应向模型公开的私库内容"));
+            if turns==1 {
+                assert!(!prompt.contains("周末活动资料目录"));
+                return Ok(json!({"rationale":"看看可查的库","requests":[{"operation":"list_libraries"}],"report":null}));
+            }
+            assert!(prompt.contains("周末活动资料目录"));
+            assert!(prompt.contains("searchableKinds"));
+            Ok(json!({"rationale":"","requests":[],"report":{"outcome":"incomplete","summary":"还没有查阅安排。","findings":[]}}))
+        }).unwrap();
+        assert_eq!(turns, 2);
+        assert_eq!(
+            ui(&f.root, &json!({"action":"insightDiscoveryRead","id":id})).unwrap()
+                ["discoveryOutcome"],
+            "incomplete"
+        );
+    }
+
+    #[test]
+    fn workspace_discovery_prioritizes_manual_scope_and_cannot_widen_monitoring_or_old_work() {
+        let f = Fixture::new();
+        f.note("notes", "seed", "一条明确的线索");
+        let seed = super::super::tests::note("seed");
+        let request = json!({"action":"insightDiscoveryPrepare","scopePolicy":"workspace","searchScope":{"libraryIds":["notes"]},
+            "question":"找联系","notes":[seed],"operationId":"manual"});
+        let result = ui(&f.root, &request).unwrap();
+        assert_eq!(
+            result["config"]["searchScope"]["libraryIds"],
+            json!(["notes"])
+        );
+        assert_eq!(result["sources"][0]["locator"], json!(seed));
+        let mut automatic = request.clone();
+        automatic["operationId"] = json!("automatic");
+        automatic["changeClues"] = json!([{"kind":"added","locator":seed}]);
+        assert!(ui(&f.root, &automatic).is_err());
+        let follow = json!({"action":"insightDiscoveryPrepare","scopePolicy":"workspace","id":result["workId"],
+            "expectedRevision":result["workRevision"],"operationId":"continue","question":"再查一查"});
+        assert!(ui(&f.root, &follow).is_err());
+    }
     #[test]
     fn preparation_replays_and_keeps_explicit_scope() {
         let f = Fixture::new();
@@ -627,7 +869,7 @@ mod tests {
                 assert!(!prompt.contains("completion 示例"));
                 assert!(!prompt.contains("goalState"));
                 assert!(schema["properties"]["report"]["anyOf"][0]["properties"].get("completion").is_none());
-                assert!(schema["properties"]["requests"]["items"]["anyOf"].as_array().unwrap().iter().all(|s|matches!(s["properties"]["operation"]["enum"][0].as_str(),Some("search"|"read"|"links"|"changes"))));
+                assert!(schema["properties"]["requests"]["items"]["anyOf"].as_array().unwrap().iter().all(|s|matches!(s["properties"]["operation"]["enum"][0].as_str(),Some("list_libraries"|"search"|"read"|"links"|"changes"))));
                 return Ok(json!({"rationale":"尝试归档","requests":[{"operation":"prepareArchive","instruction":"归档","libraryId":"notes","baseActionId":""}],"report":null}));
             }
             Ok(json!({"rationale":"","requests":[],"report":{"outcome":"incomplete","summary":"现有资料没有给出活动日期。","findings":[]}}))
@@ -744,7 +986,7 @@ mod tests {
                     assert!(!prompt.contains(closure) && !prompt.contains(reservation));
                     let request = material["conversation"]["currentRequest"].as_str().unwrap();
                     let (_, raw) = request.split_once("宿主观察到变化的资料身份：").unwrap();
-                    let observed: Value = serde_json::from_str(raw).unwrap();
+                    let observed: Value = serde_json::from_str(raw.lines().next().unwrap()).unwrap();
                     return Ok(json!({"rationale":"先读变动的通知","requests":[{"operation":"read","locator":observed[0]["locator"]}],"report":null}));
                 }
                 let notice = catalog.iter().find(|q| q["text"] == closure).unwrap();
@@ -894,8 +1136,10 @@ mod tests {
         f.c()
             .execute("UPDATE libraries SET enabled=0 WHERE id='notes'", [])
             .unwrap();
-        let hidden = ui(&f.root, &request).unwrap_err();
-        assert!(!hidden.starts_with("INSIGHT_PREPARE_REJECTED: "));
+        assert_eq!(
+            ui(&f.root, &request).unwrap(),
+            json!({"prepareState":"committedUnavailable","workId":prepared["workId"]})
+        );
         f.c()
             .execute("UPDATE libraries SET enabled=1 WHERE id='notes'", [])
             .unwrap();

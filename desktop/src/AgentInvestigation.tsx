@@ -34,7 +34,7 @@ import {AgentNativeContext,type NativeContext} from "./AgentNativeContext";
 import {attachmentFolders} from "./agentAttachmentFolders";
 import {AgentImageCards,AgentTextFileCard,isTextAttachment,fileUseHint,prepareImage,readDataUrl,readTextFile} from "./AgentFileInputs";
 import {AgentImages,type ImageGrant} from "./AgentImages";
-import { AgentMaterials, materialKey, type AgentMaterial } from "./AgentMaterials";
+import { AgentMaterials, materialKey, type AgentMaterial, type NoteLocator } from "./AgentMaterials";
 import {AgentLibraryScope,libraryDragType,readLibraryDrop,type AgentLibrary} from "./AgentLibraryScope";
 import { AgentSourceScope, type SourceSelection } from "./AgentSourceScope";
 import { AgentScopeCoverage } from "./AgentScopeCoverage";
@@ -43,7 +43,8 @@ import { AssistantSelectionActions } from "./AgentSelectionActions";
 import { createPortal } from "react-dom";
 import { ArrowDown, ArrowLeft, ArrowUp, Check, Columns2, ExternalLink, Square, ChevronRight, CircleAlert, FileText, Image, ListChecks, Menu, MessageSquare, SlidersHorizontal, Quote, Plus, Search, X, Zap } from "lucide-react";
 import type { SearchResult } from "./SearchTypes";
-import { isTaskPreviewResult } from "./TaskResultIdentity";
+import { insightMaterial, investigationAnchor, type InvestigationLocator } from "./InvestigationSource";
+export { investigationAnchor, type InvestigationLocator } from "./InvestigationSource";
 import { runtimeCapabilities } from "./RuntimePlatform";
 import { useDocumentVisible } from "./WindowVisibility";
 import { useAgentUiTiming, type TimedEvent } from "./useAgentUiTiming";
@@ -75,11 +76,6 @@ import { AgentWorkingState, type WorkingState } from "./AgentWorkingState";
 import { AgentExternalReport } from "./AgentExternalReport";
 import { useAgentConversationScroll } from "./useAgentConversationScroll";
 
-type NoteLocator = { kind: "note"; libraryId: string; documentId: string; pageId: string | null };
-type ReadingLocator = { kind: "reading"; itemKey: string };
-type TaskLocator = { kind: "task"; libraryId: string; sourceId: string };
-type AttachmentLocator = { kind: "attachment"; libraryId: string; documentId: string; sourceItemId: string; chunkId: string; pageNumber: number };
-export type InvestigationLocator = NoteLocator | ReadingLocator | TaskLocator | AttachmentLocator;
 type ReportContinuation = { expectedWorkRevision:number; expectedAuthorizationVersion:number; artifactId:string; artifactRevision:number; expectedContentHash:string };
 type View = { conversationTitle?: string | null; goalMode?: {round:number;maximumRounds:number;stopReason?:string|null} | null; fileAnalyses?:FileAnalysis[]; answerSaves?:AnswerSave[];tagTasks?:TagTaskRecord[]; followups?:Followup[]; codexAccountBinding?:{scopeId:string;historyShared?:boolean}|null; nativeContext?:NativeContext|null; nativeInputs?: NativeInput[]; contextCompaction?:NativeCompaction; materialBudget?:MaterialBudget|null; workingState?: WorkingState; lifecycle?: Lifecycle; goalRevision?: GoalRevision; taskTree?: TaskTree; goalAssessment?: GoalAssessment; analysisArtifacts?: AnalysisChart[]; sleepDatasets?: SleepDatasetItem[]; activity?:ActivityRun[]; recordVersion?:number; assistantOptions?: AssistantOptions; draftRequest?: {runId:string;kind:string} | null; work: { id: string; anchor?:InvestigationLocator|null; actionTarget?:NoteLocator|null; actionTargetIdentity?:string; goal: string; successCriteria?: string; revision?: number; authorizationVersion?: number; state: string; report: Report | null; grant: { images?:ImageGrant[]; libraryIds: string[]; notes?: NoteLocator[]; sources?:InvestigationLocator[]; readingItemKeys?:string[]; manifest?: {members:NoteLocator[];selection:SourceSelection;snapshot:string} } }; evidence: Evidence[]; decisions: { text: string; author: string }[]; run: { id?: string; error?: string; usage: { agentSessions?: number; modelCalls?: number; modelRetries?: number; outputRepairs?: number; entitiesRead?: number; bodyChars?: number; localScanDocuments?: number; localScanBytes?: number } } | null; validity: string; conversation?: Conversation; progress?: Progress | null; history?: HistoricalDelivery[]; runActive?: boolean; actionActive?: boolean; actions?: AgentActions; watch?: AgentCondition | null; memoryUse?: MemoryUse | null; modelSelection?: CodexSettings | null; modelExecutions?: ModelExecution[] };
 function historyViewScope(view: View | null) {
@@ -99,22 +95,6 @@ type WorkListCursor = { updatedAt: number; id: string; pinned?:boolean; anchor: 
 type WorkListPage = { works: WorkSummary[]; nextCursor?: WorkListCursor | null };
 const states: Record<string, string> = { paused: "本轮已停止", cancelled: "目标已取消", ready: "可以开始", investigating: "正在处理", completed: "本轮已完成", needsDecision: "需要你的决定", waiting: "等待条件满足", insufficientEvidence: "证据不足", interrupted: "已中断，可继续", failed: "本次调查失败", expired: "需要重新核对来源", revoked: "授权已撤回" };
 const call = <T,>(args: Record<string, unknown>) => invoke<T>("agent_investigation", { args });
-
-export function investigationAnchor(result: SearchResult): Exclude<InvestigationLocator, ReadingLocator> | null {
-  if (!runtimeCapabilities.desktop || !result.documentId) return null;
-  const libraryId = result.libraryId || result.spaceId;
-  if (result.sourceItemId) return ["pdf_page", "pdf_ocr", "image_ocr"].includes(result.contentType) && result.id && Number.isSafeInteger(result.pageNumber) && result.pageNumber! > 0
-    ? { kind: "attachment", libraryId, documentId: result.documentId, sourceItemId: result.sourceItemId, chunkId: result.id, pageNumber: result.pageNumber! } : null;
-  // Preview lookup admits ordinary Craft blocks as possible task matches. An
-  // investigation needs an explicit task identity before choosing task scope.
-  const explicitTask = !!result.taskSourceId || result.contentType === "task" || ["craft_task", "obsidian_task"].includes(result.sourceType) || result.provider === "dida365";
-  if (explicitTask && isTaskPreviewResult(result)) {
-    const sourceId = result.taskSourceId || (result.provider === "dida365" ? result.documentId : result.sourceType === "craft_task" ? result.blockId : undefined);
-    return sourceId ? { kind: "task", libraryId, sourceId } : null;
-  }
-  if (!["craft", "obsidian", "feishu"].includes(result.provider)) return null;
-  return { kind: "note", libraryId: result.libraryId || result.spaceId, documentId: result.documentId, pageId: result.provider === "craft" ? result.pageId || result.blockId || result.documentId : null };
-}
 
 const windowShapes = [
   {id:"docked",label:"右侧分屏停靠",description:"与文档并排对照，互不遮挡"},
@@ -136,9 +116,9 @@ export function AgentInvestigation(props: { result: SearchResult; compact?: bool
  const browsing=useContext(AgentBrowsingContext);
  useEffect(()=>{const entry={result:props.result};browsing?.setEntry(entry);return()=>browsing?.setEntry(current=>current===entry?null:current);},[props.result,browsing?.setEntry]);
  const source=props.result;
- const locator=props.onAskInsight && investigationAnchor(source);
+ const material=props.onAskInsight && insightMaterial(source);
  return <>
-  {locator?.kind==="note"&&<button type="button" className="agent-launcher agent-launcher-compact" title="带上当前资料向洞察提问" onClick={()=>props.onAskInsight?.({locator,title:source.documentTitle||source.title,path:source.path,libraryName:source.libraryName||source.spaceName})}>问洞察</button>}
+  {material&&<button type="button" className="agent-launcher agent-launcher-compact" title="以当前资料为线索开始洞察" onClick={()=>props.onAskInsight?.(material)}>从当前资料发现</button>}
   {open ? <button type="button" className={`agent-launcher agent-launcher-compact${props.favoritesStyle ? " favorite-agent-launcher" : ""}`} aria-label="询问助手" title="打开 Hub 助手" onClick={()=>open({result:props.result})}>{props.favoritesStyle ? <><Sparkles size={14} aria-hidden="true" /><span>问助手</span></> : <MessageSquare size={18}/>}</button> : <PersistentSourceInvestigation {...props}/>}
  </>;
 }

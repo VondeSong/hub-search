@@ -249,8 +249,8 @@ function findingPreview(text:string){
 }
 
 export type InsightsWorkspaceProps = {
- initialQuestionMaterial?: AgentMaterial;
- onQuestionMaterialHandled?: () => void;
+ initialLaunch?: { materials: AgentMaterial[]; launchKey: string };
+ onLaunchHandled?: () => void;
  libraries?: LibrarySummary[];
  initialInsightId?: string;
  onInitialInsightHandled?: () => void;
@@ -258,11 +258,12 @@ export type InsightsWorkspaceProps = {
 };
 
 export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
- const { libraries, initialInsightId, onInitialInsightHandled, onOpenTask, initialQuestionMaterial, onQuestionMaterialHandled } = props;
+ const { libraries, initialInsightId, onInitialInsightHandled, onOpenTask, initialLaunch, onLaunchHandled } = props;
  const [section,setSection]=useState<"ask"|"discoveries"|"stageReview"|"cases"|"topic"|"draft"|"decision"|"history">(
-  document.documentElement.dataset.runtimePlatform === "android" || initialInsightId ? "discoveries" : "ask"
+  initialLaunch ? "ask" : "discoveries"
  );
- const [session,setSession]=useState<QuestionSession>({key:0,intent:{}});
+ const [session,setSession]=useState<QuestionSession>(()=>({key:0,intent:initialLaunch??{}}));
+ const handledLaunch=useRef(initialLaunch?.launchKey);
  const data=useInsights(),openAgent=useContext(AgentPanelContext),chrome=useContext(WorkspaceHeaderContext);
  const desktop=document.documentElement.dataset.runtimePlatform!=="android";
  const [filter,setFilter]=useState<Insight["processingState"]|"all">(desktop?"all":"attention"),[query,setQuery]=useState(""),[days,setDays]=useState(0),[picker,setPicker]=useState<{target?:Insight}|null>(null);
@@ -308,13 +309,18 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
  const ask=(target?:Insight, materials?:AgentMaterial[], question?:string)=>{
   setSection("ask");setFocus(false);
   setSession(last=>({key:last.key+1,target,intent:{materials,
-   question:question?.trim()||(target||materials?.length?"这份资料会改变我上次的判断吗？":"")}}));
+   question:question?.trim()||(target?"这份资料会改变我上次的判断吗？":"")}}));
  };
  const reviewFinding=(item:Insight)=>desktop?ask(item):setDiscovery({target:item});
  useEffect(()=>{
-  if(!initialQuestionMaterial)return;
-  ask(undefined,[initialQuestionMaterial]);onQuestionMaterialHandled?.();
- },[initialQuestionMaterial]);
+  if(!initialLaunch)return;
+  if(handledLaunch.current!==initialLaunch.launchKey){
+   handledLaunch.current=initialLaunch.launchKey;
+   setSection("ask");setFocus(false);
+   setSession(last=>({key:last.key+1,intent:initialLaunch}));
+  }
+  onLaunchHandled?.();
+ },[initialLaunch,onLaunchHandled]);
  useEffect(()=>{
   if(!desktop||section!=="discoveries"||layout!=="split"||data.detail||initialPreviewOpened.current)return;
   const first=visible.find(item=>item.snapshot&&!item.checking);
@@ -383,7 +389,7 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
    {state==="all"?"全部":stateNames[state]}<span>{data.items.filter(i=>state==="all"||i.processingState===state).length}</span>
   </button>)}
  </div>;
- const primaryModes=[["ask","提问"],["discoveries","全部发现"],["stageReview","阶段回顾"],["topic","关注主题"]] as const;
+ const primaryModes=[["discoveries","全部发现"],["ask","提问"],["stageReview","阶段回顾"],["topic","关注主题"]] as const;
  const secondarySectionNames:Record<string,string>={cases:"真实案例",draft:"工作草稿",history:"处理记录",decision:"决定与条件"};
  const modeSwitch=<div className="insights-mode-switch" role="tablist" aria-label="洞察工作区视图">
   {primaryModes.map(([mode,label],index)=><button type="button" key={mode} role="tab" className={section===mode?"active":""} aria-selected={section===mode}
@@ -398,7 +404,6 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
    <button type="button" className="insights-primary" onClick={()=>desktop?ask():setDiscovery({})}><Plus size={desktop?13.5:14}/>{desktop?"新提问":"开始发现"}</button>
   <details className="insights-menu"><summary aria-label="洞察更多操作"><MoreHorizontal size={desktop?16:18}/></summary><div className="insights-menu-content">
    <button type="button" onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");setPicker({});}}>从已有分析导入</button>
-   {desktop&&<button type="button" onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");setDiscovery({});}}>手动选择资料分析</button>}
    {data.detail?.snapshot&&<button type="button" onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");reviewFinding(data.detail!);}}>加入新记录并核对当前发现</button>}
    <button type="button" onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");setRecall(true);}}><BookOpen size={15}/>寻找旧知识</button>
    <button type="button" aria-label="核对当前来源" disabled={data.loading||data.busy} onClick={e=>{e.currentTarget.closest("details")?.removeAttribute("open");void data.refresh();}}><RefreshCw size={15}/>核对当前来源</button>
@@ -508,7 +513,7 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
        <button type="button" disabled={!canBatch} onClick={()=>void applyBatch("unfollow")}>批量取消关注</button>
        <button type="button" className="icon-button" aria-label="清除选择" disabled={batchBusy} onClick={()=>setCheckedIds([])}><X size={15}/></button>
       </div>}{batchResult&&<p className="insights-batch-result" role="status">{batchResult}</p>}
-      {data.loading&&!data.items.length?<p role="status">正在读取发现和核对依据…</p>:!visible.length?<div className="insights-empty"><Sparkles size={26}/><h2>{data.items.length?"没有符合筛选条件的发现":"从一份已有成果开始"}</h2><p>{data.items.length?"调整状态、时间或搜索条件，再看看其他发现。":"选择本地资料，直接发现可以用上的旧经验或值得留意的变化。"}</p><button type="button" onClick={()=>data.items.length?reset():setDiscovery({})}>{data.items.length?"显示全部发现":"开始发现"}</button></div>:layout==="table"?<div className="insights-table-scroll"><table className="insights-table"><thead><tr>
+      {data.loading&&!data.items.length?<p role="status">正在读取发现和核对依据…</p>:!visible.length?<div className="insights-empty"><Sparkles size={26}/><h2>{data.items.length?"没有符合筛选条件的发现":"还没有保存的发现"}</h2><p>{data.items.length?"调整状态、时间或搜索条件，再看看其他发现。":desktop?"选中一篇笔记，按 Ctrl+P 选择「从当前资料发现」，也可以直接提问。":"从一个想弄清的问题开始。"}</p><button type="button" onClick={()=>data.items.length?reset():desktop?ask():setDiscovery({})}>{data.items.length?"显示全部发现":desktop?"查一个问题":"开始发现"}</button></div>:layout==="table"?<div className="insights-table-scroll"><table className="insights-table"><thead><tr>
        <th scope="col"><input type="checkbox" aria-label="选择当前可操作发现" disabled={!canChoose||!visible.some(item=>item.snapshot&&!item.checking)} checked={visible.some(item=>item.snapshot&&!item.checking)&&visible.every(item=>!item.snapshot||item.checking||checkedIds.includes(item.id))} onChange={e=>setCheckedIds(e.target.checked?visible.filter(item=>item.snapshot&&!item.checking).map(item=>item.id):[])}/></th>
        <th scope="col">处理状态</th><th scope="col">洞察</th><th scope="col">依据状态</th><th scope="col">视角</th><th scope="col">版本</th><th scope="col">原事项</th><th scope="col">更新时间</th>
       </tr></thead><tbody>{visible.map(item=><tr key={item.id} className={data.detail?.id===item.id?"is-selected":undefined}>
@@ -534,7 +539,7 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
     {data.detail&&<InsightDetail key={data.detail.id} desktop={desktop} closeRef={layout==="table"?tableClose:undefined} onReview={()=>reviewFinding(data.detail!)} inline={layout!=="cards"&&(desktop||!focus)} onSnooze={()=>openSnooze(data.detail!)} initialFeedback={detailDrafts.current[data.detail.id]??""} onFeedback={value=>{detailDrafts.current[data.detail!.id]=value;}} focus={focus} onFocus={()=>setFocus(!focus)} onPrevious={position>0?()=>go(-1):undefined} onNext={position>=0&&position<visible.length-1?()=>go(1):undefined} data={data} item={data.detail} libraries={libraries} onOpenTask={onOpenTask} onClose={closeFinding} onUpdate={()=>setPicker({target:data.detail!})} onOpenWork={openWork}/>}
     {layout==="split"&&!data.detail&&<div className="insights-detail-empty"><Sparkles size={30}/><h2>从一条发现，接着看下去</h2><p>选择左侧发现，查看资料依据与处理记录。</p></div>}
    </div>{!desktop&&<p className="insights-footnote">{data.more?"当前数量仅含已载入发现 · ":""}保存在本机 · 资料按 Hub 当前同步内容核对 · 打开和筛选不会启动分析</p>}</>}
-   {desktop&&visitedSections.current.has("ask")&&<div className="insights-panel-slot" hidden={section!=="ask"}><InsightQuestionHome key={session.key} data={data} session={session}
+   {desktop&&visitedSections.current.has("ask")&&<div className="insights-panel-slot" hidden={section!=="ask"}><InsightQuestionHome key={session.intent.launchKey ?? session.key} data={data} session={session}
     onReview={(item,draft)=>ask(item,draft.materials,draft.question)} onOpenWork={openWork}
     onView={item=>{navigate("discoveries");openFinding(item);}}/></div>}
   </div>

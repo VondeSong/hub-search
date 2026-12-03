@@ -8,8 +8,10 @@ pub(crate) mod analysis;
 mod attachment;
 mod change_hints;
 mod craft_text;
+pub(crate) mod library_directory;
 mod links;
 pub(crate) mod local_text;
+mod path_exclusions;
 pub(crate) mod search;
 mod task_hints;
 
@@ -17,6 +19,8 @@ mod task_hints;
 pub(crate) mod tests;
 
 pub(crate) const MAX_RESULTS: usize = 50;
+pub(crate) const NOTE_PATH_EXCLUDED: &str = "该笔记所在路径已排除";
+pub(crate) const NOTE_UNAVAILABLE: &str = "内容已不存在或资料库未启用";
 const MAX_READ_CHARS: usize = 20_000;
 pub(crate) fn default_read_chars() -> usize {
     6000
@@ -212,7 +216,7 @@ impl EvidenceScope {
         self.sources = sources;
         Ok(self)
     }
-    fn permits_source(&self, locator: &EvidenceLocator) -> bool {
+    pub(crate) fn permits_source(&self, locator: &EvidenceLocator) -> bool {
         let library = match locator {
             EvidenceLocator::Task { library_id, .. } => self.library_ids.contains(library_id),
             EvidenceLocator::Attachment { library_id, .. } => {
@@ -367,13 +371,13 @@ pub(crate) fn document_record(
     library_id: &str,
     document_id: &str,
 ) -> Result<DocumentRecord, String> {
-    c.query_row(
-        "SELECT d.title,d.path,d.markdown,d.blob_hash,d.provider,d.content_hash,l.name
+    let (record, metadata) = c.query_row(
+        "SELECT d.title,d.path,d.markdown,d.blob_hash,d.provider,d.content_hash,l.name,l.metadata_json
          FROM documents d JOIN libraries l ON l.id=d.space_id
          WHERE d.space_id=?1 AND d.id=?2 AND l.enabled=1",
         params![library_id, document_id],
         |r| {
-            Ok(DocumentRecord {
+            Ok((DocumentRecord {
                 title: r.get(0)?,
                 path: r.get(1)?,
                 markdown: r.get(2)?,
@@ -381,10 +385,21 @@ pub(crate) fn document_record(
                 provider: r.get(4)?,
                 content_hash: r.get(5)?,
                 library_name: r.get(6)?,
-            })
+            }, r.get::<_, Option<String>>(7)?))
         },
     )
-    .map_err(|_| "内容已不存在或资料库未启用".into())
+    .optional()
+    .map_err(|error| error.to_string())?
+    .ok_or(NOTE_UNAVAILABLE)?;
+    if record.provider == PROVIDER_OBSIDIAN
+        && path_exclusions::excludes_path(
+            &record.path,
+            &crate::excluded_paths_from_metadata(metadata.as_deref()),
+        )
+    {
+        return Err(NOTE_PATH_EXCLUDED.into());
+    }
+    Ok(record)
 }
 
 impl DocumentRecord {
@@ -482,7 +497,7 @@ pub(crate) fn search_note_hits(
     query: &str,
     limit: usize,
 ) -> Result<Vec<search_index::SearchHit>, String> {
-    note_hits(root, c, libraries, query, limit, true)
+    note_hits(root, c, libraries, query, limit, true).map(|(hits, _)| hits)
 }
 
 fn note_hits(
@@ -492,11 +507,11 @@ fn note_hits(
     query: &str,
     limit: usize,
     attachments: bool,
-) -> Result<Vec<search_index::SearchHit>, String> {
+) -> Result<(Vec<search_index::SearchHit>, bool), String> {
     if libraries.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
-    open_search_index(root, c)?.search_with_space_ids_and_field_scope(
+    let mut hits = open_search_index(root, c)?.search_with_space_ids_and_field_scope(
         query,
         limit.clamp(1, MAX_RESULTS),
         Some(libraries),
@@ -508,7 +523,11 @@ fn note_hits(
         attachments,
         attachments,
         "all",
-    )
+    )?;
+    let exclusions = path_exclusions::PathExclusions::load(c, libraries)?;
+    let window_full = hits.len() >= limit;
+    hits.retain(|hit| !exclusions.excludes(&hit.space_id, &hit.path));
+    Ok((hits, window_full))
 }
 
 impl EvidenceReader {
@@ -572,11 +591,14 @@ impl EvidenceReader {
         c.execute_batch("BEGIN DEFERRED")
             .map_err(|e| e.to_string())?;
         let libraries = self.visible(&c)?;
+        let exclusions = path_exclusions::PathExclusions::load(&c, &libraries)?;
         let result = read(&c, &libraries)?;
         c.execute_batch("COMMIT").map_err(|e| e.to_string())?;
         // Do not keep a long-lived transaction across model calls. Re-check
         // eligibility outside the read snapshot before returning evidence.
-        if self.visible(&c)? != libraries {
+        if self.visible(&c)? != libraries
+            || exclusions != path_exclusions::PathExclusions::load(&c, &libraries)?
+        {
             return Err("取证期间来源资格已改变，请重新取证".into());
         }
         permit.checkpoint()?;
@@ -592,12 +614,22 @@ impl EvidenceReader {
                     "libraryId":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"provider":r.get::<_,String>(2)?
                 }))).map_err(|e| e.to_string())?);
             }
-            Ok(json!({"libraries":sources,"wholeLibraryIds":self.scope.library_ids,"attachmentLibraryIds":self.scope.attachment_library_ids,"exactNotes":self.scope.notes,"exactSources":self.scope.sources,"readingItemKeys":self.scope.reading_item_keys,
-                "unavailableLibraries":self.scope.library_ids.iter().chain(self.scope.attachment_library_ids.iter()).chain(self.scope.sources.iter().filter_map(|s|match s {EvidenceLocator::Task{library_id,..}|EvidenceLocator::Attachment{library_id,..}=>Some(library_id),_=>None})).chain(self.scope.notes.iter().filter_map(|n|if let EvidenceLocator::Note {library_id,..}=n {Some(library_id)} else {None})).filter(|id|id.as_str()!=local_text::LIBRARY).collect::<HashSet<_>>().len().saturating_sub(libraries.len()),
+            let mut catalog = self.catalog_from_entries(&sources);
+            let exclusions = path_exclusions::PathExclusions::load(c, libraries)?;
+            if !exclusions.rules().is_empty() {
+                // Invalidate earlier folder hints and observations before another model call.
+                catalog["pathPolicyVersion"] = json!(fingerprint(&json!(exclusions.rules())));
+            }
+            Ok(catalog)
+        })
+    }
+
+    fn catalog_from_entries(&self, sources: &[Value]) -> Value {
+        json!({"libraries":sources,"wholeLibraryIds":self.scope.library_ids,"attachmentLibraryIds":self.scope.attachment_library_ids,"exactNotes":self.scope.notes,"exactSources":self.scope.sources,"readingItemKeys":self.scope.reading_item_keys,
+                "unavailableLibraries":self.scope.library_ids.iter().chain(self.scope.attachment_library_ids.iter()).chain(self.scope.sources.iter().filter_map(|s|match s {EvidenceLocator::Task{library_id,..}|EvidenceLocator::Attachment{library_id,..}=>Some(library_id),_=>None})).chain(self.scope.notes.iter().filter_map(|n|if let EvidenceLocator::Note {library_id,..}=n {Some(library_id)} else {None})).filter(|id|id.as_str()!=local_text::LIBRARY).collect::<HashSet<_>>().len().saturating_sub(sources.len()),
                 "coverage":"authorizedLocalCache","sourceFreshness":"notVerifiedWithRemote",
                 "capabilities":{"notes":true,"tasks":true,"reading":true,"attachmentCitations":!self.scope.attachment_library_ids.is_empty() || self.scope.sources.iter().any(|s|matches!(s,EvidenceLocator::Attachment{..})),"attachmentCoverage":"versionBoundExtractedChunksOnly"},
-                "retrieval":"lexical","exhaustive":false}))
-        })
+                "retrieval":"lexical","exhaustive":false})
     }
 
     pub(crate) fn search(
@@ -633,8 +665,7 @@ impl EvidenceReader {
                     retrieval = "tantivy_lexical";
                     let whole: Vec<_> = libraries.iter().filter(|l| self.scope.library_ids.contains(l) && filter.includes_library(l)).cloned().collect();
                     let attachments = !self.scope.attachment_library_ids.is_empty() || self.scope.sources.iter().any(|source| matches!(source,EvidenceLocator::Attachment{..}));
-                    let hits = note_hits(&self.root,c,&whole,query,limit,attachments)?;
-                    let mut eligible = 0;
+                    let (hits, window_full) = note_hits(&self.root,c,&whole,query,limit,attachments)?;
                     for hit in hits {
                         let locator = if !hit.source_item_id.is_empty() {
                             let locator = EvidenceLocator::Attachment { library_id:hit.space_id,document_id:hit.document_id,
@@ -646,10 +677,9 @@ impl EvidenceReader {
                                 c.query_row("SELECT COALESCE(NULLIF(page_id,''),document_id) FROM content_items WHERE id=?1 AND space_id=?2 AND document_id=?3",
                                     params![hit.item_id,hit.space_id,hit.document_id],|r| r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?
                             } else { None };
-                            if hit.provider==PROVIDER_CRAFT && page_id.is_none() { eligible+=1; unavailable+=1; continue; }
+                            if hit.provider==PROVIDER_CRAFT && page_id.is_none() { unavailable+=1; continue; }
                             EvidenceLocator::Note { library_id:hit.space_id,document_id:hit.document_id,page_id }
                         };
-                        eligible+=1;
                         match self.snapshot(c,libraries,&locator) {
                             Ok(value) => snapshots.push(value),
                             Err(_) => unavailable += 1,
@@ -665,7 +695,7 @@ impl EvidenceReader {
                             _ => (),
                         }
                     }
-                    reached = eligible >= limit || snapshots.len() > limit;
+                    reached = window_full || snapshots.len() > limit;
                     snapshots.truncate(limit);
                 }
                 EvidenceKind::Task => {
@@ -973,6 +1003,8 @@ impl EvidenceReader {
         if !selected.is_empty() {
             tasks.extend(unified_task_read::load_selected(c, &selected)?);
         }
+        let exclusions = path_exclusions::PathExclusions::load(c, libraries)?;
+        tasks.retain(|task| !exclusions.excludes(&task.library_id, &task.path));
         let mut source_facts = HashMap::new();
         for task in &tasks {
             self.checkpoint()?;

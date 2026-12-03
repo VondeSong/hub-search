@@ -133,6 +133,7 @@ pub(crate) struct Session {
     scope: Option<EvidenceScope>,
     skills: Catalog,
     rules: Rules,
+    discovery: bool,
     material_reads: std::collections::BTreeMap<String, Value>,
     control: Option<crate::model_runtime::Control>,
     external: Option<Box<crate::agent_work::ExternalWork>>,
@@ -170,7 +171,7 @@ impl Session {
     pub(crate) fn update_read_scope(&mut self, scope: EvidenceScope) -> Result<(), String> {
         self.verify()?;
         let allowed = EvidenceReader::new(&self.root, scope.clone()).catalog()?;
-        let rules = Rules::new(&self.root, allowed, true)?;
+        let rules = Rules::new(&self.root, allowed, !self.discovery)?;
         rules.verify()?;
         self.scope = Some(scope);
         self.rules = rules;
@@ -247,15 +248,23 @@ impl Session {
         Ok(())
     }
     pub(crate) fn new(root: &Path, scope: Option<EvidenceScope>) -> Result<Self, String> {
+        Self::with_discovery(root, scope, false)
+    }
+    pub(crate) fn for_discovery(root: &Path, scope: EvidenceScope) -> Result<Self, String> {
+        Self::with_discovery(root, Some(scope), true)
+    }
+    fn with_discovery(
+        root: &Path,
+        scope: Option<EvidenceScope>,
+        discovery: bool,
+    ) -> Result<Self, String> {
         let allowed = if let Some(scope) = &scope {
             EvidenceReader::new(root, scope.clone()).catalog()?
         } else {
-            unwrap(crate::hub_mcp::domain_call(
-                root,
-                &json!({"name":"hub_list_libraries"}),
-            ))?
+            let ids = crate::hub_mcp::connected_library_ids(root)?;
+            json!({"libraries":ids.iter().map(|id| json!({"libraryId":id})).collect::<Vec<_>>()})
         };
-        let rules = Rules::new(root, allowed, scope.is_some())?;
+        let rules = Rules::new(root, allowed, scope.is_some() && !discovery)?;
         rules.verify()?;
         let mut session = Self {
             root: root.into(),
@@ -263,6 +272,7 @@ impl Session {
             scope,
             skills: Catalog::discover(root)?,
             rules,
+            discovery,
             material_reads: Default::default(),
             control: None,
             external: None,
@@ -287,18 +297,8 @@ impl Session {
         let Some(scope) = &self.scope else {
             return Ok(true);
         };
-        let all = unwrap(crate::hub_mcp::domain_call(
-            &self.root,
-            &json!({"name":"hub_list_libraries"}),
-        ))?;
-        Ok(all["libraries"].as_array().is_some_and(|v| {
-            !v.is_empty()
-                && v.iter().all(|l| {
-                    l["libraryId"]
-                        .as_str()
-                        .is_some_and(|id| scope.whole_libraries().iter().any(|v| v == id))
-                })
-        }))
+        let ids = crate::hub_mcp::connected_library_ids(&self.root)?;
+        Ok(!ids.is_empty() && ids.iter().all(|id| scope.whole_libraries().contains(id)))
     }
 
     fn reason(&self, tool: &Value, all: bool) -> Option<&'static str> {
@@ -453,19 +453,7 @@ impl Session {
         let scope = if let Some(scope) = &self.scope {
             scope.clone()
         } else {
-            let value = unwrap(crate::hub_mcp::domain_call(
-                &self.root,
-                &json!({"name":"hub_list_libraries"}),
-            ))?;
-            EvidenceScope::new(
-                value["libraries"]
-                    .as_array()
-                    .ok_or("资料库目录无效")?
-                    .iter()
-                    .filter_map(|l| l["libraryId"].as_str().map(str::to_string))
-                    .collect(),
-                vec![],
-            )?
+            EvidenceScope::new(crate::hub_mcp::connected_library_ids(&self.root)?, vec![])?
         };
         let reader = EvidenceReader::new(&self.root, scope);
         Ok(if let Some(control) = &self.control {
@@ -524,6 +512,18 @@ impl Session {
     }
 
     pub(crate) fn note_rules(&mut self, locator: &EvidenceLocator) -> Result<Value, String> {
+        if self.discovery {
+            if let EvidenceLocator::Task { library_id, .. } = locator {
+                if !self
+                    .scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.permits_source(locator))
+                {
+                    return Err("任务规则不在授权范围".into());
+                }
+                return self.rules.load(library_id, None);
+            }
+        }
         if let EvidenceLocator::Note {
             library_id,
             document_id,
@@ -719,9 +719,10 @@ impl Session {
                 return self.rules.load(library, None);
             }
             "hub_list_libraries" if self.scope.is_some() => {
-                return EvidenceReader::new(&self.root, self.scope.clone().unwrap())
-                    .catalog()
-                    .map(|v| json!({"libraries":v["libraries"],"scope":v}));
+                let reader = self.analysis_reader()?;
+                let directory = reader.library_directory(false)?;
+                self.verify()?;
+                return Ok(directory);
             }
             "hub_search_notes" if self.scope.is_some() => {
                 let mut scope = self.scope.clone().unwrap();

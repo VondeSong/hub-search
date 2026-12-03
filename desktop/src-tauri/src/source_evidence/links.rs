@@ -137,8 +137,12 @@ impl EvidenceReader {
         };
         let matches = self.in_snapshot(|c, libraries| {
             let mut matches = Vec::<EvidenceLocator>::new();
+            let exclusions = path_exclusions::PathExclusions::load(c, libraries)?;
             for library in libraries {
                 if provider == "obsidian" {
+                    if exclusions.excludes(library, &format!("{}.md", path.as_deref().unwrap())) {
+                        continue;
+                    }
                     let mut query = c.prepare("SELECT d.id FROM documents d JOIN libraries l ON l.id=d.space_id WHERE d.space_id=?1 AND d.provider='obsidian' AND l.provider='obsidian' AND l.name=?2 AND CASE WHEN lower(substr(replace(d.path,char(92),'/'),-3))='.md' THEN substr(replace(d.path,char(92),'/'),1,length(d.path)-3) ELSE replace(d.path,char(92),'/') END=?3").map_err(|e|e.to_string())?;
                     for row in query.query_map(params![library,first,path.as_ref().unwrap()], |r|r.get::<_,String>(0)).map_err(|e|e.to_string())? {
                         let locator = EvidenceLocator::Note {library_id:library.clone(),document_id:row.map_err(|e|e.to_string())?,page_id:None};

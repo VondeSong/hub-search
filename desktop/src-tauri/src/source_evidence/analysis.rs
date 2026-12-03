@@ -69,6 +69,7 @@ fn sources(
             serde_json::to_string(&reader.scope.notes).unwrap()
         ])
         .map_err(|e| e.to_string())?;
+    let exclusions = path_exclusions::PathExclusions::load(c, visible)?;
     let mut result = Vec::new();
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {
         reader.checkpoint()?;
@@ -79,6 +80,9 @@ fn sources(
         }
         let title: String = row.get(2).map_err(|e| e.to_string())?;
         let path: String = row.get(3).map_err(|e| e.to_string())?;
+        if exclusions.excludes(&library, &path) {
+            continue;
+        }
         let library_name: String = row.get(7).map_err(|e| e.to_string())?;
         if !query.is_empty()
             && !title.to_lowercase().contains(&query)

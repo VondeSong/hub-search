@@ -28,7 +28,8 @@ pub(super) fn requires_structured_delivery(tool: &Tool) -> bool {
     }
     !matches!(
         tool,
-        Tool::Search { .. }
+        Tool::ListLibraries {}
+            | Tool::Search { .. }
             | Tool::Read { .. }
             | Tool::Links { .. }
             | Tool::Changes { .. }

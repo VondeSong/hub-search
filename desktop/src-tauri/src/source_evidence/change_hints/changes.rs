@@ -91,14 +91,20 @@ impl EvidenceReader {
     fn compare_changes(&self, args: &Value) -> Result<Value, String> {
         let limit = args["limit"].as_u64().unwrap_or(12) as usize;
         let since = args["checkpoint"].as_str();
-        let scope = fingerprint(&json!([
+        let scope_identity = json!([
             self.scope.library_ids,
             self.scope.reading_item_keys,
             self.scope.notes,
             self.scope.sources,
             self.scope.attachment_library_ids
-        ]));
-        self.in_snapshot(|c, _| {
+        ]);
+        self.in_snapshot(|c, libraries| {
+            let exclusions = path_exclusions::PathExclusions::load(c, libraries)?;
+            let scope = if exclusions.rules().is_empty() {
+                fingerprint(&scope_identity)
+            } else {
+                fingerprint(&json!([scope_identity, exclusions.rules()]))
+            };
             let current = self.inventory_on(c)?;
             let stamp = chrono::Utc::now().timestamp_millis();
             let (mut cache, _guard) = crate::database::open_write_database(&self.root.join("craft-search.sqlite3"))?;

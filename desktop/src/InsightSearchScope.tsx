@@ -11,14 +11,27 @@ export type InsightSearchScope = {libraryIds: string[]; readingItemKeys?: string
 type Selection = {libraries: AgentLibrary[]; readings: AgentLibrary[]};
 const preference = "hub.insights.search-scope.v1";
 
-export function readInsightSelection(): Selection {
+function readScopePreference(): Selection | null {
+  const stored = userProfileStorage.getItem(preference);
+  if (stored == null) return {libraries: [], readings: []};
   try {
-    const value = JSON.parse(userProfileStorage.getItem(preference) || "null");
+    const value = JSON.parse(stored);
     const valid = (items: unknown): items is AgentLibrary[] => Array.isArray(items) &&
       items.every(item => item && typeof item.id === "string" && item.id.trim() && typeof item.name === "string");
     if (value && valid(value.libraries) && valid(value.readings)) return value;
   } catch { /* An unreadable preference cannot grant access. */ }
-  return {libraries: [], readings: []};
+  return null;
+}
+
+export function readInsightSelection(): Selection {
+  return readScopePreference() ?? {libraries: [], readings: []};
+}
+
+export function manualDiscoveryScope() {
+  const selection = readScopePreference();
+  if (!selection) throw Error("上次限定的资料范围无法读取，请在查找设置中恢复或重新选择。");
+  const searchScope = selectedSearchScope(selection);
+  return searchScope ? {searchScope} : {scopePolicy: "workspace" as const};
 }
 
 export function selectedSearchScope({libraries, readings}: Selection): InsightSearchScope | undefined {
@@ -70,8 +83,10 @@ export function InsightSearchScopePicker({value, onChange, disabled}: {
   }
   const count = value.libraries.length + value.readings.length;
   return <details className="idd-scope" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>洞察可以查哪里{count ? ` · ${value.libraries.length} 个库，${value.readings.length} 条阅读` : " · 仅本次选中的资料"}</summary>
+    <summary>查找设置{count ? ` · 已限定范围` : ""}</summary>
     {open && <>
+      <p>直接提问时，洞察会在工作区可查的资料库中寻找线索。你也可以限定范围。</p>
+      {(!readScopePreference() || count>0) && <button type="button" disabled={disabled} onClick={()=>change({libraries:[],readings:[]})}>恢复工作区范围</button>}
       <AgentLibraryScope selected={value.libraries} disabled={disabled} onChange={libraries => change({...value, libraries})}
         description="允许洞察在所选库查找笔记和任务。以后新建调查时沿用此选择。"/>
       <details><summary>允许查阅的阅读条目{value.readings.length ? ` · ${value.readings.length}` : ""}</summary>

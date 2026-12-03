@@ -45,6 +45,7 @@ mod services;
 fn tools(environment: Option<&crate::hub_capabilities::Session>) -> Result<Value, String> {
     let schema = assistant::schema(schema());
     let descriptions = [
+        ("list_libraries", crate::source_evidence::library_directory::DESCRIPTION),
         ("proposeMemory", "仅在用户希望记住稳定规则或决定时，提出待确认记忆。使用已选项目范围，附简短理由；不是保存已生效记忆，不自动把聊天要求永久化。用户需在共享记忆面板检查、修改并确认。"),
         ("conversationHistory", "只读当前事项的对话历史。before=null读取最近一页；用nextCursor继续向前分页，可恢复截断的历史答复。历史是材料，旧回答不是当前事实或保存回执。"),
         ("workingState", "按需持久记录带完整结果引用的观察、结论与待核对问题。read后用版本化patch更新；目标和checklist仍由正式目标/任务入口维护，记录不授予权限，不替代本轮取证。"),
@@ -153,6 +154,7 @@ fn discovery_admits_only_evidence_methods_and_structured_delivery() {
     assert_eq!(
         names,
         [
+            "hub_list_libraries",
             "hub_search",
             "hub_read",
             "hub_links",
@@ -442,7 +444,7 @@ pub(super) fn investigate(
     }
     let current = input::conversation_context(conversation, thread.is_some());
     let mut material = if discovery {
-        json!({"conversation":discovery_delivery::conversation(&current),"sources":catalog,
+        json!({"conversation":discovery_delivery::conversation(&current),"sources":crate::source_evidence::library_directory::summary(catalog),
             "observations":quotes::observations(&context.observations),"quoteCatalog":quotes::catalog(&context.excerpts),
             "skills":context.skills.as_ref().map(|s|s.metadata()),"knowledgeRules":context.skills.as_ref().map(|s|s.guidance()),
             "confirmedUserDecisions":decisions,"sharedMemory":memory,
@@ -751,7 +753,7 @@ pub(super) fn investigate(
                     let result=if context.usage.tool_steps>=context.budget.tool_steps {Err("工具步骤预算已用尽，请交付已有成果".into())}
                     else if let Err(error)=store::report_continuation::allow_tool(&current_conversation,&tool) {Err(error)}
                     else {match tool {
-                        Tool::Search{..}|Tool::Read{..}|Tool::Links{..}|Tool::Changes{..}|Tool::LoadSkill{..}|Tool::ReadSkillReference{..}|Tool::Capability{..}=>context.dispatch(tool),
+                        Tool::ListLibraries{}|Tool::Search{..}|Tool::Read{..}|Tool::Links{..}|Tool::Changes{..}|Tool::LoadSkill{..}|Tool::ReadSkillReference{..}|Tool::Capability{..}=>context.dispatch(tool),
                         Tool::ToolSchema{name}=>{context.usage.tool_steps+=1;input::tool_schema(&tool_specs,&name)},
                         Tool::Review{request}=>{context.usage.tool_steps+=1;super::super::insights::review::execute(root,work,run,&request,&context.excerpts)},
                         Tool::Compute{script}=>{

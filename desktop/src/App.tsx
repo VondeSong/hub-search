@@ -59,6 +59,8 @@ import { readAdjacentJournalPreview } from "./JournalPreviewNavigation";
 import { appShellStyle } from "./AppSettings";
 import { DesktopAppLayout, MobileAppLayout, type AppLayoutProps } from "./AppLayout";
 import { CommandPalette } from "./CommandPalette";
+import { displayedResultIndex, selectedInsightMaterial } from "./InvestigationSource";
+import type { AgentMaterial } from "./AgentMaterials";
 import type { CommandPaletteItem, CommandPaletteMode, ShortcutHelpGroup } from "./CommandPaletteTypes";
 import { CreateJournalDialog } from "./CreateJournalDialog";
 import type { DesktopSidebarView, SidebarTagSummary } from "./DesktopSidebar";
@@ -237,7 +239,7 @@ function AppContent() {
 
   const [pendingTaskTarget, setPendingTaskTarget] = useState<{ taskId: string; libraryId: string; insightId?: string } | null>(null);
   const [pendingInsightId, setPendingInsightId] = useState<string>("");
-  const [questionMaterial, setQuestionMaterial] = useState<import("./AgentMaterials").AgentMaterial>();
+  const [insightLaunch, setInsightLaunch] = useState<{ materials: AgentMaterial[]; launchKey: string }>();
   const moduleQueries = useRef<Partial<Record<DesktopSidebarView, string>>>({});
   const selectDesktopSidebarView = useCallback((view: DesktopSidebarView) => {
     if (view === desktopSidebarView) return;
@@ -880,7 +882,17 @@ useEffect(() => {
     }).catch(reason => { if (request === journalPreviewRequest.current) setError(String(reason)); });
   }, [journalDates, previewSelected, selectedJournalDate, currentSpaceIds, journalViewStore, pushPreviewHistory, rememberViewedResult]);
 
+  const discoverFromMaterial = useCallback((material: AgentMaterial) => {
+    setPendingInsightId("");
+    setInsightLaunch({ materials: [material], launchKey: crypto.randomUUID() });
+    selectDesktopSidebarView("insights");
+  }, [selectDesktopSidebarView]);
+  const displayedSelection = displayedResultIndex(desktopSidebarView, query, previewOpen, selectedIndex);
+  const selectedListRow = showingTagOverview ? undefined : visibleResults[displayedSelection];
   const commandPaletteItems = useMemo<CommandPaletteItem[]>(() => {
+    const material = isMobileLayout || showConnection || flashcardsActive ? undefined : selectedInsightMaterial(
+      desktopSidebarView, showPreviewPane ? previewSelected : undefined, selectedListRow,
+    );
     const openCollectionView = (view: "journals" | "favorites" | "tags" | "collections") => {
       if (!desktopSidebarEnabled) changeDesktopSidebarSetting(true);
       setQuery("");
@@ -978,6 +990,15 @@ useEffect(() => {
         run: () => void refreshIndex(),
       },
       {
+        id: "result:discover",
+        label: "从当前资料发现",
+        description: material?.title || "先在搜索结果或资料库中选中一份笔记",
+        category: "result",
+        keywords: ["洞察", "线索", "insight"],
+        disabled: !material,
+        run: () => { if (material) discoverFromMaterial(material); },
+      },
+      {
         id: "result:copy-link",
         label: "复制当前结果链接",
         description: activeResult ? resultDisplayTitle(activeResult) : "尚未选择搜索结果",
@@ -1018,6 +1039,8 @@ useEffect(() => {
     return items;
   }, [
     activeFilterCount, activeResult, activeSpaces.length, changeDesktopSidebarSetting, copySelectedLink,
+    desktopSidebarView, discoverFromMaterial, flashcardsActive, isMobileLayout, previewSelected, selectedListRow,
+    showConnection, showPreviewPane,
     desktopSidebarEnabled, favoriteResults.length, filtersOpen, journalSummary.count,
     openSelectedResult, previewOpen, refreshIndex, selectedLibraryIds,
     showOperationStatus, sidebarTags.length, spaces, syncing,
@@ -1284,7 +1307,7 @@ useEffect(() => {
       results: visibleResults,
       recentGroups,
       selectedIndex,
-      showSelection: previewOpen || Boolean(query.trim()) || desktopSidebarView !== "home",
+      showSelection: displayedSelection >= 0,
       isMobileLayout,
       semanticRecentDates: appSettings.semanticRecentDates,
       onHoverResult: hoverResult,
@@ -1386,11 +1409,7 @@ useEffect(() => {
         : undefined,
     },
     previewPaneProps: {
-      onAskInsight: isMobileLayout ? undefined : material => {
-        setPendingInsightId("");
-        setQuestionMaterial(material);
-        selectDesktopSidebarView("insights");
-      },
+      onAskInsight: isMobileLayout ? undefined : discoverFromMaterial,
       selected: previewSelected,
       canGoBack: !librariesActive && previewNavigation.index > 0,
       canGoForward: !librariesActive && previewNavigation.index >= 0 && previewNavigation.index < previewNavigation.entries.length - 1,
@@ -1683,8 +1702,8 @@ useEffect(() => {
       preview={browsingPreview && <PreviewPane {...workspaceProps.previewPaneProps} libraryLayout label="文档预览" onClose={() => setLibraryPreview(undefined)} />}
     /> : insightsActive ? <Suspense fallback={<div className="workspace-lazy-loading">正在打开洞察…</div>}>{isMobileLayout && !advancedInsights ? <LazyMobileInsights advanced={()=>pushMobileRoute("insight-tools")} openTask={id=>{window.history.pushState({hubMobileRoute:"tasks",hubInsightTask:id},"");applyMobileRoute("tasks");}}/> : <LazyInsightsWorkspace
       libraries={spaces}
-      initialQuestionMaterial={questionMaterial}
-      onQuestionMaterialHandled={()=>setQuestionMaterial(undefined)}
+      initialLaunch={insightLaunch}
+      onLaunchHandled={()=>setInsightLaunch(undefined)}
       initialInsightId={pendingInsightId || undefined}
       onInitialInsightHandled={() => setPendingInsightId("")}
       onOpenTask={(target) => {

@@ -41,15 +41,15 @@ afterEach(async()=>{await act(async()=>root.unmount());host.remove();});
 it('reads selectable local materials without running, then delivers and saves in the same view',async()=>{
  await mount();await click('查看原文');expect(host.querySelector('blockquote')?.textContent).toBe(source.content);await click('返回发现');expect(invoke.mock.calls.some(([,v])=>v.args.action==='respond')).toBe(false);expect(button('开始发现').disabled).toBe(true);
  await act(async()=>host.querySelector<HTMLInputElement>('.agent-material-choice input')!.click());await click('开始发现');
- expect(prepares[0].notes).toEqual([source.locator]);expect(host.textContent).toContain(candidate.text);expect(host.textContent).toContain('分析方法与工作约定');expect(host.textContent).toContain('不计为资料事实依据');expect(button('保留这条发现').disabled).toBe(true);
- await act(async()=>host.querySelector<HTMLInputElement>('.idd-check input')!.click());await click('保留这条发现');
+ expect(prepares[0].notes).toEqual([source.locator]);expect(host.textContent).toContain(candidate.text);expect(host.textContent).toContain('分析方法与工作约定');expect(host.textContent).toContain('不计为资料事实依据');expect(button('保留这条发现').disabled).toBe(false);
+ await click('保留这条发现');
  expect(saveCandidate).toHaveBeenCalledOnce();expect(host.textContent).toContain('已保留');await click('刷新结果');
  expect(invoke.mock.calls.filter(([,v])=>v.args.action==='respond')).toHaveLength(1);
 });
 it('carries the saved identity into a follow-up and keeps an explicit maintain outcome',async()=>{
- await mount();await act(async()=>host.querySelector<HTMLInputElement>('.agent-material-choice input')!.click());await click('开始发现');await act(async()=>host.querySelector<HTMLInputElement>('.idd-check input')!.click());await click('保留这条发现');await click('加入后续记录');
+ await mount();await act(async()=>host.querySelector<HTMLInputElement>('.agent-material-choice input')!.click());await click('开始发现');await click('保留这条发现');await click('加入后续记录');
  await click('核对这次变化');expect(prepares[prepares.length-1]).toMatchObject({targetInsightId:'saved',targetRevision:1,id:'work'});
- await act(async()=>host.querySelector<HTMLInputElement>('.idd-check input')!.click());await click('维持判断并留记录');
+ await click('维持判断并留记录');
  expect(saveCandidate.mock.calls[saveCandidate.mock.calls.length-1]).toEqual([origin,candidate,saved,[],[],'maintain']);
  await act(async()=>root.unmount());root=createRoot(host);await mount();
  expect(host.textContent).toContain('原判断');expect(button('维持判断并留记录')).toBeDefined();expect(host.textContent).not.toContain('保留这条发现');

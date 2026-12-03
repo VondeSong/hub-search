@@ -5,6 +5,7 @@
 .aq-column h1 { margin: 0 0 18px; font-size: clamp(23px, 3vw, 30px); line-height: 1.3; font-weight: 600; letter-spacing: -.035em; }
 .aq-column h2 { font-size: 18px; line-height: 1.5; font-weight: 600; margin: 0 0 6px; }
 .aq-form, .aq-answer { border: 1px solid var(--hairline-strong, var(--hair-strong, #ddd)); border-radius: 14px; background: var(--bg-paper, var(--paper, white)); }
+.aq-answer:not([hidden]) + .aq-form { margin-top: 16px; }
 .aq-form { padding: 14px 15px 10px; }
 .aq-form:focus-within { border-color: var(--accent, #007aff); }
 .aq-form textarea { display: block; resize: vertical; width: 100%; min-height: 48px; max-height: 140px; border: 0; outline: 0; padding: 0; background: transparent; color: inherit; font: inherit; line-height: 1.6; }

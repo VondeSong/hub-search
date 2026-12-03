@@ -26,8 +26,8 @@ async function clickDesktopMore(text:string){
 async function mount(view:"discoveries"|"ask"="discoveries"){
  host=document.createElement("div");document.body.append(host);root=createRoot(host);
  await act(async()=>root.render(<AgentPanelContext.Provider value={openWork}><InsightsWorkspace/></AgentPanelContext.Provider>));
- if(view==="discoveries") {
-  const tab=[...host.querySelectorAll<HTMLButtonElement>('.insights-mode-switch [role="tab"]')].find(node=>node.textContent?.startsWith("全部发现"));
+ if(view==="ask") {
+  const tab=[...host.querySelectorAll<HTMLButtonElement>('.insights-mode-switch [role="tab"]')].find(node=>node.textContent==="提问");
   if(tab)await act(async()=>tab.click());
  }
 }
@@ -63,6 +63,7 @@ afterEach(async()=>{await act(async()=>root?.unmount());host?.remove();vi.useRea
 
 it("reads and filters stored findings without invoking a model",async()=>{
  await mount();expect(host.textContent).toContain("本周已完成原型验证。");
+ expect(host.querySelector('.insights-mode-switch [aria-selected="true"]')?.textContent).toMatch(/^全部发现/);
  await click("查看发现");await click("已处理");
  expect(document.body.textContent).toContain("已处理");
  expect(invoke.mock.calls.filter(([,v])=>["respond","resume","run"].includes(v.args.action))).toHaveLength(0);
@@ -428,12 +429,12 @@ it("aligns desktop single-row 3-mode topbar, list-header filters, stable split d
 
  // The desktop tabs put questions first and retain the three browsing modes.
  const modeTabs=[...host.querySelectorAll<HTMLButtonElement>('.insights-mode-switch [role="tab"]')];
- expect(modeTabs.map(t=>t.textContent?.replace(/\d+\+?$/,"").trim())).toEqual(["提问","全部发现","阶段回顾","关注主题"]);
+ expect(modeTabs.map(t=>t.textContent?.replace(/\d+\+?$/,"").trim())).toEqual(["全部发现","提问","阶段回顾","关注主题"]);
  await act(async()=>modeTabs[2].click());
  expect(host.querySelector('[aria-label="回顾问题"]')).not.toBeNull();
  await act(async()=>modeTabs[3].click());
  expect(host.querySelector(".insight-notebook")).not.toBeNull();
- await act(async()=>modeTabs[1].click());
+ await act(async()=>modeTabs[0].click());
 
  // List header quick scope pills and inline perspective/status filters work without model calls
  const reviewPill=[...host.querySelectorAll<HTMLButtonElement>('.insights-scope-pills [role="tab"]')].find(b=>b.textContent?.includes("待复核"))!;

@@ -42,16 +42,19 @@ window.AxisInsightQuestions = (() => {
     let precedingId = '';
     let lastQuestion = '';
     let turn = '';
+    let sourceDiscovery = false;
     let savedMessage = '';
 
     root.classList.add('axis-question');
     root.innerHTML = `<div class="aq-page"><div class="aq-column">
-      <h1>你想从资料里弄清什么？</h1>
+      <h1 tabindex="-1">你想从资料里弄清什么？</h1>
+      <section class="aq-answer" aria-live="polite" hidden></section>
       <form class="aq-form"><div class="aq-context" hidden></div>
         <textarea rows="2" maxlength="2000" aria-label="洞察问题" placeholder="问一件你在意的事，也可以比较一条判断前后的依据"></textarea>
         <div class="aq-form-foot"><span>示例分析 · 未连接模型</span><button class="aq-primary" type="submit">提问</button></div>
-      </form><div class="aq-examples"></div><section class="aq-answer" aria-live="polite" hidden></section>
+      </form><div class="aq-examples"></div>
     </div></div>`;
+    const heading = root.querySelector('h1');
     const form = root.querySelector('form');
     const input = root.querySelector('textarea');
     const context = root.querySelector('.aq-context');
@@ -71,6 +74,11 @@ window.AxisInsightQuestions = (() => {
       return b;
     }
     function refresh() {
+      const followup = Boolean(turn) && !sourceDiscovery;
+      heading.textContent = sourceDiscovery ? '从当前资料发现' : lastQuestion || '你想从资料里弄清什么？';
+      input.setAttribute('aria-label', followup ? '继续追问' : '洞察问题');
+      form.querySelector('button[type=submit]').textContent = followup ? '追问' : '提问';
+      form.hidden = sourceDiscovery;
       context.replaceChildren();
       context.hidden = !source;
       if (source) {
@@ -78,7 +86,8 @@ window.AxisInsightQuestions = (() => {
         button('移除', () => receive({}), context).setAttribute('aria-label', '移除资料');
       }
       choices.replaceChildren();
-      if (!source && !turn) {
+      choices.hidden = Boolean(source || turn);
+      if (!choices.hidden) {
         button(followingQuestion, () => submit(followingQuestion), choices);
         for (const e of examples.filter(e => exampleFor(getItem(e.id)))) {
           button(e.question, () => submit(e.question), choices);
@@ -87,7 +96,15 @@ window.AxisInsightQuestions = (() => {
       answer.replaceChildren();
       answer.hidden = !turn;
       if (!turn) return;
-      element('p', lastQuestion, answer).className = 'aq-prompt';
+      if (sourceDiscovery) {
+        element('p', source.title + ' · 原型示例', answer).className = 'aq-prompt';
+        if (turn === 'miss') {
+          element('h2', '暂时没有可核对的发现', answer);
+          element('p', '当前原型的示例中，未找到这份资料与已有记录的联系。', answer);
+          button('继续提问', () => receive({ source }), answer);
+          return;
+        }
+      }
       if (turn === 'following') {
         const followed = getItems().filter(row => row.followed && row.evidenceState !== 'RESTRICTED');
         const changes = followed.filter(row => row.evidenceState === 'NEED_REVIEW' && row.diffOriginal &&
@@ -105,7 +122,6 @@ window.AxisInsightQuestions = (() => {
             else openFinding(row.id);
           }, article);
         }
-        button('换个问题', () => receive({}), answer);
         return;
       }
       const item = getItem(activeId);
@@ -124,7 +140,6 @@ window.AxisInsightQuestions = (() => {
         const previous = getItem(precedingId);
         if (askAssistant && !e && !source && exampleFor(previous))
           button('携带上一条判断继续问', () => askAssistant({ question: lastQuestion, source: null, item: previous }), answer);
-        button('重新提问', () => receive({ source }), answer);
         return;
       }
       if (savedMessage) element('p', savedMessage, answer).className = 'aq-receipt';
@@ -145,12 +160,16 @@ window.AxisInsightQuestions = (() => {
       }
       const actions = element('div', '', answer);
       actions.className = 'aq-actions';
+      if (sourceDiscovery) {
+        button('查看发现', () => openFinding(item.id), actions);
+        button('继续提问', () => receive({ source }), actions);
+        return;
+      }
       if (item.quote !== item.diffUpdated) button('更新这条判断', () => submit('更新这条判断'), actions).className = 'aq-primary';
       if (item.evidenceState === 'NEED_REVIEW') button('维持原判断', () => submit('维持原判断'), actions);
       button('查看这条发现 · ' + item.revision, () => openFinding(item.id), actions);
       if (turn !== 'unknown') button('还有什么不能确定？', () => submit('还有什么不能确定？'), actions);
       if (turn !== 'evidence') button('依据是什么？', () => submit('依据是什么？'), actions);
-      button('换个问题', () => receive({}), actions);
     }
     const normalizeTitle = title => String(title || '').replace(/[《》]/g, '').replace(/\.md$/i, '').trim();
     function matchesSource(item) {
@@ -169,6 +188,7 @@ window.AxisInsightQuestions = (() => {
     function submit(raw) {
       const q = String(raw || '').trim();
       if (!q) { input.focus(); return; }
+      sourceDiscovery = false;
       lastQuestion = q;
       input.value = '';
       savedMessage = '';
@@ -197,18 +217,31 @@ window.AxisInsightQuestions = (() => {
         turn = !exampleFor(target) ? 'miss' : /不确定|不能确定|不知道|合格吗/.test(q) ? 'unknown' : /依据|证据|原文/.test(q) ? 'evidence' : 'answer';
       }
       refresh();
-      input.placeholder = activeId ? '继续追问，或输入「更新这条」' : '换个问题，或试着说明想核对的变化';
+      input.placeholder = activeId ? '继续追问，或输入「更新这条」' : '继续追问，或补充想核对的变化';
+      heading.focus();
     }
     function receive(payload = {}) {
       const incoming = payload.source;
       source = incoming && typeof incoming.title === 'string' && incoming.title.trim()
         ? { ...incoming, title: incoming.title.slice(0, 300), excerpt: String(incoming.excerpt || incoming.snippet || '').slice(0, 3500) } : null;
       activeId = ''; precedingId = ''; turn = ''; savedMessage = ''; lastQuestion = '';
+      sourceDiscovery = Boolean(payload.discover && source);
+      if (sourceDiscovery) {
+        const match = getItems().find(matchesSource);
+        activeId = match?.id || '';
+        turn = match ? 'answer' : 'miss';
+      }
       input.value = '';
       input.placeholder = source ? '想从这份资料弄清什么？' : '问一件你在意的事，也可以比较一条判断前后的依据';
       refresh();
-      if (payload.question) submit(payload.question);
-      input.focus();
+      if (sourceDiscovery) {
+        answer.tabIndex = -1;
+        answer.focus({ preventScroll: true });
+      } else if (payload.question) {
+        submit(payload.question);
+      } else {
+        input.focus();
+      }
     }
     form.addEventListener('submit', event => { event.preventDefault(); submit(input.value); });
     input.addEventListener('keydown', event => {
