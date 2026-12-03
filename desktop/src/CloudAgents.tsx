@@ -87,6 +87,8 @@ const active = (turn?: Pick<Turn, "status">) => turn && ["queued", "running", "s
 const processKey = (turn: Turn) => `${turn.id}/${turn.attempt ?? ""}`;
 const stepLabel = (kind: ModelStep["kind"]) => kind === "thinking" ? "模型思考内容" : kind === "summary" ? "模型公开摘要" : undefined;
 const statusText = { queued: "本机已接收，等待执行", running: "正在回复", stopping: "等待停止确认", completed: "已完成", failed: "未完成", stopped: "已停止" };
+const mobileModelNames: Record<string, string> = { "deepseek-flash": "DeepSeek V4.1 Flash", "deepseek-v4-pro": "DeepSeek V4 Pro" };
+const mobileModelLabel = (id: string) => mobileModelNames[id] || modelLabel(id);
 const localMaterialCall = <T,>(op: string, fields: Record<string, unknown> = {}) => invoke<T>("cloud_agents", { action: { op, ...fields } });
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const attachmentLabel = (file: { name: string; seconds?: number | null }) => file.seconds == null ? file.name : `${file.name} · ${file.seconds.toFixed(2)} 秒`;
@@ -161,7 +163,7 @@ function RequestReceipts({ turn }: { turn: Turn }) {
   const requests = turn.progress?.requests;
   if (!requests?.length) return null;
   return <ol>{requests.map((request, index) => <li key={index}>
-      {turn.selection?.model && `${modelLabel(turn.selection.model)} · `}
+      {turn.selection?.model && `${mobileModelLabel(turn.selection.model)} · `}
       {"status" in request ? `HTTP ${request.status} · 收到响应头` :
         request.failure === "timeout" ? "等待响应超时" : "连接失败，未收到响应头"} · {elapsedLabel(request.elapsedMs)}
       {"status" in request && request.error && <> · {request.error}</>}
@@ -209,7 +211,7 @@ function MobileRunProgress({ turn, provider, waitingToStop }: {
   return <>
     {delivery && <p className="cloud-agents-answer-state" role="status">{delivery}</p>}
     {(turn.status !== "queued" || run.events.length > 0) &&
-      <AgentActivity value={run} showLiveAnswer={false} extraOptions={requestDetails}/>}
+      <AgentActivity value={run} mobile showLiveAnswer={false} extraOptions={requestDetails}/>}
   </>;
 }
 
@@ -1056,8 +1058,7 @@ export default function CloudAgents({
   const unsentNewThread = localPending?.delivery?.phase === "prepared" && localPending.delivery.composerThread !== selected;
   const attachDisabled = busy || preparing || archived || (mobile ? !draftsReady || unsentNewThread : Boolean(pending));
   const modelId = connection?.model || account?.model || "";
-  const mobileModelNames: Record<string, string> = { "deepseek-flash": "DeepSeek V4.1 Flash", "deepseek-v4-pro": "DeepSeek V4 Pro" };
-  const model = (mobile && mobileModelNames[modelId]) || modelLabel(modelId);
+  const model = mobile ? mobileModelLabel(modelId) : modelLabel(modelId);
   const failureId = [connection?.binding, modelId, last?.id, last?.attempt, last?.error].join("|");
   const lastApiError = checkedApiFailure !== failureId && last?.status === "failed" && (!last.selection?.model || last.selection.model === modelId) ? last.error ?? "" : "";
   const keyRejected = /401|invalid.api.key|密钥无效/i.test(lastApiError);
@@ -1217,6 +1218,7 @@ export default function CloudAgents({
     const kb = formatMaterialKb(parsed.totalBytes);
     return <div className="bw-turn-context-strip">
       <span className="bw-turn-context-pill is-badge">
+        {parsed.mode === "auto-rag" ? <Search size={11} aria-hidden="true"/> : <Paperclip size={11} aria-hidden="true"/>}
         {parsed.mode === "auto-rag" ? `本机自动召回 ${parsed.items.length} 篇 (${kb} KB)` : `手动指定 ${parsed.items.length} 篇 (${kb} KB)`}
       </span>
       {parsed.items.map((item, idx) => <button
@@ -1224,10 +1226,11 @@ export default function CloudAgents({
         key={`${item.title}-${idx}`}
         className="bw-turn-context-pill"
         onClick={() => setPreview(item)}
-        title="点击查看本轮发送的资料快照"
+        title={item.title}
+        aria-label={`查看资料：${item.title}`}
       >
         <FileText size={11}/>
-        <span>{item.title.length > 12 ? `${item.title.slice(0, 12)}…` : item.title}</span>
+        <span>{item.title.replace(/^(.{12}).+/su, "$1…")}</span>
       </button>)}
     </div>;
   };
@@ -1458,7 +1461,7 @@ export default function CloudAgents({
             if (mobile && !zeroRecall && !turn.material && turn.status === "completed") {
               try { legacyNoMaterial = localStorage.getItem("hub-cloud-zero-recall:" + binding + ":" + turn.id) === "1"; } catch { /* Older turns may have no local metadata. */ }
             }
-            const turnModelLabel = providerLabel(connection?.provider) + " · " + modelLabel(turn.selection?.model || model);
+            const turnModelLabel = providerLabel(connection?.provider) + " · " + (turn.selection?.model ? mobileModelLabel(turn.selection.model) : "模型未记录");
             const failedBeforeReply = mobile && partial && !turn.answer.trim() && !modelSteps(turn.progress).length;
             const turnKeyRejected = turn.status === "failed" && /401|API Key|密钥/i.test(turn.error ?? "");
             const failureActions = partial && <>
@@ -1479,7 +1482,7 @@ export default function CloudAgents({
               </div>
               {!failedBeforeReply && <div className={`cloud-agents-answer${mobile ? " bw-answer-card" : ""}`}>
                 {mobile && <div className="bw-answer-head">
-                  <span className="bw-answer-brand"><span className="bw-answer-mark"><Sparkles size={12}/></span><span>{turnModelLabel}</span></span>
+                  <span className="bw-answer-brand"><span className="bw-answer-mark" aria-hidden="true">✦</span><span>{turnModelLabel}</span></span>
                   <span className="bw-answer-meta">
                     {parsedTurnMaterials ? (parsedTurnMaterials.mode === "auto-rag" ? `自动召回 ${parsedTurnMaterials.items.length} 篇` : `手动指定 ${parsedTurnMaterials.items.length} 篇`) : zeroRecall ? "自动召回 0 篇" : legacyNoMaterial ? "未附本机资料" : "个人 API"}
                   </span>

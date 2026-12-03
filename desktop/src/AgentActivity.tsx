@@ -586,11 +586,12 @@ function RuntimePermissions({capabilities,events}:{capabilities:NonNullable<Acti
   </div>;
 }
 
-export function AgentActivity({ value, onRecheck, requestText, showLiveAnswer = true, extraOptions }: {
-  value: ActivityRun; onRecheck?: () => void; requestText?:string; showLiveAnswer?:boolean; extraOptions?:ReactNode;
+export function AgentActivity({ value, onRecheck, requestText, showLiveAnswer = true, extraOptions, mobile = false }: {
+  value: ActivityRun; onRecheck?: () => void; requestText?:string; showLiveAnswer?:boolean; extraOptions?:ReactNode; mobile?:boolean;
 }) {
   const hasNativeSegments = value.native && !value.validity && value.events.some(event=>event.kind==="message") && value.events.some(segmentedOrigin);
-  const [expanded, setExpanded] = useActivityDisclosure(`run:${value.runId}`,value.running || !!hasNativeSegments);
+  const readingCompletedAnswer = mobile && value.state === "completed" && value.events.some(event => event.kind === "answer" && event.label.trim());
+  const [expanded, setExpanded] = useActivityDisclosure(`run:${value.runId}`,value.running || (!!hasNativeSegments && !readingCompletedAnswer));
   const [reviewing, setReviewing] = useActivityDisclosure(`reviewing:${value.runId}`,false);
   const isFollowing = useContext(FollowConversationContext);
   const recovery = useContext(RecoveryContext);
@@ -654,7 +655,9 @@ export function AgentActivity({ value, onRecheck, requestText, showLiveAnswer = 
   const outcome = stopped || value.validity ? "attention" : !value.running && value.state==="completed" ? "completed" : undefined;
   const runTime = <>
     {outcome && <span className="agent-run-outcome" data-outcome={outcome} aria-hidden="true"/>}
-    <span className="agent-run-time">{value.timingUnavailable ? "工作过程" : `${timeLabel} ${duration}`}</span>
+    {mobile && <strong className="agent-process-title">工作过程</strong>}
+    {(!mobile || !value.timingUnavailable) && <span className="agent-run-time">{value.timingUnavailable ? "工作过程" :
+      mobile ? `· ${processing ? "已处理 " : ""}${duration}` : `${timeLabel} ${duration}`}</span>}
     {stateLabel && <span className="agent-activity-state" data-paused={paused || undefined}>{stateLabel}</span>}
   </>;
   const timeControl = canDisclose ? <button type="button" className="agent-activity-toggle" title={processOpen ? "收起工作过程" : "展开工作过程"} aria-expanded={processOpen} aria-controls={processOpen ? detailsId : undefined} onClick={()=>{

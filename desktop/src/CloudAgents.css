@@ -149,6 +149,9 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .main-content-
 @media (prefers-reduced-motion: reduce) { .cloud-agents-spinner { animation: none; } }
 
 .cloud-agents.is-mobile {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  /* Some Android CJK fallback families contain only a regular face. */
+  font-synthesis: weight;
   --cloud-text: var(--mobile-ink,#24262a);
   --cloud-muted: var(--mobile-secondary,#656b74);
   --cloud-line: var(--mobile-separator,#e1e5eb);
@@ -712,8 +715,13 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .main-content-
 }
 .cloud-agents.is-mobile .bw-turn-context-strip { max-width: 92%; margin-bottom: 5px; }
 .cloud-agents.is-mobile .bw-turn-context-pill {
-  max-width: 100%; padding-inline: 8px; font-size: 10.5px; overflow-wrap: anywhere;
+  max-width: 100%; min-height: 20px; padding: 2px 8px; line-height: 14px; font-size: 10.5px;
 }
+.cloud-agents.is-mobile button.bw-turn-context-pill { position: relative; }
+.bw-turn-context-strip:has(button ~ button) > button.bw-turn-context-pill { max-width: calc((100% - 5px) / 2); }
+.cloud-agents.is-mobile button.bw-turn-context-pill::after { content: ""; position: absolute; inset: -2px 0; }
+.bw-turn-context-pill > svg { flex: none; color: var(--mobile-accent); }
+.bw-turn-context-pill > span { max-width: 12em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .cloud-agents.is-mobile span.bw-turn-context-pill {
   min-height: 0; padding-block: 2px; line-height: 14px;
 }
@@ -728,6 +736,10 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .main-content-
 .bw-answer-brand { min-width: 0; }
 .bw-answer-brand > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bw-answer-mark, .bw-answer-meta { flex: none; }
+.mobile-app-shell:has(.cloud-agents.is-mobile) .mobile-navigation-footer { font-synthesis: weight; }
+.app-shell .cloud-agents.is-mobile .bw-citation-pill { min-height: 23px; padding: 2px 8px; font-size: 11px; line-height: 16px; }
+.app-shell .cloud-agents.is-mobile .bw-answer-receipt-bar button { min-height: 27px; padding: 2px 8px; gap: 4px; font-size: 11px; line-height: 16px; }
+.bw-answer-receipt-bar button > svg { width: 12px; height: 12px; flex: none; }
 .app-shell .cloud-agents.is-mobile .bw-answer-meta { color: var(--bw-muted); font: 10.5px ui-monospace, monospace; }
 .cloud-agents.is-mobile .bw-answer-markdown { margin-top: 8px; }
 .cloud-agents.is-mobile .bw-answer-markdown {
@@ -736,6 +748,11 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .main-content-
 .cloud-agents.is-mobile .bw-answer-markdown :is(p, ol, ul, pre, blockquote) {
   margin-block: 0 8px;
 }
+.cloud-agents.is-mobile .bw-answer-markdown > :is(p, ol, ul) + :is(p, ol, ul) { margin-block-start: 1.64em; }
+.cloud-agents.is-mobile .bw-answer-markdown > ol { padding-inline-start: 0; list-style-position: inside; }
+.cloud-agents.is-mobile .bw-answer-markdown > ol > li + li { margin-block-start: 0; }
+.cloud-agents.is-mobile .bw-answer-markdown > ol > li > p:first-child { display: inline; }
+.cloud-agents.is-mobile .bw-answer-markdown > ol > li > :is(ol, ul) { list-style-position: outside; }
 .cloud-agents.is-mobile .bw-answer-markdown :is(h1, h2, h3, h4, h5, h6) {
   margin-block: 12px 4px; font-size: 1em; font-weight: 700; line-height: 1.5;
 }
@@ -765,6 +782,8 @@ html[data-runtime-platform="android"] .app-shell.mobile-app-shell .main-content-
   margin: 0; padding: 4px 0; font-family: inherit; font-size: 12.5px; line-height: 18px; font-variant-numeric: tabular-nums;
 }
 .cloud-agents.is-mobile .agent-activity-toggle > svg { margin-inline-start: auto; }
+.cloud-agents.is-mobile .agent-activity-heading .agent-process-title { color: var(--mobile-ink); font-weight: 700; }
+.cloud-agents.is-mobile .agent-activity-heading .agent-run-time { font-family: inherit; }
 .cloud-agents.is-mobile .agent-activity .agent-runtime-toggle { width: 44px; height: 44px; }
 @media (pointer: coarse) {
   .cloud-agents.is-mobile .agent-activity-events summary { min-height: 44px; }

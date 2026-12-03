@@ -541,13 +541,13 @@ it("freezes the process heading at first answer and retains interrupted text sep
   turn.progress.answerStartedAt = startedAt + 2000;
   const refresh = () => act(async () => { window.dispatchEvent(new Event("online")); });
   await refresh();
-  expect(header.textContent).toBe("用时 2 秒");
+  expect(header.textContent).toBe("工作过程· 2 秒");
   expect(header.getAttribute("aria-expanded")).toBe("false");
   for (turn.status of ["failed", "stopped"]) {
     turn.error = turn.status === "failed" ? "模型回复未完整结束。" : "";
     turn.progress.finishedAt = startedAt + 4500;
     await refresh();
-    expect(header.querySelector(".agent-run-time")?.textContent).toBe("用时 4 秒");
+    expect(header.querySelector(".agent-run-time")?.textContent).toBe("· 4 秒");
     expect(card.querySelector(".bw-partial-label")?.textContent).toContain(turn.status === "failed" ? "未完整接收" : "已停止");
     expect(card.querySelector(".bw-answer-markdown")?.textContent).toBe(turn.answer);
     expect(card.querySelector(".bw-answer-receipt-bar")).toBeNull();
@@ -631,12 +631,15 @@ it("renders zero-hit search and public Markdown in the timeline, with transport 
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
   const card = node.querySelector<HTMLElement>(".bw-answer-card")!;
   const header = card.querySelector<HTMLButtonElement>(".agent-activity-toggle")!;
-  expect(header.getAttribute("aria-expanded")).toBe("true");
+  expect(header.getAttribute("aria-expanded")).toBe("false");
+  expect(card.querySelector(".bw-answer-markdown")?.textContent).toContain("拿破仑简明调研");
+  expect(card.querySelector(".agent-activity-events")).toBeNull();
+  await act(async () => header.click());
   const timeline = card.querySelector<HTMLElement>(".agent-activity-events")!;
   expect(card.querySelector(".bw-answer-meta")?.textContent).toContain("自动召回 0 篇");
   expect(node.querySelector(".bw-turn-context-strip")?.textContent).toBe("本机自动召回 0 篇");
   expect(timeline.textContent).not.toContain("HTTP");
-  expect(header.textContent).toBe("用时 40 秒");
+  expect(header.textContent).toBe("工作过程· 40 秒");
   expect(card.querySelector(".agent-activity-options")).toBeNull();
   await click("过程选项");
   await click("请求详情");

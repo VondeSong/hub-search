@@ -1748,6 +1748,7 @@ OpenAI 快速模式使用 Fast 服务档，界面提示费率高于标准速度�
 | 2026-12-03 | Android 个人 API 会话 | 将桌面工作过程组件直接用于手机会话，退役手机专用时间线与定时回放 | UI-A91；[事件映射与回读](AGENTS_PROCESS_VIDEO_REVIEW_20261120.md#axis-mobile-process) |
 | 2026-12-03 | Android 个人 API 请求 | 在请求详情显示服务商错误类别和请求编号，支持生成前的摘要兼容和一次临时服务错误重试 | UI-A91 · [过程与请求回执](AGENTS_PROCESS_VIDEO_REVIEW_20261120.md#axis-mobile-process) |
 | 2026-12-03 | Android 个人模型会话 | 按手机原型区分提问后的失败提示与回答卡，调整工作过程折叠行的对齐和触控范围 | UI-A91 · [手机过程与状态提示](AGENTS_PROCESS_VIDEO_REVIEW_20261120.md#axis-mobile-process) |
+| 2026-12-03 | Android 助手整页阅读 | 对照同文完成态恢复中文强调、段间空行与编号列表续行对齐，调整来源标签和卡底操作的间距。回读时先呈现正文，工作过程可按需展开 | UI-A91 · [手机助手样式](../src/CloudAgents.css) · [工作过程](AGENTS_PROCESS_VIDEO_REVIEW_20261120.md#axis-mobile-process) |
 
 ### 26.2 主要来源
 
