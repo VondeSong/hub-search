@@ -157,22 +157,54 @@ function elapsedLabel(ms: number) {
   return ms < 1000 ? `${ms} 毫秒` : `${Number((ms / 1000).toFixed(1))} 秒`;
 }
 
-function MobileRunProgress({ turn, provider, waitingToStop }: {
-  turn: Turn; provider?: PersonalConnection["provider"]; waitingToStop: boolean;
-}) {
-  const run = mobileAgentActivity(turn, provider);
+function RequestReceipts({ turn }: { turn: Turn }) {
   const requests = turn.progress?.requests;
-  const delivery = waitingToStop || turn.status === "stopping" ? statusText.stopping
-    : turn.status === "queued" ? statusText.queued : undefined;
-  const requestDetails = requests?.length ? <details className="bw-request-details">
-    <summary>请求详情<ChevronRight size={13} aria-hidden="true"/></summary>
-    <ol>{requests.map((request, index) => <li key={index}>
+  if (!requests?.length) return null;
+  return <ol>{requests.map((request, index) => <li key={index}>
       {turn.selection?.model && `${modelLabel(turn.selection.model)} · `}
       {"status" in request ? `HTTP ${request.status} · 收到响应头` :
         request.failure === "timeout" ? "等待响应超时" : "连接失败，未收到响应头"} · {elapsedLabel(request.elapsedMs)}
       {"status" in request && request.error && <> · {request.error}</>}
       {"status" in request && request.requestId && <> · 请求编号 <code>{request.requestId}</code></>}
-    </li>)}</ol>
+    </li>)}</ol>;
+}
+
+function MobileTurnFailure({ turn, modelName, keyRejected, actions }: { turn: Turn; modelName: string; keyRejected: boolean; actions: ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  const error = turn.error || (turn.status === "stopped" ? "已停止生成" : "模型未返回回复");
+  const code = error.match(/（([a-z][a-z0-9_.-]+)）。?$/i);
+  const context = mobileAgentActivity(turn).events.find(event => event.kind === "context");
+  return <section className="bw-turn-failure" data-status={keyRejected ? "auth" : turn.status} aria-label="本轮请求状态">
+    <p role="status">{code ? error.slice(0, code.index).replace(/[，。\s]+$/, "") + "。" : error}</p>
+    {turn.selection?.model && <small>{modelName}</small>}
+    <div className="bw-turn-failure-actions">
+      {actions}
+      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+        请求详情<ChevronDown size={13} aria-hidden="true"/>
+      </button>
+    </div>
+    {expanded && <div className="bw-turn-failure-details">
+      <div>原请求 <code>{turn.id}</code></div>
+      {code && <div>服务商错误码 <code>{code[1]}</code></div>}
+      {turn.selection?.speed && <div>{turn.selection.speed === "fast" ? "快速" : "标准"}</div>}
+      {turn.selection?.effort && <div>推理强度 · {turn.selection.effort}</div>}
+      {context && <div>{context.label} · {context.detail}</div>}
+      {turn.material && !context && <div>{turn.material.title}</div>}
+      {turn.attachments.length > 0 && <div>{turn.attachments.length} 个附件</div>}
+      <RequestReceipts turn={turn}/>
+    </div>}
+  </section>;
+}
+
+function MobileRunProgress({ turn, provider, waitingToStop }: {
+  turn: Turn; provider?: PersonalConnection["provider"]; waitingToStop: boolean;
+}) {
+  const run = mobileAgentActivity(turn, provider);
+  const delivery = waitingToStop || turn.status === "stopping" ? statusText.stopping
+    : turn.status === "queued" ? statusText.queued : undefined;
+  const requestDetails = turn.progress?.requests?.length ? <details className="bw-request-details">
+    <summary>请求详情<ChevronRight size={13} aria-hidden="true"/></summary>
+    <RequestReceipts turn={turn}/>
   </details> : undefined;
   return <>
     {delivery && <p className="cloud-agents-answer-state" role="status">{delivery}</p>}
@@ -1400,11 +1432,6 @@ export default function CloudAgents({
         </div>}
         {rename !== undefined && <form className="cloud-agents-rename" aria-label="重命名会话" onSubmit={event => { event.preventDefault(); void updateThread({ title: rename.trim() }); }}><label>会话名称<input autoFocus maxLength={80} value={rename} onChange={event => setRename(event.target.value)}/></label><button type="submit" disabled={updating || !rename.trim()}>保存名称</button><button type="button" disabled={updating} onClick={() => setRename(undefined)}>取消</button></form>}
         {!mobile && archived && <div className="cloud-agents-archived"><span>这段会话已归档，消息和附件均保留。</span><button type="button" disabled={updating} onClick={() => void updateThread({ archived: false })}>恢复会话</button></div>}
-        {timeoutTurn && view === "chat" && <div className="personal-model-timeout" role="status">
-          <strong>网络超时 · {providerLabel(connection?.provider)}</strong>
-          <p>原请求{timeoutRequestId && ` · ${timeoutRequestId}`} · {timeoutTurn.selection?.model ?? "模型未记录"} · {timeoutTurn.selection?.speed === "fast" ? "快速" : timeoutTurn.selection?.speed === "standard" ? "标准" : "速度未记录"} · {timeoutTurn.material?.title ?? "无本机资料"} · {timeoutTurn.attachments.length} 个附件</p>
-          {timeoutRequestId && !archived && !pending && <button type="button" disabled={updating} onClick={() => void retryModelTurn(timeoutTurn)}>重新请求本轮模型</button>}
-        </div>}
         {warning && !displayedPending && <div className="cloud-agents-banner" role="status"><span>{warning}{network && activeTurn ? "，正在核对本轮进度" : ""}</span>
           <button type="button" onClick={network ? () => refresh(value => value + 1) : showSettings}>{network ? "重新读取" : "查看连接"}</button>
         </div>}
@@ -1432,6 +1459,13 @@ export default function CloudAgents({
               try { legacyNoMaterial = localStorage.getItem("hub-cloud-zero-recall:" + binding + ":" + turn.id) === "1"; } catch { /* Older turns may have no local metadata. */ }
             }
             const turnModelLabel = providerLabel(connection?.provider) + " · " + modelLabel(turn.selection?.model || model);
+            const failedBeforeReply = mobile && partial && !turn.answer.trim() && !modelSteps(turn.progress).length;
+            const turnKeyRejected = turn.status === "failed" && /401|API Key|密钥/i.test(turn.error ?? "");
+            const failureActions = partial && <>
+              {turnKeyRejected && <button type="button" onClick={showSettings}>更换 API 密钥</button>}
+              {!archived && !pending && turn.id === last?.id && (turn.id !== timeoutTurn?.id || timeoutRequestId) &&
+                <button type="button" disabled={updating} onClick={() => void retryModelTurn(turn)}>{failedBeforeReply ? "重试原轮" : "重新请求本轮模型"}</button>}
+            </>;
             return <article key={turn.id} className="cloud-agents-turn">
               <div className="cloud-agents-user-message">
                 {(!mobile && desktopEmbedded) && turn.created && <div className="cloud-agents-metadata"><span>你</span><time dateTime={new Date(turn.created).toISOString()}>{stamp(turn.created)}</time></div>}
@@ -1441,8 +1475,9 @@ export default function CloudAgents({
                   {!mobile && turn.material && materialButton(turn.material)}
                   {turn.attachments.map((file, index) => <AttachmentPreview call={call} key={file.id} file={file} local={confirmedUpload?.turn === turn.id ? confirmedUpload.attachments[index] : undefined} onAttachToLocal={desktopEmbedded ? onAttachImageToLocal : undefined}/>)}
                 </div>
+                {failedBeforeReply && <MobileTurnFailure key={key} turn={turn} modelName={turnModelLabel} keyRejected={turnKeyRejected} actions={failureActions}/>}
               </div>
-              <div className={`cloud-agents-answer${mobile ? " bw-answer-card" : ""}`}>
+              {!failedBeforeReply && <div className={`cloud-agents-answer${mobile ? " bw-answer-card" : ""}`}>
                 {mobile && <div className="bw-answer-head">
                   <span className="bw-answer-brand"><span className="bw-answer-mark"><Sparkles size={12}/></span><span>{turnModelLabel}</span></span>
                   <span className="bw-answer-meta">
@@ -1457,12 +1492,11 @@ export default function CloudAgents({
                     <b>[{idx + 1}]</b> {item.source} · {item.title.length > 14 ? `${item.title.slice(0, 14)}…` : item.title}
                   </button>)}
                 </div>}
-                {turn.status === "failed" && /401|API Key|密钥/i.test(turn.error ?? "") && <button type="button" onClick={showSettings}>更换 API 密钥</button>}
                 {!active(turn) && turn.status !== "completed" && <p className="cloud-agents-answer-state" role="status">{turn.error || statusText[turn.status]}</p>}
-                {!archived && !pending && turn.id !== timeoutTurn?.id && turn.id === last?.id && (turn.status === "failed" || turn.status === "stopped") &&
-                  <button type="button" disabled={updating} onClick={() => void retryModelTurn(turn)}>重新请求本轮模型</button>}
+                {turn.id === timeoutTurn?.id && <p className="cloud-agents-answer-state">原请求 · {turn.id} · {turn.selection?.model ?? "模型未记录"} · {turn.selection?.speed === "fast" ? "快速" : turn.selection?.speed === "standard" ? "标准" : "速度未记录"} · {turn.material?.title ?? "无本机资料"} · {turn.attachments.length} 个附件</p>}
+                {failureActions}
                 {turn.answer && turn.status === "completed" && answerActions(turn)}
-              </div>
+              </div>}
             </article>;
           })}
           </ActivityDisclosureProvider>

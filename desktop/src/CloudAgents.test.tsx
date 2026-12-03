@@ -200,7 +200,7 @@ it("stops each retry using the attempt displayed for the latest turn", async () 
   await act(async () => root.render(<CloudAgents />));
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
   await click("停止生成");
-  await click("重新请求本轮模型");
+  await click("重试原轮");
   await click("停止生成");
   expect(stops).toEqual(["first", "second"]);
 });
@@ -393,16 +393,17 @@ it("keeps empty runs free of invented steps and shows the real waiting or failur
   await render();
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
 
-  const cards = [...node.querySelectorAll(".bw-answer-card")];
-  expect(cards).toHaveLength(turns.length);
+  const rows = [...node.querySelectorAll(".cloud-agents-turn")];
+  expect(rows).toHaveLength(turns.length);
+  expect(rows.filter(row => row.querySelector(".bw-answer-card"))).toHaveLength(4);
   expect(node.querySelector(".agent-operation-group, .agent-context-event, .agent-commentary, [aria-label='思考摘要']")).toBeNull();
   expect(node.textContent).not.toMatch(/(?:已处理|用时)\s*\d/);
-  expect(cards[0].textContent).toContain("简短回答");
-  expect(cards[1].textContent).toContain("连接中断");
-  expect(cards[2].textContent).toContain("已停止");
-  expect(cards[3].textContent).toContain("本机已接收，等待执行");
-  expect(cards[4].textContent).toContain("等待停止确认");
-  expect(cards[5].querySelector(".agent-live-status")?.textContent).toBe("正在思考");
+  expect(rows[0].textContent).toContain("简短回答");
+  expect(rows[1].querySelector(".bw-turn-failure")?.textContent).toContain("连接中断");
+  expect(rows[2].querySelector(".bw-turn-failure")?.textContent).toContain("已停止");
+  expect(rows[3].textContent).toContain("本机已接收，等待执行");
+  expect(rows[4].textContent).toContain("等待停止确认");
+  expect(rows[5].querySelector(".agent-live-status")?.textContent).toBe("正在思考");
 });
 
 it("opens actual material receipts during a run and remembers a manual collapse", async () => {
@@ -562,28 +563,47 @@ it("freezes the process heading at first answer and retains interrupted text sep
   expect(node.querySelector('[aria-label="会话成果"]')?.textContent).toContain("完成的回答会留在这里");
 });
 
-it("reopens a failed turn with just local search and HTTP headers without inventing model steps", async () => {
+it("places a pre-answer failure under the question and keeps search and HTTP receipts in its details", async () => {
   runtimeCapabilities.mobile = true;
   const handler = invoke.getMockImplementation()!;
   invoke.mockImplementation((cmd, args) => args.action.op === "read" ? Promise.resolve({ thread: {
     ...entries[0], before: null, turns: [{
-      id: "old", seq: 1, text: "问题", answer: "", status: "failed", error: "模型回复未完整结束。", attachments: [],
+      id: "old", seq: 1, text: "问题", answer: "", status: "failed", error: "当前 API 项目额度不足（insufficient_quota）。", attachments: [],
       progress: { recall: { count: 0, elapsedMs: 12 }, requests: [{ status: 200, elapsedMs: 1200 }] },
     }],
   } }) : handler(cmd, args));
   await render();
   await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
-  const card = node.querySelector<HTMLElement>(".bw-answer-card")!;
-  const header = card.querySelector<HTMLButtonElement>(".agent-activity-toggle")!;
-  await act(async () => header.click());
-  const timeline = card.querySelector(".agent-activity-events")!;
-  expect(timeline.textContent).toContain("检索");
-  expect(timeline.textContent).not.toContain("HTTP");
-  expect(timeline.querySelector('[aria-label="思考摘要"], .agent-commentary')).toBeNull();
-  expect(card.querySelector(".bw-answer-markdown")).toBeNull();
-  await click("过程选项");
+  const receipt = node.querySelector<HTMLElement>(".cloud-agents-user-message > .bw-turn-failure")!;
+  expect(receipt.querySelector('[role="status"]')?.textContent).toBe("当前 API 项目额度不足。");
+  expect(receipt.textContent).toContain("重试原轮");
+  expect(receipt.textContent).not.toContain("HTTP");
+  expect(node.querySelector(".bw-answer-card, .agent-activity")).toBeNull();
   await click("请求详情");
-  expect(card.querySelector(".agent-activity-options")?.textContent).toContain("HTTP 200");
+  expect(receipt.textContent).toContain("检索耗时 12 毫秒");
+  expect(receipt.textContent).toContain("insufficient_quota");
+  expect(receipt.textContent).toContain("HTTP 200");
+  await click("请求详情");
+  expect(receipt.textContent).not.toContain("HTTP");
+  expect(invoke.mock.calls.filter(([, args]) => ["send", "retry"].includes(args.action.op))).toHaveLength(0);
+});
+
+it("keeps a provider's public progress in the shared timeline when the turn fails before its answer", async () => {
+  runtimeCapabilities.mobile = true;
+  const handler = invoke.getMockImplementation()!;
+  invoke.mockImplementation((cmd, args) => args.action.op === "read" ? Promise.resolve({ thread: {
+    ...entries[0], before: null, turns: [{
+      id: "failed-after-progress", seq: 1, text: "问题", answer: "", status: "failed", attachments: [],
+      progress: { entries: [{ kind: "update", text: "已找到原始资料" }] },
+    }],
+  } }) : handler(cmd, args));
+  await render();
+  await act(async () => node.querySelector<HTMLButtonElement>(".cloud-agents-thread")!.click());
+  const card = node.querySelector<HTMLElement>(".bw-answer-card")!;
+  const toggle = card.querySelector<HTMLButtonElement>(".agent-activity-toggle")!;
+  if (toggle.getAttribute("aria-expanded") !== "true") await act(async () => toggle.click());
+  expect(card.querySelector(".agent-commentary")?.textContent).toContain("已找到原始资料");
+  expect(node.querySelector(".bw-turn-failure, .bw-answer-markdown")).toBeNull();
 });
 
 it("renders zero-hit search and public Markdown in the timeline, with transport receipts in separate details", async () => {

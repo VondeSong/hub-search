@@ -28,6 +28,8 @@ Hub 的搜索批次收起时露出首条查询及其余数量。展开后，单�
 
 运行时显示「已处理」，首段正文到达后显示「用时」，完成后显示整轮时长。跟随最新消息时，首段正文会收起过程。已上翻或已手动展开阅读的用户保留阅读位置。长摘要点开可读全文，公开进展直接阅读。手机连接耗时和 HTTP 回执归入右侧「过程选项」里的「请求详情」。旧版手机独有的定时回放已退役，桌面的记录可直接逐项展开查看。[客户端回归](../src/CloudAgents.test.tsx)
 
+手机上，若模型尚未输出正文或公开进展就失败或停止，状态提示紧跟提问气泡。用户可以直接阅读原因，点「请求详情」查看本机检索、HTTP 回执及已有的服务商错误码。已收到公开进展或部分正文的轮次继续使用回答卡。卡内工作过程标题与正文左侧对齐，手机上的折叠行和右侧选项各有独立的 44 CSS 像素触控高度。[手机原型](<../../local sites/mobile.html>) · [客户端实现](../src/CloudAgents.tsx)
+
 **Android 个人 API 的过程来源。** DeepSeek 在 `reasoning_content` 中提供的内容作为推理摘要事件交给共享组件。OpenAI 推理模型通过 Responses API 请求与桌面 Codex 相同的 `detailed` 公开摘要。如果模型明确拒绝这一详略选项，可降级请求。手机按服务商实际返回的内容分别显示公开摘要、标为 `commentary` 的进展和回答正文。旧 OpenAI 型号沿用 Chat Completions。[DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/) · [OpenAI 推理摘要](https://developers.openai.com/api/docs/guides/reasoning) · [OpenAI 消息阶段](https://developers.openai.com/api/docs/guides/deployment-checklist)
 
 本机按当前请求保存公开过程和已收到的正文。流中断、手动停止后，已收到的回答标为「部分回复」。应用重启后也可阅读上次已写入的片段。重试会在原轮次开始一次新请求，使用原问题和材料。后续对话的助手历史、结果页和保存到速记的内容只取自已完成的回答。升级前已被清空的片段无法从旧记录恢复。[原生请求与存储](../src-tauri/src/cloud_agents/personal.rs) · [服务商协议回归](../src-tauri/src/cloud_agents/personal/generation/tests.rs)
