@@ -19,6 +19,11 @@ export function deferRecoveredAttachments() {
       if (!allowed) throw Error(unavailable);
       return nativeAxisAttachments.readImage(allowed, href);
     },
+    async statFile(target, href) {
+      const allowed = granted ? target : await permission;
+      if (!allowed) throw Error(unavailable);
+      return nativeAxisAttachments.statFile(allowed, href);
+    },
     async openFile(target, href) {
       if (granted) await nativeAxisAttachments.openFile(target, href);
     },

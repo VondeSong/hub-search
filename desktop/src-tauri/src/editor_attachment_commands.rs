@@ -96,6 +96,20 @@ pub(crate) async fn axis_editor_read_attachment(
 }
 
 #[tauri::command]
+pub(crate) async fn axis_editor_attachment_size(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    target: Target,
+    href: String,
+) -> Result<u64, String> {
+    let db = open_database(&database_path(&app)?)?;
+    state
+        .editor_attachment_grants
+        .store(&db, &target, false)?
+        .size(&href)
+}
+
+#[tauri::command]
 pub(crate) async fn axis_editor_open_attachment(
     app: AppHandle,
     state: State<'_, AppState>,

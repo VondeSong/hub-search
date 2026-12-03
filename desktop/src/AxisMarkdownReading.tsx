@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isAxisAttachmentHref, nativeAxisAttachments, type AxisAttachmentBackend, type AxisAttachmentTarget } from "./AxisAttachmentSource";
+import { mountAxisAttachment } from "./AxisAttachmentPresentation";
 import type { AxisPageLinks } from "./AxisPageLinks";
 import { PreviewRenderer, type PreviewRendererProps } from "./PreviewRenderer";
 import "./AxisMarkdownEditor.css";
@@ -21,32 +22,13 @@ type ReadingProps = Pick<PreviewRendererProps, "markdown"> &
 function FileLink({ target, backend, href, label, image }: {
   target: AxisAttachmentTarget; backend: AxisAttachmentBackend; href: string; label: string; image?: boolean;
 }) {
-  const button = useRef<HTMLButtonElement>(null);
-  const [url, setUrl] = useState("");
+  const host = useRef<HTMLSpanElement>(null);
   const [error, setError] = useState("");
-  useEffect(() => {
-    if (!image || !button.current) return;
-    let active = true, objectUrl = "";
-    let observer: IntersectionObserver | undefined;
-    const read = () => {
-      observer?.disconnect();
-      void backend.readImage(target, href).then(blob => {
-        if (active) setUrl(objectUrl = URL.createObjectURL(blob));
-      }).catch(reason => { if (active) setError(String(reason)); });
-    };
-    if (typeof IntersectionObserver === "undefined") read();
-    else {
-      observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) read(); }, { rootMargin: "320px" });
-      observer.observe(button.current);
-    }
-    return () => { active = false; observer?.disconnect(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [backend, target, href, image]);
-  return <span className="axis-markdown-attachment">
-    <button ref={button} type="button" title={error || "打开 " + label}
-      onClick={() => { void backend.openFile(target, href).catch(reason => setError(String(reason))); }}>
-      {url ? <img src={url} alt={label} decoding="async" onError={() => { setUrl(""); setError("无法预览图片"); }} /> : label}
-    </button>{error && <small role="status">{error}</small>}
-  </span>;
+  useLayoutEffect(() => {
+    if (host.current) return mountAxisAttachment(host.current, { href, name: label, image: !!image },
+      () => target, backend, setError);
+  }, [backend, target, href, label, image]);
+  return <><span ref={host} className="axis-markdown-attachment" />{error && <small role="status">{error}</small>}</>;
 }
 
 const embedded: AxisReadingHost = { standalone: false };
@@ -69,12 +51,13 @@ function PageLink({ href, target, pages, children }: { href: string; target: str
 export default function AxisMarkdownReading({ markdown, selected, title = "", matchTerms = noTerms, hasSectionContext = false,
   libraryLayout, onOpenLink, pages, attachmentTarget, attachmentBackend = nativeAxisAttachments }: ReadingProps) {
   const path = attachmentTarget && "path" in attachmentTarget ? attachmentTarget.path : undefined;
+  const draftId = attachmentTarget && "draftId" in attachmentTarget ? attachmentTarget.draftId : undefined;
   const libraryId = attachmentTarget && "libraryId" in attachmentTarget ? attachmentTarget.libraryId : undefined;
   const documentId = attachmentTarget && "documentId" in attachmentTarget ? attachmentTarget.documentId : undefined;
   const standalone = !selected;
   const readingHost = useMemo<AxisReadingHost>(() => {
     if (!standalone) return embedded;
-    const target = path ? { path } : libraryId && documentId ? { libraryId, documentId } : undefined;
+    const target = path ? { path } : draftId ? { draftId } : libraryId && documentId ? { libraryId, documentId } : undefined;
     const file = (location: AxisAttachmentTarget, href: string, label: string, image = false) =>
       <FileLink key={JSON.stringify([location, href])} target={location} backend={attachmentBackend} href={href} label={label} image={image} />;
     return {
@@ -90,7 +73,7 @@ export default function AxisMarkdownReading({ markdown, selected, title = "", ma
         }}>{children}</a>;
       },
     };
-  }, [standalone, pages, path, libraryId, documentId, attachmentBackend, onOpenLink]);
+  }, [standalone, pages, path, draftId, libraryId, documentId, attachmentBackend, onOpenLink]);
   return <PreviewRenderer selected={selected ?? { provider: "obsidian", spaceId: "", documentId: path ?? "", title }}
     markdown={markdown} matchTerms={matchTerms} hasSectionContext={hasSectionContext} libraryLayout={libraryLayout}
     onOpenLink={onOpenLink ?? noLink} readingHost={readingHost} />;

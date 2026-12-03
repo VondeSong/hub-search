@@ -9,6 +9,8 @@ import { axisMarkdownBlocks, protectedHighlights, remarkAxisNotes } from "./Axis
 import { protectedMarkdown } from "./AxisProtectedSource";
 import type { AxisReadingHost } from "./AxisMarkdownReading";
 import { remarkPageLines } from "./remarkPageLines";
+import { remarkAxisAttachmentRows } from "./remarkAxisAttachmentRows";
+import { observeAxisImageRows } from "./AxisAttachmentPresentation";
 export { renderableCraftMarkdown } from "./CraftDisplayMarkdown";
 import { CalendarDays, Check, Copy, FileSpreadsheet, FileSymlink, FileText, WrapText } from "lucide-react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
@@ -35,7 +37,7 @@ const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkBlockAnchors];
 const OBSIDIAN_REMARK_PLUGINS = [remarkGfm, remarkMath, remarkInlineTags, remarkBlockAnchors, remarkObsidianHtmlComments, remarkDidaHighlights, remarkPageLines];
 const REHYPE_PLUGINS = [rehypeKatex];
 const OBSIDIAN_BODY_PLUGINS = [...OBSIDIAN_REMARK_PLUGINS, remarkSourceLines];
-const AXIS_REMARK_PLUGINS = [...OBSIDIAN_REMARK_PLUGINS.filter(plugin => plugin !== remarkDidaHighlights), remarkAxisNotes];
+const AXIS_REMARK_PLUGINS = [...OBSIDIAN_REMARK_PLUGINS.filter(plugin => plugin !== remarkDidaHighlights), remarkAxisNotes, remarkAxisAttachmentRows];
 const AXIS_BODY_PLUGINS = [...AXIS_REMARK_PLUGINS, remarkSourceLines];
 const AXIS_REHYPE_PLUGINS = [protectedHighlights, ...REHYPE_PLUGINS];
 const previewUrlTransform = (url: string) => url.startsWith("feishu-media://") ? url : defaultUrlTransform(url);
@@ -569,7 +571,12 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
   const remarkPlugins = selectedProvider === "craft" ? CRAFT_REMARK_PLUGINS : selectedProvider === "dida365" ? DIDA_REMARK_PLUGINS :
     selectedProvider === "obsidian" ? (readingHost ? AXIS_REMARK_PLUGINS : OBSIDIAN_REMARK_PLUGINS) : REMARK_PLUGINS;
   const components = useMemo<Components>(() => ({
-    p: ({ children, node, className }) => <p className={className} {...sourceLineProps(node)}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></p>,
+    p: ({ children, node, className }) => {
+      const attachment = node?.properties.axisAttachmentRow;
+      if (attachment) return <div className={attachment === "image" ? "axis-attachment-image-row" : "axis-attachment-file-row"}
+        {...sourceLineProps(node)}>{children}</div>;
+      return <p className={className} {...sourceLineProps(node)}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></p>;
+    },
     li: ({ children, node, className }) => <li className={className} {...sourceLineProps(node)}><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></li>,
     summary: ({ children }) => <summary><HighlightedChildren terms={matchTerms}>{children}</HighlightedChildren></summary>,
     h1: ({ children, node }) => {
@@ -608,7 +615,7 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
           document.getElementById(localAnchor.slice(1))?.scrollIntoView({ block: "center" });
         }}>{children}</a>;
       }
-      const label = markdownNodeText(children).trim();
+      const label = typeof node?.properties.axisAttachmentName === "string" ? node.properties.axisAttachmentName : markdownNodeText(children).trim();
       if (pages && selectedProvider === "obsidian" && node?.properties?.axisPageLine && href?.startsWith("#obsidian-wikilink=")) {
         return <AxisMarkdownPageRow pages={pages} target={localAnchor} alias={label === localAnchor ? null : label} />;
       }
@@ -655,9 +662,9 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
         />
         : <a className="preview-text-link" href={href} onClick={(event) => { event.preventDefault(); onOpenLink(href); }}>{children}</a>;
     },
-    img: ({ src, alt }) => readingHost?.standalone ? readingHost.image(src, alt) : selectedProvider==="hub"?<span className="preview-note">{alt||"图片"} · 在原条目中查看</span>:<PreviewMarkdownMedia
+    img: ({ src, alt, node }) => readingHost?.standalone ? readingHost.image(src, String(node?.properties.axisAttachmentName ?? alt ?? "")) : selectedProvider==="hub"?<span className="preview-note">{alt||"图片"} · 在原条目中查看</span>:<PreviewMarkdownMedia
       src={typeof src === "string" ? src : undefined}
-      alt={alt}
+      alt={typeof node?.properties.axisAttachmentName === "string" ? node.properties.axisAttachmentName : alt}
       provider={selectedProvider}
       spaceId={selectedSpaceId}
       documentId={selectedDocumentId}
@@ -683,7 +690,7 @@ function PreviewRendererComponent({ selected, markdown, matchTerms, hasSectionCo
       ? (readingHost ? AXIS_BODY_PLUGINS : OBSIDIAN_BODY_PLUGINS) : remarkPlugins;
   }, [selectedProvider, readingHost, remarkPlugins, frontmatter, markdown, content]);
   const headings = useMemo(() => libraryLayout ? [] : previewHeadings(content), [content, libraryLayout]);
-  const body = <div className={`preview-document preview-document-${selectedProvider}${readingHost ? " axis-markdown-document axis-markdown-reading" : ""}`}>
+  const body = <div ref={readingHost ? observeAxisImageRows : undefined} className={`preview-document preview-document-${selectedProvider}${readingHost ? " axis-markdown-document axis-markdown-reading" : ""}`}>
     {didaContent && <DidaMetadata items={didaContent.metadata} />}
     {!libraryLayout && !readingHost?.standalone && <PreviewOutline headings={headings} title={selectedDocumentTitle || selected.title} />}
     {frontmatter?.metadata && <details key={selectedDocumentId} className="preview-properties" open={matchTerms.some(term => term.trim() && frontmatter.metadata.toLocaleLowerCase().includes(term.toLocaleLowerCase())) ? true : undefined}><summary>文档属性</summary><ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={REHYPE_PLUGINS} components={components} urlTransform={previewUrlTransform}>{frontmatter.metadata}</ReactMarkdown></details>}

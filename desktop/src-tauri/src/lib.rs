@@ -34910,6 +34910,8 @@ pub fn run() {
                 #[cfg(windows)]
                 editor_attachment_commands::axis_editor_read_attachment,
                 #[cfg(windows)]
+                editor_attachment_commands::axis_editor_attachment_size,
+                #[cfg(windows)]
                 editor_attachment_commands::axis_editor_open_attachment,
                 shared_memory::shared_memory,
                 user_profile::load_user_profile,

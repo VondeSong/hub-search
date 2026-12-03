@@ -98,3 +98,57 @@ it("shows only managed local images in the standalone reader and releases their 
     finally { objectUrl.mockRestore(); revoke.mockRestore(); }
   }
 });
+
+it.each(["\r\n", "\r", "\n"])("reads draft attachment rows in source order, pairs neighboring screenshots and keeps original filenames (%j)", async eol => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("IntersectionObserver", undefined);
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: vi.fn(() => "blob:preview"), revokeObjectURL: vi.fn() }));
+  const base = "axis-attachments/" + "d".repeat(64);
+  const target = { draftId: "unsaved" };
+  const backend = { importFile: vi.fn(), readImage: vi.fn().mockResolvedValue(new Blob()),
+    statFile: vi.fn().mockResolvedValue({ size: 1126 }), openFile: vi.fn().mockResolvedValue(undefined) };
+  const text = ["开头", `![宽图](${base}.png)`, "", `![第二张](${base}.jpg)`, `![竖图](${base}.gif)`,
+    `[LICENSE](${base}.bin)`, `[零件_*A*.dwg](${base}.bin)`, "结尾"].join(eol);
+  const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
+  try {
+    await act(async () => root.render(<AxisMarkdownReading markdown={text} attachmentTarget={target} attachmentBackend={backend} />));
+    const paper = host.querySelector(".axis-markdown-document")!;
+    const rows = Array.from(paper.children) as HTMLElement[];
+    expect(rows.map(row => row.dataset.axisSourceLine)).toEqual(["1", "2", "4", "5", "6", "7", "8"]);
+    expect(rows.map(row => row.dataset.axisPair)).toEqual([undefined, undefined, "first", "last", undefined, undefined, undefined]);
+    const wide = rows[2].querySelector("img")!, narrow = rows[3].querySelector("img")!;
+    Object.defineProperties(wide, { naturalWidth: { value: 1500 }, naturalHeight: { value: 1000 } });
+    Object.defineProperties(narrow, { naturalWidth: { value: 700 }, naturalHeight: { value: 1000 } });
+    wide.dispatchEvent(new Event("load"));
+    expect(parseFloat(rows[2].style.getPropertyValue("--axis-pair-share"))).toBeCloseTo(68.18, 2);
+    expect(rows[3].style.getPropertyValue("--axis-pair-height")).toBe(rows[2].style.getPropertyValue("--axis-pair-height"));
+    expect(rows[4].querySelector(".axis-attachment-file-icon")?.textContent).toBe("LICE");
+    expect(rows[4].textContent).toContain("LICENSE File1.1 KB");
+    expect(rows[5].querySelector("strong")?.textContent).toBe("零件_*A*.dwg");
+    expect(rows[5].textContent).toContain("DWG File");
+    expect(backend.statFile.mock.calls).toEqual([[target, base + ".bin"], [target, base + ".bin"]]);
+    expect(backend.readImage).toHaveBeenCalledTimes(3);
+    await act(async () => rows[4].querySelector("button")!.click());
+    expect(backend.openFile).toHaveBeenCalledExactlyOnceWith(target, base + ".bin");
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it("lets the reader retry a failed image and open its file independently", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("IntersectionObserver", undefined);
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: vi.fn(() => "blob:retry"), revokeObjectURL: vi.fn() }));
+  const href = "axis-attachments/" + "c".repeat(64) + ".png";
+  const target = { path: "note.md" };
+  const backend = { importFile: vi.fn(), readImage: vi.fn().mockRejectedValueOnce("读取失败").mockResolvedValue(new Blob()),
+    openFile: vi.fn().mockResolvedValue(undefined) };
+  const host = document.createElement("div"), root = createRoot(host);
+  try {
+    await act(async () => root.render(<AxisMarkdownReading markdown={`![截图](${href})`} attachmentTarget={target} attachmentBackend={backend} />));
+    await act(async () => host.querySelector<HTMLButtonElement>(".axis-attachment-canvas")!.click());
+    expect(backend.openFile).toHaveBeenCalledExactlyOnceWith(target, href);
+    await act(async () => host.querySelector<HTMLButtonElement>(".axis-attachment-retry")!.click());
+    expect(backend.readImage).toHaveBeenCalledTimes(2);
+    expect(host.querySelector("img")?.src).toBe("blob:retry");
+    expect(host.querySelector(".axis-attachment-retry")).toBeNull();
+  } finally { await act(async () => root.unmount()); }
+});

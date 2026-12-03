@@ -55,13 +55,16 @@ it("keeps the Markdown display name and opens a managed Obsidian file in its ori
     disconnect() {}
   });
   const href = "axis-attachments/" + "b".repeat(64) + ".bin";
-  invoke.mockResolvedValue({ title: href, size: 24 });
+  invoke.mockImplementation(async command => command === "axis_editor_attachment_size" ? 24 : undefined);
   const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
   const fallback = vi.fn();
   try {
     await act(async () => root.render(<PreviewAttachmentLink href={href} label="测量结果.dat"
       provider="obsidian" spaceId="vault" documentId="note" onOpen={fallback} />));
     expect(host.querySelector("strong")?.textContent).toBe("测量结果.dat");
+    expect(host.querySelector(".axis-attachment-file-icon")?.textContent).toBe("DAT");
+    expect(host.textContent).toContain("DAT File24 B");
+    expect(invoke.mock.calls.map(([command]) => command)).toEqual(["axis_editor_attachment_size"]);
     await act(async () => host.querySelector("a")!.click());
     expect(invoke).toHaveBeenCalledWith("axis_editor_open_attachment", { target: { libraryId: "vault", documentId: "note" }, href });
     expect(fallback).not.toHaveBeenCalled();
@@ -92,10 +95,11 @@ it.each([false, true])("cold preview shares a single note read for first image a
       grant = true;
       return {};
     }
-    if (cmd === "axis_editor_open_attachment" || cmd === "axis_editor_read_attachment") {
+    if (cmd === "axis_editor_open_attachment" || cmd === "axis_editor_read_attachment" || cmd === "axis_editor_attachment_size") {
       expect(args.target).toEqual(target);
       if (!grant) throw "请先打开这篇本地 Obsidian 笔记。";
       if (cmd === "axis_editor_read_attachment") return new ArrayBuffer(4);
+      if (cmd === "axis_editor_attachment_size") return 1024;
       opened++;
     }
     return {};
@@ -112,7 +116,16 @@ it.each([false, true])("cold preview shares a single note read for first image a
     await act(async () => finish());
     expect(opened).toBe(navigated ? 0 : 1);
     expect(invoke.mock.calls.filter(([cmd]) => cmd === "axis_editor_read_attachment")).toHaveLength(navigated ? 1 : 2);
-    if (!navigated) expect(host.querySelector("img")?.getAttribute("src")).toBe("blob:preview");
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "axis_editor_attachment_size")).toHaveLength(navigated ? 1 : 2);
+    if (!navigated) expect(host.textContent).toContain("1.0 KB");
+    if (!navigated) {
+      expect(host.querySelector("img")?.getAttribute("src")).toBe("blob:preview");
+      await act(async () => host.querySelector<HTMLButtonElement>(".axis-attachment-canvas")!.click());
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(dialog.parentElement).toBe(document.body);
+      await act(async () => dialog.querySelector("button")!.click());
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    }
     expect(host.querySelector('[role="alert"]')).toBeNull();
   } finally {
     runtimeCapabilities.localVault = previous;

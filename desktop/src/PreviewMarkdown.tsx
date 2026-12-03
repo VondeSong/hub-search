@@ -9,10 +9,12 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
 import type { Provider } from "./ProviderLabels";
 import { formatFileSize } from "./FileFormatting";
 import { isAxisAttachmentHref, nativeAxisAttachments } from "./AxisAttachmentSource";
+import { fillAxisFileCard } from "./AxisAttachmentPresentation";
 import { runtimeCapabilities } from "./RuntimePlatform";
 import { LifecycleVideo } from "./LifecycleVideo";
 import { useModalFocus } from "./useModalFocus";
@@ -118,6 +120,8 @@ export function PreviewMarkdownMedia({
   const [videoLoading, setVideoLoading] = useState(false);
   const [imageExpanded, setImageExpanded] = useState(false);
   const [failed, setFailed] = useState("");
+  const [retry, setRetry] = useState(0);
+  const managed = !collectionKey && isLocalEditorAttachment(provider, src);
   const videoGeneration = useRef(0);
   const imageModalRef = useRef<HTMLDivElement>(null);
   useModalFocus({ active: imageExpanded, containerRef: imageModalRef, onDismiss: () => setImageExpanded(false) });
@@ -199,7 +203,7 @@ export function PreviewMarkdownMedia({
       }
     });
     return cancel;
-  }, [collectionKey, documentId, nearViewport, provider, spaceId, src]);
+  }, [collectionKey, documentId, nearViewport, provider, spaceId, src, retry]);
 
   const activateVideo = () => {
     if (!src || videoActivated || videoLoading) return;
@@ -217,11 +221,15 @@ export function PreviewMarkdownMedia({
   };
 
   if (!nearViewport) {
-    return <span ref={viewportRef} className="preview-media-deferred">
+    return <span ref={viewportRef} className={managed ? "axis-attachment-canvas" : "preview-media-deferred"}>
       <ImagePlus size={18} />
       滚动到此处加载媒体
     </span>;
   }
+  if (failed && managed) return <span className="axis-markdown-attachment">
+    <span className="axis-attachment-canvas">{failed}</span>
+    <button type="button" className="axis-attachment-retry" onClick={() => setRetry(n => n + 1)}>重试预览</button>
+  </span>;
   if (failed) return <span className="preview-image-error">{posterSource?<img src={posterSource} alt="视频封面" style={{maxWidth:"100%",borderRadius:8}}/>:<ImagePlus size={16} />}<span>{failed}</span></span>;
   if (info?.resourceType === "video" && !media) {
     return <button type="button" className="preview-video-poster" onClick={activateVideo}>
@@ -232,25 +240,26 @@ export function PreviewMarkdownMedia({
       <span className="preview-video-label">{videoLoading ? "正在准备视频…" : alt || info.title || "播放视频"}</span>
     </button>;
   }
-  if (!media) return <span className="preview-image-loading"><LoaderCircle className="spin" size={16} />正在读取媒体…</span>;
+  if (!media) return <span className={managed ? "axis-attachment-canvas" : "preview-image-loading"}><LoaderCircle className="spin" size={16} />正在读取媒体…</span>;
   if (media.mediaType === "video") {
     return <LifecycleVideo key={media.source} className="preview-video" controls autoPlay preload="metadata" onError={() => setFailed("视频文件无法播放")}>
       <source src={media.source} type={media.mimeType} />
       当前系统无法播放此视频。
     </LifecycleVideo>;
   }
-  return <>
-    <button type="button" className="preview-image-zoom" onClick={() => setImageExpanded(true)} title="查看大图">
-      <img src={media.source} alt={alt || "图片"} loading="lazy" decoding="async" onError={() => setFailed("图片数据无法解码")} />
-      <span><Maximize2 size={15} />查看大图</span>
-    </button>
-    {imageExpanded && <div ref={imageModalRef} tabIndex={-1} className="preview-image-lightbox" role="dialog" aria-modal="true" aria-label={alt || "图片预览"} onMouseDown={(event) => {
+  const lightbox = imageExpanded && <div ref={imageModalRef} tabIndex={-1} className="preview-image-lightbox" role="dialog" aria-modal="true" aria-label={alt || "图片预览"} onMouseDown={(event) => {
       if (event.target === event.currentTarget) setImageExpanded(false);
     }}>
       <button type="button" className="preview-image-lightbox-close" onClick={() => setImageExpanded(false)} aria-label="关闭图片预览"><X size={22} /></button>
       <img src={media.source} alt={alt || "图片"} />
       {alt && <p>{alt}</p>}
-    </div>}
+    </div>;
+  return <>
+    <button type="button" className={managed ? "preview-image-zoom axis-attachment-canvas" : "preview-image-zoom"} onClick={() => setImageExpanded(true)} title="查看大图">
+      <img src={media.source} alt={alt || "图片"} loading="lazy" decoding="async" onError={() => setFailed("图片数据无法解码")} />
+      <span><Maximize2 size={15} />查看大图</span>
+    </button>
+    {managed && lightbox ? createPortal(lightbox, document.body) : lightbox}
   </>;
 }
 
@@ -280,6 +289,14 @@ export function attachmentExtension(value: string): string {
   return clean.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toLowerCase() ?? "";
 }
 
+function AxisFileDetails({ label, size }: { label: string; size?: number }) {
+  const content = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (content.current) fillAxisFileCard(content.current, label)(size);
+  }, [label, size]);
+  return <span ref={content} className="axis-attachment-file-content" />;
+}
+
 export function PreviewAttachmentLink({
   href,
   label,
@@ -299,23 +316,26 @@ export function PreviewAttachmentLink({
   const [info, setInfo] = useState<MarkdownResourceInfo | undefined>();
   const [openError, setOpenError] = useState("");
   const openGeneration = useRef(0);
+  const managed = isLocalEditorAttachment(provider, href);
   useLayoutEffect(() => () => { openGeneration.current++; }, [provider, spaceId, documentId, href]);
   useEffect(() => {
     if (!nearViewport) return;
     let cancelled = false;
     setInfo(undefined);
     setOpenError("");
-    void readResourceInfo({
+    const info = managed ? withPreviewNote(spaceId, documentId, () => !cancelled,
+      () => nativeAxisAttachments.statFile({ libraryId: spaceId, documentId }, href))
+      .then(stat => stat && ({ title: label, mimeType: "", resourceType: "file" as const, size: stat.size })) : readResourceInfo({
       provider,
       spaceId,
       documentId,
       source: href,
-    }).then((value) => {
+    });
+    void info.then((value) => {
       if (!cancelled) setInfo(value);
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [documentId, href, nearViewport, provider, spaceId]);
-  const managed = isLocalEditorAttachment(provider, href);
+  }, [documentId, href, label, managed, nearViewport, provider, spaceId]);
   const title = managed ? label : info?.title || label;
   const extension = attachmentExtension(title) || attachmentExtension(label) || "file";
   const typeLabel = extension === "md" || extension === "txt" || extension === "log"
@@ -323,7 +343,8 @@ export function PreviewAttachmentLink({
     : `${extension.toUpperCase()} ${extension === "pdf" ? "Document" : "File"}`;
   return <a
     ref={viewportRef}
-    className="preview-attachment-card"
+    className={managed ? "axis-attachment-card" : "preview-attachment-card"}
+    title={managed ? "打开 " + label : undefined}
     href={href}
     onClick={(event) => {
       event.preventDefault();
@@ -341,7 +362,7 @@ export function PreviewAttachmentLink({
       } else onOpen(href);
     }}
   >
-    <span className="preview-file-icon" data-extension={extension}>
+    {managed ? <><AxisFileDetails label={label} size={info?.size} />{openError && <span role="alert">{openError}</span>}</> : <><span className="preview-file-icon" data-extension={extension}>
       <FileText size={37} strokeWidth={1.35} />
       <small>{extension.toUpperCase()}</small>
     </span>
@@ -350,6 +371,6 @@ export function PreviewAttachmentLink({
       <span>{typeLabel}</span>
       {info?.size !== undefined && <span>{formatFileSize(info.size)}</span>}
       {openError && <span role="alert">{openError}</span>}
-    </span>
+    </span></>}
   </a>;
 }

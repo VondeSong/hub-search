@@ -30,6 +30,7 @@ let root: Root;
 let host: HTMLElement;
 const editor = () => host.querySelector<HTMLElement>(".ProseMirror")!;
 const button = (text: string) => Array.from(host.querySelectorAll("button")).find(b => b.textContent === text)!;
+const blockLabel = (row: Element) => row.querySelector(".axis-attachment-card strong")?.textContent ?? row.textContent;
 async function click(text: string) {
   await act(async () => button(text).click());
   if (text === "阅读") await act(async () => { await vi.dynamicImportSettled(); });
@@ -132,7 +133,7 @@ it.each(["编辑", "源码"])("pastes a file in reading mode reached from %s at 
   expect(button("阅读").getAttribute("aria-pressed")).toBe("true");
   await act(async () => { expect(paste(reader, [file])).toBe(true); });
   expect(button("编辑").getAttribute("aria-pressed")).toBe("true");
-  expect(Array.from(editor().children, el => el.textContent)).toEqual(["第一段", "末段", file.name, ""]);
+  expect(Array.from(editor().children, blockLabel)).toEqual(["第一段", "末段", file.name, ""]);
   await act(async () => key(editor(), "keydown", "z"));
   expect(editor().querySelector(".axis-markdown-attachment")).toBeNull();
   expect(readClipboardFiles).not.toHaveBeenCalled();
@@ -183,7 +184,7 @@ it("pastes after the selected reading paragraph even when the note ends with pro
     document.getSelection()!.collapse(row.firstChild, 1);
     expect(paste(reader, [file])).toBe(true);
   });
-  const blocks = Array.from(editor().children, el => el.textContent);
+  const blocks = Array.from(editor().children, blockLabel);
   expect(blocks[0]).toBe("第一段");
   expect(blocks[1]).toBe(file.name);
   expect(blocks[blocks.length - 1]).toContain("只读段");
@@ -210,7 +211,7 @@ it("keeps two reading-mode clipboard reads in gesture order and saves both when 
   });
   expect(native.save).not.toHaveBeenCalled();
   await act(async () => resolveFirst([file]));
-  expect(Array.from(editor().querySelectorAll(".axis-markdown-attachment"), el => el.textContent)).toEqual([file.name, second.name]);
+  expect(Array.from(editor().querySelectorAll(".axis-attachment-card strong"), el => el.textContent)).toEqual([file.name, second.name]);
   expect(native.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(target),
     expect.stringMatching(/末段[\s\S]*报告\.pdf[\s\S]*汇总\.pdf/));
 });

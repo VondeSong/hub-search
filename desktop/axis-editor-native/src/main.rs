@@ -73,6 +73,16 @@ async fn axis_editor_read_attachment(
 }
 
 #[tauri::command]
+async fn axis_editor_attachment_size(
+    window: WebviewWindow,
+    state: State<'_, Session>,
+    target: AttachmentTarget,
+    href: String,
+) -> Result<u64, String> {
+    target.with_store(&state, &window, false, |store| store.size(&href))
+}
+
+#[tauri::command]
 async fn axis_editor_open_attachment(
     window: WebviewWindow,
     state: State<'_, Session>,
@@ -367,6 +377,7 @@ fn main() {
             axis_save_document_as,
             axis_editor_import_attachment,
             axis_editor_read_attachment,
+            axis_editor_attachment_size,
             axis_editor_open_attachment,
             axis_layout_document,
             axis_compose_document,

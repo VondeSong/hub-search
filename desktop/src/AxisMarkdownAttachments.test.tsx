@@ -13,13 +13,14 @@ const makeFile = (name: string, image = false) => {
   const href = "axis-attachments/" + "f".repeat(64) + (image ? ".png" : ".pdf");
   return { href, name, image, markdown: (image ? "!" : "") + "[" + name + "](" + href + ")" };
 };
-const backend = { importFile: vi.fn(), readImage: vi.fn(), openFile: vi.fn() };
+const backend = { importFile: vi.fn(), readImage: vi.fn(), openFile: vi.fn(), statFile: vi.fn() };
 const initial = [{ id: 0, text: "甲乙", group: 0 }];
 const change = vi.fn<(rows: Row[]) => void>();
 let root: Root;
 let host: HTMLElement;
 beforeEach(() => {
   vi.resetAllMocks();
+  backend.statFile.mockResolvedValue({ size: 1126 });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: vi.fn(() => "blob:test"), revokeObjectURL: vi.fn() }));
   Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: () => [new DOMRect()] });
@@ -81,7 +82,10 @@ it("uses the picker and drop coordinates, opens a saved file, reads a reopened p
   const file = new File(["bytes"], item.name);
   Object.defineProperty(picker.current!, "files", { configurable: true, value: [file] });
   await act(async () => { picker.current!.click(); picker.current!.dispatchEvent(new Event("change")); });
-  const open = Array.from(editor().querySelectorAll("button")).find(b => b.textContent === item.name)!;
+  const open = editor().querySelector<HTMLButtonElement>(".axis-attachment-card")!;
+  expect(open.querySelector("strong")?.textContent).toBe(item.name);
+  expect(open.textContent).toContain("1.1 KB");
+  expect(backend.statFile).toHaveBeenCalledWith(path, item.href);
   await act(async () => open.click());
   expect(backend.openFile).toHaveBeenCalledWith(path, item.href);
   const rows = change.mock.lastCall![0];

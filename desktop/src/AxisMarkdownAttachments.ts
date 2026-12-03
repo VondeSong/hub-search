@@ -10,6 +10,7 @@ import { markdownNode, markdownRows } from "./AxisMarkdownModel";
 import { allocateId, sibling } from "./PreviewBlockOperations";
 import type { Row } from "./PreviewEditSync";
 import { acquireClipboardFiles, emptyAttachmentClipboard, transferredFiles, type ClipboardFiles } from "./AxisAttachmentClipboard";
+import { mountAxisAttachment, observeAxisImageRows } from "./AxisAttachmentPresentation";
 
 const positions = new PluginKey<ReadonlyMap<symbol, number>>("axis-attachment-positions");
 const inserted = "axis-attachment-inserted";
@@ -66,6 +67,7 @@ export function createMarkdownAttachments(options: () => AxisAttachmentOptions |
   const fresh = new Map<string, File>();
   const plugin = new Plugin<ReadonlyMap<symbol, number>>({
     key: positions,
+    view: view => ({ destroy: observeAxisImageRows(view.dom) }),
     props: { handleKeyDown(view, event) {
       const { selection, doc } = view.state;
       if (event.key !== "Enter" || event.isComposing || !(selection instanceof NodeSelection) ||
@@ -184,54 +186,16 @@ export function createMarkdownAttachments(options: () => AxisAttachmentOptions |
     const dom = document.createElement("div");
     dom.contentEditable = "false";
     dom.dataset.rowId = String(node.attrs.row.id);
-    dom.className = "axis-markdown-attachment";
+    dom.className = "axis-markdown-attachment " + (file.image ? "axis-attachment-image-row" : "axis-attachment-file-row");
     const context = options();
     const backend = context?.backend ?? nativeAxisAttachments;
     if (!context) {
       dom.textContent = file.name;
       return { dom };
     }
-    const button = dom.appendChild(document.createElement("button"));
-    button.type = "button";
-    button.textContent = file.name;
-    button.title = "打开 " + file.name;
-    button.onclick = () => {
-      const target = options()?.target();
-      if (target) void backend.openFile(target, file.href).catch(e => { if (!disposed) report(String(e)); });
-    };
-    let destroyed = false;
-    let objectUrl: string | undefined;
-    let observer: IntersectionObserver | undefined;
-    if (file.image) {
-      const original = fresh.get(file.href);
-      async function show() {
-        observer?.disconnect();
-        const target = options()?.target();
-        if (!target) return;
-        try {
-          const blob = original ?? await backend.readImage(target, file.href);
-          if (destroyed) return;
-          const image = document.createElement("img");
-          image.alt = file.name;
-          image.decoding = "async";
-          image.onerror = () => { button.textContent = file.name; button.title = "无法解码图片，点击打开文件"; };
-          image.src = objectUrl = URL.createObjectURL(blob);
-          button.replaceChildren(image);
-        } catch (error) {
-          if (!destroyed) button.title = "无法预览：" + String(error);
-        }
-      }
-      if (original || typeof IntersectionObserver === "undefined") void show();
-      else {
-        observer = new IntersectionObserver(entries => {
-          if (entries.some(entry => entry.isIntersecting)) void show();
-        }, { rootMargin: "320px" });
-        observer.observe(dom);
-      }
-    }
+    const destroy = mountAxisAttachment(dom, file, () => options()?.target() ?? null, backend, report, fresh.get(file.href));
     return { dom, ignoreMutation: () => true,
-      stopEvent: event => event.target instanceof Element && !!event.target.closest("button"),
-      destroy() { destroyed = true; observer?.disconnect(); if (objectUrl) URL.revokeObjectURL(objectUrl); } };
+      stopEvent: event => event.target instanceof Element && !!event.target.closest("button"), destroy };
   }
   return {
     plugin, nodeView, reserve, release, importFiles, transfer,

@@ -107,7 +107,7 @@ it("imports an attachment for the editor's document and includes its relative li
     Object.defineProperty(input, "files", { value: [file] });
     await act(async () => { button.click(); input.dispatchEvent(new Event("change")); });
     expect(pendingDraft(target)?.rows.some(row => row.text === markdownLink && row.group === 0)).toBe(true);
-    expect(host.querySelector(".axis-markdown-attachment button")?.textContent).toBe("说明.pdf");
+    expect(host.querySelector(".axis-attachment-card strong")?.textContent).toBe("说明.pdf");
   } finally {
     runtimeCapabilities.localVault = previous;
     await act(async () => root.unmount());

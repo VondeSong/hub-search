@@ -236,12 +236,35 @@
 .axis-md-code-tools button[aria-pressed="true"] { color: var(--hub-accent, Highlight); }
 .axis-md-code-tools [role="status"]:not(:empty) { font: 12px/1.4 system-ui; background: var(--axis-doc-paper); }
 
-.axis-markdown-grip { position: absolute; inset-inline-start: -1.5rem; top: 0; width: 1.4rem; opacity: 0; cursor: grab; user-select: none; }
-.axis-markdown-grip::before { content: "⠿"; }
-.axis-markdown-document [data-row-id]:hover > .axis-markdown-grip { opacity: .65; }
+.axis-markdown-editor .axis-markdown-grip {
+  position: absolute; z-index: 1; inset-inline-end: 100%; top: 0;
+  display: grid; place-items: center; width: 20px; height: 24px; min-height: 0;
+  margin: 0; padding: 0; border: 0; border-radius: 3px; background: transparent;
+  color: var(--axis-doc-ink); opacity: 0; cursor: grab; user-select: none;
+}
+.axis-markdown-grip::before {
+  content: ""; width: 8px; height: 12px;
+  background: radial-gradient(circle, currentColor 1.15px, transparent 1.45px) 0 0 / 4px 4px;
+}
+.axis-markdown-attachment > .axis-markdown-grip { top: 4px; }
+.axis-markdown-document [data-row-id]:hover > .axis-markdown-grip,
+.axis-markdown-document .axis-markdown-grip:focus-visible,
+.axis-markdown-document .axis-md-drag-source > .axis-markdown-grip,
+.axis-markdown-document .axis-md-drag-copy > .axis-markdown-grip { opacity: .85; }
+.axis-markdown-grip:focus-visible { outline: 2px solid var(--hub-accent, #2563eb); }
+.axis-md-drag-preview, .axis-md-row-drop-line {
+  position: fixed; z-index: 30; pointer-events: none; user-select: none;
+}
+.axis-md-drag-preview {
+  top: 0; left: 0; margin: 0; padding: 0; opacity: .72;
+}
+.axis-markdown-editor .axis-md-drag-preview > .axis-md-drag-copy {
+  position: relative; display: block; float: none; clear: none; box-sizing: border-box; width: 100%; max-width: none; margin: 0;
+}
+.axis-md-row-drop-line {
+  z-index: 29; height: 2px; background: var(--hub-accent, #3869f6); transform: translateY(-50%);
+}
 .axis-markdown-editor { position: relative; }
 .axis-md-drop-marker:not([hidden]) { position: absolute; z-index: 1; inset-inline: 0; height: 2px; pointer-events: none; background: var(--hub-accent, #2563eb); }
 .axis-markdown-document .ProseMirror-selectednode { outline: 1px solid var(--hub-accent, #2563eb); outline-offset: 2px; }
-.axis-markdown-attachment > button { max-width: 100%; padding: 0; border: 0; background: transparent; color: var(--hub-accent,#2563eb); text-align: start; text-decoration: underline; overflow-wrap: anywhere; white-space: normal; cursor: pointer; }
-.axis-markdown-attachment img { display: block; max-width: 100%; max-height: 65vh; object-fit: contain; }
 .axis-markdown-menu { position: absolute; z-index: 2; inset-inline-start: 1rem; max-width: min(32rem, 95%); display: flex; flex-wrap: wrap; gap: .25rem; background: var(--hub-content-surface,#fff); border: 1px solid var(--hub-hairline,#ddd); padding: .4rem; border-radius: 6px; }

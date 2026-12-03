@@ -52,6 +52,11 @@ function MarkdownEditorPrototype() {
         if (!file) throw new Error("附件已随原型页面关闭。");
         return file;
       },
+      async statFile(_target, href) {
+        const file = files.get(href);
+        if (!file) throw new Error("附件已随原型页面关闭。");
+        return { size: file.size };
+      },
       async openFile(_target, href) {
         const file = files.get(href);
         if (!file) throw new Error("附件已随原型页面关闭。");

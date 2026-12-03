@@ -236,6 +236,8 @@ it("allows native grip dragging, preserves Markdown on drop and undo, and reject
       handle.dispatchEvent(down);
       expect(down.defaultPrevented).toBe(false);
       handle.dispatchEvent(new Event("dragstart", { bubbles: true }));
+      // Chromium blurs a focused text widget as its native drag takes over.
+      handle.dispatchEvent(new FocusEvent("blur"));
       host.querySelector(`[data-row-id="${to}"]`)!.dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
     };
     drag(2);
@@ -256,9 +258,107 @@ it("allows native grip dragging, preserves Markdown on drop and undo, and reject
   }
 });
 
+it("targets the slot between adjacent images in the wide gallery gutter", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host), change = vi.fn<(rows: Row[]) => void>();
+  const href = "axis-attachments/" + "a".repeat(64);
+  const rows = [row(1, "[附件](" + href + ".pdf)"), row(2, "![左](" + href + ".png)"), row(3, "![右](" + href + ".png)")];
+  try {
+    await act(async () => root.render(<AxisMarkdownEditor documentKey="gallery-drag" rows={rows} onChange={change} />));
+    const editor = host.querySelector<HTMLElement>(".ProseMirror")!;
+    const [file, left, right] = Array.from(editor.children) as HTMLElement[];
+    left.dataset.axisPair = "first";
+    right.dataset.axisPair = "last";
+    vi.spyOn(left, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 90, 330, 180));
+    vi.spyOn(right, "getBoundingClientRect").mockReturnValue(new DOMRect(354, 90, 170, 180));
+    file.querySelector(".axis-markdown-grip")!.dispatchEvent(new Event("dragstart", { bubbles: true }));
+    editor.dispatchEvent(new MouseEvent("drop", { bubbles: true, clientX: 352, clientY: 250 }));
+    expect(change.mock.lastCall?.[0]).toEqual([rows[1], rows[0], rows[2]]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("discards every step when a later part of an edit would alter protected Markdown", () => {
   const s = state([row(1,"甲"),row(2,"原文",null)]);
   const tr = s.tr.insertText("乙",2);
   tr.delete(4,5);
   expect(s.apply(tr)).toBe(s);
+});
+
+it("moves file and image atoms by either edge, keeps their records, and clears cancelled drags", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const change = vi.fn<(rows: Row[]) => void>();
+  const link = "axis-attachments/" + "a".repeat(64);
+  const rows = [row(1, "**开头**"), row(2, "[设计图](" + link + ".pdf)"), row(3, "![图片](" + link + ".png)"),
+    row(4, "[[目标|别名]] 正文"), { ...row(5, "另一区域"), moveGroup: 8 }];
+  const element = (id: number) => host.querySelector<HTMLElement>('.ProseMirror > [data-row-id="' + id + '"]')!;
+  const grip = (id: number) => element(id).querySelector<HTMLButtonElement>(".axis-markdown-grip")!;
+  const fire = (name: string, node: Element, y = 0) => node.dispatchEvent(new MouseEvent(name, {
+    bubbles: true, cancelable: true, clientX: 100, clientY: y,
+  }));
+  const aim = (id: number, before: boolean, drop = false) => {
+    const target = element(id);
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(30, 100, 280, 80));
+    fire(drop ? "drop" : "dragover", target, before ? 110 : 175);
+  };
+  const line = () => host.querySelector<HTMLElement>(".axis-md-row-drop-line");
+  const preview = () => host.querySelector<HTMLElement>(".axis-md-drag-preview");
+  const key = (id: number, key: string, modifiers: KeyboardEventInit) => grip(id).dispatchEvent(
+    new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers }));
+  try {
+    await act(async () => root.render(<AxisMarkdownEditor documentKey="mixed-drag" rows={rows} onChange={change} />));
+    const editor = host.querySelector<HTMLElement>('[role="textbox"]')!;
+    vi.spyOn(editor, "getBoundingClientRect").mockReturnValue(new DOMRect(24, 50, 540, 520));
+    expect(grip(2).parentElement).toBe(element(2));
+    expect(grip(3).parentElement).toBe(element(3));
+    fire("dragstart", grip(3));
+    aim(1, true);
+    expect(preview()?.textContent).toContain("图片");
+    expect(element(3).classList.contains("axis-md-drag-source")).toBe(true);
+    expect(line()?.hidden).toBe(false);
+    expect(line()?.style.top).toBe("100px");
+    expect(line()?.style.left).toBe("28px");
+    expect(line()?.style.width).toBe("532px");
+    aim(1, true, true);
+    expect(change.mock.lastCall?.[0]).toEqual([rows[2], rows[0], rows[1], rows[3], rows[4]]);
+    expect(document.activeElement).toBe(editor);
+    expect(line()).toBeNull();
+    expect(preview()).toBeNull();
+    fire("dragstart", grip(3));
+    aim(4, false);
+    expect(line()?.style.top).toBe("180px");
+    aim(4, false, true);
+    expect(change.mock.lastCall?.[0]).toEqual([rows[0], rows[1], rows[3], rows[2], rows[4]]);
+    fire("dragstart", grip(2));
+    aim(5, false);
+    expect(line()?.hidden).toBe(true);
+    aim(5, false, true);
+    expect(change).toHaveBeenCalledTimes(2);
+    for (const cancel of ["Escape", "dragleave", "dragend"]) {
+      fire("dragstart", grip(2));
+      aim(1, true);
+      if (cancel === "Escape") key(2, cancel, {});
+      else fire(cancel, element(2));
+      expect(preview()).toBeNull();
+      expect(line()).toBeNull();
+      expect(host.querySelector(".axis-md-drag-source")).toBeNull();
+    }
+    await act(async () => { key(2, "ArrowUp", { altKey: true }); });
+    expect(change.mock.lastCall?.[0]).toEqual([rows[1], rows[0], rows[3], rows[2], rows[4]]);
+    expect(document.activeElement).toBe(grip(2));
+    for (const [key, keyCode] of [["z", 90], ["y", 89]] as const) {
+      editor.dispatchEvent(new KeyboardEvent("keydown", { key, keyCode, ctrlKey: true, bubbles: true, cancelable: true }));
+      expect(change.mock.lastCall?.[0][0]).toEqual(key === "z" ? rows[0] : rows[1]);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
 });

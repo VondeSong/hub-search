@@ -2,7 +2,8 @@ import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Pencil, Trash2 } from "lucide-react";
 import AxisProtectedMarkdown from "./AxisProtectedMarkdown";
-import { applyRows, changeBlock, editSidebarBlock, formatSelectedBlocks, replacement, selectedBlock, sidebarFormat, styleSelection, type AxisBlockAnchor } from "./AxisMarkdownCommands";
+import { changeBlock, editSidebarBlock, formatSelectedBlocks, replacement, selectedBlock, sidebarFormat, styleSelection, type AxisBlockAnchor } from "./AxisMarkdownCommands";
+import { installRowDrag, rowGrip, stepRow } from "./AxisMarkdownRowDrag";
 import AxisMarkdownSidebar, { AxisPageTargetForm, axisToolMime, isInsertItem, type AxisSidebarAction } from "./AxisMarkdownSidebar";
 import { appearanceStyle, useMarkdownAppearance, type MarkdownAppearance } from "./AxisMarkdownAppearance";
 import { blankTable } from "./AxisMarkdownStructure";
@@ -20,7 +21,7 @@ import { ReplaceStep } from "@tiptap/pm/transform";
 import { baseKeymap } from "@tiptap/pm/commands";
 import { history, redo, undo } from "@tiptap/pm/history";
 import { markdownSchema, markdownNode, markdownNodeForVersion, markdownRows, parseMarkdownPageLink, protectedMarkdown, protectRows } from "./AxisMarkdownModel";
-import { blockTypes, placeBlocks, sibling, type BlockType } from "./PreviewBlockOperations";
+import { blockTypes, sibling, type BlockType } from "./PreviewBlockOperations";
 import type { Row } from "./PreviewEditSync";
 import "./AxisMarkdownEditor.css";
 
@@ -132,7 +133,6 @@ function insertLines(view: EditorView, lines: string[]) {
   return true;
 }
 function handles() {
-  let dragged: number | undefined;
   function build(doc: DocNode) {
     const widgets: Decoration[] = [];
     let inCallout = false;
@@ -152,20 +152,10 @@ function handles() {
           return checkbox;
         }, { side: -1, key: "check-" + node.attrs.row.id + checked, stopEvent: () => true }));
       }
-      widgets.push(Decoration.widget(pos + 1, () => {
-        const handle = document.createElement("span");
-        handle.className = "axis-markdown-grip";
-        handle.draggable = true;
-        handle.title = "拖动段落";
-        handle.contentEditable = "false";
-        handle.addEventListener("dragstart", e => {
-          dragged = node.attrs.row.id;
-          e.dataTransfer?.setData("text/x-axis-row", String(dragged));
-        });
-        return handle;
-      }, { side: -1, key: String(node.attrs.row.id),
+      widgets.push(Decoration.widget(pos + 1, () => rowGrip(), { side: -1, key: String(node.attrs.row.id),
         // ProseMirror cancels mousedown for text selection, which prevents native grip drags.
-        stopEvent: e => e.type === "mousedown" || e.type === "dragstart",
+        stopEvent: e => e.type === "mousedown" || e.type === "dragstart" ||
+          (e instanceof KeyboardEvent && (e.key === "Enter" || e.key === " ")),
       }));
     });
     return DecorationSet.create(doc, widgets);
@@ -187,43 +177,19 @@ function handles() {
   }, props: {
     decorations(state) { return this.getState(state); },
     handleDOMEvents: {
-      dragover(_, e) { if (dragged === undefined) return false; e.preventDefault(); return true; },
-      dragend() { dragged = undefined; return false; },
       drop(view, e) {
-        if (dragged === undefined) {
-          if (!view.dragging?.move) return false;
-          const destination = view.posAtCoords({ left: e.clientX, top: e.clientY });
-          if (!destination) return false;
-          const selection = view.state.selection;
-          const group = selection.$from.parent.attrs.row?.group;
-          let blocked = false;
-          view.state.doc.nodesBetween(Math.min(selection.from, destination.pos), Math.max(selection.to, destination.pos), node => {
-            if (!node.isTextblock || node.attrs.row.group !== group) blocked = true;
-            return false;
-          });
-          if (blocked) e.preventDefault();
-          return blocked;
-        }
-        e.preventDefault();
-        const id = dragged;
-        dragged = undefined;
-        const target = (e.target as Element).closest<HTMLElement>("[data-row-id]");
-        if (!target) return true;
-        const blocks: { node: DocNode; pos: number }[] = [];
-        view.state.doc.forEach((node, pos) => { blocks.push({ node, pos }); });
-        const a = blocks.findIndex(b => b.node.attrs.row.id === id);
-        const b = blocks.findIndex(b => b.node.attrs.row.id === Number(target.dataset.rowId));
-        if (a < 0 || b < 0 || a === b) return true;
-        const source = blocks[a];
-        if (blocks.slice(Math.min(a,b), Math.max(a,b)+1).some(item => !item.node.isTextblock ||
-            item.node.attrs.row.group !== source.node.attrs.row.group ||
-            item.node.attrs.row.moveGroup !== source.node.attrs.row.moveGroup)) return true;
-        const rows = markdownRows(view.state.doc);
-        const reordered = placeBlocks({ identity: "", version: "", layoutVersion: 4, rows },
-          a, b, a < b ? "after" : "before", "obsidian");
-        if (!reordered) return true;
-        applyRows(view, rows, reordered);
-        return true;
+        if (!view.dragging?.move) return false;
+        const destination = view.posAtCoords({ left: e.clientX, top: e.clientY });
+        if (!destination) return false;
+        const selection = view.state.selection;
+        const group = selection.$from.parent.attrs.row?.group;
+        let blocked = false;
+        view.state.doc.nodesBetween(Math.min(selection.from, destination.pos), Math.max(selection.to, destination.pos), node => {
+          if (!node.isTextblock || node.attrs.row.group !== group) blocked = true;
+          return false;
+        });
+        if (blocked) e.preventDefault();
+        return blocked;
       },
     },
   } });
@@ -290,8 +256,8 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       "Mod-z": undo, "Shift-Mod-z": redo, "Mod-y": redo,
       "Mod-b": (_, __, v) => { if (v) styleSelection(v, "bold"); return true; },
       "Mod-i": (_, __, v) => { if (v) styleSelection(v, "italic"); return true; },
-      "Alt-ArrowUp": (s, _, v) => !!v && changeBlock(v, s.selection.$head.parent.attrs.row?.id, -1),
-      "Alt-ArrowDown": (s, _, v) => !!v && changeBlock(v, s.selection.$head.parent.attrs.row?.id, 1),
+      "Alt-ArrowUp": (s, _, v) => !!v && stepRow(v, s.selection.$head.parent.attrs.row?.id, -1),
+      "Alt-ArrowDown": (s, _, v) => !!v && stepRow(v, s.selection.$head.parent.attrs.row?.id, 1),
       "Alt-ArrowLeft": (s, _, v) => !!v && changeBlock(v, s.selection.$head.parent.attrs.row?.id, "outdent"),
       "Alt-ArrowRight": (s, _, v) => !!v && changeBlock(v, s.selection.$head.parent.attrs.row?.id, "indent"),
       Enter: (state, __, v) => {
@@ -320,7 +286,11 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       state: EditorState.create({ doc, plugins, selection: cursor(doc, latest.current.initialRowId, latest.current.initialOffset ?? 0, 0) }),
       attributes: { role: "textbox", "aria-label": "文档正文", "aria-multiline": "true", class: "axis-markdown-document" },
       nodeViews: {
-        attachment: attachments.nodeView,
+        attachment(node) {
+          const result = attachments.nodeView(node);
+          if (result.dom instanceof HTMLElement) result.dom.append(rowGrip(true));
+          return result;
+        },
         structuredBlock(node) {
           const dom = document.createElement("div");
           dom.contentEditable = "false"; dom.dataset.rowId = String(node.attrs.row.id); dom.dataset.kind = node.attrs.kind;
@@ -405,6 +375,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       },
     });
     editor.current = view;
+    const removeRowDrag = installRowDrag(view, () => !needsSelection && !pending && !view.composing);
     updateFormat(view.state);
     const picker = latest.current.attachments?.picker.current;
     let choice: symbol | undefined;
@@ -697,6 +668,7 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       manualChoice.current = () => {};
       tool.current = () => {};
       attachments.dispose();
+      removeRowDrag();
       if (pasteRef?.current === pasteFiles) pasteRef.current = null;
       picker?.removeEventListener("click", pick);
       picker?.removeEventListener("change", selected);
@@ -727,7 +699,14 @@ export default function AxisMarkdownEditor(props: AxisMarkdownEditorProps) {
       <div className="axis-md-writing">
         <div ref={root} onClick={e => {
           const grip = (e.target as HTMLElement).closest(".axis-markdown-grip");
-          if (grip) openMenu(Number(grip.closest<HTMLElement>("[data-row-id]")?.dataset.rowId));
+          const row = grip?.closest<HTMLElement>("[data-row-id]");
+          if (row?.classList.contains("axis-markdown-attachment") && editor.current) {
+            const view = editor.current;
+            const pos = view.posAtDOM(row, 0);
+            view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
+            view.focus();
+            setMenu(null);
+          } else if (row) openMenu(Number(row.dataset.rowId));
           else setMenu(null);
         }} />
         <div ref={dropMarker} className="axis-md-drop-marker" aria-hidden="true" hidden />

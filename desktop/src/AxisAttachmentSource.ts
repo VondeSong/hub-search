@@ -6,6 +6,7 @@ export type AxisAttachment = { markdown: string; href: string; name: string; ima
 export interface AxisAttachmentBackend {
   importFile(target: AxisAttachmentTarget, file: File): Promise<AxisAttachment>;
   readImage(target: AxisAttachmentTarget, href: string): Promise<Blob>;
+  statFile?(target: AxisAttachmentTarget, href: string): Promise<{ size: number }>;
   openFile(target: AxisAttachmentTarget, href: string): Promise<void>;
 }
 export interface AxisAttachmentOptions {
@@ -34,7 +35,7 @@ export function parseAxisAttachment(markdown: string): AxisAttachment | undefine
 
 const extension = (href: string) => href.slice(href.lastIndexOf(".") + 1);
 
-export const nativeAxisAttachments: AxisAttachmentBackend = {
+export const nativeAxisAttachments = {
   async importFile(target, file) {
     const suffix = Array.from(imageTypes).find(([, type]) => type === file.type)?.[0];
     const name = file.name || (suffix ? "截图." + suffix : "附件");
@@ -48,4 +49,5 @@ export const nativeAxisAttachments: AxisAttachmentBackend = {
     return new Blob([bytes], { type: imageTypes.get(extension(href)) });
   },
   openFile: (target, href) => invoke("axis_editor_open_attachment", { target, href }),
-};
+  statFile: async (target, href) => ({ size: await invoke<number>("axis_editor_attachment_size", { target, href }) }),
+} satisfies AxisAttachmentBackend;

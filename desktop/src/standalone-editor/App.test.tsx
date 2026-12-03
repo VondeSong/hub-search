@@ -349,7 +349,7 @@ it("stages an untitled paste at its original caret and keeps typing and attachme
   await pasteFileOrText("继续");
   await act(async () => finishImport());
   expect(saveAs).not.toHaveBeenCalled();
-  expect(host.querySelector(".axis-markdown-attachment button")?.textContent).toBe("材料.pdf");
+  expect(host.querySelector(".axis-attachment-card strong")?.textContent).toBe("材料.pdf");
   const content = "原稿\n\n" + markdown + "\n\n继续";
   await keyboard("s");
   expect(saveAs).toHaveBeenCalledWith({ draftId, importedHrefs: [href], sourcePath: null, expectedVersion: null, suggestedName: "未命名.md", content });

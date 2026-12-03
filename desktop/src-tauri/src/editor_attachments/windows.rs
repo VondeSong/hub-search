@@ -255,9 +255,9 @@ impl Store {
         }
     }
 
-    fn verified(&self, href: &str) -> Result<(File, Vec<u8>), String> {
+    fn managed_file<'a>(&self, href: &'a str) -> Result<(File, u64, &'a str), String> {
         let (digest, ext) = leaf(href).ok_or("仅能访问此笔记的受管附件。")?;
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
@@ -274,7 +274,16 @@ impl Store {
             return Err("仅支持普通附件文件。".into());
         }
         check_size(meta.len())?;
-        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        Ok((file, meta.len(), digest))
+    }
+
+    pub fn size(&self, href: &str) -> Result<u64, String> {
+        self.managed_file(href).map(|(_, size, _)| size)
+    }
+
+    fn verified(&self, href: &str) -> Result<(File, Vec<u8>), String> {
+        let (mut file, size, digest) = self.managed_file(href)?;
+        let mut bytes = Vec::with_capacity(size as usize);
         (&mut file)
             .take(MAX_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
@@ -389,6 +398,7 @@ mod tests {
         assert!(a.image);
         assert_eq!(a.name, "截图-一-.GIF");
         assert_eq!(a.href, same.href);
+        assert_eq!(store.size(&a.href).unwrap(), bytes.len() as u64);
         assert_ne!(a.href, b.href);
         assert_eq!(store.preview(&a.href).unwrap().mime, "image/gif");
         for bad in [
@@ -400,6 +410,7 @@ mod tests {
             "axis-attachments/name.gif:payload",
         ] {
             assert!(store.verified(bad).is_err());
+            assert!(store.size(bad).is_err());
         }
         for name in ["", "../x", "a\\b", "test.gif:meta"] {
             assert!(store.import(name, bytes).is_err());
@@ -423,6 +434,7 @@ mod tests {
         let path = dir.path().join(&a.href);
         let other = dir.path().join("elsewhere.gif");
         fs::hard_link(&path, &other).unwrap();
+        assert!(store.size(&a.href).is_err());
         assert!(store.preview(&a.href).is_err());
         fs::remove_file(other).unwrap();
         fs::write(&path, b"GIF89aexternally changed").unwrap();
