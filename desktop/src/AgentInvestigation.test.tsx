@@ -2593,9 +2593,10 @@ it("returns to the originating control and reopens the gallery draft without rep
  const panel=document.querySelector<HTMLElement>(".agent-panel:not([hidden])")!;
  expect(panel.contains(document.activeElement)).toBe(true);
  expect(panel.querySelector(".agent-chat-title")?.textContent).toContain(label);
+ expect(panel.querySelector(".agent-gallery-return")?.getAttribute("aria-label")).toBe("返回洞察");
  expect(panel.querySelector(".agent-user-message-content")?.textContent).toContain(current.work.goal);
  await fill("investigationGoal","待发追问");
- await act(async()=>panel.querySelector<HTMLButtonElement>(".agent-chat-title")!.click());
+ await act(async()=>panel.querySelector<HTMLButtonElement>(".agent-gallery-return")!.click());
  await new Promise(resolve=>requestAnimationFrame(resolve));
  expect(document.activeElement).toBe(trigger);
  expect(tab.getAttribute("aria-selected")).toBe("true");
@@ -2685,4 +2686,40 @@ it("opens a gallery citation in front of the conversation and restores its readi
  await click("返回回答");
  expect(document.querySelector(".agent-source-preview")).toBeNull();
  expect(document.querySelector<HTMLElement>(".agent-panel")?.hidden).toBe(false);
+});
+
+it.each([true,false])("labels running composer send semantics clearly and distinguishes stop from send (canSteer=%s)",async canSteer=>{
+ current={...makeView("investigating"),activity:[{runId:canSteer?"native-run":"direct-run",revision:1,startedAt:1000,steps:0,running:true,canSteer,native:canSteer,state:"investigating",events:[]}]};
+ invoke.mockImplementation(async(_,{args})=>args.action==="list"?{works:[{id:"work-1",goal:current.work.goal,state:"investigating"}]}:current);
+ await open();
+ expect(document.querySelector<HTMLTextAreaElement>('textarea[name="investigationGoal"]')?.placeholder).toContain(canSteer?"补充到本轮":"下一轮队列");
+ expect(document.querySelector(".agent-stop")?.getAttribute("aria-label")).toBe("停止本轮");
+ await fill("investigationGoal","补充说明");
+ const sendBtn=document.querySelector<HTMLButtonElement>('.agent-send[type="submit"]')!;
+ expect(sendBtn.getAttribute("aria-label")).toBe(canSteer?"补充到本轮":"加入下一轮队列");
+ expect(sendBtn.getAttribute("data-delivery-mode")).toBe(canSteer?"steer":"queue");
+ expect(sendBtn.textContent).toContain(canSteer?"补充到本轮":"下一轮发送");
+});
+
+it("switches same-turn sources in narrow citation view and keeps conversation visible in wide split view",async()=>{
+ const secondEvidence={...makeView().evidence[0],title:"第二来源",sourcePath:"笔记/第二来源.md",content:"第二来源原文保持 M6 内容"};
+ const multiReport={...report,prose:{markdown:"依据[1]和[2]",citations:[{evidenceId:"e1",quote:"保持 M6"},{evidenceId:"e2",quote:"第二来源原文"}]}};
+ current={...makeView(),evidence:[makeView().evidence[0],secondEvidence],conversation:{messages:[{id:"answer",role:"assistant",runId:"run-cited",report:multiReport,evidence:[makeView().evidence[0],secondEvidence],createdAt:1}],hasEarlier:false}};
+ const handler=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(cmd,payload)=>payload.args.action==="source" ? {excerpt:current.evidence[payload.args.evidenceIndex]} : handler(cmd,payload));
+ await act(async()=>root.render(<AgentPanelProvider><ExistingWorkInvestigation workId="work-1" galleryLabel="视角 · 回看本周"/></AgentPanelProvider>));
+ const citeBtn=document.querySelector<HTMLButtonElement>(".agent-inline-citation")!;
+ await act(async()=>{citeBtn.focus();citeBtn.click();});
+ expect(document.querySelector(".agent-conversation-wrap")?.getAttribute("data-citation-open")).toBe("overlay");
+ const siblingBtns=document.querySelectorAll<HTMLButtonElement>('nav[aria-label="同轮来源"] button');
+ expect(siblingBtns).toHaveLength(2);
+ await act(async()=>siblingBtns[1].click());
+ expect(document.querySelector(".agent-source-preview")?.textContent).toContain("第二来源");
+ await act(async()=>document.querySelector<HTMLElement>('.agent-window-layout > summary')!.click());
+ await click("专注展开");
+ expect(document.querySelector(".agent-conversation-wrap")?.getAttribute("data-citation-open")).toBe("split");
+ expect(document.querySelector<HTMLElement>(".agent-conversation")?.hidden).toBe(false);
+ await click("返回回答");
+ expect(document.querySelector(".agent-source-preview")).toBeNull();
+ expect(document.activeElement).toBe(citeBtn);
 });

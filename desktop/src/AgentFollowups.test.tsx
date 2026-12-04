@@ -35,3 +35,9 @@ it("preserves edits on conflict and reports the actual error",async()=>{
  await act(async()=>Array.from(host.querySelectorAll('button')).find(b=>b.textContent==='保存待发修改')!.click());
  expect(host.querySelector('textarea')?.value).toBe(item.payload.text);expect(host.querySelector('[role="alert"]')?.textContent).toContain('消息已经开始投递');
 });
+it("cancels a queued followup via the compact retract action",async()=>{
+ const action=vi.fn().mockResolvedValue(undefined);
+ await act(async()=>root.render(<AgentFollowups items={[item]} busy={false} canSteer={false} active onAction={action} onResume={()=>{}}/>));
+ await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="删除待发消息"]')!.click());
+ expect(action).toHaveBeenCalledWith(item,'cancel',undefined);
+});

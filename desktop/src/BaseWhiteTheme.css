@@ -2397,3 +2397,5 @@ html:not([data-runtime-platform="android"]) .favorites-compact-source select {
     border: 1px solid ButtonText;
   }
 }
+html:not([data-runtime-platform="android"]) .agent-panel.agent-investigation { background: var(--hub-paper); }
+html:not([data-runtime-platform="android"]) .agent-user-message-content { background: var(--hub-control-fill); box-shadow: none; color: var(--hub-text-primary); }
