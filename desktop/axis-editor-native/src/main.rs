@@ -314,8 +314,12 @@ async fn axis_save_document(
     path: PathBuf,
     content: String,
     expected_version: String,
+    automatic: Option<bool>,
     state: State<'_, Session>,
 ) -> Result<Document, String> {
+    if automatic.unwrap_or(false) {
+        return state.save(&path, &content, &expected_version);
+    }
     state.save_or_recover(
         &path,
         &content,

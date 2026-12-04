@@ -10,7 +10,7 @@ const fonts = [
 const colors = {
   background: { label: "背景", options: ["#95a2af", "#b6aba3", "#a2b3a6", "#969db4", "#363b44"] },
   paper: { label: "文档颜色", options: ["#ffffff", "#fff8e8", "#eaf1ee", "#eef1f6", "#22252a"] },
-  ink: { label: "文本颜色", options: ["#232528", "#555c67", "#614731", "#20457a", "#f3f4f6"] },
+  ink: { label: "文本颜色", options: ["#232528", "#373d45", "#614731", "#20457a", "#f3f4f6"] },
 } as const;
 type ColorKind = keyof typeof colors;
 const dividers = [{ id: "solid", name: "线" }, { id: "dashed", name: "虚线" }, { id: "dotted", name: "点线" }] as const;
@@ -33,6 +33,7 @@ export function useMarkdownAppearance() {
       for (const key of Object.keys(colors) as ColorKind[]) {
         if (typeof saved[key] === "string" && /^#[\da-f]{6}$/i.test(saved[key])) result[key] = saved[key];
       }
+      if (result.ink.toLowerCase() === "#555c67") result.ink = "";
       return result;
     } catch { return defaults; }
   });

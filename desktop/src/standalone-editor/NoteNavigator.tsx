@@ -14,8 +14,8 @@ type Section = typeof sections[number]["id"];
 export function noteTitle(name: string) { return name.replace(/\.(?:md|markdown)$/i, "") || name; }
 export function folderName(path?: string) { return path?.split(/[\\/]/).slice(-2, -1)[0] ?? ""; }
 
-export function NoteNavigator({ doc, reading, dirty, busy, workspace, directory, showDirectory, showOutline, onJump, hidden }: {
-  doc: WorkingDocument | null; reading: string | null; dirty: boolean; busy: boolean; hidden: boolean;
+export function NoteNavigator({ doc, reading, dirty, waitingToSave, busy, workspace, directory, showDirectory, showOutline, onJump, hidden }: {
+  doc: WorkingDocument | null; reading: string | null; dirty: boolean; waitingToSave: boolean; busy: boolean; hidden: boolean;
   workspace: RefObject<HTMLElement | null>; directory: ReactNode; showDirectory: () => void; showOutline: () => void; onJump: () => void;
 }) {
   const files = Boolean(directory);
@@ -34,7 +34,7 @@ export function NoteNavigator({ doc, reading, dirty, busy, workspace, directory,
   const shown = section === "search" ? matches : entries.filter(item => section === "outline"
     ? item.kind === "heading" || item.kind === "page" : item.kind === (section === "tasks" ? "task" : "attachment"));
   const headingBase = section === "outline" ? shown.reduce((min, item) => Math.min(min, item.level ?? 6), 6) : 1;
-  const status = !doc ? busy ? "正在打开…" : "未打开文档" : dirty ? "未保存" : doc.file ? "已保存" : "新文档";
+  const status = !doc ? busy ? "正在打开…" : "未打开文档" : waitingToSave ? "正在保存…" : dirty ? "未保存" : doc.file ? "已保存" : "新文档";
   const keyOf = (entry: NoteEntry) => [entry.kind, entry.rowId, entry.offset].join(".");
   function jump(entry?: NoteEntry) {
     if (!workspace.current || body !== activeBody) return;

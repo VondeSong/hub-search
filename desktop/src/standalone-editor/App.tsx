@@ -21,11 +21,12 @@ type PageAction = "choosePage" | { target: string; generation: number };
 type Action = PageAction | { folder: string; relative: string } | "chooseFolder" | "back" | "new" | "open" | "save" | "saveAs" | "close" | "source" | "rich" | "read" | "recover" | "retryAttachments" | "discardDraft";
 type Choice = { title: string; detail: string; options: { label: string; value: string }[] };
 const cancel = { label: "取消", value: "cancel" };
+const autoSaveDelay = 850;
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const initialPositions = () => ({ rich: 0, read: 0, source: 0, start: 0, end: 0, direction: "none" as HTMLTextAreaElement["selectionDirection"] });
 type Reader = { markdown: string; View: typeof import("../AxisMarkdownReading").default };
 type PageFrame = { doc: WorkingDocument; positions: ReturnType<typeof initialPositions>; reader: Reader | null;
-  history: AxisEditorHistorySlot; access: ReturnType<typeof deferRecoveredAttachments> | null; attachmentError: string };
+  history: AxisEditorHistorySlot; access: ReturnType<typeof deferRecoveredAttachments> | null; attachmentError: string; saveError: string };
 
 function recoveredAccess(doc: WorkingDocument) {
   const needsAccess = (s: string) => /axis-(?:attachments|pages)/.test(s);
@@ -58,6 +59,9 @@ export default function App() {
   const locked = useRef(true);
   const composing = useRef(false);
   const [error, setError] = useState("");
+  const [autoSaveError, setAutoSaveError] = useState("");
+  const autoSaveFailure = useRef("");
+  const pendingAutoSave = useRef<Promise<boolean> | null>(null);
   const [storageError, setStorageError] = useState("");
   const [attachmentError, setAttachmentError] = useState("");
   const recoveryAccess = useRef<ReturnType<typeof deferRecoveredAttachments> | null>(null);
@@ -190,6 +194,10 @@ export default function App() {
     for (const frame of parents.current) frame.access?.finish(null);
     parents.current = [];
   }
+  function showAutoSaveError(detail: string) {
+    autoSaveFailure.current = detail;
+    setAutoSaveError(detail);
+  }
   async function allowRecoveredAttachments(restored: WorkingDocument) {
     if (!restored.file || !recoveryAccess.current) return;
     try {
@@ -209,43 +217,77 @@ export default function App() {
     finishAttachmentRecovery(null);
     forgetParents();
     recoveredFiles.current.clear();
+    showAutoSaveError("");
     history.current = {};
     assign(next);
     resetPosition();
     nextGeneration(n => n + 1);
     await cleanupAttachments();
   }
-  async function save(as = false): Promise<boolean> {
+  async function save(as = false, automatic = false): Promise<boolean> {
     const active = current.current!;
     if (!as && active.file && !isDirty(active) && !recoveredFiles.current.has(active.file.path)) return true;
     const content = await native.serialize(active);
     let saved: DiskFile | null;
     try {
-      saved = as || !active.file ? await native.saveAs(active, content, false) : await native.save(active.file, content);
+      saved = as || !active.file ? await native.saveAs(active, content, false) : await native.save(active.file, content, automatic);
     } catch (e) {
-      if (!message(e).startsWith("CONFLICT:")) throw e;
+      if (automatic || !message(e).startsWith("CONFLICT:")) throw e;
       const result = await ask({ title: "无法安全写回原文件", detail: "原文件可能已更改或被占用。当前编辑已保留，可以另存一份副本。",
         options: [{ label: "继续编辑", value: "cancel" }, { label: "另存副本", value: "copy" }] });
       if (result !== "copy") return false;
       saved = await native.saveAs(active, content, true);
     }
     if (!saved) return false;
+    showAutoSaveError("");
     recoveredFiles.current.delete(saved.path);
     finishAttachmentRecovery(saved);
     // Native row IDs refer to byte offsets in the opened Markdown. Keep that
     // baseline for this editing session so a save preserves selection and undo.
-    const latestBody = current.current!.body;
-    const next: WorkingDocument = { file: saved, ...(active.importedPages ? { importedPages: active.importedPages } : {}), body: active.body.mode === "rich" && latestBody.mode === "rich"
+    const latest = current.current!;
+    const latestBody = latest.body;
+    const next: WorkingDocument = { file: saved, ...(latest.importedPages ? { importedPages: latest.importedPages } : {}), body: active.body.mode === "rich" && latestBody.mode === "rich"
       ? { ...latestBody, savedRows: active.body.rows, savedTitle: active.body.title }
-      : { mode: "source", content: saved.content } };
+      : latestBody === active.body ? { mode: "source", content: saved.content } : latestBody };
     assign(next);
     try { await journal.current?.change(snapshot(next)); }
     catch (e) { setStorageError("文件已保存，恢复草稿未能清除。" + message(e)); }
     if (active.draftId) await cleanupAttachments();
     return true;
   }
+  function canAutoSave(active: WorkingDocument | null) {
+    return !!active?.file && !autoSaveFailure.current && !recoveredFiles.current.has(active.file.path);
+  }
+  async function saveAutomatically() {
+    try {
+      return await save(false, true);
+    } catch (e) {
+      const detail = message(e);
+      showAutoSaveError(detail.startsWith("CONFLICT:")
+        ? "原文件已有变化，自动保存已暂停。当前更改仍在草稿中。"
+        : "自动保存失败，当前更改已保留。" + detail);
+      return false;
+    }
+  }
+  useEffect(() => {
+    if (busy || !dirty || !canAutoSave(doc)) return;
+    let timer: ReturnType<typeof setTimeout>;
+    function flush() {
+      if (locked.current || current.current !== doc || !canAutoSave(doc)) return;
+      if (composing.current || importing.current || readingPaste.pending.current || pendingAutoSave.current) {
+        timer = setTimeout(flush, autoSaveDelay);
+        return;
+      }
+      const task = saveAutomatically();
+      pendingAutoSave.current = task;
+      void task.finally(() => { pendingAutoSave.current = null; });
+    }
+    timer = setTimeout(flush, autoSaveDelay);
+    return () => clearTimeout(timer);
+  }, [doc, dirty, busy]);
   async function enterChild(active: WorkingDocument, target: string) {
-    let owner = pageOwner(active);
+    if (canAutoSave(active) && isDirty(active) && !await saveAutomatically()) return;
+    let owner = pageOwner(current.current);
     if (!owner) {
       await prepareDraftTarget();
       owner = pageOwner(current.current);
@@ -258,11 +300,12 @@ export default function App() {
     const parent = source.importedPages?.includes(target) ? source : { ...source, importedPages: [...source.importedPages ?? [], target] };
     rememberPosition();
     const stack = [...parents.current, { doc: parent, positions: positions.current, reader, history: history.current,
-      access: recoveryAccess.current, attachmentError }];
+      access: recoveryAccess.current, attachmentError, saveError: autoSaveFailure.current }];
     await journal.current?.change(snapshot(child, stack));
     parents.current = stack;
     recoveryAccess.current = null;
     setAttachmentError("");
+    showAutoSaveError("");
     history.current = {};
     assign(child);
     resetPosition();
@@ -279,6 +322,7 @@ export default function App() {
     positions.current = parent.positions;
     recoveryAccess.current = parent.access;
     setAttachmentError(parent.attachmentError);
+    showAutoSaveError(parent.saveError);
     assign(parent.doc);
     setReader(parent.reader);
     setDrawer(null);
@@ -287,6 +331,7 @@ export default function App() {
     return true;
   }
   async function canLeave() {
+    if (canAutoSave(current.current) && isDirty(current.current!)) await saveAutomatically();
     if (parents.current.length && current.current) {
       const dirty = [...parents.current.map(frame => frame.doc), current.current].filter(isDirty);
       if (!dirty.length) return true;
@@ -314,6 +359,7 @@ export default function App() {
       await Promise.resolve();
       await readingPaste.pending.current;
       await importing.current;
+      await pendingAutoSave.current;
       const active = current.current;
       if (action === "chooseFolder") {
         const chosen = await native.chooseFolder();
@@ -392,10 +438,11 @@ export default function App() {
             const { parents: ancestors = [], ...restored } = record;
             finishAttachmentRecovery(null);
             forgetParents();
+            showAutoSaveError("");
             recoveredFiles.current = new Set([...ancestors, restored].flatMap(page => page.file ? [page.file.path] : []));
             if (restored.body.mode === "rich") restored.body.layoutVersion ??= 4;
             parents.current = ancestors.map(doc => ({ doc, positions: initialPositions(), reader: null, history: {},
-              access: recoveredAccess(doc), attachmentError: "" }));
+              access: recoveredAccess(doc), attachmentError: "", saveError: "" }));
             history.current = {};
             recoveryAccess.current = recoveredAccess(restored);
             assign(restored);
@@ -623,13 +670,17 @@ export default function App() {
           <button aria-pressed={mode === "rich"} disabled={busy || !doc} onClick={() => void run("rich")}>编辑</button>
           <button aria-pressed={mode === "source"} disabled={busy || !doc} onClick={() => void run("source")}>源码</button>
         </div>
-        <button className="axis-save" title="保存 (Ctrl+S)" aria-label="保存" disabled={busy || !doc} onClick={() => void run("save")}>
-          <Save /><span className="axis-sr-only">保存</span>{dirty && <i aria-hidden="true" />}</button>
+        {doc && (!doc.file || recoveredFiles.current.has(doc.file.path)) &&
+          <button className="axis-save" title={doc.file ? "保存恢复的草稿" : "选择保存位置 (Ctrl+S)"}
+            aria-label={doc.file ? "保存恢复的草稿" : "选择保存位置"} disabled={busy} onClick={() => void run("save")}>
+            <Save />{dirty && <i aria-hidden="true" />}</button>}
         <button className="axis-panel-button" aria-label="编辑工具" title="编辑工具" disabled={mode !== "rich"} aria-controls="axis-inspector"
           aria-expanded={showRight} onMouseDown={event => event.preventDefault()} onClick={() => togglePanel("right")}><PanelRight /><ChevronDown /></button>
       </div>
     </header>
     {(error || storageError) && <div className="alert" role="alert">{[error, storageError].filter(Boolean).join(" ")}</div>}
+    {autoSaveError && <div className="alert" role="alert">{autoSaveError}{" "}
+      <button disabled={busy} onClick={() => void run("save")}>处理保存</button></div>}
     {attachmentError && <div className="alert" role="alert">{attachmentError}{" "}
       <button disabled={busy} onClick={() => void run("retryAttachments")}>重试读取附件</button></div>}
     {drafts.length > 0 && <aside className="recovery" aria-label="可恢复的草稿">{drafts.map(item =>
@@ -640,6 +691,7 @@ export default function App() {
       </div>)}</aside>}
     <div className="axis-editor-workspace">
     <NoteNavigator doc={doc} reading={reading} dirty={dirty} busy={busy} hidden={!showLeft} workspace={workspace}
+      waitingToSave={dirty && canAutoSave(doc)}
       directory={folderView && <WorkspaceDirectory root={folderRoot} view={folderView} path={doc?.file?.path}
         choose={() => void run("chooseFolder")} navigate={relative => browseFolder(relative)}
         open={target => { if (folderRoot && folderView.relative !== null) void run({ folder: folderRoot.path, relative: target });

@@ -75,8 +75,8 @@ export const native = {
     }) : baseline;
     return body.title === undefined ? markdown : withPageTitle(body.content, body.title, markdown);
   },
-  save: (file: DiskFile, content: string) => invoke<DiskFile>("axis_save_document", {
-    path: file.path, expectedVersion: file.version, content,
+  save: (file: DiskFile, content: string, automatic = false) => invoke<DiskFile>("axis_save_document", {
+    path: file.path, expectedVersion: file.version, content, ...(automatic ? { automatic } : {}),
   }),
   saveAs: ({ file, draftId, importedHrefs, importedPages }: WorkingDocument, content: string, copy: boolean) =>
     invoke<DiskFile | null>("axis_save_document_as", {

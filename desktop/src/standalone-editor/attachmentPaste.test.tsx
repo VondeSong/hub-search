@@ -213,7 +213,7 @@ it("keeps two reading-mode clipboard reads in gesture order and saves both when 
   await act(async () => resolveFirst([file]));
   expect(Array.from(editor().querySelectorAll(".axis-attachment-card strong"), el => el.textContent)).toEqual([file.name, second.name]);
   expect(native.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(target),
-    expect.stringMatching(/末段[\s\S]*报告\.pdf[\s\S]*汇总\.pdf/));
+    expect.stringMatching(/末段[\s\S]*报告\.pdf[\s\S]*汇总\.pdf/), false);
 });
 
 it("finishes a delayed paste in its original document before switching to a new one", async () => {

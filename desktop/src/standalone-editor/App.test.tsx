@@ -20,6 +20,7 @@ let host: HTMLDivElement;
 const protectedContent = "![插图](https://private.invalid/image)\n\n<img src='https://private.invalid/track'>";
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("requestAnimationFrame", () => 0);
   Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: () => [new DOMRect()] });
@@ -61,6 +62,7 @@ afterEach(async () => {
   Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 const render = () => act(async () => root.render(<App />));
 function click(label: string) {
@@ -268,9 +270,16 @@ it.each([null, original])("keeps the parent edit, scroll and undo while saving a
   expect(saveAs).not.toHaveBeenCalled();
   expect(host.querySelector("dialog")).toBeNull();
   expect(host.querySelector<HTMLInputElement>('[aria-label="页面标题"]')?.value).toBe("");
-  expect(journal.change).toHaveBeenLastCalledWith(expect.objectContaining({ parents: [
-    expect.objectContaining({ file, ...(!file ? { draftId: expect.any(String) } : {}) }),
-  ] }));
+  if (file) {
+    expect(bridge.invoke).toHaveBeenCalledWith("axis_save_document", expect.objectContaining({
+      path: file.path, automatic: true, content: expect.stringContaining("[[./axis-pages/"),
+    }));
+    expect(journal.change).toHaveBeenLastCalledWith(null);
+  } else {
+    expect(journal.change).toHaveBeenLastCalledWith(expect.objectContaining({ parents: [
+      expect.objectContaining({ file, draftId: expect.any(String) }),
+    ] }));
+  }
   await pageTitle("设计笔记");
   const childEditor = host.querySelector<HTMLElement>(".ProseMirror")!;
   await act(async () => {
@@ -313,11 +322,11 @@ it("stays in the edited child on a write conflict or cancelled copy and preserve
   await click("页面");
   await visitPage();
   await pageTitle("继续编辑的标题");
+  saveError = "CONFLICT:外部修改";
   await keyboard("w");
   await click("取消");
   expect(host.querySelector<HTMLInputElement>('[aria-label="页面标题"]')?.value).toBe("继续编辑的标题");
   expect(bridge.destroy).not.toHaveBeenCalled();
-  saveError = "CONFLICT:外部修改";
   await backPage();
   await click("继续编辑");
   expect(host.querySelector<HTMLInputElement>('[aria-label="页面标题"]')?.value).toBe("继续编辑的标题");
@@ -329,6 +338,24 @@ it("stays in the edited child on a write conflict or cancelled copy and preserve
   await backPage();
   expect([...files.values()][0].content).toBe("# 继续编辑的标题");
   expect(host.querySelector(".axis-md-page-link")?.textContent).toContain("继续编辑的标题");
+});
+
+it("keeps a parent's failed save separate from automatic saving in its child", async () => {
+  vi.useFakeTimers();
+  const { files } = stubChildren();
+  await render();
+  await click("页面");
+  saveError = "CONFLICT:外部修改";
+  await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("自动保存已暂停");
+  await visitPage();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  saveError = "";
+  await pageTitle("子页自动保存");
+  await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+  expect([...files.values()][0].content).toBe("# 子页自动保存");
+  await backPage();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("自动保存已暂停");
 });
 
 it("recovers a child edit together with its untitled parent and original draft folder", async () => {
@@ -431,6 +458,7 @@ it("keeps a dirty source through a missing target, cancelled navigation and a sa
   await visitPage();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("找不到这个页面");
   expect(host.querySelector("dialog")).toBeNull();
+  saveError = "CONFLICT:外部修改";
   await visitPage();
   await click("取消");
   expect(host.querySelector("footer")?.textContent).toContain("未保存");
@@ -439,7 +467,6 @@ it("keeps a dirty source through a missing target, cancelled navigation and a sa
   await visitPage();
   expect(host.querySelector("dialog")).toBeNull();
   await visitPage();
-  saveError = "CONFLICT:外部修改";
   await click("保存");
   await click("继续编辑");
   expect(host.querySelector("footer")?.textContent).toContain(path);
@@ -450,10 +477,14 @@ it("keeps a dirty source through a missing target, cancelled navigation and a sa
   expect(host.querySelector('[role="textbox"]')?.textContent).toContain("真正的第一段");
 });
 it("saves a new file through Save As with no source path or version", async () => {
+  vi.useFakeTimers();
   startup = null;
   await render();
   await click("源码");
   await source("新文件");
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  expect(bridge.invoke.mock.calls.some(([cmd]) => cmd === "axis_save_document" || cmd === "axis_save_document_as")).toBe(false);
+  expect(journal.change).toHaveBeenLastCalledWith(expect.objectContaining({ file: null }));
   await keyboard("s");
   expect(bridge.invoke).toHaveBeenCalledWith("axis_save_document_as",
     { content: "新文件", suggestedName: "未命名.md", sourcePath: null, expectedVersion: null });
@@ -639,6 +670,7 @@ it("keeps a dirty draft across a cancelled switch and OS close, then saves a con
   await render();
   await click("源码");
   await source("我的编辑");
+  saveError = "CONFLICT:外部修改";
   await keyboard("o");
   await click("放弃更改");
   expect(host.querySelector("textarea")?.value).toBe("我的编辑");
@@ -648,7 +680,6 @@ it("keeps a dirty draft across a cancelled switch and OS close, then saves a con
   expect(preventDefault).toHaveBeenCalledOnce();
   await click("取消");
   expect(bridge.destroy).not.toHaveBeenCalled();
-  saveError = "CONFLICT:外部修改";
   await keyboard("s");
   expect(host.querySelector("dialog h2")?.textContent).toBe("无法安全写回原文件");
   await click("继续编辑");
@@ -690,7 +721,7 @@ it("undoes and redoes a saved rich edit after later Markdown byte offsets shift"
   });
   await historyKey("z");
   expect(editor.textContent).toBe("甲乙");
-  expect(host.querySelector("footer")?.textContent).toContain("未保存");
+  expect(host.querySelector("footer")?.textContent).toContain("正在保存");
   await historyKey("y");
   expect(editor.textContent).toBe("新甲乙");
   expect(host.querySelector("footer")?.textContent).toContain("已保存");
@@ -760,6 +791,7 @@ it("lists only the native directory entries and opens one through the existing u
   await render();
   await click("源码");
   await source("保留原稿");
+  saveError = "CONFLICT:外部修改";
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="浏览文件目录"]')!.click());
   expect(bridge.invoke).toHaveBeenCalledWith("axis_list_document_directory", { source: path });
   await click(linked.name);
@@ -796,6 +828,7 @@ it("browses a selected folder one level at a time and keeps the note when a pick
   await from(nav, "管理");
   await from(nav, "打开文件夹");
   expect(nav.textContent).toContain("分析.md");
+  saveError = "CONFLICT:外部修改";
   await from(nav, "分析.md");
   await click("取消");
   expect(host.querySelector("textarea")?.value).toBe("编辑中的原稿");
@@ -889,7 +922,76 @@ it("returns to the same unsaved source and selection after reading", async () =>
   await click("源码");
   expect(host.querySelector("textarea")).toBe(input);
   expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([7, 11, "backward"]);
-  expect(host.querySelector("footer")?.textContent).toContain("未保存");
+  expect(host.querySelector("footer")?.textContent).toContain("正在保存");
+});
+
+it("debounces automatic writes, keeps typing during a write, and uses the new version for the next one", async () => {
+  vi.useFakeTimers();
+  const fallback = bridge.invoke.getMockImplementation()!;
+  let finish!: (file: DiskFile) => void;
+  const write = vi.fn().mockImplementationOnce(() => new Promise<DiskFile>(resolve => { finish = resolve; }))
+    .mockImplementation(args => Promise.resolve({ ...original, content: args.content, version: "v3" }));
+  bridge.invoke.mockImplementation((cmd, args) => cmd === "axis_save_document" ? write(args) : fallback(cmd, args));
+  await render();
+  await click("源码");
+  await source("第一");
+  await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+  await source("第一段");
+  await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+  expect(write).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+  expect(write).toHaveBeenCalledExactlyOnceWith({ path, expectedVersion: "v1", content: "第一段", automatic: true });
+  expect(host.querySelector("main")?.inert).toBeFalsy();
+  await source("第一段加新字");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(write).toHaveBeenCalledTimes(1);
+  await act(async () => finish({ ...original, version: "v2", content: "第一段" }));
+  expect(host.querySelector("textarea")?.value).toBe("第一段加新字");
+  await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+  expect(write).toHaveBeenLastCalledWith({ path, expectedVersion: "v2", content: "第一段加新字", automatic: true });
+  expect(host.querySelector("footer")?.textContent).toContain("已保存");
+});
+
+it("waits for composition and quietly pauses on an external edit while keeping the latest draft", async () => {
+  vi.useFakeTimers();
+  await render();
+  await click("源码");
+  const input = host.querySelector("textarea")!;
+  const composing = (type: string) => act(async () => input.dispatchEvent(new CompositionEvent(type, { bubbles: true })));
+  await composing("compositionstart");
+  await source("中文");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1800); });
+  expect(bridge.invoke.mock.calls.some(([cmd]) => cmd === "axis_save_document")).toBe(false);
+  saveError = "CONFLICT:外部修改";
+  await composing("compositionend");
+  await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+  expect(bridge.invoke).toHaveBeenCalledWith("axis_save_document", { path, expectedVersion: "v1", content: "中文", automatic: true });
+  expect(host.querySelector("dialog")).toBeNull();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("自动保存已暂停");
+  await source("中文续写");
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  expect(bridge.invoke.mock.calls.filter(([cmd]) => cmd === "axis_save_document")).toHaveLength(1);
+  expect(journal.change).toHaveBeenLastCalledWith(expect.objectContaining({ body: { mode: "source", content: "中文续写" } }));
+});
+
+it.each(["w", "n"])("flushes the last edit immediately before Ctrl+%s without prompting", async key => {
+  await render();
+  await click("源码");
+  await source("最后一笔");
+  await keyboard(key);
+  expect(bridge.invoke).toHaveBeenCalledWith("axis_save_document", { path, expectedVersion: "v1", content: "最后一笔", automatic: true });
+  expect(host.querySelector("dialog")).toBeNull();
+  if (key === "w") expect(bridge.destroy).toHaveBeenCalledOnce();
+  else expect(host.querySelector("footer")?.textContent).toContain("新文档");
+});
+
+it("restores theme ink from the legacy gray preset and retains other appearance choices", async () => {
+  localStorage.setItem("axis.markdown.appearance.v1", JSON.stringify({ ink: "#555C67", paper: "#fff8e8", wide: true }));
+  await render();
+  const paper = host.querySelector("main")!;
+  expect(paper.style.getPropertyValue("--axis-md-ink")).toBe("");
+  expect(paper.style.getPropertyValue("--axis-md-paper")).toBe("#fff8e8");
+  expect(paper.dataset.wide).toBe("true");
 });
 
 it.each(["阅读", "源码"])("keeps the rich editor when a genuine boundary error prevents opening %s", async mode => {

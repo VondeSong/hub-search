@@ -868,6 +868,11 @@ mod tests {
         let old = Session::default().open(&path).unwrap();
         let fresh = Session::default();
         assert!(fresh
+            .save(&old.path, "draft", &old.version)
+            .unwrap_err()
+            .starts_with("CONFLICT:"));
+        assert_eq!(fs::read(&path).unwrap(), encoded("original", true));
+        assert!(fresh
             .save_or_recover(&old.path, "draft", &old.version, Some(&|_| false))
             .is_err());
         assert_eq!(fs::read(&path).unwrap(), encoded("original", true));
