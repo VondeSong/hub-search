@@ -1,5 +1,5 @@
 import {useContext, useRef, useState, useSyncExternalStore} from "react";
-import {AgentPanelContext} from "./StandaloneAgentLauncher";
+import {AgentPanelContext,CurrentAssistantChatContext} from "./StandaloneAgentLauncher";
 import {getCodexAccountSnapshot, refreshCodexAccounts, useCodexAccounts} from "./CodexAccounts";
 import {startDiscoveryRun} from "./InsightDiscovery";
 import {galleryCommand, questionWithFinding, readGalleryFinding, readGalleryScope, withinGalleryScope, type FindingRef} from "./InsightGalleryContext";
@@ -32,6 +32,7 @@ async function fingerprint(text:string) {
 
 export function useInsightGalleryAssistant() {
   const open = useContext(AgentPanelContext);
+  const currentChat = useContext(CurrentAssistantChatContext);
   useCodexAccounts(runtimeCapabilities.desktop);
   const key = storageKey();
   const saved = useSyncExternalStore(subscribeUserProfileStorage, () => userProfileStorage.getItem(key));
@@ -59,7 +60,9 @@ export function useInsightGalleryAssistant() {
       const state = stored(account);
       const save = () => userProfileStorage.setItem(account,JSON.stringify(state));
       const selected = finding ? {id:finding.id,revision:finding.headRevision,workId:finding.workId} : undefined;
-      const ref = selected ?? (!fresh && state.last?.scope === scopeKey ? state.last.finding : undefined);
+      const shared = resume ? currentChat : null;
+      const previous = state.last?.scope===scopeKey && (!shared || shared.id===state.last.id) ? state.last : undefined;
+      const ref = selected ?? (!fresh ? previous?.finding : undefined);
       let context:Awaited<ReturnType<typeof readGalleryFinding>>|undefined;
       if(ref) {
         try {context=await readGalleryFinding(ref,scope);}
@@ -87,13 +90,15 @@ export function useInsightGalleryAssistant() {
           }}, ...((selected || resume) && ref ? {question:{id:crypto.randomUUID(),text:"",finding:ref}} : {})});
       };
       if (selected || resume) {
-        const id = selected?.workId ?? state.last?.id;
-        if (!id || (!selected && state.last?.scope !== scopeKey)) throw Error("查找范围已变化，请从当前范围重新开聊。");
+        if(shared && !shared.id){ ensureAccount(); open(null); return true; }
+        const id = selected?.workId ?? shared?.id ?? state.last?.id;
+        if (!id || (!selected && !shared && state.last?.scope !== scopeKey)) throw Error("查找范围已变化，请从当前范围重新开聊。");
         if (!ref) {
           const status = await galleryCommand<Status>({action:"status",id});
           if(status.work.state==="revoked" || !withinGalleryScope(status.work.grant,scope)) throw Error("这段对话的资料已不在当前查找范围。");
         }
-        show(id);
+        ensureAccount();
+        if(shared)open(null); else show(id);
         if (selected) {state.last = {id,scope:scopeKey,finding:selected,title:finding?.workTitle || "发现对话 · "+id.slice(0,8)}; save();}
         return true;
       }
@@ -153,6 +158,6 @@ export function useInsightGalleryAssistant() {
   return {ask:(question:string,finding?:Insight,trigger?:HTMLElement)=>enter(question,{finding,trigger}),
     askNew:(question:string,trigger?:HTMLElement)=>enter(question,{fresh:true,trigger}),
     askLens:(prompt:string,recommendedSkills:readonly string[],name:string,trigger?:HTMLElement,lensId?:string)=>enter(prompt,{fresh:true,recommendedSkills,lensName:name,lensId,trigger}),
-    resumeTitle:last?.title || last?.entryLabel || (last?.id ? "洞察对话 · "+last.id.slice(0,8) : undefined),
-    resume:last?.id ? (trigger?:HTMLElement)=>{void enter("",{resume:true,trigger});} : undefined,busy,error};
+    resumeTitle:currentChat?.title || last?.title || last?.entryLabel || (last?.id ? "洞察对话 · "+last.id.slice(0,8) : undefined),
+    resume:currentChat || last?.id ? (trigger?:HTMLElement)=>{void enter("",{resume:true,trigger});} : undefined,busy,error};
 }

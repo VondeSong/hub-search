@@ -2,7 +2,7 @@
 import {act} from "react";
 import {createRoot,type Root} from "react-dom/client";
 import {beforeEach,afterEach,it,expect,vi} from "vitest";
-import {AgentPanelContext} from "./StandaloneAgentLauncher";
+import {AgentPanelContext,CurrentAssistantChatContext} from "./StandaloneAgentLauncher";
 import {useInsightGalleryAssistant} from "./InsightGalleryAssistant";
 import {loadInsightGallerySkills} from "./InsightGallerySkills";
 import type {Insight} from "./InsightTypes";
@@ -150,4 +150,15 @@ it("starts a lens and a free question independently from an open finding",async(
   expect(actions().slice(-1)[0]).toMatchObject({id:"chat",initialRequest:true,text:"最近有什么变化"});
   expect(actions().filter(a=>a.action==="create")).toHaveLength(2);
   expect(bridge.resumeTitle).toBe("最近有什么变化");
+});
+
+it("resumes the current assistant history selection without resurrecting the former finding",async()=>{
+  await ask("",finding);
+  invoke.mockClear();
+  await act(async()=>root.render(<AgentPanelContext.Provider value={open}><CurrentAssistantChatContext.Provider value={{id:"history-work",title:"另一段历史对话"}}><Harness/></CurrentAssistantChatContext.Provider></AgentPanelContext.Provider>));
+  expect(bridge.resumeTitle).toBe("另一段历史对话");
+  await act(async()=>{bridge.resume?.();});
+  expect(actions()).toEqual([{action:"status",id:"history-work"}]);
+  expect(open).toHaveBeenLastCalledWith(null);
+  expect(start).not.toHaveBeenCalled();
 });

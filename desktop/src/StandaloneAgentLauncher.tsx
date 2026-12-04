@@ -1,7 +1,9 @@
-import { createContext, createRef, lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, createRef, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Sparkles, Layers,MessageSquare } from "lucide-react";
 import "./StandaloneAgentLauncher.css";
+import { getCodexAccountSnapshot, refreshCodexAccounts, useCodexAccounts } from "./CodexAccounts";
+import { userProfileStorage } from "./UserProfileStorage";
 import { runtimeCapabilities } from "./RuntimePlatform";
 import type { SearchResult } from "./SearchTypes";
 import type { FindingRef } from "./InsightGalleryContext";
@@ -31,6 +33,18 @@ export const AgentTextMaterialContext=createContext<{selection:TextMaterial|null
 export type AgentTagRequest={tagId:string;label:string;task:"definition"|"missing"|"relations"};
 export const AgentTagRequestContext=createContext<{pending:AgentTagRequest|null;setPending:(v:AgentTagRequest|null)=>void}|null>(null);
 export const AgentPanelContext = createContext<((entry:PanelEntry)=>void)|null>(null);
+type CurrentChat = {id?:string; title:string};
+function currentChatKey(account:ReturnType<typeof getCodexAccountSnapshot>) {
+ return account.loaded && !account.busy ? "hub.assistant.current.v1."+encodeURIComponent(account.selected)+"."+encodeURIComponent(account.current?.scopeId??"local") : null;
+}
+function savedCurrentChat(key:string|null):CurrentChat|null {
+ try {
+  const value=key && JSON.parse(userProfileStorage.getItem(key)??"null");
+  return value && (value.id===undefined || (typeof value.id==="string" && value.id)) && typeof value.title==="string" ? value : null;
+ } catch {return null;}
+}
+export const CurrentAssistantChatContext=createContext<CurrentChat | null>(null);
+export const ReportAssistantChatContext=createContext<((chat:CurrentChat)=>void) | null>(null);
 export const AgentAccountVisibleContext = createContext(true);
 export const AgentBrowsingContext = createContext<{entry:Entry;setEntry:React.Dispatch<React.SetStateAction<Entry>>}|null>(null);
 export function AgentPanelProvider({children}:{children:ReactNode}) {
@@ -39,12 +53,24 @@ export function AgentPanelProvider({children}:{children:ReactNode}) {
  const [citation,setCitation]=useState<CitationLocation|null>(null);
  const [owner,setOwner]=useState("initial");
  const [entries,setEntries]=useState<Record<string,PanelEntry|undefined>>({});
- const [galleryEntries,setGalleryEntries]=useState<Record<string,WorkEntry>>({});
+ const [currentChats,setCurrentChats]=useState<Record<string,CurrentChat>>({});
+ const accountKey=currentChatKey(useCodexAccounts(runtimeCapabilities.desktop));
+ const remembered=savedCurrentChat(accountKey);
+ const reportCurrentChat=useCallback((chat:CurrentChat)=>{
+  if(accountKey && accountKey===currentChatKey(getCodexAccountSnapshot())){
+   userProfileStorage.setItem(accountKey,JSON.stringify(chat));
+  }
+  setCurrentChats(previous=>{
+   const last=previous[owner];
+   return last?.id===chat.id && last?.title===chat.title ? previous : {...previous,[owner]:chat};
+  });
+ },[owner,accountKey]);
  const galleryDrafts=useRef(new Map<string,string>());
  const galleryDeparted=useRef(new Set<string>());
  const [galleryGenerations,setGalleryGenerations]=useState<Record<string,number>>({});
- const [galleryOwner,setGalleryOwner]=useState<string|null>(null);
+
  const [extraEntries,setExtraEntries] = useState<Record<string, ExtraAgentEntry>>({});
+ const opening=useRef(0);
  const routes=useRef(new Map<string,string>());
  const freshOwners=useRef(new Set<string>());
  const entry=entries[owner];
@@ -68,6 +94,7 @@ export function AgentPanelProvider({children}:{children:ReactNode}) {
    if(!scope || !/^[a-zA-Z0-9_-]{1,80}$/.test(scope))return;
    const route=(detail.selected||"desktop")+":"+scope;
    if(detail.fromScopeId)routes.current.set((detail.fromSelected||"desktop")+":"+detail.fromScopeId,owner);
+   opening.current++;
    if(!detail.newConversation){routes.current.set(route,owner);return;}
    const next=routes.current.get(route)||`account:${route}`;
    routes.current.set(route,next);
@@ -78,17 +105,28 @@ export function AgentPanelProvider({children}:{children:ReactNode}) {
   window.addEventListener("hub:agent-account-changed",change);
   return()=>window.removeEventListener("hub:agent-account-changed",change);
  },[owner,entry]);
- const open=(next:PanelEntry)=>{
+ const selectPanel=(next:PanelEntry,previous:CurrentChat|null)=>{
   if(next && 'workId' in next && next.gallery){
    const draftKey=JSON.stringify([owner,next.workId]);
    if(galleryDeparted.current.delete(draftKey)) setGalleryGenerations(values=>({...values,[owner]:(values[owner]??0)+1}));
-   setGalleryEntries(values=>({...values,[owner]:next}));
-   setGalleryOwner(owner);
-  }else{
-   setGalleryOwner(null);
-   setEntries(values=>{const current=values[owner];return {...values,[owner]:next&&'workId' in next?next:current===undefined?next:current&&next&&'result' in current&&'result' in next?next:current};});
   }
+  if(entry===undefined && next===null && previous && !previous.id)freshOwners.current.add(owner);
+  setEntries(values=>{
+   const current=values[owner];
+   if(next && 'workId' in next)return {...values,[owner]:next};
+   if(current===undefined && next===null && previous?.id)return {...values,[owner]:{workId:previous.id}};
+   if(current===undefined || (next && 'result' in next && current && 'result' in current))return {...values,[owner]:next};
+   return values;
+  });
   setRequest(n=>n+1);
+ };
+ const open=(next:PanelEntry)=>{
+  const ticket=++opening.current;
+  if(next===null && entry===undefined && !getCodexAccountSnapshot().loaded){
+   void refreshCodexAccounts().then(()=>{
+    if(ticket===opening.current)selectPanel(null,savedCurrentChat(currentChatKey(getCodexAccountSnapshot())));
+   });
+  } else selectPanel(next,remembered);
  };
  const openExtra=(quote?: TextMaterial) => {
   const entry = extraEntries[owner];
@@ -134,33 +172,34 @@ export function AgentPanelProvider({children}:{children:ReactNode}) {
  const extraPanelApi: ExtraAgentPanelApi = { open: openExtra, focusMain, isExtraOpen: Boolean(extraEntries[owner]?.open) };
  return <AgentTagRequestContext.Provider value={{pending:tagRequest,setPending:setTagRequest}}><AgentCitationContext.Provider value={{value:citation,show:setCitation}}><AgentTextMaterialContext.Provider value={{selection,clearSelection:()=>setSelection(null),pending,setPending}}><AgentBrowsingContext.Provider value={{entry:browsing,setEntry:setBrowsing}}><AgentPanelContext.Provider value={open}>
   <AgentExtraPanelContext.Provider value={extraPanelApi}>
-  {children}
-  {runtimeCapabilities.desktop && entry===undefined && galleryOwner!==owner && createPortal(<button type="button" className="agent-floating-launcher" aria-label="打开助手" aria-expanded={false} title="打开 Hub 助手" onClick={()=>open(null)}><Sparkles size={14} aria-hidden="true"/>助手</button>,document.body)}
-  {runtimeCapabilities.desktop && Object.entries(entries).map(([key,value])=>value===undefined?null:<AgentAccountVisibleContext.Provider key={key} value={key===owner && galleryOwner!==key}><div hidden={key!==owner || galleryOwner===key} className="agent-global-owner"><Suspense fallback={<p role="status">正在打开助手…</p>}>
-   {value&&'result' in value?<Source result={value.result} initiallyOpen startFresh={freshOwners.current.has(key)}/>:value&&'itemKey' in value?<Reading itemKey={value.itemKey} initiallyOpen startFresh={freshOwners.current.has(key)}/>:value&&'workId' in value?<Existing key={value.workId} workId={value.workId} question={value.question}/>:<Standalone initiallyOpen startFresh={freshOwners.current.has(key)}/>}
-  </Suspense></div></AgentAccountVisibleContext.Provider>)}
-  {runtimeCapabilities.desktop && Object.entries(galleryEntries).map(([key,value])=><AgentAccountVisibleContext.Provider key={key} value={key===owner && galleryOwner===key}><div hidden={key!==owner || galleryOwner!==key} className="agent-global-owner"><Suspense fallback={<p role="status">正在打开助手…</p>}>
+  <CurrentAssistantChatContext.Provider value={currentChats[owner]??(entry===undefined?remembered:null)}>{children}</CurrentAssistantChatContext.Provider>
+  {runtimeCapabilities.desktop && entry===undefined && createPortal(<button type="button" className="agent-floating-launcher" aria-label="打开助手" aria-expanded={false} title="打开 Hub 助手" onClick={()=>open(null)}><Sparkles size={14} aria-hidden="true"/>助手</button>,document.body)}
+  {runtimeCapabilities.desktop && Object.entries(entries).map(([key,value])=>value===undefined?null:<AgentAccountVisibleContext.Provider key={key} value={key===owner}><ReportAssistantChatContext.Provider value={key===owner?reportCurrentChat:null}><div hidden={key!==owner} className="agent-global-owner"><Suspense fallback={<p role="status">正在打开助手…</p>}>
+   {value&&'result' in value?<Source result={value.result} initiallyOpen startFresh={freshOwners.current.has(key)}/>:value&&'itemKey' in value?<Reading itemKey={value.itemKey} initiallyOpen startFresh={freshOwners.current.has(key)}/>:value&&'workId' in value?
     <Existing key={JSON.stringify([value.workId,galleryGenerations[key]])} workId={value.workId} question={value.question} galleryLabel={value.gallery?.label}
-      initialDraft={galleryDrafts.current.get(JSON.stringify([key,value.workId]))}
-      onGalleryDraft={draft=>galleryDrafts.current.set(JSON.stringify([key,value.workId]),draft)}
-      onGalleryDeparture={()=>galleryDeparted.current.add(JSON.stringify([key,value.workId]))}
-      onDetach={value.gallery?.onDetach}
-      onReturn={()=>{
-        setGalleryOwner(null);
-        const {trigger,target}=value.gallery??{};
-        if(target || !trigger?.isConnected){
-          window.dispatchEvent(new CustomEvent(galleryReturnEvent,{detail:target??{key:"input"}}));
-        } else {
-          requestAnimationFrame(()=>{if(trigger.isConnected)trigger.focus({preventScroll:true});});
+      {...(value.gallery ? {
+        initialDraft:galleryDrafts.current.get(JSON.stringify([key,value.workId])),
+        onGalleryDraft:(draft:string)=>galleryDrafts.current.set(JSON.stringify([key,value.workId]),draft),
+        onGalleryDeparture:()=>galleryDeparted.current.add(JSON.stringify([key,value.workId])),
+        onDetach:value.gallery.onDetach,
+        onReturn:()=>{
+          const {trigger,target}=value.gallery!;
+          if(target || !trigger?.isConnected){
+            window.dispatchEvent(new CustomEvent(galleryReturnEvent,{detail:target??{key:"input"}}));
+          } else requestAnimationFrame(()=>{if(trigger.isConnected)trigger.focus({preventScroll:true});});
+        },
+        onDismiss:()=>{
+          const trigger=value.gallery?.trigger;
+          requestAnimationFrame(()=>{if(trigger?.isConnected && trigger.getClientRects().length)trigger.focus({preventScroll:true});});
         }
-      }} onDismiss={()=>{
-      setGalleryOwner(null);
-      const trigger=value.gallery?.trigger;
-      requestAnimationFrame(()=>{
-        if(trigger?.isConnected && trigger.getClientRects().length) trigger.focus({preventScroll:true});
-      });
-    }}/>
-  </Suspense></div></AgentAccountVisibleContext.Provider>)}
+      } : {})} onUnavailableDismiss={()=>{
+        setEntries(values=>({...values,[key]:undefined}));
+      }} onOpenFresh={()=>{
+      reportCurrentChat({title:"新聊天"});
+      freshOwners.current.add(key);
+      setEntries(values=>({...values,[key]:null}));
+    }}/>:<Standalone initiallyOpen startFresh={freshOwners.current.has(key)}/>}
+  </Suspense></div></ReportAssistantChatContext.Provider></AgentAccountVisibleContext.Provider>)}
   {runtimeCapabilities.desktop && Object.entries(extraEntries).map(([key,value]) =>
     <AgentAccountVisibleContext.Provider key={key} value={key===owner}><AgentCitationContext.Provider value={null}>
       <Suspense fallback={key===owner && value.open ? <p role="status">正在打开第二个助手…</p> : null}>

@@ -3,7 +3,7 @@ import {AgentAnalysisFiles,type FileAnalysis} from "./AgentAnalysisFiles";
 import {AgentPluginWriteRecord} from "./AgentPluginWriteRecord";
 import {AgentFollowups,type Followup} from "./AgentFollowups";
 import { loadAgentPreferences, rememberAgentPreferences, loadCodexWebSearchPreference, loadMemoryPreference, rememberMemoryPreference } from "./AgentPreferences";
-import { AgentTagRequestContext, AgentCitationContext, AgentBrowsingContext, AgentPanelContext,AgentAccountVisibleContext,AgentTextMaterialContext,AgentExtraPanelContext,type ExtraAgentEntry,type TextMaterial,type AgentQuestion } from "./StandaloneAgentLauncher";
+import { AgentTagRequestContext, AgentCitationContext, AgentBrowsingContext, AgentPanelContext,ReportAssistantChatContext,AgentAccountVisibleContext,AgentTextMaterialContext,AgentExtraPanelContext,type ExtraAgentEntry,type TextMaterial,type AgentQuestion } from "./StandaloneAgentLauncher";
 import {AgentMaterialCard} from "./AgentMaterialCard";
 import {formatFileSize} from "./FileFormatting";
 import {AgentConversationHistory,type WorkSummary,type HistoryChange} from "./AgentConversationHistory";
@@ -146,9 +146,15 @@ export function StandaloneInvestigation({ initiallyOpen=false, startFresh=false,
   return runtimeCapabilities.desktop ? <Investigation key={generation} anchor={null} libraryName="" initialOpen={initiallyOpen || generation>0} startNew={startFresh||generation>0} onDismiss={onDismiss} onNewConversation={()=>setGeneration(value=>value+1)}/> : null;
 }
 type GalleryControls = {galleryLabel?:string; onReturn?:()=>void; onDetach?:()=>void; onGalleryDraft?:(draft:string)=>void; onGalleryDeparture?:()=>void};
-export function ExistingWorkInvestigation({workId,question,onDismiss,initialDraft,...gallery}:{workId:string;question?:AgentQuestion;onDismiss?:()=>void;initialDraft?:string} & GalleryControls){
+export function ExistingWorkInvestigation({workId,question,onDismiss,onUnavailableDismiss,onOpenFresh,initialDraft,...gallery}:{onUnavailableDismiss?:()=>void;onOpenFresh?:()=>void;workId:string;question?:AgentQuestion;onDismiss?:()=>void;initialDraft?:string} & GalleryControls){
  const {source,error}=useInsightWork(workId);
- return error?<><p role="alert">{error}</p>{gallery.galleryLabel&&<><button type="button" onClick={gallery.onReturn}>返回洞察</button><button type="button" onClick={onDismiss}>关闭助手</button></>}</>:source?<Investigation key={source.id} anchor={source.anchor} libraryName="" initialOpen initialWorkId={source.id} suggestedQuestion={question} initialDraft={initialDraft} {...gallery} onDismiss={onDismiss}/>:<p role="status">正在打开原事项…</p>;
+ if(error)return <>
+   <p role="alert">{error}</p>
+   {onOpenFresh && <button type="button" onClick={onOpenFresh}>新对话</button>}
+   {gallery.onReturn && <button type="button" onClick={()=>{onUnavailableDismiss?.();gallery.onReturn?.();}}>返回洞察</button>}
+   {onUnavailableDismiss && <button type="button" onClick={onUnavailableDismiss}>关闭助手</button>}
+ </>;
+ return source?<Investigation key={source.id} anchor={source.anchor} libraryName="" initialOpen initialWorkId={source.id} suggestedQuestion={question} initialDraft={initialDraft} {...gallery} onDismiss={onDismiss}/>:<p role="status">正在打开原事项…</p>;
 }
 export function ReadingInvestigation({itemKey,title}:{itemKey:string;title?:string}) {
  const open=useContext(AgentPanelContext);
@@ -371,7 +377,7 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
     }
   }
   const dockKey = extra ? "hub-agent-extra-docked" : "hub-agent-docked";
-  const canDock = !!extra || !onDismiss;
+  const canDock = !!extra || !onDismiss || !!galleryLabel;
   const [docked, setDocked] = useState(() => canDock && sessionStorage.getItem(dockKey) === "true");
   const [expandedLayout, setExpandedLayout] = useState(false);
   const windowShape=expandedLayout?"expanded":docked?"docked":"floating";
@@ -427,6 +433,14 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
   },[view,pickerScope]);
   const [busy, setBusy] = useState(false);
   const [loadingConversation, setLoadingConversation] = useState(false);
+  const reportCurrentChat = useContext(ReportAssistantChatContext);
+  const lensTitle = onOriginalWork && galleryLabel?.startsWith("视角 · ") ? galleryLabel.slice(5) : undefined;
+  const mainChatTitle = view ? (view.conversationTitle || lensTitle || chatTitle) : draftTitle || "新聊天";
+  useEffect(()=>{
+    if(open && !extra && !loadingConversation && (view || !initialWorkId || draftRevision>0)){
+      reportCurrentChat?.({id:view?.work.id,title:mainChatTitle.slice(0,100)});
+    }
+  },[open,extra,loadingConversation,initialWorkId,draftRevision,view?.work.id,mainChatTitle,reportCurrentChat]);
   const [filePreparing,setFilePreparing]=useState(false);
   const [attachmentError, setAttachmentError] = useState("");
   const [showAllComposerFiles, setShowAllComposerFiles] = useState(false);

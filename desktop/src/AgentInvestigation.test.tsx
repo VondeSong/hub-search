@@ -129,6 +129,7 @@ let current: ReturnType<typeof makeView> & { lifecycle?:Lifecycle; activity?:Act
 beforeEach(() => {
   resetCodexAccountsForTests();
   sessionStorage.clear();
+  Object.keys(localStorage).filter(key=>key.startsWith("hub.assistant.current.v1.")).forEach(key=>localStorage.removeItem(key));
   localStorage.removeItem("hub.agent.preferences.v1");
   localStorage.removeItem("hub.agent.memory-preferences.v1");
   localStorage.removeItem("hub.agent.panel.width.v1");
@@ -1764,6 +1765,18 @@ it("binds explicit standalone save target selection to the displayed Work and au
   expect(invoke.mock.calls.some(([,v])=>["respond","create","submitObsidianEdit"].includes(v?.args?.action))).toBe(false);
 });
 
+it("reopens the saved main conversation only for the current account after a remount",async()=>{
+ const prefix="hub.assistant.current.v1.desktop.";
+ localStorage.setItem(prefix+"a".repeat(64),JSON.stringify({id:current.work.id,title:"上次查看的对话"}));
+ localStorage.setItem(prefix+"b".repeat(64),JSON.stringify({id:"other-account",title:"其他账号的对话"}));
+ await act(async()=>root.render(<AgentPanelProvider><StandaloneAgentLauncher/></AgentPanelProvider>));
+ await click("Hub 助手");
+ expect(document.querySelector(".agent-panel")?.textContent).toContain(current.work.goal);
+ const calls=invoke.mock.calls.map(([,params])=>params?.args);
+ expect(calls).toContainEqual(expect.objectContaining({action:"status",id:current.work.id}));
+ expect(calls.some(args=>args?.id==="other-account" || ["create","message","respond","resume"].includes(args?.action))).toBe(false);
+});
+
 it("standalone lazy navigation opens the assistant on the first click",async()=>{
   await act(async()=>root.render(<AgentPanelProvider><StandaloneAgentLauncher/></AgentPanelProvider>));
   expect(document.body.querySelector('.agent-panel')).toBeNull();
@@ -2588,6 +2601,12 @@ it("returns to the originating control and reopens the gallery draft without rep
  expect(tab.getAttribute("aria-selected")).toBe("true");
  expect(homeInput.value).toBe("尚未发送的首页草稿");
  expect(panel.hidden).toBe(true);
+ const launcher=document.querySelector<HTMLButtonElement>('.agent-floating-launcher:not([hidden])')!;
+ await act(async()=>launcher.click());
+ expect(panel.hidden).toBe(false);
+ expect(panel.querySelector("textarea")?.value).toBe("待发追问");
+ await click("关闭助手");
+
  await act(async()=>trigger.click());
  expect(panel.hidden).toBe(false);
  expect(panel.contains(document.activeElement)).toBe(true);
