@@ -1,3 +1,4 @@
+import {InsightScopeSettingsDialog,useInsightSelection,insightScopeLabel} from "./InsightSearchScope";
 import {useContext,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode,type Ref} from "react";
 import {ArrowDownUp,ArrowUpRight,Bell,BellOff,BookOpen,CalendarDays,Check,CheckCircle2,ChevronDown,ChevronRight,Clock3,FileSearch,FileText,Globe2,History,LayoutGrid,Layers3,MessageSquare,MoreHorizontal,PanelLeft,PanelRight,Plus,RefreshCw,Search,ShieldCheck,SlidersHorizontal,Sparkles,Star,Table2,TriangleAlert,X} from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -400,6 +401,10 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
  const hasActiveFilter=filtered||filter!=="all"||scope!=="all"||!!perspectiveFilter||!!query.trim();
  const reset=()=>{setFilter("all");setQuery("");setDays(0);setValidity("all");setScope("all");setPerspectiveFilter("");setWorkFilter("");};
  const openFinding=(item:Insight)=>{initialPreviewOpened.current=true;void data.open(item.id).catch(()=>undefined);};
+ const findingTrigger=useRef<HTMLButtonElement|null>(null);
+ const galleryScope=useInsightSelection();
+ const [scopeFinding,setScopeFinding]=useState<Insight|null>(null);
+ const [scopeSettings,setScopeSettings]=useState(false);
  const galleryFindings=useMemo(()=>data.items
   .filter(item=>item.validity==="available"&&!item.checking&&item.snapshot?.text.trim()&&item.processingState!=="done"&&!(item.processingState==="later"&&item.snoozeUntil&&item.snoozeUntil>Date.now()))
   .sort((a,b)=>b.updatedAt-a.updatedAt)
@@ -411,7 +416,15 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
  const askAboutFinding=(id:string,trigger:HTMLButtonElement)=>{
   const item=data.items.find(row=>row.id===id);
   if(item?.snapshot&&!item.checking&&item.validity==="available"){
-   void galleryAssistant.ask("",item,trigger);
+   setScopeFinding(item);
+   findingTrigger.current=trigger;
+   const needsReading=item.snapshot.sourceCitations.some(source=>{
+     const locator=source.excerpt.locator;
+     return locator && typeof locator==="object" && "kind" in locator && locator.kind==="reading" &&
+       "itemKey" in locator && !galleryScope?.readings.some(reading=>reading.id===locator.itemKey);
+   });
+   if(needsReading)setScopeSettings(true);
+   else void galleryAssistant.ask("",item,trigger);
   }
  };
  const ask=(target?:Insight, materials?:AgentMaterial[], question?:string)=>{
@@ -575,7 +588,7 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
   <div className={`insights-page${section==="home"?" insights-gallery-page":""}`}>
    {!desktop&&topbar}
    {section==="home"&&
-    <InsightGalleryHome findings={galleryFindings} loading={data.loading} disabled={galleryAssistant.busy}
+    <InsightGalleryHome scopeControl={<button type="button" className="gallery-scope" onClick={()=>{if(!galleryAssistant.error)setScopeFinding(null);setScopeSettings(true);}}>查找范围 · {insightScopeLabel(galleryScope)}{galleryScope && !galleryScope.readings.length ? " · 未选阅读收藏" : ""}</button>} findings={galleryFindings} loading={data.loading} disabled={galleryAssistant.busy}
      returnTarget={props.galleryReturn} onReturned={props.onGalleryReturned} resumeTitle={galleryAssistant.resumeTitle}
      onAsk={galleryAssistant.askNew} onFinding={askAboutFinding}
      onLens={(lens,trigger)=>{void galleryAssistant.askLens(lens.prompt,lens.recommendedSkills ?? [],lens.name,trigger,lens.id);}}
@@ -660,6 +673,7 @@ export function InsightsWorkspace(props: InsightsWorkspaceProps = {}){
     onReview={(item,draft)=>ask(item,draft.materials,draft.question)} onOpenWork={openWork}
     onView={item=>{navigate("discoveries");openFinding(item);}}/></div>}
   </div>
+  {scopeSettings && <InsightScopeSettingsDialog suggestedFinding={scopeFinding ?? undefined} onFindingReady={()=>{setScopeSettings(false);if(scopeFinding && findingTrigger.current)void galleryAssistant.ask("",scopeFinding,findingTrigger.current);}} onClose={()=>setScopeSettings(false)}/>}
   {decisions&&<InsightDialog title="决定与条件" wide onClose={()=>setDecisions(false)}><InsightNotebookWorkspace generation={data.generation} kind="decision" query="" onOpenWork={openWork}/></InsightDialog>}
   {snooze&&<InsightDialog title="什么时候再看？" onClose={()=>setSnooze(null)}><p className="insights-dialog-intro">稍后只控制这条发现出现的时间，不改变事实判断或原任务。</p><div className="insights-picker-body"><div className="insights-detail-actions">{[["两小时后",2],["明天此时",24],["一周后",168]].map(([name,h])=><button type="button" key={name} onClick={()=>setSnoozeDate(localDate(Number(h)))}>{name}</button>)}</div><label>明确的稍后时间<input type="datetime-local" value={snoozeDate} onChange={e=>setSnoozeDate(e.target.value)}/></label><p>到期后，在下一次打开面板时回到待关注。关闭期间不发送提醒。</p></div>{data.error&&<p role="alert">{data.error}</p>}<footer><button type="button" onClick={()=>setSnooze(null)}>取消</button><button type="button" disabled={data.busy||!snoozeDate||!Number.isFinite(new Date(snoozeDate).getTime())||new Date(snoozeDate).getTime()<=Date.now()} onClick={()=>void data.change(snooze,"insightStatus",{state:"later",snoozeUntil:new Date(snoozeDate).getTime()}).then(()=>setSnooze(null)).catch(()=>undefined)}>保存稍后时间</button></footer></InsightDialog>}
   {discovery&&<InsightDialog title="从当前事情，发现联系与变化" wide onClose={()=>setDiscovery(null)}><InsightDiscovery key={discovery.target?.id??"new"} data={data} target={discovery.target} onOpenWork={openWork} onView={item=>{setDiscovery(null);void data.open(item.id);}}/></InsightDialog>}

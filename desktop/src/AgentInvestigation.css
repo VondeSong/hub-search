@@ -971,3 +971,13 @@ body > .agent-panel:focus-within { z-index:206; }
 }
 .assistant-selection-actions > button:hover { background: var(--selection-hover); }
 .assistant-selection-actions > button:focus-visible { outline: 2px solid var(--selection-focus); outline-offset: -2px; }
+
+.agent-panel .agent-report p, .agent-panel .agent-citation-text {
+  max-inline-size: 68ch;
+  margin-inline: auto;
+  line-height: 1.75;
+}
+.agent-finding-context { max-block-size: 12rem; overflow:auto; }
+.agent-finding-context summary { cursor:pointer; }
+.agent-finding-context details { margin:.5em 0 .5em 1em; }
+.agent-finding-context button { display:block; text-align:start; white-space:normal; }

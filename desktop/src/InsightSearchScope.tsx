@@ -1,18 +1,20 @@
-import {useContext, useEffect, useRef, useState} from "react";
+import type {Insight} from "./InsightTypes";
+import {useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {AgentLibraryScope, type AgentLibrary} from "./AgentLibraryScope";
 import type {CollectionPage} from "./CollectionPage";
-import {userProfileStorage} from "./UserProfileStorage";
+import {subscribeUserProfileStorage, userProfileStorage} from "./UserProfileStorage";
 import {autoDiscoveryEnabled, discoveryNotice, discoveryNoticeWork, progressChanged, scopeChanged, setAutoDiscoveryEnabled} from "./InsightChangeMonitor";
 import {runtimeCapabilities} from "./RuntimePlatform";
 import {AgentPanelContext} from "./StandaloneAgentLauncher";
+import {QuestionDialog} from "./InsightQuestionComposer";
 
 export type InsightSearchScope = {libraryIds: string[]; readingItemKeys?: string[]};
 type Selection = {libraries: AgentLibrary[]; readings: AgentLibrary[]};
 const preference = "hub.insights.search-scope.v1";
 
-function readScopePreference(): Selection | null {
-  const stored = userProfileStorage.getItem(preference);
+const storedScope = () => userProfileStorage.getItem(preference);
+function readScopePreference(stored = storedScope()): Selection | null {
   if (stored == null) return {libraries: [], readings: []};
   try {
     const value = JSON.parse(stored);
@@ -25,6 +27,23 @@ function readScopePreference(): Selection | null {
 
 export function readInsightSelection(): Selection {
   return readScopePreference() ?? {libraries: [], readings: []};
+}
+
+function subscribeScope(update:()=>void){
+  const unsubscribe = subscribeUserProfileStorage(update);
+  window.addEventListener("storage",update);
+  return ()=>{unsubscribe();window.removeEventListener("storage",update);};
+}
+export function useInsightSelection() {
+  const stored = useSyncExternalStore(subscribeScope, storedScope);
+  return useMemo(()=>readScopePreference(stored),[stored]);
+}
+
+export function insightScopeLabel(selection:Selection|null) {
+  if (!selection) return "需核对上次限定";
+  const {libraries,readings} = selection;
+  const parts = [libraries.length && `${libraries.length} 个库`, readings.length && `${readings.length} 条阅读`].filter(Boolean);
+  return parts.length ? `已限定 ${parts.join("、")}` : "工作区可查库";
 }
 
 export function manualDiscoveryScope() {
@@ -43,6 +62,13 @@ export function InsightSearchScopePicker({value, onChange, disabled}: {
   value: Selection; onChange: (selection: Selection) => void; disabled: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  return <details className="idd-scope" onToggle={e=>setOpen(e.currentTarget.open)}><summary>查找设置{value.libraries.length+value.readings.length ? " · 已限定范围" : ""}</summary>{open && <ScopeFields value={value} onChange={onChange} disabled={disabled}/>}</details>;
+}
+export function InsightScopeSettingsDialog({suggestedFinding,onFindingReady,onClose}:{onFindingReady?:()=>void;suggestedFinding?:Insight;onClose:()=>void}){
+  const selection=useInsightSelection();
+  return <QuestionDialog title="查找范围与自动观察" onClose={onClose}><ScopeFields value={selection ?? {libraries:[],readings:[]}} disabled={false} suggestedFinding={suggestedFinding} onFindingReady={onFindingReady}/></QuestionDialog>;
+}
+function ScopeFields({value,onChange,disabled,suggestedFinding,onFindingReady}:{value:Selection;onChange?:(v:Selection)=>void;disabled:boolean;onFindingReady?:()=>void;suggestedFinding?:Insight}){
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<AgentLibrary[]>([]);
   const [searched, setSearched] = useState(false);
@@ -66,8 +92,9 @@ export function InsightSearchScopePicker({value, onChange, disabled}: {
       userProfileStorage.setItem(preference, JSON.stringify(next));
       if (!selectedSearchScope(next)) setAutoDiscoveryEnabled(false);
       else window.dispatchEvent(new Event(scopeChanged));
-      onChange(next);
+      onChange?.(next);
       setError("");
+      return true;
     } catch { setError("未能记住资料范围，请重试。"); }
   }
   async function search() {
@@ -81,12 +108,25 @@ export function InsightSearchScopePicker({value, onChange, disabled}: {
     } catch (reason) { if (ticket === request.current) setError(String(reason)); }
     finally { if (ticket === request.current) setLoading(false); }
   }
+  const suggestions = new Map<string,string>();
+  for (const source of suggestedFinding?.snapshot?.sourceCitations ?? []) {
+    const locator=source.excerpt.locator;
+    if(locator && typeof locator==="object" && "kind" in locator && locator.kind==="reading" && "itemKey" in locator && typeof locator.itemKey==="string") {
+      suggestions.set(locator.itemKey,source.excerpt.title);
+    }
+  }
   const count = value.libraries.length + value.readings.length;
-  return <details className="idd-scope" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>查找设置{count ? ` · 已限定范围` : ""}</summary>
-    {open && <>
+  return <div className="idd-scope-settings">
       <p>直接提问时，洞察会在工作区可查的资料库中寻找线索。你也可以限定范围。</p>
       {(!readScopePreference() || count>0) && <button type="button" disabled={disabled} onClick={()=>change({libraries:[],readings:[]})}>恢复工作区范围</button>}
+      {suggestions.size>0 && <section aria-label="这条发现引用的收藏"><strong>这条发现引用的收藏</strong>
+        <p>所选收藏会记入查找范围。选齐后打开这条发现。</p>
+        {Array.from(suggestions,([id,name])=><button key={id} type="button" disabled={disabled || value.readings.some(item=>item.id===id)}
+          onClick={()=>{
+            const readings=[...value.readings,{id,name}];
+            if(change({...value,readings}) && [...suggestions.keys()].every(key=>readings.some(item=>item.id===key)))onFindingReady?.();
+          }}>{value.readings.some(item=>item.id===id)?"已选":"选择"} · {name}</button>)}
+      </section>}
       <AgentLibraryScope selected={value.libraries} disabled={disabled} onChange={libraries => change({...value, libraries})}
         description="允许洞察在所选库查找笔记和任务。以后新建调查时沿用此选择。"/>
       <details><summary>允许查阅的阅读条目{value.readings.length ? ` · ${value.readings.length}` : ""}</summary>
@@ -110,6 +150,5 @@ export function InsightSearchScopePicker({value, onChange, disabled}: {
           if (id) openWork({workId: id});
         }}>打开原调查</button>}</details>}
       {error && <p role="alert">{error}</p>}
-    </>}
-  </details>;
+  </div>;
 }

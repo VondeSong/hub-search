@@ -1747,7 +1747,14 @@ function Investigation({ onPreviewCitation, anchor: pageAnchor, libraryName: pag
           </div>
 
           {galleryRef && suggestedQuestion && <section className="agent-note" aria-label="正在聊的发现">
-            {galleryFinding?.value ? <><p>{galleryFinding.value.text}</p>{galleryFinding.value.sources.map((source,sourceIndex)=><button key={sourceIndex} type="button" onClick={()=>void openSource({action:"insightSource",insightId:galleryRef.id,revision:galleryRef.revision,sourceIndex},source.quote??"")}>{source.excerpt.title}</button>)}</> : <p role="status">{galleryFinding?.error??"正在读取这条发现…"}</p>}
+            {galleryFinding?.value ? <details className="agent-finding-context"><summary>{findingHeading || "正在聊的发现"}</summary>
+              {Array.from(galleryFinding.value.sources.reduce((groups,source,index)=>{
+                const identity=JSON.stringify(source.excerpt.locator);
+                const group=groups.get(identity) ?? {title:source.excerpt.title,quotes:[]};
+                group.quotes.push({index,text:source.quote || source.excerpt.title});
+                groups.set(identity,group);return groups;
+              },new Map<string,{title:string;quotes:{index:number;text:string}[]}>()),([identity,group])=><details key={identity}><summary>{group.title} · {group.quotes.length} 处</summary>{group.quotes.map(({index,text})=><button type="button" key={index} onClick={()=>void openSource({action:"insightSource",insightId:galleryRef.id,revision:galleryRef.revision,sourceIndex:index},text)}>{text}</button>)}</details>)}
+            </details> : <p role="status">{galleryFinding?.error??"正在读取这条发现…"}</p>}
             <button type="button" onClick={()=>{onDetach?.();setUsedQuestion(suggestedQuestion.id);goalInput.current?.focus();}}>换个话题</button>
           </section>}
           {suggestedQuestion&&!suggestedQuestion.finding&&usedQuestion!==suggestedQuestion.id&&view?.work.id===initialWorkId&&<div className="agent-note"><p>关联核对提问已准备，不会自动发送。{goal.trim()?"先保留当前输入，再使用这条提问。":"可先检查资料范围，再开始核对。"}</p><button type="button" disabled={busy||!!active||!!goal.trim()} onClick={()=>{setGoal(suggestedQuestion.text);setUsedQuestion(suggestedQuestion.id);goalInput.current?.focus();}}>使用关联核对提问</button><button type="button" onClick={()=>setUsedQuestion(suggestedQuestion.id)}>忽略这条提问</button></div>}

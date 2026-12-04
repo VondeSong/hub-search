@@ -637,7 +637,7 @@ export function AgentActivity({ value, onRecheck, requestText, showLiveAnswer = 
   value: ActivityRun; onRecheck?: () => void; requestText?:string; showLiveAnswer?:boolean; extraOptions?:ReactNode; mobile?:boolean; contextReceipt?:ContextReceipt; onOpenActivitySource?:OpenActivitySource;
 }) {
   const hasNativeSegments = value.native && !value.validity && value.events.some(event=>event.kind==="message") && value.events.some(segmentedOrigin);
-  const readingCompletedAnswer = mobile && value.state === "completed" && value.events.some(event => event.kind === "answer" && event.label.trim());
+  const readingCompletedAnswer = value.state === "completed" && value.events.some(event => event.kind === "answer" && event.label.trim());
   const [expanded, setExpanded] = useActivityDisclosure(`run:${value.runId}`,value.running || (!!hasNativeSegments && !readingCompletedAnswer));
   const [reviewing, setReviewing] = useActivityDisclosure(`reviewing:${value.runId}`,false);
   const isFollowing = useContext(FollowConversationContext);

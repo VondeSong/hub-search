@@ -26,6 +26,7 @@ type Props = {
   onReturned?:()=>void;
   resumeTitle?: string;
   onResume?: (trigger: HTMLButtonElement) => void;
+  scopeControl?: ReactNode;
   headerActions?: ReactNode;
   onTitleMouseDown?: MouseEventHandler<HTMLDivElement>;
 };
@@ -37,7 +38,7 @@ type Settings = { kind: "editor"; mode: EditorMode; lens: GalleryLens; initialFe
 
 export function InsightGalleryHome({
   findings, onAsk, onFinding, onLens, disabled, loading, assistantError, findingsError,
-  onRetryFindings, returnTarget, onReturned, resumeTitle, onResume, headerActions, onTitleMouseDown,
+  onRetryFindings, returnTarget, onReturned, resumeTitle, onResume, scopeControl, headerActions, onTitleMouseDown,
 }: Props) {
   const id = useId();
   const [draft, setDraft] = useState(() => {
@@ -182,6 +183,7 @@ export function InsightGalleryHome({
         }}/>
       <button type="submit" className="gallery-send" disabled={disabled || sending || !draft.trim()}>发送</button>
     </form>
+    {scopeControl}
     {disabled && <p className="gallery-message" role="status">正在打开对话…</p>}
     {(assistantError || sendError) && <p className="gallery-message" role="alert">{assistantError || sendError}</p>}
     {onResume && <button type="button" className="gallery-resume" data-gallery-key="resume" disabled={disabled} onClick={event => onResume(event.currentTarget)}>继续上次对话 · {resumeTitle || "洞察对话"}</button>}
@@ -196,9 +198,7 @@ export function InsightGalleryHome({
         ? <div className="gallery-capsules">{findings.map(finding =>
             <button type="button" className="gallery-capsule" key={finding.id} data-gallery-key={"finding:"+finding.id} disabled={disabled}
               title={[finding.title, finding.summary].filter(Boolean).join("\n")} onClick={event => onFinding(finding.id, event.currentTarget)}>
-              <span className="gallery-dot" aria-hidden="true"/>
               <span className="gallery-capsule-title">{finding.title}</span>
-              {finding.summary && finding.summary !== finding.title && <small>{finding.summary}</small>}
             </button>)}</div>
         : !findingsError && <p className="gallery-message" role="status">{loading ? "正在读取最近的发现…" : "这里还没有新的发现。"}</p>}
     </section>
@@ -227,7 +227,6 @@ export function InsightGalleryHome({
               <Icon size={21} strokeWidth={1.8} className="gallery-lens-icon" aria-hidden="true"/>
               <strong>{lens.name}</strong>
               <span>{lens.description}</span>
-              {lens.recommendedSkills.length > 0 && <small>推荐 {lens.recommendedSkills.length} 个技能</small>}
             </button>
             <button type="button" id={`${id}-more-${lens.id}`} className="gallery-card-more" aria-label={`管理「${lens.name}」`}
               disabled={disabled} title="管理视角" aria-haspopup="menu" aria-expanded={menu?.lens.id === lens.id}
